@@ -1,0 +1,517 @@
+//! Scanner tests on synthetic streams built here: real H.264 parameter sets and slice
+//! headers, real AAC frame starts and end markers, random payload. Plus a randomized
+//! robustness test: mutated streams must never panic and must give consistent output.
+
+use std::sync::atomic::AtomicBool;
+
+use super::*;
+use crate::fourcc::FourCC;
+
+#[derive(Default)]
+struct Bits {
+    bytes: Vec<u8>,
+    n: usize,
+}
+
+impl Bits {
+    fn bit(&mut self, b: bool) {
+        if self.n % 8 == 0 {
+            self.bytes.push(0);
+        }
+        if b {
+            *self.bytes.last_mut().unwrap() |= 0x80 >> (self.n % 8);
+        }
+        self.n += 1;
+    }
+    fn u(&mut self, n: u32, v: u32) {
+        for i in (0..n).rev() {
+            self.bit((v >> i) & 1 == 1);
+        }
+    }
+    fn ue(&mut self, v: u32) {
+        let x = v + 1;
+        let len = 32 - x.leading_zeros();
+        self.u(len - 1, 0);
+        self.u(len, x);
+    }
+    fn se(&mut self, v: i32) {
+        self.ue(if v > 0 {
+            2 * v as u32 - 1
+        } else {
+            (-2 * v) as u32
+        });
+    }
+    fn aligned(&self) -> bool {
+        self.n % 8 == 0
+    }
+    /// rbsp_trailing_bits.
+    fn trailing(mut self) -> Vec<u8> {
+        self.bit(true);
+        while !self.aligned() {
+            self.bit(false);
+        }
+        self.bytes
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.next() as u8).collect()
+    }
+}
+
+fn sps() -> Vec<u8> {
+    let mut b = Bits::default();
+    b.u(8, 100); // profile_idc high
+    b.u(16, 0x001f); // constraints, level 3.1
+    b.ue(0); // sps id
+    b.ue(1); // chroma 4:2:0
+    b.ue(0);
+    b.ue(0);
+    b.u(1, 0);
+    b.u(1, 0); // no scaling matrix
+    b.ue(0); // log2_max_frame_num - 4
+    b.ue(0); // poc type 0
+    b.ue(2); // log2_max_poc_lsb - 4
+    b.ue(2); // refs
+    b.u(1, 0);
+    b.ue(19); // 320 px
+    b.ue(11); // 192 px
+    b.u(1, 1); // frame_mbs_only
+    b.u(1, 1); // direct_8x8
+    b.u(1, 0); // cropping
+    b.u(1, 0); // vui
+    let mut nal = vec![0x67];
+    nal.extend(b.trailing());
+    nal
+}
+
+fn pps() -> Vec<u8> {
+    let mut b = Bits::default();
+    b.ue(0);
+    b.ue(0);
+    b.u(1, 1); // CABAC
+    b.u(1, 0);
+    b.ue(0); // slice groups
+    b.ue(0);
+    b.ue(0);
+    b.u(1, 0);
+    b.u(2, 0);
+    b.se(0);
+    b.se(0);
+    b.se(0);
+    b.u(1, 1); // deblocking control
+    b.u(1, 0);
+    b.u(1, 0);
+    let mut nal = vec![0x68];
+    nal.extend(b.trailing());
+    nal
+}
+
+fn avcc() -> Vec<u8> {
+    let (s, p) = (sps(), pps());
+    let mut c = vec![1, 100, 0, 31, 0xff, 0xe1];
+    c.extend((s.len() as u16).to_be_bytes());
+    c.extend(&s);
+    c.push(1);
+    c.extend((p.len() as u16).to_be_bytes());
+    c.extend(&p);
+    c
+}
+
+/// One H.264 frame (a single slice NAL, length-prefixed): IDR when `idr`, else P.
+fn frame(rng: &mut Rng, idr: bool, frame_num: u32, poc: u32, payload: usize) -> Vec<u8> {
+    let mut b = Bits::default();
+    b.ue(0); // first_mb
+    b.ue(if idr { 7 } else { 5 });
+    b.ue(0); // pps
+    b.u(4, frame_num % 16);
+    if idr {
+        b.ue(0);
+    }
+    b.u(6, poc % 64);
+    if !idr {
+        b.u(1, 0); // num_ref_idx_override
+        b.u(1, 0); // ref_pic_list_modification
+    }
+    if idr {
+        b.u(2, 0);
+    } else {
+        b.u(1, 0); // adaptive marking
+        b.ue(0); // cabac_init_idc
+    }
+    b.se(0); // qp delta
+    b.ue(0); // deblocking idc
+    b.se(0);
+    b.se(0);
+    while !b.aligned() {
+        b.bit(true);
+    }
+    let mut nal = vec![if idr { 0x65 } else { 0x41 }];
+    nal.extend(b.bytes);
+    let mut body = rng.bytes(payload);
+    if let Some(l) = body.last_mut() {
+        *l |= 1;
+    }
+    nal.extend(body);
+    let mut out = (nal.len() as u32).to_be_bytes().to_vec();
+    out.extend(nal);
+    out
+}
+
+/// One raw AAC LC stereo frame: CPE with a common window, one section, random spectral
+/// bits, END.
+fn aac_frame(rng: &mut Rng, gain: u32, len: usize) -> Vec<u8> {
+    let mut b = Bits::default();
+    b.u(3, 1); // CPE
+    b.u(4, 0);
+    b.u(1, 1); // common_window
+    b.u(1, 0);
+    b.u(2, 0); // ONLY_LONG
+    b.u(1, 0);
+    b.u(6, 40); // max_sfb
+    b.u(1, 0);
+    b.u(2, 0); // ms_mask_present
+    b.u(8, gain);
+    b.u(4, 1); // section codebook
+    b.u(5, 31);
+    b.u(5, 9); // 40 bands
+    while b.bytes.len() < len.saturating_sub(1) {
+        b.u(8, rng.next() as u32 & 0xff);
+    }
+    b.u(3, 7); // END
+    while !b.aligned() {
+        b.bit(false);
+    }
+    b.bytes
+}
+
+fn esds() -> Vec<u8> {
+    let dsi = [5u8, 2, 0x11, 0x90];
+    let mut dcd = vec![4u8, (13 + dsi.len()) as u8, 0x40, 0x15];
+    dcd.extend([0u8; 11]);
+    dcd.extend(dsi);
+    let mut es = vec![3u8, (3 + dcd.len()) as u8, 0, 1, 0];
+    es.extend(dcd);
+    let mut p = vec![0u8; 4];
+    p.extend(es);
+    p
+}
+
+fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut b = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
+    b.extend(kind);
+    b.extend(payload);
+    b
+}
+
+fn templates() -> Vec<TrackTemplate> {
+    let mut v = vec![0u8; 78];
+    v[24..26].copy_from_slice(&320u16.to_be_bytes());
+    v[26..28].copy_from_slice(&192u16.to_be_bytes());
+    v.extend(boxed(b"avcC", &avcc()));
+    let video = boxed(b"avc1", &v);
+    let mut a = vec![0u8; 28];
+    a[8 + 8..8 + 10].copy_from_slice(&2u16.to_be_bytes());
+    a[8 + 10..8 + 12].copy_from_slice(&16u16.to_be_bytes());
+    a.extend(boxed(b"esds", &esds()));
+    let audio = boxed(b"mp4a", &a);
+    vec![
+        TrackTemplate {
+            handler: FourCC::new(b"vide"),
+            sample_entry: video,
+            timescale: 30000,
+            sample_duration: Some(1001),
+            pcm_frame_bytes: None,
+        },
+        TrackTemplate {
+            handler: FourCC::new(b"soun"),
+            sample_entry: audio,
+            timescale: 48000,
+            sample_duration: Some(1024),
+            pcm_frame_bytes: None,
+        },
+    ]
+}
+
+/// A synthetic `mdat` payload: `groups` × (video frames, AAC frames), optionally with junk
+/// between some chunks. Returns the bytes and the true `(track, offset, size)` list.
+fn stream(rng: &mut Rng, groups: usize, junk: bool) -> (Vec<u8>, Vec<(usize, u64, u32)>) {
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut fnum = 0;
+    for g in 0..groups {
+        for f in 0..2 {
+            let idr = g % 8 == 0 && f == 0;
+            if idr {
+                fnum = 0;
+            }
+            let size = 300 + rng.below(3000);
+            let fr = frame(rng, idr, fnum, fnum * 2, size);
+            fnum += 1;
+            truth.push((0, d.len() as u64, fr.len() as u32));
+            d.extend(fr);
+        }
+        for _ in 0..1 + rng.below(3) {
+            let (gain, len) = (100 + rng.below(5) as u32, 150 + rng.below(250));
+            let a = aac_frame(rng, gain, len);
+            truth.push((1, d.len() as u64, a.len() as u32));
+            d.extend(a);
+        }
+        if junk && g % 5 == 3 {
+            let n = 37 + rng.below(500);
+            d.extend(std::iter::repeat_n(0u8, n));
+        }
+    }
+    (d, truth)
+}
+
+fn run(d: &[u8], start: u64, opts: &ScanOptions) -> ScanOutput {
+    let t = templates();
+    let input = ScanInput {
+        src: &d,
+        range: start..d.len() as u64,
+        tracks: &t,
+        nal_length_size: 0,
+    };
+    scan_with(&input, opts, &mut |_| {}, &AtomicBool::new(false)).unwrap()
+}
+
+fn found(out: &ScanOutput) -> Vec<(usize, u64, u32)> {
+    out.samples
+        .iter()
+        .map(|s| (s.track, s.offset, s.size))
+        .collect()
+}
+
+#[test]
+fn finds_every_frame_of_a_clean_stream() {
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let (d, truth) = stream(&mut rng, 40, false);
+    let out = run(&d, 16, &ScanOptions::default());
+    assert_eq!(found(&out), truth, "{:?}", out.notes);
+    assert!(out.unassigned.is_empty(), "{:?}", out.unassigned);
+    let keys = out
+        .samples
+        .iter()
+        .filter(|s| s.track == 0 && s.keyframe)
+        .count();
+    assert_eq!(keys, 5);
+    assert!(
+        out.samples
+            .iter()
+            .all(|s| s.track != 0 || s.pts_hint.is_some())
+    );
+}
+
+#[test]
+fn resyncs_over_junk_and_drops_a_cut_tail() {
+    let mut rng = Rng(0x0bad_cafe_dead_beef);
+    let (d, truth) = stream(&mut rng, 40, true);
+    let out = run(&d, 16, &ScanOptions::default());
+    let f = found(&out);
+    let hit = truth.iter().filter(|t| f.contains(t)).count();
+    // A chunk right before junk may be lost; nothing may be invented.
+    assert!(
+        hit as f64 >= truth.len() as f64 * 0.9,
+        "{hit}/{}",
+        truth.len()
+    );
+    let bad: Vec<_> = f.iter().filter(|x| !truth.contains(x)).collect();
+    let near: Vec<_> = truth
+        .iter()
+        .filter(|t| bad.iter().any(|b| t.1 + 6000 > b.1 && t.1 < b.1 + 6000))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "invented samples {bad:?}\nnear {near:?}\n{:?}",
+        out.unassigned
+    );
+    // Cut the data in the middle of the last video frame.
+    let last_video = truth.iter().rev().find(|t| t.0 == 0).unwrap();
+    let cut = (last_video.1 + last_video.2 as u64 / 2) as usize;
+    let out = run(&d[..cut], 16, &ScanOptions::default());
+    let f = found(&out);
+    assert!(!f.contains(last_video));
+    assert!(f.iter().all(|x| x.1 + x.2 as u64 <= cut as u64));
+}
+
+#[test]
+fn reports_progress_and_stops_when_cancelled() {
+    let mut rng = Rng(7);
+    let (d, _) = stream(&mut rng, 20, false);
+    let t = templates();
+    let input = ScanInput {
+        src: &d,
+        range: 16..d.len() as u64,
+        tracks: &t,
+        nal_length_size: 0,
+    };
+    let mut last = 0;
+    scan(&input, &mut |p| last = p, &AtomicBool::new(false)).unwrap();
+    assert_eq!(last, d.len() as u64 - 16);
+    let r = scan(&input, &mut |_| {}, &AtomicBool::new(true));
+    assert!(matches!(r, Err(crate::Error::Cancelled)));
+}
+
+#[test]
+fn learns_parameter_sets_in_band() {
+    let mut rng = Rng(99);
+    let (body, truth) = stream(&mut rng, 10, false);
+    // Prefix the first frame with SPS and PPS and drop avcC from the template.
+    let mut d = body[..16].to_vec();
+    for nal in [sps(), pps()] {
+        d.extend((nal.len() as u32).to_be_bytes());
+        d.extend(nal);
+    }
+    let shift = d.len() as u64 - 16;
+    d.extend(&body[16..]);
+    let mut t = templates();
+    t[0].sample_entry.truncate(86);
+    let n = t[0].sample_entry.len() as u32;
+    t[0].sample_entry[..4].copy_from_slice(&n.to_be_bytes());
+    let input = ScanInput {
+        src: &d,
+        range: 16..d.len() as u64,
+        tracks: &t,
+        nal_length_size: 4,
+    };
+    let out = scan(&input, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+    let f = found(&out);
+    // The first frame now starts at the parameter sets.
+    let mut expect = truth.clone();
+    expect[0].2 += shift as u32;
+    for e in expect.iter_mut().skip(1) {
+        e.1 += shift;
+    }
+    assert_eq!(f, expect, "{:?}", out.notes);
+}
+
+fn iters() -> usize {
+    std::env::var("FOOTAGEFIX_SMOKE_ITERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300)
+}
+
+fn mutate(rng: &mut Rng, input: &[u8]) -> Vec<u8> {
+    let mut d = input.to_vec();
+    for _ in 0..1 + rng.below(8) {
+        if d.is_empty() {
+            d.push(rng.next() as u8);
+            continue;
+        }
+        let at = rng.below(d.len());
+        match rng.below(7) {
+            0 => d[at] ^= 1 << rng.below(8),
+            1 => {
+                let v: [u32; 6] = [0, 1, 0x7fff_ffff, 0xffff_ffff, 0x8000_0000, 0x0100_0000];
+                let b = v[rng.below(v.len())].to_be_bytes();
+                for (i, x) in b.iter().enumerate() {
+                    if at + i < d.len() {
+                        d[at + i] = *x;
+                    }
+                }
+            }
+            2 => d.truncate(at),
+            3 => {
+                let len = rng.below(512).min(d.len() - at);
+                let block = d[at..at + len].to_vec();
+                let to = rng.below(d.len());
+                d.splice(to..to, block);
+            }
+            4 => {
+                let n = rng.below(4096);
+                d.splice(at..at, std::iter::repeat_n(0u8, n));
+            }
+            5 => {
+                let n = rng.below(2048);
+                let junk = rng.bytes(n);
+                d.splice(at..at, junk);
+            }
+            _ => d[at] = rng.next() as u8,
+        }
+    }
+    d
+}
+
+fn check_invariants(out: &ScanOutput, range: std::ops::Range<u64>, tracks: usize) {
+    let mut prev_end = range.start;
+    for s in &out.samples {
+        assert!(s.track < tracks);
+        assert!(s.size > 0);
+        assert!(s.offset >= prev_end, "samples overlap or go backwards");
+        prev_end = s.offset + s.size as u64;
+        assert!(prev_end <= range.end);
+    }
+    for u in &out.unassigned {
+        assert!(u.start < u.end && u.start >= range.start && u.end <= range.end);
+    }
+}
+
+#[test]
+fn survives_mutated_streams() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let seeds: Vec<Vec<u8>> = (0..3).map(|_| stream(&mut rng, 12, true).0).collect();
+    let base = templates();
+    for i in 0..iters() {
+        let d = mutate(&mut rng, &seeds[i % seeds.len()]);
+        let mut t = base.clone();
+        if i % 7 == 0 {
+            let k = rng.below(2);
+            t[k].sample_entry = mutate(&mut rng, &t[k].sample_entry);
+        }
+        let start = (rng.below(64) as u64).min(d.len() as u64);
+        let input = ScanInput {
+            src: &d,
+            range: start..d.len() as u64 + rng.below(3) as u64,
+            tracks: &t,
+            nal_length_size: [0, 1, 2, 4, 3][rng.below(5)],
+        };
+        let opts = ScanOptions {
+            buffer_size: 1 << 20,
+            ..Default::default()
+        };
+        if let Ok(out) = scan_with(&input, &opts, &mut |_| {}, &AtomicBool::new(false)) {
+            check_invariants(&out, start..d.len() as u64, t.len());
+        }
+    }
+}
+
+#[test]
+fn survives_random_bytes_and_tiny_inputs() {
+    let mut rng = Rng(42);
+    let t = templates();
+    for n in [0usize, 1, 3, 7, 16, 100, 5000, 200_000] {
+        let d = rng.bytes(n);
+        let input = ScanInput {
+            src: &d,
+            range: 0..n as u64,
+            tracks: &t,
+            nal_length_size: 0,
+        };
+        let out = scan(&input, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        check_invariants(&out, 0..n as u64, t.len());
+    }
+    // No tracks at all.
+    let d = rng.bytes(1000);
+    let input = ScanInput {
+        src: &d,
+        range: 0..1000,
+        tracks: &[],
+        nal_length_size: 0,
+    };
+    let out = scan(&input, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+    assert!(out.samples.is_empty());
+}

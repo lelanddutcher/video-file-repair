@@ -1,0 +1,335 @@
+# Generic scan: recovering an MP4/MOV with no index
+
+Status: implemented in `footagefix-core` (`scan` module), Phase 2.2. This document explains what
+the scanner does and why. It is written for a reader who knows nothing about the code.
+
+## 1. The problem
+
+An MP4 or MOV file has two parts:
+
+- **`mdat`** ("media data"): the video frames, audio packets and metadata records, written one
+  after another while the camera records.
+- **`moov`** ("movie"): the index. For every track it lists the codec settings (the *sample
+  entry*) and the exact byte offset and size of every sample. Players read only through it.
+
+Most cameras, phones, drones, dashcams and screen recorders write `moov` when recording stops.
+When the battery dies, the card is pulled or the app crashes, `moov` is never written. The
+`mdat` is usually complete up to the moment of failure, but nothing says where one sample ends
+and the next begins. This is the most common kind of broken video by far (see
+`docs/research/video-repair-market.md`).
+
+The scanner reads such an `mdat` and finds every sample again. It runs automatically as one
+strategy of the repair pipeline; the user only supplies the broken file and, when FootageFix has
+no built-in profile for the device, one healthy clip recorded in the same mode (the
+*reference*).
+
+What should happen: every sample of every track is found with its exact offset and size, no
+byte of one track is given to another, and bytes that belong to no track are reported.
+
+## 2. Inputs and outputs
+
+- **Track templates** (`TrackTemplate`): per track, the handler (`vide`, `soun`, `meta`,
+  `tmcd`), the raw sample entry (with `avcC`/`hvcC`/`esds`/...), the timescale, the sample
+  duration and, for PCM, the bytes per frame. `templates_from_reference` builds them from a
+  healthy clip.
+- **Layout model** (`LayoutModel`, optional): learned from the reference's own sample table by
+  `learn_layout`/`learn_layout_from`. Section 6.
+- **Output** (`ScanOutput`): samples in file order (`track`, `offset`, `size`, `keyframe`,
+  `pts_hint`), byte ranges no track claims (`unassigned`) and plain-language notes.
+  - For PCM tracks one sample is one *chunk* (a run of PCM frames). A one-hour 48 kHz track has
+    172 million frames; listing each would cost gigabytes.
+  - `pts_hint` (video only) is the frame's place in display order, from the picture order
+    count. Composition offset of frame *i* = `(pts_hint − i + shift) × sample_duration`.
+
+## 3. The scan loop
+
+The scanner walks the `mdat` once, front to back, through an 8 MiB read buffer (`Window`).
+At each position it asks, in order:
+
+1. **Does a video frame start here?** If yes, walk the run of frames (section 4).
+2. **Does a chunk of another track start here, or a little later?** Candidates come from the
+   layout model ("after video comes timecode, 7 700 bytes later") and, without one, from every
+   track at distance 0. Each candidate proposes a chunk (section 5). A proposal is accepted
+   when its end is confirmed: a frame start follows it, the data ends there, or the chunks
+   after it can be explained too (up to 8 chunks ahead).
+3. **Otherwise, resynchronize**: search forward byte by byte for the next frame start that
+   passes the strict threshold (section 4.3). The bytes skipped are reported as unassigned.
+
+Cancellation is checked at every step and inside long searches. Progress is reported at least
+every 4 MiB. Nothing is ever written to the source.
+
+## 4. Video
+
+### 4.1 Chains of NAL units
+
+H.264 and HEVC samples in MP4 are sequences of NAL units, each preceded by its length (1, 2
+or 4 bytes; the length size comes from `avcC`/`hvcC`). A run of frames written back to back is
+a chain: read a length, check the NAL header, jump to the end, repeat. The chain breaks where
+the video chunk ends.
+
+### 4.2 What makes a NAL unit valid
+
+A unit is accepted only when all of these hold:
+
+- The length is at least 1 (H.264) or 2 (HEVC) and below a limit. The limit starts at 4× the
+  largest frame of the reference (or 64 MiB) and tightens to 4× the largest frame seen once 16
+  frames are known. For H.264 it is also at most the raw picture size (1536 bytes per
+  macroblock, plus 1 MiB).
+- The header is legal: forbidden bit 0; a NAL type that exists (reserved and unspecified types
+  are rejected); HEVC layer 0 (layer 1 only when the entry has `lhvC`), temporal id ≥ 1, and
+  temporal id 0 for IRAP pictures and parameter sets; H.264 `nal_ref_idc` consistent with the
+  type (non-zero for IDR, zero for SEI, AUD, end of sequence/stream, filler). H.264 data
+  partitions (types 2–4) only in the Extended profile. HEVC type 62 (Dolby Vision RPU, starting
+  `0x19`) only when the entry has `dvcC`/`dvvC`/`dvwC`.
+- The unit ends with a non-zero byte, or with at most 7 zero bytes after one (Canon pads its
+  units with up to 3).
+- The body fits the type:
+  - **Slices**: the *complete* slice header parses against the known parameter sets. HEVC:
+    `check_slice` up to the byte-alignment bit, with slice address, entry points and slice
+    type checked. H.264 (`avc_check`): every field in range (slice type, PPS, frame number,
+    IDR rules, reference list modification, weights, reference marking, QP, deblocking) and,
+    with CABAC, the alignment one-bits.
+  - **AUD**: exact length and bit pattern. **End of sequence/stream**: exact length.
+  - **SEI**: the message list fills the payload exactly, no message is empty, then the stop
+    byte `0x80` (trailing zero bytes after it are ignored).
+  - **Filler**: `0xFF` bytes, then `0x80`.
+  - **Parameter sets** (VPS/SPS/PPS): they parse and have a plausible size. When the reference
+    supplied parameter sets, an in-band one with the same id must agree with them.
+
+### 4.3 Frame starts and how strongly they are believed
+
+A frame starts with optional prefix units (AUD, SEI, parameter sets) and then the first slice
+of a picture (`first_slice_segment_in_pic_flag` / `first_mb_in_slice == 0`). The probe adds up
+evidence:
+
+| Evidence | Points |
+|---|---|
+| Complete strong slice header (HEVC full parse; H.264 CABAC or IDR) | 3 |
+| Complete H.264 CAVLC slice header | 2 |
+| Partial header (parameter sets incomplete) | 1 |
+| A strongly checked prefix unit | +1 |
+| Continuity with the last frame (H.264 `frame_num` = last reference or +1; HEVC POC within 16) | +1 |
+| Continuity contradicted | −2 (0 after a resync, when frames may be missing) |
+| The next unit after the slice is valid | +2 |
+| The slice ends exactly at the end of the data | +1 |
+
+A position that comes from structure (the end of a chunk or of an audio frame) needs 3. A
+position found by blind byte search needs 4, or 3 when a sample of a known kind (an AAC frame
+start, audio-like bytes, a GPMF record) follows the frame.
+
+**Alignment padding.** Some cameras (Canon 1D X II, 5D IV) pad each frame with zero bytes to an
+8-byte boundary. Up to 7 zero bytes that end on a multiple of 8, followed by a valid unit, count
+as "the next unit is valid", and are left unassigned between frames.
+
+**Stale padding.** Canon pads frames with stale buffer bytes, which can be an exact copy of a
+frame's first bytes (length, NAL header, 5-byte slice header). Such a copy parses exactly like
+the real frame but its length leads nowhere. So a start whose chain does not continue gives way
+to a start up to 16 bytes later whose chain does.
+
+### 4.4 Grouping into frames
+
+A new access unit begins at an AUD, SEI (H.264 SEI; HEVC prefix SEI) or parameter set that
+follows a slice, or at a first slice that follows a slice. Suffix SEI, filler and end-of-
+sequence units stay with the frame before them. In-band parameter sets are learned (and used to
+check the slices that follow), so streams with `avc3`/`hev1` or repeated headers need no
+reference for video.
+
+### 4.5 Keyframes and display order
+
+- Keyframes: H.264 IDR; HEVC IDR and BLA. HEVC CRA counts when the reference marks CRA pictures
+  as sync samples (learned by `learn_layout_from`); without a reference, only when no RASL
+  picture follows it.
+- Display order: the picture order count from the existing slice parsers and POC trackers
+  (`codec::hevc::PocTracker`, `codec::avc::PocTracker`). H.264 `pic_order_cnt_type` 1 is not
+  supported: then `pts_hint` is empty and a note says so.
+
+### 4.6 The end of the data
+
+When the last unit runs past the end, the frame it belongs to is incomplete and dropped. A
+long "length" near the end proves nothing by itself (any byte near the end can look like the
+start of a long unit), so the data counts as cut inside a frame only when the cut unit's header
+checks as the first slice of a frame, or as another slice of the current frame.
+
+## 5. Audio and metadata between video chunks
+
+### 5.1 AAC
+
+MP4 stores AAC as bare `raw_data_block()`s: no ADTS header, nothing marks the boundaries.
+The scanner recognizes them by:
+
+- **Start**: the first syntax element must be the one the channel configuration demands (SCE
+  for mono, CPE for stereo, SCE first for 3–8 channels) with instance tag 0; then a valid
+  `ics_info()` (reserved bit 0, `max_sfb` within the band count of the sampling rate, no
+  predictor in AAC LC); for a CPE with a common window, a legal `ms_mask_present`; then
+  `section_data()` whose sections add up exactly to `max_sfb` in every window group with legal
+  codebooks. A fill element may come first (ffmpeg writes its name in one every few hundred
+  frames); its extension type is checked. Data stream elements first are allowed only when the
+  reference's frames start that way.
+- **End**: every frame ends with `ID_END` (`111`) and 0–7 zero bits, so the last byte is not
+  zero and its lowest set bit closes a run of three ones.
+- **Consistency** between neighbouring frames: the same first element; a legal window
+  sequence transition; the same `max_sfb` for long windows; a close `global_gain`. A
+  candidate boundary is taken at once when the next frame continues the stream this well
+  (score ≥ 3); otherwise the first weaker candidate is kept as a fallback.
+
+A chunk is a chain of frames. Its end is where a frame start (checked strictly, section 4.3)
+follows, another track's signature starts (section 5.3), or the data ends. If the chain dies (a
+chance match led nowhere), the last boundary is re-chosen further on (up to 16 times); when a
+chain of four or more frames reached further than every re-chosen one, it is kept (junk after
+good frames is a dead end too). A chain of two or more frames that confirm each other is
+accepted even when what follows it is unknown. With a layout, a frame start after the layout's
+usual audio-to-video gap is only a fallback: the gap's bytes are unknown and can hide the true
+end. After junk, the search for an audio chunk stops at the next frame the blind search finds,
+so a chain can never start inside a frame. A last frame that ends exactly at the end of
+the data is kept only if its size is ordinary for the stream.
+
+Full AAC parsing (Huffman decoding of scale factors and spectra) would make the end exact on
+its own; it is not needed on the test data and would require the standard's code tables.
+
+### 5.2 PCM
+
+PCM has no syntax. With a layout, chunk sizes come from the reference (Canon: 96 096 bytes;
+R5 Mark II: four mono chunks of 72 072 bytes in a row). Without one:
+
+- the chunk must start with audio-like bytes (section 5.4), searched a few kilobytes ahead
+  past vendor headers and timecode counters;
+- its end is found by walking 8 KiB blocks until the statistics stop looking like audio, then
+  testing every byte around that point for a frame start. The chunk ends at the last whole PCM
+  frame before it; any remainder is unassigned;
+- inside blocks that still look like audio, a frame start that passes the blind test (score 4),
+  eight timecode counters, or a run of at least 64 bytes of `mebx` items also ends the chunk
+  (small screen-recording frames and Canon timecode hide in audio-like blocks).
+
+Without a layout, a recording with several PCM tracks cannot be split (chunks of two mono
+tracks look the same), so no PCM is claimed rather than claiming it wrongly.
+
+### 5.3 Metadata tracks
+
+| Track | Recognized by |
+|---|---|
+| `tmcd` | 4-byte big-endian frame counters that count up (within and across chunks), by one or by one every second value (29.97 timecode on 59.94 video); trailing zero entries belong to the run. Without a layout, one counter at the very start of the payload is accepted when what follows is recognized |
+| GoPro `gpmd` | GPMF KLV records: `DEVC`, type 0, a valid first child; the length comes from the record |
+| GoPro `fdsc` | 16-byte records: `GP`, a type, a zero byte, the size of the next sample. That size is used as an exact hint for the next sample |
+| Sony `rtmd` | every sample starts `00 1c 01 00`; size from the layout |
+| Apple `mebx` | items (`size`, local key id, value) whose key ids the entry's `keys` box declares; a well-known data type fixes the value size. A sample ends where a key repeats. Key ids restart at 1 in every `mebx` track, so a sample that another `mebx` track reads as at least as long is not claimed (with a layout, unless the tracks' size ranges tell them apart); it is left unassigned rather than given to audio |
+| anything else (Canon `cndm`, DJI `djmd`, ...) | fixed or typical sizes from the layout |
+
+Headers that belong to no track are skipped: Canon `repi` group headers (`repi`, length, `0x83`,
+type, fixed size, count) and the QuickTime `wide` box. Without a layout they are skipped first;
+with one, only when no predicted chunk explains the bytes (the layout's gaps already count
+them).
+
+### 5.4 "Looks like audio"
+
+Compressed video and AAC are close to uniformly random bytes. PCM is not: neighbouring samples
+of a channel are close (mean step < 0.6 × mean level), or the signal is quiet (more than half
+the samples below 1/16 of full scale). Both byte orders and 16/24-bit samples are tried. Loud
+noise-like audio can fail; a failure is treated as "unknown", never as proof of video.
+
+## 6. The layout model
+
+`learn_layout` reads the reference's sample tables (no media bytes) and records:
+
+- per track: contiguous runs of samples (chunks, merged when adjacent), their most common byte
+  sizes and sample counts, the GCD of run sizes, sample size range and mean;
+- per pair of tracks: how often one follows the other and the gaps between them (most common
+  values and the range). Canon's `repi` headers and per-frame records appear here as fixed gaps.
+
+`learn_layout_from` also reads a few media bytes of the reference: whether HEVC CRA pictures
+are marked as sync samples, whether AAC frames start with data stream elements, and where the
+first chunk sits relative to the `mdat` payload start.
+
+## 7. Robustness
+
+- No panics on any input: a randomized test mutates synthetic streams and sample entries
+  (bit flips, cuts, duplicated blocks, inserted zeros and junk) and checks that samples stay
+  in range, in order and non-overlapping (`scan::tests::survives_mutated_streams`; 5 000
+  iterations clean in a debug build).
+- Every length read from the file is bounded before use; sample and unassigned lists are
+  capped; the read buffer has a fixed size.
+- I/O errors are returned, not hidden. Failing cards are handled by wrapping the source in
+  `read_at::Tolerant` (bad blocks read as zeros), as the Canon path does.
+
+## 8. Results
+
+### Synthetic ffmpeg fixtures (`tests/generic_scan_fixtures.rs`)
+
+Nine fixtures (20 s each; reference = a separate 6 s clip with the same settings), each with
+`moov` removed and also cut at 73 %. "layout" uses the reference's layout; "templates" only
+its sample entries.
+
+| Fixture | layout: video / audio exact | templates: video / audio exact |
+|---|---|---|
+| H.264 B-frames + AAC (MP4) | 100 % / 100 % | 100 % / 100 % |
+| H.264 no B + AAC (MOV) | 100 % / 100 % | 100 % / 100 % |
+| H.264 baseline (CAVLC) + mono AAC | 100 % / 100 % | 100 % / 100 % |
+| HEVC B-frames + AAC | 100 % / 100 % | 100 % / 100 % (CRA keyframe flags differ) |
+| HEVC no B + AAC | 100 % / 100 % | 100 % / 100 % |
+| H.264 + PCM s16le (MOV) | 100 % / 100 % | 100 % / 100 % |
+| H.264 + PCM s24le (MOV) | 100 % / 100 % | 100 % / ≥ 99.99 % |
+| HEVC 10-bit 4:2:2 + PCM s24le | 100 % / 100 % | 100 % / 100 % (CRA keyframe flags differ) |
+| H.264 in-band SPS/PPS, no `avcC` + AAC | 100 % / 100 % | 100 % / 100 % |
+
+No byte was given to the wrong track in any run.
+
+### Canon corpus (`tests/generic_scan_corpus.rs`)
+
+Each `.DAT` scanned as an unindexed `mdat`, **without** `repi`, and compared with the samples
+the `repi` walk finds (36 files, first 1.5 GB of each). "User" = a healthy clip from the same
+camera gives a layout; "Profile" = only the built-in profile's sample entries.
+
+| Family | Reference | Files | Video exact | Audio exact | Misassigned |
+|---|---|---|---|---|---|
+| A (R3) | User | 9 | 100 % | — | 0 |
+| A | Profile | 1 | 100 % | — | 0 |
+| B | Profile | 11 | 97.0 % | 98.3 % | 22 video samples |
+| C (R5 II) | User | 11 | 100 % | 100 % (4 PCM tracks, tmcd, cndm 100 %) | 0 |
+| C | Profile | 4 | 100 % | 0 % (several PCM tracks: none claimed) | 1 video sample |
+
+The `repi` walk remains the repair path for these files; the scan is the fallback when the
+`repi` headers are damaged.
+
+### General corpus (`tests/generic_scan_general.rs`)
+
+Templates come from each original's sample entries; "self-layout" learns the layout from the
+same clip's truth (optimistic). Mean per-file exact rate, and misassigned samples summed. The
+last full run reached Apple and Canon only (it stopped at the 2-hour limit); GoPro numbers are
+from targeted runs of the same code.
+
+| Make | Variant | Mode | Video | Audio | Misassigned audio |
+|---|---|---|---|---|---|
+| Apple (31 clips) | no `moov` | templates | 100 % | 99.4 % | 2 (iPhone 18: AAC frames that take `apac` bytes) |
+| Apple | cut at 37 % | templates | 100 % | 99.4 % | 1 |
+| Apple | zeroed middle | templates | 99.2 % | 98.5 % | 2 |
+| Canon MOV/MP4 (14–17) | no `moov` | templates | 86.5 % | 66.0 % | 119 |
+| Canon | no `moov` | self-layout | 100 % | 97.8 % | 1 |
+| GoPro HERO6 + others (12) | no `moov` | templates | 100 % | 97–100 % | 0 |
+| GoPro | no `moov` | self-layout | 100 % | 99–100 % | 0 |
+
+Apple `mebx` and GoPro `fdsc`/`tmcd` are mostly left unassigned in templates mode by design
+(section 5.3). Canon DSLR MOVs (5D III, 6D, 70D) are 100 % on every track in both modes; the
+Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X II / 5D IV.
+
+## 9. Known limits
+
+- Codecs: H.264 and HEVC video; AAC (LC; HE-AAC frames are found by their core syntax), PCM,
+  and the metadata kinds above. AV1, ProRes, VP9, MJPEG, Opus and AC-3 are not scanned yet.
+- H.264 interlaced streams that store each field as its own access unit, FMO (slice groups),
+  and `pic_order_cnt_type` 1 get weaker checks or no display order.
+- Without a layout: PCM chunk starts can include a short vendor header (Canon: 20 bytes);
+  recordings with several PCM tracks give no PCM; metadata with variable sizes and no
+  signature is not found.
+- Fragmented MP4 (`moof`) is a different repair and is not handled here.
+- Unknown audio codecs (Apple `apac`, Opus, AC-3) are not scanned; their bytes can end up next
+  to AAC chunks.
+- Canon family B without a layout: stale buffer copies of a frame start, a few KiB before the
+  real one, still win sometimes (22 misassigned video samples over 11 files).
+- Canon MP4 bodies with `repi` groups in templates mode: AAC and `cndm` are partly
+  misassigned; use the `repi` walk for them.
+- `mebx` tracks that share key ids cannot be told apart without a layout; their samples are
+  left unassigned.
+- `Reference::open` (outside this module) rejects GoPro HERO6 originals ("track 5: stts has no
+  sample duration") and reports 16 bits for `in24` QuickTime v1 entries; the scan reads the
+  entry itself for PCM frame size, and the general test takes templates from the truth.
+- A layout learned from the same clip that is being repaired is optimistic; the general-corpus
+  report marks such runs `self-layout`.

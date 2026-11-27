@@ -1,0 +1,392 @@
+//! Runner tests with fake strategies. No ffmpeg, no media.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::*;
+use crate::mp4::atom::Atom;
+use crate::mp4::bytes::PutBe;
+use crate::mp4::tables;
+
+/// A full box payload: version/flags then `rest`.
+fn full(rest: &[u8]) -> Vec<u8> {
+    let mut p = vec![0, 0, 0, 0];
+    p.extend_from_slice(rest);
+    p
+}
+
+fn timed(timescale: u32, duration: u32, middle_is_tkhd: bool) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.put_u32(0); // version 0, flags
+    p.put_u32(0);
+    p.put_u32(0);
+    if middle_is_tkhd {
+        p.put_u32(1); // track id
+        p.put_u32(0);
+    } else {
+        p.put_u32(timescale);
+    }
+    p.put_u32(duration);
+    p.extend_from_slice(&[0; 60]);
+    p
+}
+
+/// A tiny MP4 with one video track of `frames` samples (10 bytes each, 30 fps).
+fn tiny_mp4(frames: u32) -> Vec<u8> {
+    let ftyp = Atom::leaf(b"ftyp", b"isom\0\0\x02\0isom".to_vec()).to_bytes();
+    let mut hdlr = full(&[0, 0, 0, 0]);
+    hdlr.extend_from_slice(b"vide");
+    hdlr.extend_from_slice(&[0; 13]);
+    let mut stsd = full(&[]);
+    stsd.put_u32(1);
+    stsd.put_u32(16);
+    stsd.extend_from_slice(b"avc1");
+    stsd.extend_from_slice(&[0; 8]);
+    let build = |payload_at: u64| {
+        let stbl = Atom::container(
+            b"stbl",
+            vec![
+                Atom::leaf(b"stsd", stsd.clone()),
+                tables::build_stts_constant(frames as u64, 1),
+                tables::build_stsc(&[frames]),
+                tables::build_stsz_fixed(10, frames),
+                tables::build_co64(&[payload_at]),
+            ],
+        );
+        let trak = Atom::container(
+            b"trak",
+            vec![
+                Atom::leaf(b"tkhd", timed(0, frames, true)),
+                Atom::container(
+                    b"mdia",
+                    vec![
+                        Atom::leaf(b"mdhd", timed(30, frames, false)),
+                        Atom::leaf(b"hdlr", hdlr.clone()),
+                        Atom::container(b"minf", vec![stbl]),
+                    ],
+                ),
+            ],
+        );
+        Atom::container(
+            b"moov",
+            vec![Atom::leaf(b"mvhd", timed(30, frames, false)), trak],
+        )
+        .to_bytes()
+    };
+    let probe = build(0);
+    let payload_at = (ftyp.len() + probe.len() + 8) as u64;
+    let mut out = ftyp;
+    out.extend(build(payload_at));
+    out.put_u32(8 + frames * 10);
+    out.extend_from_slice(b"mdat");
+    out.extend(vec![0x11u8; frames as usize * 10]);
+    out
+}
+
+/// An MP4 with no index: needs a repair.
+fn broken_input(dir: &Path) -> PathBuf {
+    let mut f = Atom::leaf(b"ftyp", b"isom\0\0\x02\0isom".to_vec()).to_bytes();
+    f.extend_from_slice(&[0, 0, 0, 0]);
+    f.extend_from_slice(b"mdat");
+    f.extend(vec![0x42u8; 50_000]);
+    let p = dir.join("broken.mp4");
+    std::fs::write(&p, f).unwrap();
+    p
+}
+
+#[derive(Clone)]
+struct Fake {
+    id: StrategyId,
+    applicable: bool,
+    /// Frames to write; `None` fails.
+    frames: Option<u32>,
+    expect: u64,
+    /// Sets the cancel flag while running.
+    cancel: bool,
+    runs: Arc<std::sync::Mutex<Vec<StrategyId>>>,
+}
+
+impl Strategy for Fake {
+    fn id(&self) -> StrategyId {
+        self.id
+    }
+    fn applies(&self, _: &Diagnosis, _: &Context) -> Applicability {
+        if self.applicable {
+            Applicability::Applicable { why: "fake".into() }
+        } else {
+            Applicability::NotApplicable { why: "fake".into() }
+        }
+    }
+    fn run(
+        &self,
+        _: &Diagnosis,
+        ctx: &Context,
+        out: &Path,
+        _: &mut dyn FnMut(&PipelineEvent),
+    ) -> Result<Outcome> {
+        self.runs.lock().unwrap().push(self.id);
+        if self.cancel {
+            ctx.cancel.store(true, Ordering::Relaxed);
+            return Err(Error::Cancelled);
+        }
+        let Some(frames) = self.frames else {
+            return Err(Error::Unsupported("fake failure".into()));
+        };
+        std::fs::write(out, tiny_mp4(frames)).unwrap();
+        Ok(Outcome::Candidate(Candidate {
+            strategy: self.id,
+            path: out.to_path_buf(),
+            expected: Expectation {
+                frames: Some(self.expect),
+                seconds: Some(self.expect as f64 / 30.0),
+                basis: "fake".into(),
+            },
+            losses: Vec::new(),
+            dropped_bytes: 0,
+            detail: None,
+            notes: Vec::new(),
+        }))
+    }
+}
+
+struct Setup {
+    _tmp: tempfile::TempDir,
+    input: PathBuf,
+    out_dir: PathBuf,
+    runs: Arc<std::sync::Mutex<Vec<StrategyId>>>,
+}
+
+fn setup() -> Setup {
+    let tmp = tempfile::tempdir().unwrap();
+    let input = broken_input(tmp.path());
+    let out_dir = tmp.path().join("out");
+    Setup {
+        input,
+        out_dir,
+        runs: Default::default(),
+        _tmp: tmp,
+    }
+}
+
+fn fake(s: &Setup, id: StrategyId, applicable: bool, frames: Option<u32>, expect: u64) -> Fake {
+    Fake {
+        id,
+        applicable,
+        frames,
+        expect,
+        cancel: false,
+        runs: s.runs.clone(),
+    }
+}
+
+fn opts(s: &Setup) -> FixOptions {
+    FixOptions {
+        out_dir: Some(s.out_dir.clone()),
+        score: ScoreOptions {
+            decode: DecodeMode::Off,
+        },
+        ..Default::default()
+    }
+}
+
+fn boxed(f: Vec<Fake>) -> Vec<Box<dyn Strategy>> {
+    f.into_iter()
+        .map(|f| Box::new(f) as Box<dyn Strategy>)
+        .collect()
+}
+
+fn files_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .map(|r| {
+            r.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[test]
+fn stops_after_a_complete_candidate_and_cleans_up() {
+    let s = setup();
+    let before = std::fs::read(&s.input).unwrap();
+    let strategies = boxed(vec![
+        fake(&s, StrategyId::Remux, false, Some(5), 5),
+        fake(&s, StrategyId::CanonRepi, true, Some(30), 30),
+        fake(&s, StrategyId::BuiltinProfile, true, Some(30), 30),
+    ]);
+    let mut events = Vec::new();
+    let r = fix_with(&s.input, &opts(&s), &strategies, &mut |e| {
+        events.push(e.clone())
+    })
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired);
+    assert_eq!(r.winner, Some(StrategyId::CanonRepi));
+    assert_eq!(*s.runs.lock().unwrap(), vec![StrategyId::CanonRepi]);
+    assert_eq!(files_in(&s.out_dir), vec!["broken_repaired.MP4"]);
+    assert_eq!(std::fs::read(&s.input).unwrap(), before, "input untouched");
+    let states: Vec<&str> = r
+        .attempts
+        .iter()
+        .map(|a| match &a.state {
+            AttemptState::Skipped { .. } => "skipped",
+            AttemptState::Scored { .. } => "scored",
+            AttemptState::Failed { .. } => "failed",
+            AttemptState::Expanded { .. } => "expanded",
+        })
+        .collect();
+    assert_eq!(states, vec!["skipped", "scored", "skipped"]);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        PipelineEvent::Chosen {
+            strategy: StrategyId::CanonRepi,
+            ..
+        }
+    )));
+    let json = serde_json::to_string(&r).unwrap();
+    assert!(json.contains("\"winner\":\"canon_repi\""));
+}
+
+#[test]
+fn picks_the_best_incomplete_candidate_and_keeps_alternatives() {
+    let s = setup();
+    let strategies = boxed(vec![
+        fake(&s, StrategyId::CanonRepi, true, Some(20), 30),
+        fake(&s, StrategyId::BuiltinProfile, true, Some(25), 30),
+        fake(&s, StrategyId::GenericScan, true, None, 30),
+    ]);
+    let o = FixOptions {
+        keep_candidates: true,
+        ..opts(&s)
+    };
+    let r = fix_with(&s.input, &o, &strategies, &mut |_| {}).unwrap();
+    assert_eq!(r.winner, Some(StrategyId::BuiltinProfile));
+    assert_eq!(s.runs.lock().unwrap().len(), 3);
+    assert_eq!(
+        files_in(&s.out_dir),
+        vec!["broken_repaired.MP4", "broken_repaired.canon_repi.MP4"]
+    );
+    assert!(matches!(r.attempts[2].state, AttemptState::Failed { .. }));
+    assert_eq!(r.recovered.as_ref().unwrap().video_frames, 25);
+    // Without --keep-candidates only the winner remains.
+    let s2 = setup();
+    let strategies = boxed(vec![
+        fake(&s2, StrategyId::CanonRepi, true, Some(20), 30),
+        fake(&s2, StrategyId::BuiltinProfile, true, Some(25), 30),
+    ]);
+    fix_with(&s2.input, &opts(&s2), &strategies, &mut |_| {}).unwrap();
+    assert_eq!(files_in(&s2.out_dir), vec!["broken_repaired.MP4"]);
+}
+
+#[test]
+fn ties_go_to_the_earlier_strategy() {
+    let s = setup();
+    let strategies = boxed(vec![
+        fake(&s, StrategyId::CanonRepi, true, Some(20), 30),
+        fake(&s, StrategyId::BuiltinProfile, true, Some(20), 30),
+    ]);
+    let r = fix_with(&s.input, &opts(&s), &strategies, &mut |_| {}).unwrap();
+    assert_eq!(r.winner, Some(StrategyId::CanonRepi));
+}
+
+#[test]
+fn try_all_runs_everything() {
+    let s = setup();
+    let strategies = boxed(vec![
+        fake(&s, StrategyId::CanonRepi, true, Some(30), 30),
+        fake(&s, StrategyId::BuiltinProfile, true, Some(30), 30),
+    ]);
+    let o = FixOptions {
+        try_all: true,
+        ..opts(&s)
+    };
+    let r = fix_with(&s.input, &o, &strategies, &mut |_| {}).unwrap();
+    assert_eq!(s.runs.lock().unwrap().len(), 2);
+    assert_eq!(r.winner, Some(StrategyId::CanonRepi));
+}
+
+#[test]
+fn nothing_applies_or_everything_fails() {
+    let s = setup();
+    let strategies = boxed(vec![fake(&s, StrategyId::CanonRepi, false, Some(30), 30)]);
+    let r = fix_with(&s.input, &opts(&s), &strategies, &mut |_| {}).unwrap();
+    assert_eq!(r.result, FixResult::Failed);
+    assert!(r.output.is_none());
+    assert!(files_in(&s.out_dir).is_empty());
+
+    let s = setup();
+    let strategies = boxed(vec![fake(&s, StrategyId::CanonRepi, true, None, 30)]);
+    let r = fix_with(&s.input, &opts(&s), &strategies, &mut |_| {}).unwrap();
+    assert_eq!(r.result, FixResult::Failed);
+    assert!(files_in(&s.out_dir).is_empty(), "work folder removed");
+}
+
+#[test]
+fn refuses_to_overwrite_and_honours_cancel() {
+    let s = setup();
+    std::fs::create_dir_all(&s.out_dir).unwrap();
+    std::fs::write(s.out_dir.join("broken_repaired.MP4"), b"keep").unwrap();
+    let strategies = boxed(vec![fake(&s, StrategyId::CanonRepi, true, Some(30), 30)]);
+    let Err(e) = fix_with(&s.input, &opts(&s), &strategies, &mut |_| {}) else {
+        panic!("expected an error");
+    };
+    assert!(matches!(e, Error::OutputExists(_)));
+    assert!(s.runs.lock().unwrap().is_empty());
+    assert_eq!(
+        std::fs::read(s.out_dir.join("broken_repaired.MP4")).unwrap(),
+        b"keep"
+    );
+
+    let s = setup();
+    let mut first = fake(&s, StrategyId::CanonRepi, true, Some(30), 30);
+    first.frames = Some(10);
+    let mut second = fake(&s, StrategyId::BuiltinProfile, true, Some(30), 30);
+    second.cancel = true;
+    let strategies = boxed(vec![first, second]);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let o = FixOptions {
+        cancel: Some(cancel),
+        ..opts(&s)
+    };
+    let Err(e) = fix_with(&s.input, &o, &strategies, &mut |_| {}) else {
+        panic!("expected cancel");
+    };
+    assert!(matches!(e, Error::Cancelled));
+    assert!(
+        files_in(&s.out_dir).is_empty(),
+        "{:?}",
+        files_in(&s.out_dir)
+    );
+}
+
+#[test]
+fn healthy_input_is_left_alone() {
+    let s = setup();
+    let healthy = s.out_dir.parent().unwrap().join("ok.mp4");
+    std::fs::write(&healthy, tiny_mp4(30)).unwrap();
+    let strategies = boxed(vec![fake(&s, StrategyId::CanonRepi, true, Some(30), 30)]);
+    let mut o = opts(&s);
+    o.out_dir = Some(s.out_dir.clone());
+    let r = fix_with(&healthy, &o, &strategies, &mut |_| {}).unwrap();
+    assert_eq!(r.result, FixResult::NothingToRepair, "{:?}", r.summary);
+    assert!(s.runs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn tiny_mp4_measures_cleanly() {
+    let m = score::measure_source(tiny_mp4(30).as_slice());
+    assert!(m.open_error.is_none(), "{:?}", m.open_error);
+    assert_eq!(m.video().unwrap().samples, 30);
+    let s = score::score(
+        &m,
+        &Expectation {
+            frames: Some(30),
+            seconds: Some(1.0),
+            basis: String::new(),
+        },
+        None,
+    );
+    assert!(s.complete, "{:?}", s.explain);
+}

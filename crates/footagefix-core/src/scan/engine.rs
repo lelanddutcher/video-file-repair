@@ -1,0 +1,1610 @@
+//! The scan loop. See `docs/design/generic-scan.md` for the algorithm in plain words.
+
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::error::{Error, Result};
+
+use super::aac::{self, AacConfig, FrameStart};
+use super::entry::{MebxKeys, ScanKind};
+use super::layout::LayoutModel;
+use super::meta;
+use super::video::{Au, VideoScanner};
+use super::window::Window;
+use super::{ScanOutput, ScannedSample};
+
+/// Chunks looked ahead to confirm a chunk whose end cannot be checked on its own.
+const VERIFY_DEPTH: u32 = 8;
+/// Most proposals one look-ahead may try, over all its levels. Without a cap the search is
+/// exponential: up to `MAX_CANDIDATES` pairs per level, several proposals per pair, eight
+/// levels. A DJI Osmo Pocket 3 file without an index (HEVC, AAC and two metadata tracks) ran
+/// for minutes on 51 MB before this cap.
+const VERIFY_BUDGET: u32 = 1024;
+/// Look-ahead results remembered before the memo is cleared.
+const VERIFY_MEMO_MAX: usize = 1 << 20;
+/// Candidate (track, gap) pairs tried at one position.
+const MAX_CANDIDATES: usize = 96;
+/// Bytes per block in the PCM statistics walk.
+const PCM_BLOCK: u64 = 8192;
+/// Longest PCM chunk searched without a layout.
+const MAX_PCM_CHUNK: u64 = 256 << 20;
+/// Most samples kept (memory cap; far above any real recording).
+const MAX_SAMPLES: usize = 60_000_000;
+/// Most unassigned ranges kept separately; later ones are merged into the last one.
+const MAX_UNASSIGNED: usize = 200_000;
+/// Progress is reported at least this often (bytes).
+const PROGRESS_STEP: u64 = 4 << 20;
+
+/// How an audio chunk ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ending {
+    Video,
+    Limit,
+    Other,
+    Open,
+}
+
+/// One candidate chunk of a non-video track.
+#[derive(Clone, Debug)]
+struct Proposal {
+    track: usize,
+    start: u64,
+    end: u64,
+    samples: Vec<(u64, u32)>,
+    /// The chunk's end is confirmed by what follows it (a frame start, the data end).
+    verified: bool,
+    aac_last: Option<FrameStart>,
+    tmcd_last: Option<u32>,
+    /// A frame was found at this offset after the chunk (the bytes between are unassigned).
+    then_video: Option<u64>,
+}
+
+enum Step {
+    Video(u64),
+    Chunk(Proposal),
+    /// Recognized metadata no track can claim alone: the bytes up to here stay unassigned.
+    Skip(u64),
+    /// A container header (Canon `repi`) ends here; the previous track still applies.
+    Header(u64),
+}
+
+pub struct Engine<'a, 'p> {
+    w: Window<'a>,
+    start: u64,
+    limit: u64,
+    kinds: Vec<ScanKind>,
+    layout: Option<&'a LayoutModel>,
+    video: Option<(usize, VideoScanner)>,
+    aac_prev: Vec<Option<FrameStart>>,
+    tmcd_last: Vec<Option<u32>>,
+    out: ScanOutput,
+    orders: Vec<Option<(u32, i64)>>,
+    vtypes: Vec<u8>,
+    cancel: &'p AtomicBool,
+    progress: &'p mut dyn FnMut(u64),
+    next_progress: u64,
+    resyncs: u64,
+    /// A GoPro `fdsc` record just before this offset gave the size of the sample here.
+    size_hint: Option<(u64, u32)>,
+    /// Proposals the current look-ahead may still try ([`VERIFY_BUDGET`]).
+    verify_budget: u32,
+    /// Nesting depth of [`Engine::verify`]; the budget is reset only at the outermost call.
+    verify_nesting: u32,
+    /// Set when a look-ahead ran out of budget; such a result is not remembered.
+    verify_exhausted: bool,
+    /// Look-ahead results by (end, track): `(true, d)` = confirmed with depth `d`,
+    /// `(false, d)` = nothing found with depth `d`. The same position is asked about again
+    /// and again while chunk ends are searched.
+    verify_memo: std::collections::HashMap<(u64, usize), (bool, u32)>,
+}
+
+fn io_err(e: io::Error) -> Error {
+    Error::io("cannot read the recording", e)
+}
+
+impl<'a, 'p> Engine<'a, 'p> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        w: Window<'a>,
+        range: std::ops::Range<u64>,
+        kinds: Vec<ScanKind>,
+        layout: Option<&'a LayoutModel>,
+        video: Option<(usize, VideoScanner)>,
+        cancel: &'p AtomicBool,
+        progress: &'p mut dyn FnMut(u64),
+    ) -> Self {
+        let n = kinds.len();
+        Engine {
+            w,
+            start: range.start,
+            limit: range.end,
+            kinds,
+            layout,
+            video,
+            aac_prev: vec![None; n],
+            tmcd_last: vec![None; n],
+            out: ScanOutput::default(),
+            orders: Vec::new(),
+            vtypes: Vec::new(),
+            cancel,
+            progress,
+            next_progress: range.start,
+            resyncs: 0,
+            size_hint: None,
+            verify_budget: VERIFY_BUDGET,
+            verify_nesting: 0,
+            verify_exhausted: false,
+            verify_memo: std::collections::HashMap::new(),
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn report(&mut self, pos: u64) {
+        if pos >= self.next_progress {
+            (self.progress)(pos.min(self.limit) - self.start);
+            self.next_progress = pos + PROGRESS_STEP;
+        }
+    }
+
+    fn unassigned(&mut self, a: u64, b: u64) {
+        if b <= a {
+            return;
+        }
+        let u = &mut self.out.unassigned;
+        let full = u.len() >= MAX_UNASSIGNED;
+        if let Some(last) = u.last_mut() {
+            if last.end == a || full {
+                last.end = b.max(last.end);
+                return;
+            }
+        }
+        u.push(a..b);
+    }
+
+    fn push_sample(&mut self, s: ScannedSample) -> Result<()> {
+        if self.out.samples.len() >= MAX_SAMPLES {
+            return Err(Error::LayoutNotSupported {
+                detail: "the recording holds implausibly many samples".into(),
+            });
+        }
+        self.out.samples.push(s);
+        Ok(())
+    }
+
+    fn video_index(&self) -> Option<usize> {
+        self.video.as_ref().map(|v| v.0)
+    }
+
+    /// Whether a frame starts at `s`, tested at a candidate end inside an audio chunk. Many
+    /// positions are tried there, so a bare header match is not enough: the frame must
+    /// also be followed by something recognizable.
+    fn video_ok_inside(&mut self, s: u64) -> io::Result<bool> {
+        let Some((_, v)) = &self.video else {
+            return Ok(false);
+        };
+        if s >= self.limit {
+            return Ok(false);
+        }
+        let head = self.w.get(s, 8)?;
+        if !v.prefilter(head) {
+            return Ok(false);
+        }
+        let Some(p) = v.probe_here(&mut self.w, s, self.limit)? else {
+            return Ok(false);
+        };
+        if p.score >= 4 {
+            return Ok(true);
+        }
+        if p.score == 3 && !p.next_valid {
+            return self.follows_known(p.vcl_end);
+        }
+        Ok(false)
+    }
+
+    /// Whether a frame starts at `s`.
+    fn video_ok(&mut self, s: u64, predicted: bool) -> io::Result<bool> {
+        let Some((_, v)) = &self.video else {
+            return Ok(false);
+        };
+        if s >= self.limit {
+            return Ok(false);
+        }
+        let head = self.w.get(s, 8)?;
+        if !v.prefilter(head) {
+            return Ok(false);
+        }
+        let Some(p) = v.probe_here(&mut self.w, s, self.limit)? else {
+            return Ok(false);
+        };
+        if VideoScanner::accepts(&p, predicted) {
+            return Ok(true);
+        }
+        // One point short in a blind search: a single-slice frame followed by audio or
+        // metadata of a known kind is still convincing.
+        if !predicted && p.score == 3 && !p.next_valid {
+            return self.follows_known(p.vcl_end);
+        }
+        Ok(false)
+    }
+
+    /// True when a sample of one of the non-video tracks plausibly starts at `e`.
+    fn follows_known(&mut self, e: u64) -> io::Result<bool> {
+        if e >= self.limit {
+            return Ok(true);
+        }
+        let head = self.w.get(e, 4096)?.to_vec();
+        for (t, k) in self.kinds.iter().enumerate() {
+            let ok = match k {
+                // The last frame seen may be far back; only the element type must agree.
+                ScanKind::Aac(cfg) => aac::check_start(&head, cfg)
+                    .is_some_and(|i| self.aac_prev[t].is_none_or(|p| p.element == i.element)),
+                ScanKind::Pcm { frame_bytes } => {
+                    head.len() == 4096 && meta::pcm_like(&head, *frame_bytes)
+                }
+                ScanKind::Gpmd => meta::gpmd_start(&head),
+                ScanKind::Rtmd => head.starts_with(&meta::RTMD_PREFIX),
+                ScanKind::Fdsc => meta::fdsc_record(&head).is_some(),
+                ScanKind::Mebx { keys } => {
+                    !keys.is_empty() && meta::mebx_sample_len(&head, keys).is_some()
+                }
+                _ => false,
+            };
+            if ok {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn at_payload_start(&self, prev: Option<usize>) -> bool {
+        prev.is_none() && self.out.samples.is_empty() && self.layout.is_none()
+    }
+
+    /// (track, gap) pairs to try after a chunk of `prev`, most likely first.
+    fn candidates(&self, prev: Option<usize>) -> Vec<(usize, u64)> {
+        let mut v: Vec<(usize, u64)> = Vec::new();
+        if let (None, Some((t, g))) = (prev, self.layout.and_then(|l| l.first)) {
+            if t < self.kinds.len() {
+                v.push((t, g));
+            }
+        }
+        if let Some(l) = self.layout {
+            for tr in l.after(prev) {
+                if tr.to >= self.kinds.len() {
+                    continue;
+                }
+                for &(g, _) in &tr.gaps {
+                    v.push((tr.to, g));
+                }
+                if tr.gap_max.saturating_sub(tr.gap_min) <= 64 {
+                    for g in tr.gap_min..=tr.gap_max {
+                        if !v.contains(&(tr.to, g)) {
+                            v.push((tr.to, g));
+                        }
+                    }
+                }
+            }
+        }
+        let mut order: Vec<usize> = Vec::new();
+        if let Some(vi) = self.video_index() {
+            order.push(vi);
+        }
+        // Writers put the single timecode sample first: try it before audio there.
+        if self.at_payload_start(prev) {
+            order
+                .extend((0..self.kinds.len()).filter(|&i| matches!(self.kinds[i], ScanKind::Tmcd)));
+        }
+        let rest: Vec<usize> = (0..self.kinds.len())
+            .filter(|i| !order.contains(i))
+            .collect();
+        order.extend(rest);
+        for t in order {
+            if matches!(self.kinds[t], ScanKind::Other) && self.layout.is_none() {
+                continue;
+            }
+            if !v.contains(&(t, 0)) {
+                v.push((t, 0));
+            }
+        }
+        v.truncate(MAX_CANDIDATES);
+        v
+    }
+
+    pub fn run(mut self) -> Result<ScanOutput> {
+        let mut pos = self.start;
+        let mut prev: Option<usize> = None;
+        while pos < self.limit {
+            if self.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            self.report(pos);
+            if self.video.is_some() && self.video_ok(pos, true).map_err(io_err)? {
+                let (vi, v) = self.video.as_mut().expect("checked");
+                let vi = *vi;
+                let run = v.walk_run(&mut self.w, pos, self.limit).map_err(io_err)?;
+                if !run.aus.is_empty() {
+                    for au in run.aus {
+                        self.push_au(vi, au)?;
+                    }
+                    pos = run.end;
+                    prev = Some(vi);
+                    if run.truncated {
+                        self.out.notes.push(format!(
+                            "the data ends inside a video frame; the last {} bytes are incomplete",
+                            self.limit - pos
+                        ));
+                        self.unassigned(pos, self.limit);
+                        pos = self.limit;
+                    }
+                    continue;
+                }
+            }
+            // Zero bytes that pad the last frame to an 8-byte boundary.
+            if prev.is_some() && prev == self.video_index() {
+                let (_, v) = self.video.as_ref().expect("video track");
+                if let Some(z) = v.zero_pad(&mut self.w, pos, self.limit).map_err(io_err)? {
+                    if self.video_ok(pos + z, true).map_err(io_err)? {
+                        self.unassigned(pos, pos + z);
+                        pos += z;
+                        continue;
+                    }
+                }
+            }
+            match self.explain_step(pos, prev).map_err(io_err)? {
+                Some(Step::Video(s)) => {
+                    self.unassigned(pos, s);
+                    // The frame was confirmed at `s`; walk it next round.
+                    let (vi, v) = self.video.as_mut().expect("video step needs video");
+                    let vi = *vi;
+                    let run = v.walk_run(&mut self.w, s, self.limit).map_err(io_err)?;
+                    if run.aus.is_empty() {
+                        let y = self.resync(s + 1)?;
+                        self.unassigned(s, y);
+                        pos = y;
+                        prev = None;
+                        continue;
+                    }
+                    for au in run.aus {
+                        self.push_au(vi, au)?;
+                    }
+                    pos = run.end;
+                    prev = Some(vi);
+                    if run.truncated {
+                        self.unassigned(pos, self.limit);
+                        pos = self.limit;
+                    }
+                }
+                Some(Step::Header(e)) => {
+                    self.unassigned(pos, e);
+                    pos = e;
+                }
+                Some(Step::Skip(e)) => {
+                    self.unassigned(pos, e);
+                    pos = e;
+                    prev = None;
+                }
+                Some(Step::Chunk(p)) => {
+                    self.unassigned(pos, p.start);
+                    self.commit(&p)?;
+                    pos = p.end;
+                    prev = Some(p.track);
+                    if let Some(v) = p.then_video {
+                        self.unassigned(pos, v);
+                        pos = v;
+                    }
+                }
+                None => {
+                    let y = self.resync(pos + 1)?;
+                    if let Some(p) = self.seek_audio(pos, y).map_err(io_err)? {
+                        self.unassigned(pos, p.start);
+                        self.commit(&p)?;
+                        pos = p.end;
+                        prev = Some(p.track);
+                        continue;
+                    }
+                    self.unassigned(pos, y);
+                    if y < self.limit {
+                        self.resyncs += 1;
+                    }
+                    if let Some((_, v)) = self.video.as_mut() {
+                        v.forget_continuity();
+                    }
+                    pos = y;
+                    prev = None;
+                }
+            }
+        }
+        (self.progress)(self.limit - self.start);
+        self.finish()
+    }
+
+    fn push_au(&mut self, vi: usize, au: Au) -> Result<()> {
+        self.orders.push(au.order);
+        self.vtypes.push(au.nal_type);
+        self.push_sample(ScannedSample {
+            track: vi,
+            offset: au.offset,
+            size: au.size.min(u32::MAX as u64) as u32,
+            keyframe: au.keyframe,
+            pts_hint: None,
+        })
+    }
+
+    fn commit(&mut self, p: &Proposal) -> Result<()> {
+        for &(off, size) in &p.samples {
+            let keyframe = !matches!(self.kinds[p.track], ScanKind::Video { .. });
+            self.push_sample(ScannedSample {
+                track: p.track,
+                offset: off,
+                size,
+                keyframe,
+                pts_hint: None,
+            })?;
+        }
+        if p.aac_last.is_some() {
+            self.aac_prev[p.track] = p.aac_last;
+        }
+        if p.tmcd_last.is_some() {
+            self.tmcd_last[p.track] = p.tmcd_last;
+        }
+        self.size_hint = None;
+        if matches!(self.kinds[p.track], ScanKind::Fdsc) {
+            let head = self.w.get(p.start, 16).map_err(io_err)?.to_vec();
+            if let Some(size) = meta::fdsc_record(&head) {
+                self.size_hint = Some((p.end, size));
+            }
+        }
+        Ok(())
+    }
+
+    fn explain_step(&mut self, p: u64, prev: Option<usize>) -> io::Result<Option<Step>> {
+        // Without a layout nothing predicts what follows a header: skip it first. With one,
+        // the layout's gaps already count it.
+        if self.layout.is_none() {
+            if let Some(n) = meta::container_header(self.w.get(p, 20)?) {
+                return Ok(Some(Step::Header((p + n as u64).min(self.limit))));
+            }
+        }
+        // `mebx` items here: only a `mebx` track may explain them.
+        if let Some(e) = self.mebx_run(p)? {
+            for t in 0..self.kinds.len() {
+                if matches!(self.kinds[t], ScanKind::Mebx { .. }) {
+                    if let Some(prop) = self.propose(t, p)?.into_iter().next() {
+                        if prop.verified || self.verify(prop.end, t, VERIFY_DEPTH)? {
+                            return Ok(Some(Step::Chunk(prop)));
+                        }
+                    }
+                }
+            }
+            return Ok(Some(Step::Skip(e)));
+        }
+        for (t, g) in self.candidates(prev) {
+            let s = p + g;
+            if s >= self.limit {
+                continue;
+            }
+            if Some(t) == self.video_index() {
+                if self.video_ok(s, true)? {
+                    return Ok(Some(Step::Video(s)));
+                }
+                continue;
+            }
+            for prop in self.propose(t, s)? {
+                if prop.verified || self.verify(prop.end, t, VERIFY_DEPTH)? {
+                    return Ok(Some(Step::Chunk(prop)));
+                }
+            }
+        }
+        // A Canon `repi` group header no candidate explains: skip it, its samples follow.
+        if let Some(n) = meta::container_header(self.w.get(p, 20)?) {
+            return Ok(Some(Step::Header((p + n as u64).min(self.limit))));
+        }
+        Ok(None)
+    }
+
+    /// Looks a little past unknown bytes, and before the next frame at `stop`, for an audio
+    /// chunk that confirms itself (an AAC chain or a GPMF record).
+    fn seek_audio(&mut self, p: u64, stop: u64) -> io::Result<Option<Proposal>> {
+        const WINDOW: u64 = 4096;
+        let aac: Vec<(usize, AacConfig)> = self
+            .kinds
+            .iter()
+            .enumerate()
+            .filter_map(|(i, k)| match k {
+                ScanKind::Aac(c) => Some((i, c.clone())),
+                _ => None,
+            })
+            .collect();
+        let gpmd = self.kinds.iter().position(|k| matches!(k, ScanKind::Gpmd));
+        if aac.is_empty() && gpmd.is_none() {
+            return Ok(None);
+        }
+        // Only up to the next frame found: a chain must not start inside it or cross it.
+        let end = (p + WINDOW).min(stop);
+        if end <= p + 1 {
+            return Ok(None);
+        }
+        let buf = self.w.get(p, (end - p + 96) as usize)?.to_vec();
+        for i in 1..(end - p) as usize {
+            let q = p + i as u64;
+            let b = &buf[i..];
+            if let Some(t) = gpmd {
+                if meta::gpmd_start(b) {
+                    if let Some(prop) = self.propose_gpmd(t, q)?.into_iter().next() {
+                        if prop.end <= stop {
+                            return Ok(Some(prop));
+                        }
+                    }
+                }
+            }
+            for (t, cfg) in &aac {
+                if aac::check_start(b, cfg).is_none() {
+                    continue;
+                }
+                if let Some(prop) = self.propose_aac(*t, q, cfg)?.into_iter().next() {
+                    if prop.verified && prop.end <= stop {
+                        return Ok(Some(prop));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// True when something valid follows a chunk of `t` that ends at `e`. Gives up (false)
+    /// when the look-ahead has spent its [`VERIFY_BUDGET`].
+    fn verify(&mut self, e: u64, t: usize, depth: u32) -> io::Result<bool> {
+        match self.verify_memo.get(&(e, t)) {
+            Some(&(true, d)) if d <= depth => return Ok(true),
+            Some(&(false, d)) if d >= depth => return Ok(false),
+            _ => {}
+        }
+        let outer = self.verify_nesting == 0;
+        if outer {
+            self.verify_budget = VERIFY_BUDGET;
+            self.verify_exhausted = false;
+        }
+        self.verify_nesting += 1;
+        let r = self.verify_inner(e, t, depth);
+        self.verify_nesting -= 1;
+        let r = r?;
+        if r || !self.verify_exhausted {
+            if self.verify_memo.len() >= VERIFY_MEMO_MAX {
+                self.verify_memo.clear();
+            }
+            self.verify_memo.insert((e, t), (r, depth));
+        }
+        Ok(r)
+    }
+
+    fn verify_inner(&mut self, e: u64, t: usize, depth: u32) -> io::Result<bool> {
+        if e == self.limit {
+            return Ok(true);
+        }
+        if e > self.limit {
+            return Ok(false);
+        }
+        for (t2, g) in self.candidates(Some(t)) {
+            let s = e + g;
+            if s > self.limit {
+                continue;
+            }
+            if Some(t2) == self.video_index() {
+                if self.video_ok(s, true)? {
+                    return Ok(true);
+                }
+                continue;
+            }
+            if depth == 0 {
+                continue;
+            }
+            if self.verify_budget == 0 {
+                self.verify_exhausted = true;
+                continue;
+            }
+            self.verify_budget -= 1;
+            for prop in self.propose(t2, s)? {
+                if prop.verified || self.verify(prop.end, t2, depth - 1)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn propose(&mut self, t: usize, s: u64) -> io::Result<Vec<Proposal>> {
+        let kind = self.kinds[t].clone();
+        if let Some(p) = self.propose_hinted(t, s, &kind)? {
+            return Ok(vec![p]);
+        }
+        match kind {
+            ScanKind::Video { .. } => Ok(Vec::new()),
+            ScanKind::Aac(cfg) => self.propose_aac(t, s, &cfg),
+            ScanKind::Pcm { frame_bytes } => self.propose_pcm(t, s, frame_bytes as u64),
+            ScanKind::Gpmd => self.propose_gpmd(t, s),
+            ScanKind::Fdsc => self.propose_fdsc(t, s),
+            ScanKind::Mebx { keys } => self.propose_mebx(t, s, &keys),
+            ScanKind::Tmcd | ScanKind::Rtmd | ScanKind::Other => self.propose_fixed(t, s, &kind),
+        }
+    }
+
+    /// A sample whose size a GoPro `fdsc` record announced. The record vouches for the
+    /// size; the sample's own start must still fit its track.
+    fn propose_hinted(
+        &mut self,
+        t: usize,
+        s: u64,
+        kind: &ScanKind,
+    ) -> io::Result<Option<Proposal>> {
+        let Some((at, size)) = self.size_hint else {
+            return Ok(None);
+        };
+        if at != s || s + size as u64 > self.limit {
+            return Ok(None);
+        }
+        let head = self.w.get(s, 96.min(size as usize))?.to_vec();
+        let mut aac_last = None;
+        let fits = match kind {
+            ScanKind::Aac(cfg) => {
+                aac_last = aac::check_start(&head, cfg);
+                aac_last.is_some() && size as u64 <= self.aac_max(t, cfg)
+            }
+            ScanKind::Tmcd => size == 4,
+            ScanKind::Gpmd => meta::gpmd_start(&head),
+            ScanKind::Rtmd => head.starts_with(&meta::RTMD_PREFIX),
+            ScanKind::Mebx { keys } => {
+                let d = self.w.get(s, size as usize)?;
+                meta::mebx_sample_len(d, keys) == Some(size as usize)
+            }
+            _ => false,
+        };
+        if !fits {
+            return Ok(None);
+        }
+        Ok(Some(Proposal {
+            track: t,
+            start: s,
+            end: s + size as u64,
+            samples: vec![(s, size)],
+            verified: true,
+            aac_last,
+            tmcd_last: None,
+            then_video: None,
+        }))
+    }
+
+    // ----- AAC ---------------------------------------------------------------------------
+
+    fn propose_aac(&mut self, t: usize, s: u64, cfg: &AacConfig) -> io::Result<Vec<Proposal>> {
+        // Frames found so far: (start, end, start info, where the end search resumes when
+        // this frame's end has to be re-chosen).
+        let mut frames: Vec<(u64, u64, FrameStart)> = Vec::new();
+        let mut best: Vec<(u64, u64, FrameStart)> = Vec::new();
+        let mut p = s;
+        let mut resume = 0u64;
+        let mut ending = Ending::Open;
+        let max = self.aac_max(t, cfg);
+        let mut backtracks = 0;
+        for _ in 0..200_000 {
+            if p >= self.limit {
+                ending = Ending::Limit;
+                break;
+            }
+            let head = self.w.get(p, 96)?.to_vec();
+            // Another track's sample starts here: the chunk ends.
+            if !frames.is_empty() && self.other_start(t, &head) {
+                ending = Ending::Other;
+                break;
+            }
+            // Inside a chunk every frame must continue the one before. The first frame of a
+            // chunk is not held to the previous chunk: a wrong frame there would otherwise
+            // block the rest of the stream.
+            let prev = frames.last().map(|f| f.2);
+            let info = aac::check_start(&head, cfg)
+                .filter(|i| prev.is_none_or(|pr| aac::continuity(&pr, i) > -10));
+            let found = match info {
+                Some(info) => self
+                    .aac_frame_end(t, p, &info, max, cfg, resume)?
+                    .map(|e| (info, e)),
+                None => None,
+            };
+            match found {
+                Some((info, (q, ev))) => {
+                    if std::env::var_os("FOOTAGEFIX_SCAN_TRACE").is_some() {
+                        eprintln!("aac frame {p}..{q} {ev:?} {info:?}");
+                    }
+                    frames.push((p, q, info));
+                    p = q;
+                    resume = 0;
+                    if ev != Ending::Open {
+                        ending = ev;
+                        break;
+                    }
+                }
+                None => {
+                    // Dead end: the last boundary may have been a chance match. Search for
+                    // that frame's end again beyond it. The chain that reached furthest is
+                    // kept: junk after good frames is a dead end too.
+                    let reach = frames.last().map_or(0, |f| f.1);
+                    if reach > best.last().map_or(0, |f: &(u64, u64, FrameStart)| f.1) {
+                        best = frames.clone();
+                    }
+                    if backtracks >= 16 || frames.is_empty() {
+                        break;
+                    }
+                    let (fs, fe, _) = frames.pop().expect("not empty");
+                    backtracks += 1;
+                    p = fs;
+                    resume = fe + 1;
+                }
+            }
+        }
+        // A long chain is trusted over the shorter reach that backtracking found.
+        if ending == Ending::Open
+            && best.len() >= 4
+            && best.last().map(|f| f.1) > frames.last().map(|f| f.1)
+        {
+            frames = best;
+        }
+        if frames.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut frames: Vec<(u64, u32, FrameStart)> = frames
+            .into_iter()
+            .map(|(a, b, i)| (a, (b - a) as u32, i))
+            .collect();
+        // A frame that ends exactly at the end of the data may be cut short there: keep it
+        // only when its size is ordinary for this stream.
+        if ending == Ending::Limit {
+            if let Some(&(_, size, _)) = frames.last() {
+                let sizes: Vec<(u64, u32)> = frames.iter().map(|f| (f.0, f.1)).collect();
+                let typical = self.aac_typical(t, &sizes);
+                if (size as f64) < typical * 0.5 || (size as f64) > typical * 2.0 {
+                    frames.pop();
+                    if frames.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                }
+            }
+        }
+        let end = frames.last().map(|&(o, s, _)| o + s as u64).unwrap_or(s);
+        let last = frames.last().map(|f| f.2);
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end,
+            samples: frames.iter().map(|f| (f.0, f.1)).collect(),
+            // A chain of frames that confirm each other is evidence on its own even when what
+            // follows it cannot be recognized.
+            verified: matches!(ending, Ending::Video | Ending::Limit) || frames.len() >= 2,
+            aac_last: last,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    fn aac_max(&self, t: usize, cfg: &AacConfig) -> u64 {
+        let spec = cfg.max_frame_bytes() as u64;
+        match self.layout.and_then(|l| l.tracks.get(t)) {
+            Some(tl) if tl.max_sample > 0 => spec.min(tl.max_sample as u64 * 3).max(64),
+            _ => spec,
+        }
+    }
+
+    fn aac_typical(&self, t: usize, frames: &[(u64, u32)]) -> f64 {
+        if let Some(tl) = self.layout.and_then(|l| l.tracks.get(t)) {
+            if tl.mean_sample > 0.0 {
+                return tl.mean_sample;
+            }
+        }
+        let n = frames.len().saturating_sub(1);
+        if n == 0 {
+            return frames.first().map_or(1.0, |f| f.1 as f64);
+        }
+        frames[..n].iter().map(|f| f.1 as f64).sum::<f64>() / n as f64
+    }
+
+    /// Finds where the AAC frame starting at `p` ends. Returns the end and what follows it
+    /// (`Open` = another frame of the same stream).
+    fn aac_frame_end(
+        &mut self,
+        t: usize,
+        p: u64,
+        info: &FrameStart,
+        max: u64,
+        cfg: &AacConfig,
+        resume: u64,
+    ) -> io::Result<Option<(u64, Ending)>> {
+        let hi = (p + max).min(self.limit);
+        let lo = (p + 4).max(resume);
+        if lo > hi {
+            return Ok(None);
+        }
+        let buf = self.w.get(p, (hi - p + 96) as usize)?.to_vec();
+        let video_gaps: Vec<u64> = self
+            .candidates(Some(t))
+            .into_iter()
+            .filter(|&(t2, g)| Some(t2) == self.video_index() && g > 0)
+            .map(|(_, g)| g)
+            .take(8)
+            .collect();
+        let mut fallback: Option<(u64, Ending)> = None;
+        let mut gap_end: Option<(u64, Ending)> = None;
+        for q in lo..=hi {
+            let i = (q - p) as usize;
+            if i < 2 || i > buf.len() || !aac::end_ok(buf[i - 2], buf[i - 1]) {
+                continue;
+            }
+            if q == self.limit {
+                return Ok(Some((q, Ending::Limit)));
+            }
+            if self.video_ok_inside(q)? {
+                return Ok(Some((q, Ending::Video)));
+            }
+            if let Some((_, v)) = &self.video {
+                if v.cut_at(&mut self.w, q, self.limit)? {
+                    return Ok(Some((q, Ending::Video)));
+                }
+            }
+            if let Some(next) = aac::check_start(&buf[i..], cfg) {
+                if aac::continuity(info, &next) >= 3 {
+                    return Ok(Some((q, Ending::Open)));
+                }
+                if fallback.is_none() {
+                    fallback = Some((q, Ending::Open));
+                }
+                continue;
+            }
+            // A frame after the gap the reference leaves before video. Taken only when no
+            // frame that continues this one starts later: the gap's bytes are unknown, and
+            // a long one can hold the true end of this frame.
+            if gap_end.is_none() {
+                for &g in &video_gaps {
+                    if self.video_ok_inside(q + g)? {
+                        gap_end = Some((q, Ending::Video));
+                        break;
+                    }
+                }
+                if gap_end.is_some() {
+                    continue;
+                }
+            }
+            if fallback.is_none() && self.other_start(t, &buf[i..]) {
+                fallback = Some((q, Ending::Other));
+            }
+        }
+        if gap_end.is_some() {
+            return Ok(gap_end);
+        }
+        if fallback.is_some() {
+            return Ok(fallback);
+        }
+        // Second pass: the frame may be followed by a track without a signature, placed by
+        // the layout.
+        for q in lo..=hi {
+            let i = (q - p) as usize;
+            if i < 2 || i > buf.len() || !aac::end_ok(buf[i - 2], buf[i - 1]) {
+                continue;
+            }
+            if self.layout.is_some() && self.verify_other(q, t)? {
+                return Ok(Some((q, Ending::Other)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// True when a chunk of a track other than `t` and other than video, placed by the
+    /// layout, starts at `e` and is itself confirmed.
+    fn verify_other(&mut self, e: u64, t: usize) -> io::Result<bool> {
+        for (t2, g) in self.candidates(Some(t)) {
+            if t2 == t || Some(t2) == self.video_index() {
+                continue;
+            }
+            if matches!(self.kinds[t2], ScanKind::Aac(_)) {
+                continue;
+            }
+            for prop in self.propose(t2, e + g)? {
+                if prop.verified || self.verify(prop.end, t2, 2)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// True when `data` starts with the signature of a track other than `t`.
+    fn other_start(&self, t: usize, data: &[u8]) -> bool {
+        meta::container_header(data).is_some()
+            || self.kinds.iter().enumerate().any(|(i, k)| {
+                i != t
+                    && match k {
+                        ScanKind::Gpmd => meta::gpmd_start(data),
+                        ScanKind::Rtmd => data.starts_with(&meta::RTMD_PREFIX),
+                        ScanKind::Fdsc => meta::fdsc_record(data).is_some(),
+                        ScanKind::Mebx { keys } => {
+                            !keys.is_empty() && meta::mebx_sample_len(data, keys).is_some()
+                        }
+                        _ => false,
+                    }
+            })
+    }
+
+    // ----- PCM ---------------------------------------------------------------------------
+
+    fn propose_pcm(&mut self, t: usize, s: u64, fb: u64) -> io::Result<Vec<Proposal>> {
+        let mut out: Vec<Proposal> = Vec::new();
+        let mk = |start: u64, end: u64, verified: bool, then_video: Option<u64>| Proposal {
+            track: t,
+            start,
+            end,
+            samples: vec![(start, (end - start) as u32)],
+            verified,
+            aac_last: None,
+            tmcd_last: None,
+            then_video,
+        };
+        let tl = self
+            .layout
+            .and_then(|l| l.tracks.get(t))
+            .filter(|tl| tl.runs > 0);
+        // Without a layout, chunks of two PCM tracks look the same: which one a chunk
+        // belongs to cannot be known, so none is claimed.
+        if tl.is_none()
+            && self
+                .kinds
+                .iter()
+                .filter(|k| matches!(k, ScanKind::Pcm { .. }))
+                .count()
+                > 1
+        {
+            return Ok(out);
+        }
+        if let Some(tl) = tl {
+            for &(bytes, _) in &tl.run_bytes {
+                if bytes == 0 || bytes % fb != 0 || bytes > u32::MAX as u64 {
+                    continue;
+                }
+                let e = s + bytes;
+                if e > self.limit {
+                    continue;
+                }
+                let sample = self.w.get(s, bytes.min(PCM_BLOCK * 2) as usize)?;
+                if !meta::pcm_like(sample, fb as u32) {
+                    continue;
+                }
+                out.push(mk(s, e, false, None));
+            }
+        }
+        // Without a layout, bytes that do not look like audio before the chunk are left
+        // out (vendor headers, padding).
+        let start = if tl.is_none() {
+            match self.pcm_start(s, fb)? {
+                Some(x) => x,
+                None => return Ok(out),
+            }
+        } else {
+            s
+        };
+        if let Some((e, ending)) = self.pcm_edge(t, start, fb)? {
+            let end = start + (e - start) / fb * fb;
+            if end > start && !out.iter().any(|p| p.end == end) && end - start <= u32::MAX as u64 {
+                let then = (ending == Ending::Video && e != end).then_some(e);
+                out.push(mk(
+                    start,
+                    end,
+                    matches!(ending, Ending::Video | Ending::Limit),
+                    then,
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// First position at or after `s` (in whole PCM frames) where audio-like bytes begin,
+    /// looking at most a few blocks ahead.
+    fn pcm_start(&mut self, s: u64, fb: u64) -> io::Result<Option<u64>> {
+        const WIN: u64 = 512;
+        let win = WIN.div_ceil(fb) * fb;
+        let mut p = s;
+        // Timecode counters look like quiet audio: skip a run of them.
+        if self.kinds.iter().any(|k| matches!(k, ScanKind::Tmcd)) {
+            let d = self.w.get(s, 4096)?.to_vec();
+            for off in 0..d.len().saturating_sub(32) {
+                if meta::tmcd_run(&d[off..off + 32]) {
+                    let mut e = off + 32;
+                    while e + 4 <= d.len() && meta::tmcd_run(&d[e - 4..e + 4]) {
+                        e += 4;
+                    }
+                    p = s + (e as u64).div_ceil(fb) * fb;
+                    break;
+                }
+            }
+        }
+        let stop = (s + 4 * PCM_BLOCK).min(self.limit);
+        while p + win <= stop {
+            let d = self.w.get(p, (win * 4) as usize)?;
+            if d.len() as u64 >= win * 4 && meta::pcm_like(d, fb as u32) {
+                // Refine: the first small window that looks like audio.
+                let mut q = p;
+                while q + win <= p + win * 4 {
+                    let d = self.w.get(q, win as usize)?;
+                    if meta::pcm_like(d, fb as u32) {
+                        return Ok(Some(q));
+                    }
+                    q += fb;
+                }
+                return Ok(Some(p));
+            }
+            p += win;
+        }
+        Ok(None)
+    }
+
+    /// Walks PCM from `s` block by block until the statistics stop looking like audio, then
+    /// looks for a frame start around that point (at every byte: vendor headers can sit
+    /// between the audio and the next frame).
+    fn pcm_edge(&mut self, t: usize, s: u64, fb: u64) -> io::Result<Option<(u64, Ending)>> {
+        let block = PCM_BLOCK.div_ceil(fb) * fb;
+        let max_len = match self.layout.and_then(|l| l.tracks.get(t)) {
+            Some(tl) if !tl.run_bytes.is_empty() => {
+                let m = tl.run_bytes.iter().map(|r| r.0).max().unwrap_or(0);
+                (m * 4).clamp(block * 4, MAX_PCM_CHUNK)
+            }
+            _ => MAX_PCM_CHUNK,
+        };
+        // A chunk must start with audio-like bytes.
+        let probe = (1536u64.div_ceil(fb) * fb).min(self.limit - s);
+        let first = self.w.get(s, probe as usize)?;
+        if probe >= fb * 64 && !meta::pcm_like(first, fb as u32) {
+            return Ok(None);
+        }
+        let mut pos = s;
+        let mut searched_to = s;
+        loop {
+            if self.cancelled() {
+                return Ok(None);
+            }
+            if pos >= self.limit {
+                let e = s + (self.limit - s) / fb * fb;
+                return Ok((e > s).then_some((e, Ending::Limit)));
+            }
+            if pos - s > max_len {
+                return Ok(None);
+            }
+            let n = block.min(self.limit - pos);
+            let data = self.w.get(pos, n as usize)?;
+            let like = n == block && meta::pcm_like(data, fb as u32);
+            if like
+                && self
+                    .kinds
+                    .iter()
+                    .any(|k| matches!(k, ScanKind::Mebx { .. }))
+            {
+                // A run of metadata items inside audio-like bytes ends the chunk.
+                let mut i = if pos == s { fb } else { 0 };
+                while i < n {
+                    let e = pos + i;
+                    if let Some(r) = self.mebx_run(e)? {
+                        if r - e >= 64 {
+                            return Ok(Some((e, Ending::Other)));
+                        }
+                    }
+                    i += fb;
+                }
+            }
+            if like && self.kinds.iter().any(|k| matches!(k, ScanKind::Tmcd)) {
+                // Timecode counters inside audio-like bytes end the chunk.
+                let buf = self.w.get(pos, (n + 32) as usize)?.to_vec();
+                let from = if pos == s { fb } else { 0 };
+                let mut i = from as usize;
+                while i < n as usize {
+                    if meta::counters_at(&buf[i..]) {
+                        return Ok(Some((pos + i as u64, Ending::Other)));
+                    }
+                    i += fb as usize;
+                }
+            }
+            if let (true, Some((_, v))) = (like, &self.video) {
+                // A few small frames can hide in a block that still looks like audio: any
+                // frame start that passes the blind test ends the chunk.
+                let buf = self.w.get(pos, (n + 16) as usize)?.to_vec();
+                let from = if pos == s { fb } else { 0 };
+                for i in from as usize..n as usize {
+                    if !v.prefilter(&buf[i..]) {
+                        continue;
+                    }
+                    // Only small frames can hide there: a long one would have made the
+                    // block stop looking like audio.
+                    let q = pos + i as u64;
+                    let hit = v.probe_here(&mut self.w, q, self.limit)?.is_some_and(|p| {
+                        VideoScanner::accepts(&p, false) && p.vcl_end - q <= 1 << 16
+                    });
+                    if hit {
+                        return Ok(Some((q, Ending::Video)));
+                    }
+                }
+            }
+            if !like {
+                let from = pos.saturating_sub(block).max(s + fb).max(searched_to);
+                let to = (pos + 2 * block).min(self.limit);
+                let mut e = from;
+                // A frame start whose chain continues wins at once; a weaker one only if
+                // nothing better follows in the window (a chance match inside the audio
+                // must not end the chunk early).
+                let mut weak: Option<u64> = None;
+                while e <= to {
+                    if e == self.limit {
+                        return Ok(Some((
+                            weak.unwrap_or(e),
+                            weak.map_or(Ending::Limit, |_| Ending::Video),
+                        )));
+                    }
+                    let head = self.w.get(e, 16)?.to_vec();
+                    let aligned = (e - s) % fb == 0;
+                    if let Some((_, v)) = &self.video {
+                        if v.prefilter(&head) {
+                            if let Some(p) = v.probe_here(&mut self.w, e, self.limit)? {
+                                if p.score >= 4 {
+                                    return Ok(Some((e, Ending::Video)));
+                                }
+                                if weak.is_none() && self.video_ok(e, true)? {
+                                    weak = Some(e);
+                                }
+                            }
+                        }
+                    }
+                    if aligned && self.other_start(t, &head) {
+                        return Ok(Some((e, Ending::Other)));
+                    }
+                    if aligned
+                        && self.kinds.iter().any(|k| matches!(k, ScanKind::Tmcd))
+                        && meta::counters_at(self.w.get(e, 32)?)
+                    {
+                        return Ok(Some((e, Ending::Other)));
+                    }
+                    e += 1;
+                }
+                if let Some(w) = weak {
+                    return Ok(Some((w, Ending::Video)));
+                }
+                searched_to = to + 1;
+            }
+            pos += block;
+        }
+    }
+
+    // ----- Metadata ----------------------------------------------------------------------
+
+    /// End of the `mebx` samples (of any track with declared keys) that start at `p`.
+    fn mebx_run(&mut self, p: u64) -> io::Result<Option<u64>> {
+        let keys: Vec<MebxKeys> = self
+            .kinds
+            .iter()
+            .filter_map(|k| match k {
+                ScanKind::Mebx { keys } if !keys.is_empty() => Some(keys.clone()),
+                _ => None,
+            })
+            .collect();
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        let mut q = p;
+        for _ in 0..4096 {
+            if q >= self.limit {
+                break;
+            }
+            let d = self.w.get(q, 1 << 16)?;
+            match keys
+                .iter()
+                .filter_map(|k| meta::mebx_sample_len(d, k))
+                .max()
+            {
+                Some(n) => q += n as u64,
+                None => break,
+            }
+        }
+        Ok((q > p).then_some(q))
+    }
+
+    /// Apple `mebx` samples, back to back, each sized by walking its items. Without declared
+    /// keys only the reference layout places them. Local key ids restart at 1 in every
+    /// track, so a sample that another `mebx` track could equally own is not claimed.
+    fn propose_mebx(
+        &mut self,
+        t: usize,
+        s: u64,
+        keys: &[(u32, Option<u32>)],
+    ) -> io::Result<Vec<Proposal>> {
+        if keys.is_empty() {
+            return self.propose_fixed(t, s, &ScanKind::Mebx { keys: Vec::new() });
+        }
+        let others: Vec<(usize, MebxKeys)> = self
+            .kinds
+            .iter()
+            .enumerate()
+            .filter_map(|(i, k)| match k {
+                ScanKind::Mebx { keys } if i != t => Some((i, keys.clone())),
+                _ => None,
+            })
+            .collect();
+        // The reference's sample size range for a track, when it has one.
+        let range = |i: usize| {
+            self.layout
+                .and_then(|l| l.tracks.get(i))
+                .filter(|tl| tl.max_sample > 0)
+                .map(|tl| (tl.min_sample as usize, tl.max_sample as usize))
+        };
+        let within = |i: usize, n: usize| range(i).is_none_or(|(a, b)| (a..=b).contains(&n));
+        let mut samples = Vec::new();
+        let mut p = s;
+        while samples.len() < 4096 && p < self.limit {
+            let d = self.w.get(p, 1 << 16)?;
+            let Some(n) = meta::mebx_sample_len(d, keys) else {
+                break;
+            };
+            if !within(t, n) {
+                break;
+            }
+            // Another track reads the same bytes as a sample at least as long: claim them
+            // only when the reference's sample sizes tell the tracks apart.
+            if others
+                .iter()
+                .any(|(i, o)| meta::mebx_sample_len(d, o).is_some_and(|m| m >= n && within(*i, m)))
+            {
+                break;
+            }
+            samples.push((p, n as u32));
+            p += n as u64;
+        }
+        if samples.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end: p,
+            samples,
+            verified: p >= self.limit,
+            aac_last: None,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    /// GoPro `fdsc` records: one 16-byte record per chunk, recognized by its signature.
+    fn propose_fdsc(&mut self, t: usize, s: u64) -> io::Result<Vec<Proposal>> {
+        let head = self.w.get(s, 16)?.to_vec();
+        if meta::fdsc_record(&head).is_none() || s + 16 > self.limit {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end: s + 16,
+            samples: vec![(s, 16)],
+            verified: false,
+            aac_last: None,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    fn propose_gpmd(&mut self, t: usize, s: u64) -> io::Result<Vec<Proposal>> {
+        let mut items = Vec::new();
+        let mut p = s;
+        while p < self.limit && items.len() < 64 {
+            let head = self.w.get(p, 16)?.to_vec();
+            if !meta::gpmd_start(&head) {
+                break;
+            }
+            let Some(len) = meta::gpmf_item_len(&head) else {
+                break;
+            };
+            if p + len > self.limit || len > u32::MAX as u64 {
+                break;
+            }
+            items.push((p, len as u32));
+            p += len;
+        }
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        // One sample per record, all records in one chunk; the layout may say samples hold
+        // several records, which only changes how they are counted, not their bytes.
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end: p,
+            samples: items,
+            verified: true,
+            aac_last: None,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    fn propose_fixed(&mut self, t: usize, s: u64, kind: &ScanKind) -> io::Result<Vec<Proposal>> {
+        let tl = self.layout.and_then(|l| l.tracks.get(t));
+        let size = match (tl, kind) {
+            (Some(tl), _) if tl.fixed_sample_size > 0 => tl.fixed_sample_size as u64,
+            (_, ScanKind::Tmcd) => 4,
+            _ => 0,
+        };
+        let mut out = Vec::new();
+        if size == 0 {
+            // Variable sizes: only whole chunks of a size the reference used, one sample each.
+            let Some(tl) = tl else { return Ok(out) };
+            if tl.run_samples.first().map(|r| r.0) != Some(1) {
+                return Ok(out);
+            }
+            for &(bytes, _) in &tl.run_bytes {
+                let e = s + bytes;
+                if bytes == 0 || e > self.limit || bytes > u32::MAX as u64 {
+                    continue;
+                }
+                if matches!(kind, ScanKind::Mebx { .. }) {
+                    let d = self.w.get(s, bytes as usize)?;
+                    if !meta::mebx_ok(d) {
+                        continue;
+                    }
+                }
+                out.push(Proposal {
+                    track: t,
+                    start: s,
+                    end: e,
+                    samples: vec![(s, bytes as u32)],
+                    verified: false,
+                    aac_last: None,
+                    tmcd_last: None,
+                    then_video: None,
+                });
+            }
+            return Ok(out);
+        }
+        let mut counts: Vec<u32> = tl
+            .map(|tl| tl.run_samples.iter().map(|r| r.0).collect())
+            .unwrap_or_default();
+        if counts.is_empty() {
+            if matches!(kind, ScanKind::Tmcd) && size == 4 {
+                // Without a layout a timecode chunk is only recognized as counters that
+                // count up.
+                let d = self.w.get(s, 4096)?.to_vec();
+                let k = meta::counting(
+                    &d.chunks_exact(4)
+                        .map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+                        .collect::<Vec<_>>(),
+                );
+                if k >= 2 {
+                    // Some writers end the run with zero entries (still samples).
+                    let zeros = d
+                        .chunks_exact(4)
+                        .skip(k + 1)
+                        .take(8)
+                        .take_while(|c| c.iter().all(|&b| b == 0))
+                        .count();
+                    if zeros > 0 {
+                        counts.push((k + 1 + zeros) as u32);
+                    }
+                    counts.push(k as u32 + 1);
+                } else if s == self.start && self.out.samples.is_empty() {
+                    // The first bytes of the payload: one frame number below 24 hours at
+                    // 120 fps. What follows must still be recognized.
+                    let n = d
+                        .get(..4)
+                        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+                    if n.is_some_and(|n| n < 10_368_000) {
+                        counts.push(1);
+                    }
+                }
+            } else {
+                counts.push(1);
+            }
+        }
+        for k in counts {
+            if k == 0 {
+                continue;
+            }
+            let e = s + k as u64 * size;
+            if e > self.limit {
+                continue;
+            }
+            let data = self.w.get(s, (e - s) as usize)?.to_vec();
+            if data.len() as u64 != e - s {
+                continue;
+            }
+            let mut tmcd_last = None;
+            match kind {
+                ScanKind::Tmcd if size == 4 => {
+                    // Trailing zero entries are not counters.
+                    let mut counted = data.as_slice();
+                    while counted.len() > 8 && counted.ends_with(&[0, 0, 0, 0]) {
+                        counted = &counted[..counted.len() - 4];
+                    }
+                    if k >= 2 && !meta::tmcd_run(counted) {
+                        continue;
+                    }
+                    let lastv = u32::from_be_bytes([
+                        counted[counted.len() - 4],
+                        counted[counted.len() - 3],
+                        counted[counted.len() - 2],
+                        counted[counted.len() - 1],
+                    ]);
+                    // Counters keep rising from chunk to chunk.
+                    if let Some(prev) = self.tmcd_last[t] {
+                        let first = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                        if first <= prev || first - prev > 1_000_000 {
+                            continue;
+                        }
+                    }
+                    tmcd_last = Some(lastv);
+                }
+                ScanKind::Rtmd
+                    if !data
+                        .chunks(size as usize)
+                        .all(|c| c.starts_with(&meta::RTMD_PREFIX)) =>
+                {
+                    continue;
+                }
+                ScanKind::Mebx { .. } if !data.chunks(size as usize).all(meta::mebx_ok) => continue,
+                _ => {}
+            }
+            out.push(Proposal {
+                track: t,
+                start: s,
+                end: e,
+                samples: (0..k as u64).map(|i| (s + i * size, size as u32)).collect(),
+                verified: false,
+                aac_last: None,
+                tmcd_last,
+                then_video: None,
+            });
+        }
+        Ok(out)
+    }
+
+    // ----- Resync ------------------------------------------------------------------------
+
+    /// Finds the next place a frame (or, without video, a known record) starts by a byte
+    /// search, using the strict threshold. Returns the end of the data when there is none.
+    fn resync(&mut self, from: u64) -> Result<u64> {
+        let mut pos = from;
+        let step = (self.w.max_get() as u64 / 2).max(1 << 16);
+        while pos < self.limit {
+            if self.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            self.report(pos);
+            let n = step.min(self.limit - pos);
+            let buf = self.w.get(pos, (n + 32) as usize).map_err(io_err)?.to_vec();
+            for i in 0..n as usize {
+                let q = pos + i as u64;
+                let b = &buf[i..];
+                if b.starts_with(b"repi") && meta::container_header(b).is_some() {
+                    return Ok(q);
+                }
+                if let Some((_, v)) = &self.video {
+                    if v.prefilter(b) && self.video_ok(q, false).map_err(io_err)? {
+                        return Ok(q);
+                    }
+                } else if self.kinds.iter().any(|k| match k {
+                    ScanKind::Gpmd => meta::gpmd_start(b),
+                    ScanKind::Rtmd => b.starts_with(&meta::RTMD_PREFIX),
+                    _ => false,
+                }) || self.audio_only_resync(q, b).map_err(io_err)?
+                {
+                    return Ok(q);
+                }
+            }
+            pos += n;
+        }
+        Ok(self.limit)
+    }
+
+    /// Without a video track, an AAC stream is resynchronized on three chained frames.
+    fn audio_only_resync(&mut self, q: u64, b: &[u8]) -> io::Result<bool> {
+        let Some((t, cfg)) = self.kinds.iter().enumerate().find_map(|(i, k)| match k {
+            ScanKind::Aac(c) => Some((i, c.clone())),
+            _ => None,
+        }) else {
+            return Ok(false);
+        };
+        if aac::check_start(b, &cfg).is_none() {
+            return Ok(false);
+        }
+        let saved = self.aac_prev[t].take();
+        let props = self.propose_aac(t, q, &cfg)?;
+        self.aac_prev[t] = saved;
+        Ok(props.first().is_some_and(|p| p.samples.len() >= 3))
+    }
+
+    fn finish(mut self) -> Result<ScanOutput> {
+        // Display order for video: rank of each frame's (sequence, POC).
+        if let Some((vi, v)) = &self.video {
+            let idx: Vec<usize> = self
+                .out
+                .samples
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.track == *vi)
+                .map(|(i, _)| i)
+                .collect();
+            let known = self.orders.iter().filter(|o| o.is_some()).count();
+            if !idx.is_empty() && known == idx.len() {
+                let mut keyed: Vec<(u32, i64, usize)> = self
+                    .orders
+                    .iter()
+                    .enumerate()
+                    .map(|(k, o)| {
+                        let (a, b) = o.expect("all known");
+                        (a, b, k)
+                    })
+                    .collect();
+                keyed.sort();
+                for (rank, &(_, _, k)) in keyed.iter().enumerate() {
+                    self.out.samples[idx[k]].pts_hint = Some(rank as i64);
+                }
+            } else if !idx.is_empty() {
+                self.out.notes.push(format!(
+                    "display order unknown for {} of {} frames; no composition offsets",
+                    idx.len() - known,
+                    idx.len()
+                ));
+            }
+            // CRA pictures count as keyframes only when no RASL picture (which needs pictures
+            // before the CRA) follows, unless the caller or the reference said otherwise.
+            if v.kind == super::entry::VideoKind::Hevc && v.cra_sync.is_none() {
+                for k in 0..self.vtypes.len() {
+                    if self.vtypes[k] != 21 {
+                        continue;
+                    }
+                    let rasl = self.vtypes[k + 1..]
+                        .iter()
+                        .take_while(|&&t| matches!(t, 6..=9))
+                        .any(|&t| t == 8 || t == 9);
+                    self.out.samples[idx[k]].keyframe = !rasl;
+                }
+            }
+            let frames = idx.len();
+            let keys = idx
+                .iter()
+                .filter(|&&i| self.out.samples[i].keyframe)
+                .count();
+            self.out.notes.push(format!(
+                "video: {frames} frames, {keys} keyframes{}",
+                if v.in_band_params > 0 {
+                    ", parameter sets found in the stream"
+                } else {
+                    ""
+                }
+            ));
+        }
+        for (t, k) in self.kinds.iter().enumerate() {
+            if k.is_video() {
+                continue;
+            }
+            let n = self.out.samples.iter().filter(|s| s.track == t).count();
+            let what = match k {
+                ScanKind::Aac(_) => "AAC frames",
+                ScanKind::Pcm { .. } => "PCM chunks",
+                _ => "samples",
+            };
+            self.out.notes.push(format!("track {}: {n} {what}", t + 1));
+        }
+        let junk: u64 = self.out.unassigned.iter().map(|r| r.end - r.start).sum();
+        if junk > 0 {
+            self.out.notes.push(format!(
+                "{junk} bytes in {} ranges belong to no track{}",
+                self.out.unassigned.len(),
+                if self.resyncs > 0 {
+                    format!(" ({} resyncs)", self.resyncs)
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        Ok(self.out)
+    }
+}

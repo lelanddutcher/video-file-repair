@@ -1,0 +1,85 @@
+# AGENTS.md — FootageFix
+
+Rules for anyone, human or coding agent, who changes this repo. `PLAN.md` holds the goal,
+milestones and status. `CONTRIBUTING.md` holds the contributor workflow.
+
+FootageFix repairs broken camera video: MP4 and MOV files whose index is missing or cut short,
+Canon `.DAT` files, and recordings left on a card image. It began as DATfix, a Canon `.DAT`
+repair tool; that code is the `canon_repi` and `builtin_profile` strategies here.
+
+Maintainers: private operational notes live outside the repo.
+
+## Data safety (hard rules)
+
+- Treat the original recordings as read only. Copy a file to a scratch folder before you work
+  on it, and keep test copies read only (mode `0444`).
+- Media never enters git. No `.DAT`, `.MP4`, `.MOV`, `.RSV`, `.MDT`, `.CRM`, `.BRAW`,
+  `.hevc`, `.h264` or extracted `.jpg` frames.
+- Repair output is always a new file. The tool must never open its input for writing.
+- Never write next to a test corpus. Outputs and reports go to `FOOTAGEFIX_OUT`,
+  `FOOTAGEFIX_SCAN_OUT` or a temporary folder.
+- Do not write paths, names, GPS data or other metadata from real recordings into docs, tests
+  or commits. Use neutral ids (`R5II-01`, `r27`) and environment variables. No absolute paths
+  to local disks or network shares.
+
+## Test media
+
+Tests that need real recordings are skipped unless their environment variables are set. See the
+comment at the top of each file in `crates/footagefix-core/tests/` and `app/src-tauri/tests/`.
+
+- `FOOTAGEFIX_CORPUS`: a folder of Canon `.DAT` files, each next to healthy clips from the same
+  camera.
+- `FOOTAGEFIX_SCAN_GENERAL`: the general corpus (healthy originals, damaged copies with a
+  `truth.json`, real broken files, a `manifest.json`).
+- `FOOTAGEFIX_SCAN_CORPUS`: a folder of `.DAT` files for the scanner's accuracy test.
+- `FOOTAGEFIX_OUT`, `FOOTAGEFIX_SCAN_OUT`: where outputs and reports go (default: a temporary
+  folder).
+- `FOOTAGEFIX_SAMPLES`: a folder with small samples, for example `r5m2_64MB.DAT`.
+- `FOOTAGEFIX_DAMAGE_DAT`, `FOOTAGEFIX_REF`, `FOOTAGEFIX_APP_*`: single-file tests; see each
+  test's header.
+
+## Verifying a repair
+
+A repair counts only when all of these pass:
+
+1. `ffprobe -count_frames` frame count equals the number of video samples the repair wrote
+   (and, for a damaged copy, the truth's intact count).
+2. `ffmpeg -v error -i out.mp4 -f null -` prints nothing.
+3. Audio duration equals video duration within one frame.
+4. A frame from the middle and the last GOP is extracted and looked at.
+
+`footagefix fix` runs checks 1–3 itself and scores every candidate out of 1000
+(`docs/design/pipeline.md` §5).
+
+## Dev loop
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cd app && npm ci && npm run build      # front-end typecheck + bundle
+cd app && cargo tauri dev              # run the desktop app
+```
+
+The app has dev hooks for scripted runs and screenshots (`FOOTAGEFIX_DEV_AUTORUN`,
+`FOOTAGEFIX_DEV_THEME`); see `docs/dev/rust-learnings.md`.
+
+## Working style
+
+- One change per branch, named by intent (`feat/rsv-support`, `fix/…`, `docs/…`).
+- If you change behaviour that `docs/format/` or `docs/design/` describes, update the doc in
+  the same change.
+- A format moves out of "Needs community samples" in the README only after a real broken file
+  from that format is repaired and passes every check above.
+- Stuck 3 times on the same error: stop and report.
+
+## Layout
+
+- `crates/footagefix-core` — the repair engine (Rust library). `pipeline/` diagnoses and runs
+  the strategies; `scan/` finds samples in a file with no index; `repi.rs`/`repair.rs` are the
+  Canon `.DAT` engine; `carve.rs` scans card images.
+- `crates/footagefix` — the `footagefix` CLI.
+- `app/` — the Tauri desktop app (Canon `.DAT` flow today).
+- `tools/` — throwaway research scripts (Python, run with `python3 -I`).
+- `scripts/` — release helpers.
+- `docs/` — format notes, design, research, test results.

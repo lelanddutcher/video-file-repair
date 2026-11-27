@@ -1,0 +1,24 @@
+[package]
+name = "footagefix-core"
+description = "Repair engine for broken camera video: MP4/MOV without an index, Canon .DAT and card images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+memchr = "2"
+
+# File system type and free space of the output drive (see `volume.rs`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile.workspace = true

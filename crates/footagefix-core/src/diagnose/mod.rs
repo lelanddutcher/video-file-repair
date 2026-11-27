@@ -1,0 +1,1501 @@
+//! Diagnosis: what a file is, what is wrong with it, and what can be done.
+//!
+//! [`diagnose`] reads a file without changing it and answers in plain words: "This is a
+//! Canon EOS R5 Mark II recording that was cut off. The video is still in the file." It is the
+//! first step of the repair pipeline ([`crate::pipeline`]) and the whole of `footagefix diagnose`.
+//!
+//! It is fast on any size: it reads the first 4 MiB, the last 1 MiB, the top-level box headers,
+//! the index (`moov`) when there is one, and a few small probes. It never walks the whole file.
+
+mod probe;
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use serde::Serialize;
+
+pub use probe::PayloadProbe;
+
+use crate::error::{Error, Result};
+use crate::fourcc::FourCC;
+use crate::layout::{self, DatLayout};
+use crate::mp4::atom::Atom;
+use crate::read_at::{FileSource, ReadAt};
+use crate::repi;
+
+/// Bytes read from the start of the file.
+const HEAD: u64 = 4 << 20;
+/// Bytes read from the end of the file.
+const TAIL: u64 = 1 << 20;
+/// `repi` groups sampled for the Canon estimate.
+const CANON_SAMPLE_GROUPS: usize = 96;
+
+/// The kind of file, from its structure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Container {
+    /// ISO MP4 (`ftyp` with an ISO brand).
+    Mp4,
+    /// QuickTime MOV (`ftyp` brand `qt  `, or no `ftyp`).
+    Mov,
+    /// MP4 made of fragments (`moof` boxes): screen recorders, some phones and action cams.
+    FragmentedMp4,
+    /// Canon unfinished recording: a size-0 `mdat` with `repi` groups.
+    CanonDat,
+    Mxf,
+    Avi,
+    MpegTs,
+    MpegPs,
+    Matroska,
+    WebM,
+    R3d,
+    RawH264,
+    RawHevc,
+    /// Media data with no file header (zeroed or cut-off start, a carved piece).
+    Headerless,
+    /// A memory card or disk image, or a device.
+    CardImage,
+    /// A photo (JPEG, PNG, HEIF, RAW).
+    Image,
+    /// Zero bytes, or only zeros where data should be.
+    Empty,
+    Unknown,
+}
+
+impl Container {
+    /// Plain name.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Container::Mp4 => "MP4 video",
+            Container::Mov => "QuickTime (MOV) video",
+            Container::FragmentedMp4 => "fragmented MP4 video",
+            Container::CanonDat => "unfinished Canon recording (.DAT)",
+            Container::Mxf => "MXF video",
+            Container::Avi => "AVI video",
+            Container::MpegTs => "MPEG transport stream",
+            Container::MpegPs => "MPEG program stream",
+            Container::Matroska => "Matroska (MKV) video",
+            Container::WebM => "WebM video",
+            Container::R3d => "RED camera file (R3D)",
+            Container::RawH264 => "raw H.264 video stream (no container)",
+            Container::RawHevc => "raw HEVC video stream (no container)",
+            Container::Headerless => "media data without a file header",
+            Container::CardImage => "memory card or disk image",
+            Container::Image => "photo",
+            Container::Empty => "empty file",
+            Container::Unknown => "unknown file",
+        }
+    }
+}
+
+/// One top-level box.
+#[derive(Clone, Debug, Serialize)]
+pub struct BoxFact {
+    pub kind: FourCC,
+    pub offset: u64,
+    pub size: u64,
+    /// The box ends inside the file.
+    pub complete: bool,
+}
+
+/// The media data box.
+#[derive(Clone, Debug, Serialize)]
+pub struct MdatFact {
+    pub offset: u64,
+    pub header_len: u64,
+    /// The size field is 0 ("to the end of the file"): the writer never went back to fill it.
+    pub size_field_zero: bool,
+    /// The size field is a placeholder (the box is followed by its data, not by another box).
+    pub size_placeholder: bool,
+    pub declared_payload: u64,
+    pub payload_in_file: u64,
+}
+
+/// State of the index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoovState {
+    Present,
+    #[default]
+    Absent,
+    /// The file ends inside the `moov`.
+    Truncated,
+    /// The `moov` is there but cannot be read.
+    Damaged,
+}
+
+/// One track listed in the index.
+#[derive(Clone, Debug, Serialize)]
+pub struct TrackFact {
+    pub track_id: u32,
+    pub handler: FourCC,
+    pub codec: FourCC,
+    pub samples: u64,
+    /// Samples whose bytes are inside the file.
+    pub samples_in_file: u64,
+    pub seconds: f64,
+    pub seconds_in_file: f64,
+    pub timescale: u32,
+    /// Most common sample duration in `timescale` ticks.
+    pub sample_duration: Option<u32>,
+    /// `stco` (32-bit) or `co64` (64-bit).
+    pub offset_box: FourCC,
+    /// "AAC, 2 ch, 48000 Hz" for sound tracks.
+    pub audio: Option<String>,
+}
+
+/// What the MP4/MOV box tree shows.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Mp4Facts {
+    pub major_brand: Option<FourCC>,
+    pub compatible_brands: Vec<FourCC>,
+    /// The first boxes (at most 24).
+    pub boxes: Vec<BoxFact>,
+    pub box_count: u64,
+    /// The last box claims more bytes than the file has.
+    pub ends_inside_box: bool,
+    /// Bytes after the last box.
+    pub trailing_bytes: u64,
+    pub mdat: Option<MdatFact>,
+    pub moov: MoovState,
+    pub moov_error: Option<String>,
+    pub moov_offset: Option<u64>,
+    pub moov_after_mdat: bool,
+    pub fragmented: bool,
+    pub fragments: u64,
+    pub last_fragment_complete: bool,
+    pub tracks: Vec<TrackFact>,
+    /// `stco`, `co64` or `mixed`.
+    pub chunk_offsets: Option<String>,
+    /// 32-bit offsets wrapped around 4 GiB.
+    pub offsets_wrapped: bool,
+    /// Samples the index lists beyond the end of the file.
+    pub samples_past_end: u64,
+    /// Encoder or writer string (`©too`).
+    pub writer: Option<String>,
+}
+
+/// What the Canon recovery index shows (sampled, not walked to the end).
+#[derive(Clone, Debug, Serialize)]
+pub struct CanonFacts {
+    /// Offset of the first `repi` group.
+    pub payload_start: u64,
+    pub groups_sampled: usize,
+    /// The sample reached the end of the file (counts below are exact).
+    pub walked_to_end: bool,
+    pub recording: Option<String>,
+    pub body_code: Option<String>,
+    /// `CAEP` or `XFVC`.
+    pub brand: Option<String>,
+    pub fps: Option<f64>,
+    /// Bytes per second of recording, from the sampled groups.
+    pub byte_rate: Option<f64>,
+    /// Streams in the first interval, for example `tmcd tdmt lpcm lpcm lpcm lpcm vide`.
+    pub pattern: Vec<FourCC>,
+    #[serde(skip)]
+    pub layout: Option<DatLayout>,
+}
+
+/// A vendor signature.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VendorHit {
+    pub vendor: String,
+    pub evidence: String,
+}
+
+/// Video stream facts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct VideoFacts {
+    /// `HEVC`, `H.264`, `Apple ProRes`, ...
+    pub codec: String,
+    pub profile: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub fps: Option<f64>,
+    pub chroma: Option<String>,
+    pub bit_depth: Option<u32>,
+    /// Bytes in each NAL length prefix.
+    pub nal_length_size: Option<u8>,
+    /// VPS/SPS/PPS are repeated inside the stream (a repair needs no reference for them).
+    pub in_band_parameter_sets: Option<bool>,
+}
+
+impl VideoFacts {
+    /// "HEVC Main 10, 3840x2160 4:2:2 10-bit, 59.94 fps".
+    pub fn describe(&self) -> String {
+        let mut s = self.codec.clone();
+        if let Some(p) = &self.profile {
+            s.push(' ');
+            s.push_str(p);
+        }
+        if self.width > 0 {
+            s.push_str(&format!(", {}x{}", self.width, self.height));
+        }
+        if let Some(c) = &self.chroma {
+            s.push_str(&format!(" {c}"));
+        }
+        if let Some(b) = self.bit_depth {
+            s.push_str(&format!(" {b}-bit"));
+        }
+        if let Some(f) = self.fps {
+            s.push_str(&format!(", {} fps", layout::fps_text(f)));
+        }
+        s
+    }
+
+    /// True for 10-bit (or deeper) 4:2:2 HEVC, which many computers cannot decode in hardware.
+    pub fn is_hevc_422_10bit(&self) -> bool {
+        self.codec == "HEVC"
+            && self.chroma.as_deref() == Some("4:2:2")
+            && self.bit_depth.is_some_and(|b| b >= 10)
+    }
+}
+
+/// Can this computer decode the file?
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct DecodeSupport {
+    pub ffmpeg_found: bool,
+    /// ffmpeg decoded the first video frame (only checked when the index is healthy).
+    pub first_frame_decodes: Option<bool>,
+    pub decode_error: Option<String>,
+    /// The processor, when known (`Apple M1 Pro`).
+    pub machine: Option<String>,
+    /// A note about hardware decoding, for example for 10-bit 4:2:2 HEVC.
+    pub hardware_note: Option<String>,
+    /// This computer probably lacks hardware decoding for this video.
+    pub hardware_unlikely: bool,
+}
+
+/// How long the recording should be when fully recovered.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Estimate {
+    pub seconds: f64,
+    pub frames: Option<u64>,
+    /// Where the estimate comes from, in plain words.
+    pub basis: String,
+}
+
+/// The kind of verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictKind {
+    Healthy,
+    /// Not broken, but this computer may not be able to play it.
+    HealthyButHard,
+    /// The index (`moov`) was never written or is cut off.
+    MissingIndex,
+    /// The file ends before the data its index lists.
+    Truncated,
+    /// The index is there but wrong.
+    DamagedIndex,
+    /// The index is fine but the picture does not decode.
+    DamagedData,
+    Empty,
+    NotAVideo,
+    CardImage,
+    /// A video FootageFix cannot repair yet.
+    Unsupported,
+}
+
+/// The diagnosis in one sentence.
+#[derive(Clone, Debug, Serialize)]
+pub struct Verdict {
+    pub kind: VerdictKind,
+    pub message: String,
+}
+
+/// Advice the user can act on, for example an in-camera repair.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Advice {
+    pub vendor: String,
+    pub message: String,
+    /// Do this before copying anything off the card.
+    pub before_offload: bool,
+}
+
+/// Everything [`diagnose`] found.
+#[derive(Clone, Debug, Serialize)]
+pub struct Diagnosis {
+    pub path: PathBuf,
+    pub file_size: u64,
+    pub extension: Option<String>,
+    pub container: Container,
+    pub mp4: Option<Mp4Facts>,
+    pub canon: Option<CanonFacts>,
+    pub vendors: Vec<VendorHit>,
+    pub camera: Option<String>,
+    pub video: Option<VideoFacts>,
+    pub audio: Option<String>,
+    /// What the payload bytes show when there is no index.
+    pub payload: Option<PayloadProbe>,
+    pub decode: DecodeSupport,
+    pub estimate: Option<Estimate>,
+    /// Zero bytes at the end of the file (never written).
+    pub tail_zero_bytes: u64,
+    /// Zero bytes at the start of the file (a lost header).
+    pub head_zero_bytes: u64,
+    /// Where the media data starts, when there is no usable index.
+    pub payload_offset: Option<u64>,
+    pub verdict: Verdict,
+    pub advice: Vec<Advice>,
+    /// Filled by [`crate::pipeline::plan`]: which strategies apply and why.
+    pub strategies: Vec<crate::pipeline::Planned>,
+    pub notes: Vec<String>,
+    pub elapsed_ms: u64,
+    /// The parsed index, for strategies.
+    #[serde(skip)]
+    pub moov: Option<Atom>,
+    #[serde(skip)]
+    pub ftyp: Option<Vec<u8>>,
+}
+
+impl Diagnosis {
+    /// True when there is nothing to repair.
+    pub fn is_healthy(&self) -> bool {
+        matches!(
+            self.verdict.kind,
+            VerdictKind::Healthy | VerdictKind::HealthyButHard
+        )
+    }
+
+    /// The video track of the index, if any.
+    pub fn video_track(&self) -> Option<&TrackFact> {
+        self.mp4
+            .as_ref()?
+            .tracks
+            .iter()
+            .find(|t| t.handler.0 == *b"vide")
+    }
+}
+
+/// Options for [`diagnose_with`].
+#[derive(Clone, Debug)]
+pub struct DiagnoseOptions {
+    /// Ask ffmpeg to decode the first frame of a healthy file.
+    pub decode_check: bool,
+}
+
+impl Default for DiagnoseOptions {
+    fn default() -> Self {
+        DiagnoseOptions { decode_check: true }
+    }
+}
+
+/// Diagnoses the file (or card image, or device) at `path`. Reads only.
+pub fn diagnose(path: &Path) -> Result<Diagnosis> {
+    diagnose_with(path, &DiagnoseOptions::default())
+}
+
+/// [`diagnose`] with options.
+pub fn diagnose_with(path: &Path, opts: &DiagnoseOptions) -> Result<Diagnosis> {
+    let open_err = |e| Error::io(format!("cannot open {}", path.display()), e);
+    if crate::carve::source::is_device_path(path) {
+        let src = crate::carve::ImageSource::open(path).map_err(open_err)?;
+        let mut d = diagnose_source(path, &src, opts)?;
+        d.container = Container::CardImage;
+        d.verdict = card_verdict(path);
+        return Ok(d);
+    }
+    let src = FileSource::open(path).map_err(open_err)?;
+    src.sequential_hint(false);
+    diagnose_source(path, &src, opts)
+}
+
+fn card_verdict(path: &Path) -> Verdict {
+    Verdict {
+        kind: VerdictKind::CardImage,
+        message: format!(
+            "{} is a memory card or disk image. FootageFix searches it for recordings, including \
+             deleted, 0-byte and unfinished ones. It only reads the card.",
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned()
+            )
+        ),
+    }
+}
+
+/// [`diagnose`] over any byte source. `path` names the file (extension, messages).
+pub fn diagnose_source<R: ReadAt + ?Sized>(
+    path: &Path,
+    src: &R,
+    opts: &DiagnoseOptions,
+) -> Result<Diagnosis> {
+    let started = Instant::now();
+    let len = src.size();
+    let io = |e| Error::io(format!("cannot read {}", path.display()), e);
+    let head = src.read_vec(0, len.min(HEAD) as usize).map_err(io)?;
+    let tail_at = len.saturating_sub(TAIL);
+    let tail = if tail_at < len {
+        src.read_vec(tail_at, (len - tail_at) as usize)
+            .map_err(io)?
+    } else {
+        Vec::new()
+    };
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let mut d = Diagnosis {
+        path: path.to_path_buf(),
+        file_size: len,
+        extension: extension.clone(),
+        container: Container::Unknown,
+        mp4: None,
+        canon: None,
+        vendors: Vec::new(),
+        camera: None,
+        video: None,
+        audio: None,
+        payload: None,
+        decode: DecodeSupport {
+            ffmpeg_found: crate::ffmpeg::ffmpeg_path().is_some(),
+            ..Default::default()
+        },
+        estimate: None,
+        tail_zero_bytes: 0,
+        head_zero_bytes: 0,
+        payload_offset: None,
+        verdict: Verdict {
+            kind: VerdictKind::NotAVideo,
+            message: String::new(),
+        },
+        advice: Vec::new(),
+        strategies: Vec::new(),
+        notes: Vec::new(),
+        elapsed_ms: 0,
+        moov: None,
+        ftyp: None,
+    };
+
+    let boxes = probe::top_boxes(src);
+    let iso = probe::is_iso(&boxes);
+    d.container = if iso {
+        Container::Mp4
+    } else if let Some(c) = probe::sniff(&head, &tail, extension.as_deref()) {
+        c
+    } else if looks_like_card(&head) {
+        Container::CardImage
+    } else {
+        Container::Unknown
+    };
+    d.tail_zero_bytes = tail_zeros(src, &tail);
+    let all_zero = !head.is_empty() && head.iter().all(|&b| b == 0) && d.tail_zero_bytes == len;
+
+    if iso {
+        let mut moov = None;
+        let mut ftyp = None;
+        let facts = probe::mp4_facts(src, &boxes, &mut moov, &mut ftyp);
+        let canon_header = head.starts_with(&[0, 0, 0, 0, b'm', b'd', b'a', b't']);
+        d.container = if canon_header && facts.moov == MoovState::Absent {
+            Container::CanonDat
+        } else if facts.fragmented {
+            Container::FragmentedMp4
+        } else if facts.major_brand.is_some_and(|b| b.0 == *b"qt  ") || ftyp.is_none() {
+            Container::Mov
+        } else {
+            Container::Mp4
+        };
+        d.moov = moov;
+        d.ftyp = ftyp;
+        d.mp4 = Some(facts);
+    } else if (all_zero || (head.iter().all(|&b| b == 0) && !has_repi(src, len)))
+        && d.container == Container::Unknown
+    {
+        d.container = Container::Empty;
+    }
+
+    // Canon recovery index: in a .DAT, a Canon MP4 without its moov, or a carved piece that
+    // starts with zeros.
+    if matches!(
+        d.container,
+        Container::CanonDat | Container::Mp4 | Container::Mov | Container::Empty
+    ) && d.mp4.as_ref().is_none_or(|m| m.moov != MoovState::Present)
+    {
+        d.canon = canon_facts(src, &d, path);
+        if d.canon.is_some() && d.container == Container::Empty {
+            d.container = Container::CanonDat;
+        }
+    }
+
+    // No header: zeros at the start (a lost header) or media data straight away. Media data
+    // can also start with bytes that happen to parse as a box or two (`wide`, then garbage).
+    let boxes_without_media = d
+        .mp4
+        .as_ref()
+        .is_some_and(|m| m.moov == MoovState::Absent && m.mdat.is_none() && !m.fragmented);
+    if (matches!(d.container, Container::Empty | Container::Unknown) || boxes_without_media)
+        && !all_zero
+        && len > 0
+    {
+        let after_boxes = if boxes_without_media {
+            boxes
+                .iter()
+                .map(|b| b.offset.saturating_add(b.size))
+                .filter(|&e| e <= len)
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        d.head_zero_bytes = if after_boxes > 0 {
+            0
+        } else {
+            head_zeros(src, &head)
+        };
+        // A frame's length prefix starts with zeros; probe from the sector before.
+        let at = (d.head_zero_bytes & !0xfff).max(after_boxes);
+        if d.head_zero_bytes < len {
+            let buf = src
+                .read_vec(at, (len - at).min(HEAD) as usize)
+                .unwrap_or_default();
+            let p = probe::probe_payload(&buf);
+            if let Some(f) = p.frames_at {
+                d.container = Container::Headerless;
+                d.mp4 = None;
+                d.payload_offset = Some(at + f);
+                d.notes
+                    .push(format!("video frames start at byte {}", at + f));
+                d.video = p.codec.clone().map(|codec| VideoFacts {
+                    codec,
+                    profile: p.profile.clone(),
+                    width: p.width.unwrap_or(0),
+                    height: p.height.unwrap_or(0),
+                    chroma: p.chroma.clone(),
+                    bit_depth: p.bit_depth,
+                    nal_length_size: p.nal_length_size,
+                    in_band_parameter_sets: Some(p.in_band_parameter_sets),
+                    fps: None,
+                });
+                d.payload = Some(p);
+            } else if d.head_zero_bytes >= 1 << 20 {
+                d.notes.push(format!(
+                    "the first {:.1} MB are zeros; FootageFix does not recognize the data after them",
+                    d.head_zero_bytes as f64 / 1e6
+                ));
+            }
+        }
+    }
+    if let Some(m) = d.mp4.as_ref().filter(|m| m.moov != MoovState::Present) {
+        d.payload_offset = m.mdat.as_ref().map(|x| x.offset + x.header_len);
+    }
+    if let Some(m) = &d.mp4 {
+        if m.ends_inside_box && m.boxes.last().is_some_and(|b| b.kind.0 != *b"mdat") {
+            let kind = m
+                .boxes
+                .last()
+                .map(|b| b.kind.to_string())
+                .unwrap_or_default();
+            d.notes.push(format!(
+                "The file ends inside its last box ('{kind}'): data after the media was cut \
+                 off. Extra data kept there (for some cameras, stabilization or GPS data) may \
+                 be missing."
+            ));
+        }
+    }
+
+    vendor_hits(&mut d, &head, &tail);
+    video_and_audio(src, &mut d, &head);
+    estimate(&mut d);
+    if opts.decode_check {
+        decode_support(&mut d);
+    } else {
+        hardware_note(&mut d);
+    }
+    d.verdict = verdict(&d);
+    d.advice = advice(&d);
+    d.elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(d)
+}
+
+/// FAT/exFAT boot sector, MBR or GPT at the start.
+fn looks_like_card(head: &[u8]) -> bool {
+    let at = |i: usize, s: &[u8]| head.get(i..i + s.len()) == Some(s);
+    if at(3, b"EXFAT   ") || at(82, b"FAT32   ") || at(54, b"FAT16   ") || at(54, b"FAT12   ") {
+        return true;
+    }
+    if at(512, b"EFI PART") {
+        return true;
+    }
+    if head.len() >= 512 && head[510..512] == [0x55, 0xaa] {
+        return (0..4).any(|i| {
+            let e = &head[446 + 16 * i..446 + 16 * (i + 1)];
+            let lba = u32::from_le_bytes(e[8..12].try_into().unwrap());
+            matches!(e[4], 0x01 | 0x04 | 0x06 | 0x07 | 0x0b | 0x0c | 0x0e | 0xee) && lba > 0
+        });
+    }
+    false
+}
+
+fn has_repi<R: ReadAt + ?Sized>(src: &R, len: u64) -> bool {
+    // Carved pieces may start with up to a few MiB of zeros.
+    let mut pos = 0u64;
+    while pos < len.min(32 << 20) {
+        let n = (len - pos).min(4 << 20) as usize;
+        let Ok(b) = src.read_vec(pos, n) else {
+            return false;
+        };
+        if probe::find(&b, &repi::MAGIC).is_some() {
+            return true;
+        }
+        pos += n as u64;
+    }
+    false
+}
+
+/// Zero bytes at the start of the file. Probes 64 KiB every 1 MiB forwards (at most 512 MiB),
+/// then reads the last window exactly.
+fn head_zeros<R: ReadAt + ?Sized>(src: &R, head: &[u8]) -> u64 {
+    if let Some(i) = head.iter().position(|&b| b != 0) {
+        return i as u64;
+    }
+    let len = src.size();
+    let mut prev = head.len() as u64;
+    let mut pos = prev;
+    for _ in 0..512 {
+        if pos >= len {
+            return len;
+        }
+        let n = (len - pos).min(64 << 10) as usize;
+        let Ok(b) = src.read_vec(pos, n) else {
+            return pos;
+        };
+        if b.iter().any(|&x| x != 0) {
+            // The first non-zero byte is in [prev, pos + n).
+            let Ok(w) = src.read_vec(prev, (pos + n as u64 - prev) as usize) else {
+                return prev;
+            };
+            return prev + w.iter().position(|&x| x != 0).unwrap_or(0) as u64;
+        }
+        prev = pos + n as u64;
+        pos += 1 << 20;
+    }
+    prev
+}
+
+/// Zero bytes at the end of the file. Probes 64 KiB every 1 MiB backwards from the end.
+fn tail_zeros<R: ReadAt + ?Sized>(src: &R, tail: &[u8]) -> u64 {
+    let len = src.size();
+    if tail.is_empty() {
+        return 0;
+    }
+    let tz = tail.iter().rev().take_while(|&&b| b == 0).count() as u64;
+    if tz < tail.len() as u64 {
+        return tz;
+    }
+    // The whole tail is zero: step back in 1 MiB steps (at most 256 probes).
+    let mut zero_from = len - tail.len() as u64;
+    for _ in 0..256 {
+        if zero_from == 0 {
+            return len;
+        }
+        let at = zero_from.saturating_sub(1 << 20);
+        let n = (zero_from - at) as usize;
+        let Ok(b) = src.read_vec(at, n) else {
+            break;
+        };
+        match b.iter().rposition(|&x| x != 0) {
+            Some(i) => return len - (at + i as u64 + 1),
+            None => zero_from = at,
+        }
+    }
+    len - zero_from
+}
+
+fn canon_facts<R: ReadAt + ?Sized>(src: &R, d: &Diagnosis, path: &Path) -> Option<CanonFacts> {
+    let start = d
+        .mp4
+        .as_ref()
+        .and_then(|m| m.mdat.as_ref())
+        .map_or(0, |m| m.offset + m.header_len);
+    let index = repi::walk_window(src, start, CANON_SAMPLE_GROUPS, 32 << 20, &mut |_| true).ok()?;
+    if index.groups.is_empty() {
+        return None;
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let lay = layout::analyze(src, &index, name);
+    let fps = lay.frame_rate.map(|r| r.fps());
+    let first = index.groups.first()?;
+    let last = index.groups.last()?;
+    let walked_to_end = index.groups.len() < CANON_SAMPLE_GROUPS;
+    let span = last.complete_end().saturating_sub(first.header_offset);
+    let frames: u64 = index
+        .groups
+        .iter()
+        .filter(|g| g.kind.0 == *b"vide")
+        .map(|g| g.complete as u64)
+        .sum();
+    let byte_rate = match fps {
+        Some(f) if frames > 0 && span > 0 => Some(span as f64 / (frames as f64 / f)),
+        _ => None,
+    };
+    let mut pattern = Vec::new();
+    for g in &index.groups {
+        if g.kind.0 == *b"vide" {
+            pattern.push(g.kind);
+            break;
+        }
+        pattern.push(g.kind);
+    }
+    Some(CanonFacts {
+        payload_start: index.payload_start(),
+        groups_sampled: index.groups.len(),
+        walked_to_end,
+        recording: Some(lay.describe_plain()),
+        body_code: lay.body_code.map(|c| layout::hex(&c)),
+        brand: lay.brand().map(|b| b.to_string()),
+        fps,
+        byte_rate,
+        pattern,
+        layout: Some(lay),
+    })
+}
+
+fn push_vendor(d: &mut Diagnosis, vendor: &str, evidence: String) {
+    if !d
+        .vendors
+        .iter()
+        .any(|v| v.vendor == vendor && v.evidence == evidence)
+    {
+        d.vendors.push(VendorHit {
+            vendor: vendor.into(),
+            evidence,
+        });
+    }
+}
+
+fn vendor_hits(d: &mut Diagnosis, head: &[u8], tail: &[u8]) {
+    if let Some(b) = d.mp4.as_ref().and_then(|m| m.major_brand) {
+        if let Some((v, e)) = probe::brand_vendor(b) {
+            push_vendor(d, v, e);
+        }
+    }
+    if d.canon.is_some() {
+        push_vendor(d, "Canon", "Canon recovery index (repi)".into());
+        d.camera = d
+            .canon
+            .as_ref()
+            .and_then(|c| c.layout.as_ref())
+            .and_then(|l| l.camera());
+    }
+    let moov_bytes = d.moov.as_ref().map(Atom::to_bytes).unwrap_or_default();
+    if probe::find(&moov_bytes, &crate::select::CANON_UUID).is_some() {
+        push_vendor(d, "Canon", "Canon metadata box (uuid)".into());
+    }
+    // Short codes only in the index; maker strings also in the first 64 KiB and the tail.
+    let head_small = &head[..head.len().min(64 << 10)];
+    for (sig, vendor, evidence) in probe::STRING_SIGNATURES {
+        let in_moov = probe::find(&moov_bytes, sig).is_some();
+        let in_raw =
+            sig.len() >= 5 && (probe::find(head_small, sig).or(probe::find(tail, sig))).is_some();
+        if in_moov || in_raw {
+            push_vendor(d, vendor, evidence.to_string());
+        }
+    }
+    let ext_vendor = match d.extension.as_deref() {
+        Some("rsv") => Some(("Sony", "file extension .RSV (Sony interrupted recording)")),
+        Some("mdt") => Some((
+            "Panasonic",
+            "file extension .MDT (Panasonic interrupted recording)",
+        )),
+        Some("insv") => Some(("Insta360", "file extension .insv")),
+        Some("lrf") => Some(("DJI", "file extension .LRF (DJI low-resolution proxy)")),
+        Some("r3d") => Some(("RED", "file extension .R3D")),
+        Some("braw") => Some(("Blackmagic", "file extension .braw")),
+        _ => None,
+    };
+    if let Some((v, e)) = ext_vendor {
+        push_vendor(d, v, e.into());
+    }
+    if d.container == Container::R3d {
+        push_vendor(d, "RED", "RED file header".into());
+    }
+    if d.camera.is_none() {
+        // The first vendor with real evidence names the camera maker.
+        d.camera = d.vendors.first().map(|v| match v.vendor.as_str() {
+            "OBS" => "OBS Studio (screen recording)".into(),
+            "Apple" => "Apple device (iPhone, iPad or Mac)".into(),
+            other => format!("{other} camera"),
+        });
+    }
+}
+
+fn video_and_audio<R: ReadAt + ?Sized>(src: &R, d: &mut Diagnosis, head: &[u8]) {
+    // From the index.
+    if let Some(moov) = &d.moov {
+        let traks: Vec<&Atom> = moov
+            .children()
+            .iter()
+            .filter(|a| a.kind.0 == *b"trak")
+            .collect();
+        let tracks = d.mp4.as_ref().map(|m| m.tracks.clone()).unwrap_or_default();
+        for (trak, t) in traks.iter().zip(&tracks) {
+            if t.handler.0 == *b"vide" && d.video.is_none() {
+                if let Some(entry) = probe::sample_entry(trak) {
+                    let mut v = probe::video_from_entry(t.codec, &entry).unwrap_or_default();
+                    if v.codec.is_empty() {
+                        v.codec = probe::codec_name(t.codec);
+                    }
+                    v.fps = t
+                        .sample_duration
+                        .filter(|&s| s > 0)
+                        .map(|s| t.timescale as f64 / s as f64);
+                    if let (Some(ls), true) = (v.nal_length_size, t.samples_in_file > 0) {
+                        let loc = crate::mp4::remux::read_track(0, trak, d.file_size)
+                            .ok()
+                            .map(|tt| (tt.offsets[0], tt.sizes[0]));
+                        if let Some((o, s)) = loc {
+                            v.in_band_parameter_sets = Some(probe::sample_has_parameter_sets(
+                                src,
+                                o,
+                                s,
+                                ls,
+                                v.codec == "HEVC",
+                            ));
+                        }
+                    }
+                    d.video = Some(v);
+                }
+            }
+            if t.handler.0 == *b"soun" && d.audio.is_none() {
+                d.audio = t.audio.clone();
+            }
+        }
+    }
+    // From the Canon index.
+    if d.video.is_none() {
+        if let Some(lay) = d.canon.as_ref().and_then(|c| c.layout.as_ref()) {
+            d.video = Some(VideoFacts {
+                codec: match lay.codec.map(|c| c.0) {
+                    Some(c) if c == *b"hvc1" => "HEVC".into(),
+                    Some(c) if c == *b"avc1" => "H.264".into(),
+                    _ => "unknown".into(),
+                },
+                fps: lay.frame_rate.map(|r| r.fps()),
+                in_band_parameter_sets: Some(false),
+                nal_length_size: Some(4),
+                ..Default::default()
+            });
+            if lay.pcm_streams > 0 {
+                let bits = if lay.pcm_frame_bytes == 3 { 24 } else { 16 };
+                d.audio = Some(if lay.pcm_frame_bytes == 3 {
+                    format!("{} x {bits}-bit PCM, 48 kHz", lay.pcm_streams)
+                } else {
+                    format!("{bits}-bit stereo PCM, 48 kHz")
+                });
+            } else if lay.shape(b"aac ").is_some() {
+                d.audio = Some("AAC".into());
+            }
+        }
+    }
+    // From the payload bytes, when there is no usable index.
+    if d.payload.is_some() {
+        return;
+    }
+    let no_index = d.mp4.as_ref().is_some_and(|m| m.moov != MoovState::Present);
+    let raw = matches!(d.container, Container::RawH264 | Container::RawHevc);
+    if (no_index && d.canon.is_none()) || raw {
+        let start = d
+            .mp4
+            .as_ref()
+            .and_then(|m| m.mdat.as_ref())
+            .map_or(0, |m| (m.offset + m.header_len) as usize)
+            .min(head.len());
+        let p = probe::probe_payload(&head[start..]);
+        if d.video.is_none() {
+            if let Some(codec) = &p.codec {
+                d.video = Some(VideoFacts {
+                    codec: codec.clone(),
+                    profile: p.profile.clone(),
+                    width: p.width.unwrap_or(0),
+                    height: p.height.unwrap_or(0),
+                    chroma: p.chroma.clone(),
+                    bit_depth: p.bit_depth,
+                    nal_length_size: p.nal_length_size,
+                    in_band_parameter_sets: Some(p.in_band_parameter_sets),
+                    fps: None,
+                });
+            }
+        }
+        if d.audio.is_none() && p.adts_audio {
+            d.audio = Some("AAC (ADTS)".into());
+        }
+        d.payload = Some(p);
+    }
+}
+
+fn estimate(d: &mut Diagnosis) {
+    // A readable index says exactly what was recorded.
+    if let Some(t) = d.video_track() {
+        if d.mp4.as_ref().is_some_and(|m| m.moov == MoovState::Present) {
+            d.estimate = Some(Estimate {
+                seconds: t.seconds,
+                frames: Some(t.samples),
+                basis: "the file's own index".into(),
+            });
+            return;
+        }
+    }
+    if let Some(c) = &d.canon {
+        if let (Some(rate), Some(fps)) = (c.byte_rate, c.fps) {
+            let end = d.file_size.saturating_sub(d.tail_zero_bytes);
+            let bytes = end.saturating_sub(c.payload_start) as f64;
+            let seconds = bytes / rate;
+            d.estimate = Some(Estimate {
+                seconds,
+                frames: Some((seconds * fps).round() as u64),
+                basis: format!(
+                    "recording bytes divided by the data rate of the first {} groups",
+                    c.groups_sampled
+                ),
+            });
+        }
+    }
+}
+
+/// The processor name, when the system reports it.
+fn machine_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "machdep.cpu.brand_string"])
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!s.is_empty()).then_some(s)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+fn hardware_note(d: &mut Diagnosis) {
+    let Some(v) = &d.video else {
+        return;
+    };
+    if !v.is_hevc_422_10bit() {
+        return;
+    }
+    let machine = machine_name();
+    // Research (§1): 10-bit 4:2:2 HEVC needs hardware decode, available from Apple M1 Pro on.
+    let unlikely = machine.as_deref().is_some_and(|m| {
+        m.contains("Intel") || m.trim() == "Apple M1" || m.trim() == "Apple M1 (Virtual)"
+    });
+    d.decode.hardware_unlikely = unlikely;
+    d.decode.machine = machine;
+    d.decode.hardware_note = Some(
+        "10-bit 4:2:2 HEVC needs hardware decoding (Apple M1 Pro or newer, recent Intel Quick \
+         Sync, NVIDIA RTX 50 series). Without it, Premiere and VLC stutter or refuse the file, \
+         and DaVinci Resolve (free) on Windows cannot decode it in hardware."
+            .into(),
+    );
+}
+
+fn decode_support(d: &mut Diagnosis) {
+    hardware_note(d);
+    let healthy_index = d.mp4.as_ref().is_some_and(|m| {
+        m.moov == MoovState::Present
+            && m.samples_past_end == 0
+            && !m.offsets_wrapped
+            && m.tracks.iter().any(|t| t.handler.0 == *b"vide")
+    });
+    if !healthy_index || !d.decode.ffmpeg_found {
+        return;
+    }
+    if let Some(c) = crate::ffmpeg::first_frame(&d.path) {
+        d.decode.first_frame_decodes = Some(c.errors == 0 && !c.open_failed);
+        d.decode.decode_error = c.first_error;
+    }
+}
+
+fn secs(s: f64) -> String {
+    if s >= 3600.0 {
+        format!(
+            "{}:{:02}:{:02}",
+            (s / 3600.0) as u64,
+            (s / 60.0) as u64 % 60,
+            s as u64 % 60
+        )
+    } else if s >= 60.0 {
+        format!("{}:{:02}", (s / 60.0) as u64, s as u64 % 60)
+    } else {
+        format!("{s:.1} s")
+    }
+}
+
+fn what_it_is(d: &Diagnosis) -> String {
+    match (&d.camera, &d.canon) {
+        (_, Some(c)) => c
+            .recording
+            .clone()
+            .unwrap_or_else(|| "a Canon recording".into()),
+        (Some(cam), None) => format!("{} from {cam}", d.container.describe()),
+        (None, None) => d.container.describe().to_string(),
+    }
+}
+
+fn verdict(d: &Diagnosis) -> Verdict {
+    use VerdictKind as K;
+    let v = |kind, message: String| Verdict { kind, message };
+    let name = d
+        .path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    if d.file_size == 0 {
+        return v(
+            K::Empty,
+            format!(
+                "{name} is empty (0 bytes). The recording is not in this file. If it came from a \
+                 memory card, the data may still be on the card: search an image of the card \
+                 with `footagefix fix <card image>`."
+            ),
+        );
+    }
+    match d.container {
+        Container::Empty => {
+            return v(
+                K::Empty,
+                format!(
+                    "{name} holds only zero bytes where the recording should be. The data is not \
+                     in this file. Search the card it came from (`footagefix fix <card image>`)."
+                ),
+            );
+        }
+        Container::Image => {
+            return v(K::NotAVideo, format!("{name} is a photo, not a video."));
+        }
+        Container::CardImage => return card_verdict(&d.path),
+        Container::Headerless => {
+            let codec = d
+                .video
+                .as_ref()
+                .map_or("video".to_string(), |v| format!("{} video", v.codec));
+            let start = if d.head_zero_bytes >= 4096 {
+                format!(
+                    "The first {:.1} MB of {name} are zeros: the file header and index were \
+                     lost.",
+                    d.head_zero_bytes as f64 / 1e6
+                )
+            } else {
+                format!("{name} has no file header: it starts directly with media data.")
+            };
+            return v(
+                K::MissingIndex,
+                format!(
+                    "{start} The data after it looks like {codec} frames, so most of the \
+                     recording is probably still there. Rebuilding it needs a healthy clip \
+                     from the same camera with the same settings."
+                ),
+            );
+        }
+        Container::Unknown => {
+            return v(
+                K::NotAVideo,
+                format!("{name} is not a video file FootageFix recognizes."),
+            );
+        }
+        Container::Mxf => {
+            return v(
+                K::Unsupported,
+                format!("{name} is an MXF video. FootageFix cannot check or repair MXF files yet."),
+            );
+        }
+        Container::Avi => {
+            return v(
+                K::Unsupported,
+                format!("{name} is an AVI video. FootageFix cannot check or repair AVI files yet."),
+            );
+        }
+        Container::MpegTs | Container::MpegPs => {
+            return v(
+                K::Unsupported,
+                format!(
+                    "{name} is an {}. These streams need no index: a player such as VLC opens \
+                     them, and a cut-off file plays up to the cut.",
+                    d.container.describe()
+                ),
+            );
+        }
+        Container::Matroska | Container::WebM => {
+            return v(
+                K::Unsupported,
+                format!(
+                    "{name} is a {}. FootageFix cannot check these yet. They play without their \
+                     index (seeking may be slow); try VLC.",
+                    d.container.describe()
+                ),
+            );
+        }
+        Container::R3d => {
+            return v(
+                K::Unsupported,
+                format!("{name} is a RED camera file. FootageFix cannot repair R3D files."),
+            );
+        }
+        Container::RawH264 | Container::RawHevc => {
+            return v(
+                K::Unsupported,
+                format!(
+                    "{name} is a {}. Nothing is missing from the stream itself; it needs a \
+                     container to play in most players.",
+                    d.container.describe()
+                ),
+            );
+        }
+        _ => {}
+    }
+    let what = what_it_is(d);
+    if let Some(c) = &d.canon {
+        let lost_tail = if d.tail_zero_bytes > 0 {
+            " The end of the file is empty (zeros): the camera reserved the space but never \
+             wrote it."
+        } else {
+            ""
+        };
+        let _ = c;
+        return v(
+            K::MissingIndex,
+            format!(
+                "This is an unfinished Canon recording ({what}). The camera stopped before it \
+                 wrote the index that players need. The video is still in the file, and \
+                 Canon's recovery index lists every frame, so it can be rebuilt.{lost_tail}"
+            ),
+        );
+    }
+    let Some(m) = &d.mp4 else {
+        return v(
+            K::NotAVideo,
+            format!("{name} is not a video file FootageFix recognizes."),
+        );
+    };
+    if d.container == Container::CanonDat {
+        return v(
+            K::Unsupported,
+            "This is an unfinished Canon recording from a body that does not write a recovery \
+             index (repi), such as the EOS R or M50 Mark II. FootageFix cannot rebuild these yet. \
+             Keep the file unchanged."
+                .into(),
+        );
+    }
+    match m.moov {
+        MoovState::Present => {
+            if m.fragmented && !m.last_fragment_complete {
+                return v(
+                    K::Truncated,
+                    format!(
+                        "This {what} was cut off inside its last fragment. Everything before it \
+                         should play."
+                    ),
+                );
+            }
+            if m.samples_past_end > 0 {
+                let lost = d
+                    .video_track()
+                    .map(|t| t.seconds - t.seconds_in_file)
+                    .unwrap_or(0.0);
+                return v(
+                    K::Truncated,
+                    format!(
+                        "This {what} ends early: its index lists {} samples past the end of the \
+                         file (about {} of video). The rest can be rebuilt without them.",
+                        m.samples_past_end,
+                        secs(lost)
+                    ),
+                );
+            }
+            if m.offsets_wrapped {
+                return v(
+                    K::DamagedIndex,
+                    format!(
+                        "This {what} is larger than 4 GiB but its index uses 32-bit offsets, so \
+                         every position past 4 GiB points to the wrong place. It can be fixed by \
+                         rewriting the index."
+                    ),
+                );
+            }
+            if !m.tracks.iter().any(|t| t.handler.0 == *b"vide") {
+                return v(
+                    K::NotAVideo,
+                    format!("{name} has no video track (it may be an audio-only file)."),
+                );
+            }
+            if d.decode.first_frame_decodes == Some(false) {
+                let e = d.decode.decode_error.clone().unwrap_or_default();
+                return v(
+                    K::DamagedData,
+                    format!(
+                        "This {what} has a complete index, but its first frame does not decode \
+                         here ({e})."
+                    ),
+                );
+            }
+            let hard = d.video.as_ref().is_some_and(VideoFacts::is_hevc_422_10bit)
+                && (d.decode.hardware_unlikely || d.decode.first_frame_decodes.is_none());
+            if hard {
+                return v(
+                    K::HealthyButHard,
+                    "This file is not broken. It is 10-bit 4:2:2 HEVC video, which this \
+                     computer may not be able to play smoothly. Open it in software that \
+                     decodes it (for example DaVinci Resolve Studio or VLC), or make an \
+                     editable copy (for example ProRes) on a computer that can."
+                        .into(),
+                );
+            }
+            v(
+                K::Healthy,
+                format!(
+                    "This {what} looks healthy: its index is complete and lists {} track(s). It \
+                     does not need repairing.",
+                    m.tracks.len()
+                ),
+            )
+        }
+        MoovState::Absent if m.fragmented => v(
+            K::MissingIndex,
+            format!(
+                "This {what} is a fragmented recording whose header (moov) is missing. Its \
+                 fragments are still in the file."
+            ),
+        ),
+        MoovState::Absent => {
+            // Empty when the zeros at the end reach back to the start of the payload.
+            let data_end = d.file_size.saturating_sub(d.tail_zero_bytes);
+            let empty = m
+                .mdat
+                .as_ref()
+                .is_none_or(|x| x.payload_in_file == 0 || data_end <= x.offset + x.header_len);
+            if empty {
+                return v(
+                    K::Empty,
+                    format!(
+                        "{name} has a file header but no recorded data. The data is not in this \
+                         file."
+                    ),
+                );
+            }
+            v(
+                K::MissingIndex,
+                format!(
+                    "This {what} was cut off before its index (moov) was written. The video \
+                     data is still in the file. Rebuilding it needs a healthy clip from the same \
+                     camera with the same settings (resolution, frame rate, codec)."
+                ),
+            )
+        }
+        MoovState::Truncated => v(
+            K::MissingIndex,
+            format!(
+                "This {what} was cut off inside its index (moov), which is at the end of the \
+                 file. The video data before it is still there."
+            ),
+        ),
+        MoovState::Damaged => v(
+            K::DamagedIndex,
+            format!(
+                "This {what} has an index (moov) that cannot be read: {}.",
+                m.moov_error.as_deref().unwrap_or("unknown error")
+            ),
+        ),
+    }
+}
+
+/// In-camera and vendor-tool advice, worded from `docs/research/video-repair-market.md`.
+fn advice(d: &Diagnosis) -> Vec<Advice> {
+    if d.is_healthy() || matches!(d.verdict.kind, VerdictKind::NotAVideo) {
+        return Vec::new();
+    }
+    let has = |v: &str| d.vendors.iter().any(|h| h.vendor == v);
+    let mut out = Vec::new();
+    let mut add = |vendor: &str, message: &str, before_offload: bool| {
+        out.push(Advice {
+            vendor: vendor.into(),
+            message: message.into(),
+            before_offload,
+        })
+    };
+    if has("Sony") {
+        add(
+            "Sony",
+            "If this was recorded on a Sony pro camcorder (FX6, FX9, F55, PMW), put the card \
+             back in the camera and accept \"Restore Media\" when it starts. Do this before you \
+             copy anything off: after offload the camera can no longer restore the clip.",
+            true,
+        );
+    }
+    if has("Panasonic") {
+        add(
+            "Panasonic",
+            "Panasonic GH6, GH7, S5II and S5IIX can repair MOV and Apple ProRes recordings in the \
+             camera (Playback, Edit Image, Video Repair). It does not work for MP4 recordings. \
+             Use the same camera, with free space on the card.",
+            true,
+        );
+    }
+    if has("GoPro") {
+        add(
+            "GoPro",
+            "Put the card back in the GoPro and turn it on. If it shows the SOS or repair icon, \
+             press any button and the camera repairs the file.",
+            true,
+        );
+    }
+    if has("DJI") {
+        add(
+            "DJI",
+            "Put the card back in the drone and switch it off and on: many DJI drones restore an \
+             interrupted file at start-up. The last 2 to 3 seconds are usually lost. The .LRF \
+             file next to it is a low-resolution copy.",
+            true,
+        );
+    }
+    if has("Atomos") {
+        add(
+            "Atomos",
+            "Put the drive back in the Atomos recorder: on restart or playback it offers to \
+             recover the file (all but the last few seconds).",
+            true,
+        );
+    }
+    if has("Insta360") {
+        add(
+            "Insta360",
+            "Insta360 offers a free official tool, Insta360 File Repair. For .insv files it \
+             needs a healthy clip from the same camera.",
+            false,
+        );
+    }
+    if has("RED") || d.container == Container::R3d {
+        add(
+            "RED",
+            "Use REDUNDEAD, RED's free recovery tool, then trim in REDCINE-X.",
+            false,
+        );
+    }
+    if has("ARRI") {
+        add(
+            "ARRI",
+            "Finish the MXF with ARRI Reference Tool CLI: art-cmd copy --input <file>.mxf \
+             --output <new>.mxf",
+            false,
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn diag(bytes: &[u8], name: &str) -> Diagnosis {
+        diagnose_source(
+            Path::new(name),
+            bytes,
+            &DiagnoseOptions {
+                decode_check: false,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn empty_and_zero_files() {
+        let d = diag(&[], "a.mp4");
+        assert_eq!(d.verdict.kind, VerdictKind::Empty);
+        let d = diag(&vec![0u8; 3 << 20], "b.mp4");
+        assert_eq!(d.container, Container::Empty);
+        assert_eq!(d.verdict.kind, VerdictKind::Empty);
+        assert_eq!(d.tail_zero_bytes, 3 << 20);
+    }
+
+    #[test]
+    fn photos_and_unknown() {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
+        jpeg.extend(vec![7u8; 1000]);
+        let d = diag(&jpeg, "x.jpg");
+        assert_eq!(d.container, Container::Image);
+        assert_eq!(d.verdict.kind, VerdictKind::NotAVideo);
+        let d = diag(&[9u8; 5000], "x.bin");
+        assert_eq!(d.verdict.kind, VerdictKind::NotAVideo);
+    }
+
+    #[test]
+    fn mp4_without_moov_is_missing_index() {
+        let mut f = Atom::leaf(b"ftyp", b"isom\0\0\x02\0isomiso2mp41".to_vec()).to_bytes();
+        f.extend_from_slice(&[0, 0, 0, 0]);
+        f.extend_from_slice(b"mdat");
+        f.extend(vec![0x55u8; 100_000]);
+        let d = diag(&f, "phone.mp4");
+        assert_eq!(d.container, Container::Mp4);
+        assert_eq!(d.mp4.as_ref().unwrap().moov, MoovState::Absent);
+        assert_eq!(d.verdict.kind, VerdictKind::MissingIndex);
+    }
+
+    /// Length-prefixed H.264 frames: AUD + IDR slice, `n` times.
+    fn h264_frames(n: usize) -> Vec<u8> {
+        let mut v = Vec::new();
+        for _ in 0..n {
+            v.extend_from_slice(&[0, 0, 0, 2, 0x09, 0xf0]);
+            v.extend_from_slice(&[0, 0, 0, 40, 0x65]);
+            v.extend(vec![0x88u8; 39]);
+        }
+        v
+    }
+
+    #[test]
+    fn zeroed_head_with_frames_is_headerless() {
+        let mut f = vec![0u8; 5 << 20];
+        f.extend(h264_frames(50));
+        let d = diag(&f, "lost_header.mov");
+        assert_eq!(d.container, Container::Headerless);
+        assert_eq!(
+            d.head_zero_bytes,
+            (5 << 20) + 3,
+            "the length prefix starts with zeros"
+        );
+        assert_eq!(d.payload_offset, Some(5 << 20));
+        assert_eq!(d.verdict.kind, VerdictKind::MissingIndex);
+        assert_eq!(d.video.as_ref().unwrap().codec, "H.264");
+        // One leading zero byte is not a lost header.
+        let mut g = vec![0u8];
+        g.extend(vec![0x37u8; 10_000]);
+        assert_eq!(diag(&g, "x.bin").container, Container::Unknown);
+    }
+
+    #[test]
+    fn mdat_size_placeholder_runs_to_the_end() {
+        let mut f = Atom::leaf(b"ftyp", b"qt  \0\0\x02\0qt  ".to_vec()).to_bytes();
+        f.extend_from_slice(&[0, 0, 0, 8]);
+        f.extend_from_slice(b"mdat");
+        for _ in 0..3 {
+            f.extend_from_slice(&1000u32.to_be_bytes());
+            f.extend_from_slice(b"icpf");
+            f.extend(vec![0x21u8; 992]);
+        }
+        let d = diag(&f, "proxy.mov");
+        let m = d.mp4.as_ref().unwrap().mdat.as_ref().unwrap();
+        assert!(m.size_placeholder);
+        assert_eq!(m.payload_in_file, 3000);
+        assert_eq!(d.verdict.kind, VerdictKind::MissingIndex);
+        assert_eq!(d.video.as_ref().unwrap().codec, "Apple ProRes");
+    }
+
+    #[test]
+    fn card_image_boot_sector() {
+        let mut img = vec![0u8; 1 << 16];
+        img[3..11].copy_from_slice(b"EXFAT   ");
+        let d = diag(&img, "card.img");
+        assert_eq!(d.container, Container::CardImage);
+        assert_eq!(d.verdict.kind, VerdictKind::CardImage);
+    }
+
+    #[test]
+    fn tail_zero_probe_steps_back() {
+        let mut f = vec![1u8; 5 << 20];
+        let len = f.len();
+        for b in &mut f[len - (3 << 20) - 17..] {
+            *b = 0;
+        }
+        let tail = f[len - (1 << 20)..].to_vec();
+        assert_eq!(tail_zeros(f.as_slice(), &tail), (3 << 20) + 17);
+    }
+}

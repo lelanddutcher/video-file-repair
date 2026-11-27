@@ -1,0 +1,316 @@
+# Repair pipeline (Phase 2.1)
+
+Status: built in P2.1 (branch `feat/strategy-pipeline`), 2026-11-27. Spec: `docs/research/video-repair-market.md` §7.
+
+## 1. What this is
+
+FootageFix started as a Canon `.DAT` repair tool. A `.DAT` is a recording the camera did not finish:
+the media bytes are there, but the index (`moov`) that players need is missing. Phase 2 grows
+FootageFix into a tool for any broken camera, phone, drone or screen-recording file.
+
+The pipeline is the new top-level entry point of the engine (`footagefix-core`). The CLI command
+`footagefix fix <file|folder|image>` and, later, the desktop app call it. It runs automatically:
+
+1. **Diagnose** the input. Read only; fast; no output file.
+2. **Try strategies**, least invasive first. Each strategy writes a new candidate file.
+3. **Score** each candidate with the same rules. Keep the best; delete the others.
+4. **Report** what was recovered, what was lost and why, and which strategy won.
+
+The old commands (`repair`, `inspect`, `scan`) keep working unchanged. The Canon engine becomes
+two strategies inside the pipeline. The input is never opened for writing.
+
+## 2. Modules
+
+| Module (`crates/footagefix-core/src/`) | Holds |
+|---|---|
+| `diagnose/` | `Diagnosis` and `diagnose()`: container, vendor, bitstream, decode check, verdict, advice. |
+| `pipeline/mod.rs` | `Strategy` trait, `Applicability`, `Candidate`, `PipelineEvent`, the runner `fix()`. |
+| `pipeline/tests.rs` | Runner tests with fake strategies. |
+| `ffmpeg.rs` | Optional decode checks through an installed `ffmpeg` (never needed to repair). |
+| `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
+| `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
+| `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
+| `pipeline/report.rs` | `FixReport`: the honest loss report. |
+| `mp4/remux.rs` | Truncates and re-points an existing `moov`'s sample tables. |
+| `scan/` | **Owned by another agent.** The generic unindexed-`mdat` scanner (implements §7). |
+
+## 3. Diagnosis
+
+`diagnose(path) -> Result<Diagnosis>`. Target: under 2 s on a 40 GB file. It reads the first
+4 MiB, the last 1 MiB, the top-level box headers (16 bytes each), the `moov` when one exists
+(at most 64 MiB), and a few 64 KiB probes. It never walks the whole file.
+
+```rust
+pub struct Diagnosis {
+    pub path: PathBuf,
+    pub file_size: u64,
+    pub extension: Option<String>,
+    pub container: Container,          // see below
+    pub mp4: Option<Mp4Facts>,          // box tree, moov state, stco/co64, fragments, tracks
+    pub canon: Option<CanonFacts>,      // repi groups sampled, family, body, est. duration
+    pub vendors: Vec<VendorHit>,        // { vendor, evidence } — every signature found
+    pub camera: Option<String>,         // best guess, e.g. "Canon EOS R5 Mark II"
+    pub video: Option<VideoFacts>,      // codec, profile, size, fps, chroma, bit depth,
+                                        // NAL length size, in-band VPS/SPS/PPS
+    pub audio: Option<String>,          // "4 x 24-bit PCM 48 kHz", "AAC stereo"
+    pub decode: DecodeSupport,          // ffmpeg found? first frame decodes? hardware note
+    pub estimate: Option<Estimate>,     // { seconds, frames, basis } — what a full repair
+                                        // should recover
+    pub tail_zero_bytes: u64,           // zeros at the end (never written)
+    pub verdict: Verdict,               // kind + one plain sentence
+    pub advice: Vec<Advice>,            // in-camera fixes, "before you copy anything off"
+    pub strategies: Vec<(StrategyId, Applicability)>,
+    pub notes: Vec<String>,
+}
+```
+
+`Container`: `Mp4`, `Mov`, `CanonDat`, `FragmentedMp4`, `Mxf`, `Avi`, `MpegTs`, `Matroska`,
+`WebM`, `R3d`, `MpegPs`, `RawH264`, `RawHevc`, `Headerless` (media data with no file header:
+zeroed head, payload-only piece), `CardImage`, `Image` (JPEG/PNG/HEIF/RAW/EXR), `Empty`,
+`Unknown`. `payload_offset` says where media data starts when there is no usable index;
+`head_zero_bytes`/`tail_zero_bytes` measure zeroed ends.
+
+Headerless detection (no index, no `repi`): a run of length-prefixed H.264/HEVC NAL units
+(four with a slice, or three large slices), eight one-NAL frames at most 16 KiB apart (DJI,
+GoPro), or two ProRes `icpf` frames. NAL units must end inside the 4 MiB read.
+
+`Verdict.kind`: `Healthy`, `HealthyButHard` (plays elsewhere; this computer may not decode it,
+for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `DamagedIndex`, `Empty`,
+`NotAVideo`, `CardImage`, `Unsupported`.
+
+Advice comes only from the research doc (§1–§4): Sony pro "Restore Media" (in camera, before
+offload), Panasonic "Video Repair" (MOV/ProRes only), GoPro SOS, DJI power-cycle with the card
+in, Atomos recovery prompt, Insta360 File Repair, RED REDUNDEAD, ARRI Reference Tool (ART).
+
+## 4. Strategy trait and runner
+
+```rust
+pub enum Applicability {
+    Applicable { why: String },
+    NeedsReference { why: String },   // would apply with a healthy clip from the same camera
+    NotApplicable { why: String },
+}
+
+pub trait Strategy: Send + Sync {
+    fn id(&self) -> StrategyId;                       // "remux", "canon_repi", ...
+    fn applies(&self, d: &Diagnosis, ctx: &Context) -> Applicability;
+    fn run(&self, d: &Diagnosis, ctx: &Context, out: &Path,
+           events: &mut dyn FnMut(&PipelineEvent)) -> Result<Outcome>;  // cancel: ctx.cancel
+}
+
+pub enum Outcome {
+    Candidate(Candidate),             // a new file at `out`
+    Expanded { items: Vec<ExpandedItem>, notes: Vec<String> },
+                                      // card image → recordings { path, hint, reference }
+}
+
+pub struct Candidate {
+    pub strategy: StrategyId,
+    pub path: PathBuf,
+    pub expected: Expectation,        // { frames, seconds, basis } the strategy's index promised
+    pub losses: Vec<Loss>,            // { seconds: Option<f64>, message } in plain words
+    pub dropped_bytes: u64,           // input bytes not placed in any track
+    pub detail: Option<Box<RepairReport>>, // Canon engine's report, when it made the file
+    pub notes: Vec<String>,
+}
+```
+
+`Context` carries the user's reference (`File`/`Dir`/`Auto`/`Builtin`), `RepairOptions`
+pass-through (rotation, read-error policy, recording hint), the work folder, the output folder,
+the scanner (if built), the cancel flag, and the Canon index (walked once, shared by both
+Canon strategies).
+
+Order (least invasive first):
+
+| # | Strategy | Applies when | Implementation |
+|---|---|---|---|
+| 1 | `remux` | MP4/MOV with a readable `moov` that is damaged: samples past the end of the file, 32-bit `stco` offsets that wrapped in a file over 4 GiB, `moov` after `mdat`. | Pure Rust (`mp4/remux.rs`): keep the `moov`, cut each track's tables to the samples inside the file, unwrap offsets, write `co64`, copy the payload. No ffmpeg. |
+| 2 | `canon_repi` | Canon `repi` index found. | Existing engine, `ReferenceSource` from the user (`File`, `Dir`) or `Auto`. |
+| 3 | `builtin_profile` | Canon `repi` found and a built-in profile may fit. | Existing engine, `ReferenceSource::Builtin`. |
+| 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs track templates from a reference clip (P2.1) and the scanner (§8). Scans `payload_offset..` the end of the data. | Scanner output → `TrackPlan`s → existing `mp4::writer`. |
+| 5 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
+| 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
+
+"Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
+`generic_scan` with a user clip for everything else.
+
+Runner rules:
+
+- Every strategy writes into a hidden work folder next to the output
+  (`.<stem>.footagefix-work/<strategy>.mp4`). The input is opened read-only.
+- After each candidate, the runner scores it. If it is **complete** (all gates pass, frames
+  equal the index and all decode, duration within 2 % of the expectation, no decode errors,
+  A/V in sync), the
+  runner stops: later strategies are more invasive and cannot do better. `--try-all` runs every
+  applicable strategy anyway.
+- The winner is renamed to the output path. Losers are deleted, or moved next to the output as
+  `<stem>_repaired.<strategy>.MP4` with `--keep-candidates`. The work folder is removed.
+- A strategy error is recorded as a failed attempt; the next strategy runs. Cancel deletes
+  everything the run wrote.
+
+## 5. Scorer
+
+`measure(path, opts) -> Measurements` parses the candidate with our own box parser and, when
+ffmpeg is installed, decodes it. `score(&Measurements, &Expectation, &Diagnosis) -> Score` is pure
+and deterministic.
+
+Hard gates (fail = rejected):
+
+1. The file opens with our parser (`ftyp`, `moov`, every track's sample table).
+2. Every sample lies inside the file.
+3. A file over 4 GiB uses `co64` (a 32-bit `stco` there silently corrupts the file).
+4. No track has zero samples; there is a video track.
+
+Points (max 1000):
+
+| Points | Measure |
+|---|---|
+| 400 | Recovered video duration ÷ estimate (from the index, else `mdat` bytes ÷ byte rate). ≥ 98 % counts as full. |
+| 200 | Video frames ÷ frames the index promised (or the estimate). More frames than promised also loses points; frames the decoder does not output (full decode, `-progress` count) count as missing. |
+| 250 | Decode errors: `ffmpeg -v error -f null -` over the whole file when it is under 2 GB, else 3 × 2 s samples (10 %, 50 %, 90 %) and the last 2 s. 0 errors = 250; unchecked = 125 for every candidate. |
+| 100 | Every audio track's duration within one video frame of the video. |
+| 50  | First video sample is a keyframe and no two keyframes are more than 10 s apart. |
+
+Ties: fewer dropped bytes, then more tracks, then the earlier strategy. `Score.explain` lists one
+plain sentence per line, for example "frames 7 205 of 7 205 (index)".
+
+## 6. Report
+
+```rust
+pub struct FixReport {
+    pub input: PathBuf,
+    pub diagnosis: Diagnosis,
+    pub result: FixResult,            // Repaired | NothingToRepair | Failed | Expanded
+    pub output: Option<PathBuf>,
+    pub winner: Option<StrategyId>,
+    pub attempts: Vec<Attempt>,       // every strategy: skipped/failed/scored + kept/deleted
+    pub recovered: Option<Recovered>, // duration, frames, tracks in plain words
+    pub lost: Vec<Loss>,              // "The last 0.40 s (12 frames) were never completely written"
+    pub summary: Vec<String>,         // plain sentences, first one answers "did it work?"
+    pub repair: Option<RepairReport>, // Canon engine detail when it made the winner
+    pub children: Vec<FixReport>,     // card image: one per recovered recording
+}
+```
+
+Losses come from the winning strategy (truncated tail, damaged regions, unreadable sectors,
+samples past the end of the file) and from the estimate (recovered vs expected, only when the
+strategy had no index of its own). Trimmed audio, empty tail space and dropped boxes are notes,
+not losses.
+
+`--no-decode` turns ffmpeg off everywhere (diagnosis and scoring).
+
+Remux details learned while building it:
+
+- Cut B-frame video at a **display-closed** point: the largest prefix whose display times all
+  come before every later frame's. Otherwise players drop the frames shown after missing ones.
+- Shorten an existing single edit (`elst`) by exactly the media removed. Recomputing it from
+  the media time breaks the writer's convention (B-frame shift vs AAC priming).
+
+## 7. Event stream (for the app)
+
+`PipelineEvent`, JSON with `#[serde(tag = "event", rename_all = "snake_case")]`, one per line
+with `--json`:
+
+`input {path}` (each folder member or card recording), `diagnosed {diagnosis}`,
+`strategy_skipped {strategy, reason}`,
+`strategy_started {strategy, message}`, `phase {strategy, message}`,
+`progress {strategy, stage, done, total}`, `note {strategy, message}`,
+`strategy_failed {strategy, reason}`, `scored {strategy, score}`,
+`chosen {strategy, output}`, then the CLI prints `result {fix: FixReport}`.
+
+Canon engine events are translated into `phase`/`progress`/`note`.
+
+## 8. Interface for the unindexed scanner (`src/scan/`, other agent)
+
+Defined in `pipeline/generic.rs` (`footagefix_core::pipeline::generic`). This is the final text;
+an oracle scanner in `tests/pipeline.rs` proves the moov build decodes every frame:
+
+```rust
+use std::ops::Range;
+use std::sync::atomic::AtomicBool;
+use crate::{FourCC, Result};
+use crate::read_at::ReadAt;
+
+/// One output track the scanner may assign bytes to. Built from a reference clip's `trak`
+/// (or, later, from in-band parameter sets).
+#[derive(Clone, Debug)]
+pub struct TrackTemplate {
+    pub handler: FourCC,              // b"vide", b"soun", b"tmcd", b"meta", ...
+    pub codec: FourCC,                // sample entry type: avc1, hvc1, mp4a, ipcm, twos, ...
+    pub sample_entry: Vec<u8>,        // the raw stsd entry, its 8-byte header included
+    pub timescale: u32,
+    pub sample_duration: Option<u32>, // constant duration in `timescale` ticks, if known
+    pub pcm_frame_bytes: Option<u32>, // PCM: bytes per audio frame (all channels)
+}
+
+pub struct ScanInput<'a> {
+    pub src: &'a (dyn ReadAt + Sync),
+    pub range: Range<u64>,            // the unindexed mdat payload
+    pub tracks: &'a [TrackTemplate],
+    pub nal_length_size: u8,          // from the video template's avcC/hvcC (1, 2 or 4)
+    pub reference: Option<&'a Reference>, // the healthy clip, for the scanner's layout model
+}
+
+pub struct ScannedSample {
+    pub track: usize,                 // index into ScanInput::tracks
+    pub offset: u64,
+    pub size: u32,
+    pub keyframe: bool,
+    pub time_hint: Option<i64>,       // decode time in the track timescale, when known
+}
+
+pub struct ScanOutput {
+    /// Sorted by offset. Samples of one track are in decode order. A PCM sample is a run of
+    /// whole audio frames (size % pcm_frame_bytes == 0); every other sample is one access unit.
+    pub samples: Vec<ScannedSample>,
+    pub unassigned: Vec<Range<u64>>,  // bytes no track claimed
+    pub notes: Vec<String>,           // plain sentences for the report
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ScanProgress { pub done: u64, pub total: u64 }  // bytes of `range`
+
+pub trait UnindexedScanner: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn scan(&self, input: &ScanInput, events: &mut dyn FnMut(ScanProgress),
+            cancel: &AtomicBool) -> Result<ScanOutput>;
+}
+```
+
+Wiring: `pipeline::default_scanner()` returns `scan::Scanner`, an adapter in `src/scan/mod.rs`.
+It converts the templates, learns the chunk layout from `reference` (`scan::learn_layout_from`),
+runs `scan::scan_with`, and drops the scanner's `pts_hint` (the pipeline derives display order
+from the frames itself). Both sides take a PCM track's frame size from its sample entry first
+(`scan::entry::pcm_frame_bytes`), so the pipeline cuts PCM runs at the size the scanner used.
+`GenericScan` turns the output into one `TrackPlan` per track (contiguous samples share a
+chunk; PCM runs become `size / pcm_frame_bytes` samples), computes keyframes and `ctts` with
+the existing `FrameAnalyzer`, and writes `ftyp + moov + mdat` with `mp4::writer`.
+
+## 9. How the Canon code maps in
+
+| Existing | In the pipeline |
+|---|---|
+| `repair::classify_input`, `repi::walk_window`, `layout::analyze` | Diagnosis (`CanonDat`, camera, family, estimate) — sampled, not a full walk. |
+| `repair::repair` with `File`/`Dir`/`Auto` | `canon_repi`. |
+| `repair::repair` with `Builtin` | `builtin_profile`. |
+| `RepairReport` (truncation, gaps, unreadable, trimmed) | `Candidate.losses`, `FixReport.repair`. |
+| `carve::scan_path` + `extract` | `card_carve` (`Outcome::Expanded`). |
+| `select::ffmpeg_path` | Decode check in diagnosis and scorer. |
+| `mp4::writer::build_moov_with` + `write_file` | `generic_scan` output. |
+
+## 10. Verification (2026-11-27)
+
+- Canon: `footagefix fix` and `footagefix repair` on 2 `.DAT`s per family (A: LAD37708, LAD39659;
+  B: LAD12203, LAD33743; C: B_0004C544…, A_0037C773…): frames = index, full decode clean,
+  every audio track within one frame. `fix` picks `canon_repi` and stops (complete). A 32 GB
+  R3 `.DAT` (LAD33835): diagnosis 0.98 s, `fix` 123 s, 16,383 frames = index, sampled decode
+  clean.
+- Card image: a FAT32 image holding a `.DAT` → carved, repaired with `builtin_profile`.
+- General corpus (`corpus-general`, 1,395 files, < 1 s each): all healthy MP4/MOV originals
+  judged healthy; MXF and MTS reported unsupported; moov-less and truncated variants judged
+  missing-index or truncated; 221 of 232 headerless H.264/HEVC/ProRes payloads recognized; no
+  AV1 payload misread as H.264. Known gap: mid-file damage under a healthy index is not seen
+  without a full decode (`salvage` is a stub).
+- Remux of a cut ffmpeg MP4 (B-frames, AAC): every frame left in the index decodes.
+- `generic_scan` with an oracle scanner: the rebuilt file decodes every frame.
+

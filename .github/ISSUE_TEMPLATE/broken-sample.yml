@@ -1,0 +1,61 @@
+name: Broken video sample
+description: Offer a broken recording and a healthy clip from the same camera, so FootageFix can learn to repair that format.
+title: "[sample] <camera or app>, <file type>"
+labels: ["sample"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. One real broken file, with one healthy clip from the same camera, is what
+        turns a "Needs community samples" format into a supported one.
+
+        **Do not attach video files here.** This issue is public. Describe the files below;
+        we will agree a private way to send them. We use samples only to test FootageFix and
+        never commit media to the repository. Keep your broken file unchanged until the issue
+        is closed.
+  - type: input
+    id: device
+    attributes:
+      label: Camera, phone, drone or app
+      placeholder: "Sony FX3, DJI Mini 4 Pro, iPhone 15 Pro (Camera app), OBS 30"
+    validations:
+      required: true
+  - type: input
+    id: file
+    attributes:
+      label: Broken file type and size
+      description: The extension and the size of the broken file.
+      placeholder: ".RSV, 2.1 GB"
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Recording settings
+      description: Codec, resolution, frame rate, audio format, and any special mode (log, HDR, high frame rate, proxy).
+      placeholder: "XAVC S-I, 4K 23.98p, 10-bit 4:2:2, LPCM 2 ch"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: How the recording was cut off
+      description: Battery died, card removed, app crashed, copy interrupted, ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Output of `footagefix diagnose --json <broken file>`
+      description: It lists the boxes and streams FootageFix sees. It holds no video. Remove any file path you do not want to share.
+      render: json
+  - type: checkboxes
+    id: offer
+    attributes:
+      label: What you can share
+      description: A healthy clip recorded on the same camera with the same settings is needed to test the repair.
+      options:
+        - label: I can share the broken file.
+        - label: I can share a healthy clip from the same camera and settings.
+        - label: I own these recordings, or have permission to share them for testing.
+          required: true

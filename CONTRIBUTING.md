@@ -1,0 +1,63 @@
+# Contributing to FootageFix
+
+Thank you for helping. Two kinds of help matter most.
+
+## 1. Send a broken sample
+
+A format leaves "Needs community samples" in the README only after FootageFix repairs a real
+broken file of that kind and the result passes every check. One sample can change that.
+
+1. Open a [broken video sample](https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml)
+   issue (for a Canon `.DAT`, the [camera report](https://github.com/lelanddutcher/video-file-repair/issues/new?template=camera-report.yml)).
+2. Give the device, the file type and the recording settings.
+3. Paste the output of `footagefix diagnose --json <file>`.
+4. Say whether you can share the broken file and one healthy clip from the same camera and
+   settings. A short clip is enough. We will agree a private way to send it.
+
+We use samples only to test FootageFix. We never commit media to the repository.
+
+## 2. Contribute code
+
+### Layout
+
+- `crates/footagefix-core`: the repair engine (Rust library).
+- `crates/footagefix`: the `footagefix` command-line tool.
+- `app/`: the desktop app (Tauri: Rust backend, TypeScript front end).
+- `docs/design/`: the repair pipeline and the frame scanner. `docs/format/`: the Canon `.DAT`
+  format and card scanning. Read these before you change the engine.
+- `tools/`: research scripts.
+
+### Build and test
+
+You need stable Rust and Node.js.
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release -p footagefix
+cd app && npm ci && cargo tauri build
+```
+
+CI runs the first three on macOS, Windows and Linux.
+
+Tests on real recordings are skipped unless you set `FOOTAGEFIX_CORPUS` to a folder of `.DAT` files
+and their reference clips. See the comment at the top of `crates/footagefix-core/tests/corpus.rs`.
+
+### Rules
+
+- **Never write to the input.** The engine opens the input and the reference read-only, and the
+  output is always a new file. Keep it that way.
+- **No media in git.** No `.DAT`, `.MP4`, `.MOV`, `.RSV`, `.CRM`, `.hevc` or extracted frames.
+- **No guessing without saying so.** If FootageFix cannot be sure, it refuses with a clear message.
+- **Two texts per error.** A plain message for people (`Error::user_message`) and a technical one
+  (`Display`). The app and the CLI show the same words.
+- If you change behaviour that `docs/format/` describes, update the doc in the same pull request.
+
+### Commits and pull requests
+
+- Name the branch by intent: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
+- Commit subject says what changed. The first line of the body says why.
+- Keep a pull request to one change. Describe how you tested it.
+
+By contributing, you agree that your contribution is licensed under the [MIT license](LICENSE).

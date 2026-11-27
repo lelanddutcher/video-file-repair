@@ -1,0 +1,18 @@
+[package]
+name = "footagefix"
+description = "Command-line tool that repairs broken camera video: MP4/MOV without an index and Canon .DAT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "footagefix"
+path = "src/main.rs"
+
+[dependencies]
+footagefix-core.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true

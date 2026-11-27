@@ -1,0 +1,350 @@
+//! The honest loss report: what was recovered, what was lost and why, which strategy won.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::diagnose::{Diagnosis, VerdictKind};
+use crate::error::Error;
+use crate::repair::RepairReport;
+
+use super::score::{Score, clock};
+use super::{Candidate, ExpandedItem, StrategyId};
+
+/// Something that is not in the output, and why.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Loss {
+    /// Seconds of video, when the loss has a length.
+    pub seconds: Option<f64>,
+    /// One plain sentence: what is missing and why.
+    pub message: String,
+}
+
+impl Loss {
+    pub fn new(seconds: Option<f64>, message: impl Into<String>) -> Self {
+        Loss {
+            seconds,
+            message: message.into(),
+        }
+    }
+}
+
+/// What happened to one strategy.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum AttemptState {
+    Skipped {
+        reason: String,
+    },
+    Failed {
+        reason: String,
+        detail: String,
+    },
+    Scored {
+        score: Box<Score>,
+    },
+    /// The strategy found inputs inside this one (recordings on a card image).
+    Expanded {
+        inputs: usize,
+    },
+}
+
+/// One strategy's attempt.
+#[derive(Clone, Debug, Serialize)]
+pub struct Attempt {
+    pub strategy: StrategyId,
+    #[serde(flatten)]
+    pub state: AttemptState,
+    pub winner: bool,
+    /// Where its file is now: the output, a kept alternative, or nowhere (deleted).
+    pub kept: Option<PathBuf>,
+}
+
+impl Attempt {
+    pub fn new(strategy: StrategyId, state: AttemptState) -> Self {
+        Attempt {
+            strategy,
+            state,
+            winner: false,
+            kept: None,
+        }
+    }
+}
+
+/// The overall result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixResult {
+    Repaired,
+    NothingToRepair,
+    /// No strategy applies, or every strategy failed.
+    Failed,
+    /// A folder or card image: see `children`.
+    Collection,
+}
+
+/// What the output holds.
+#[derive(Clone, Debug, Serialize)]
+pub struct Recovered {
+    pub seconds: f64,
+    pub video_frames: u64,
+    pub tracks: usize,
+}
+
+/// The report of one [`super::fix`] run.
+#[derive(Clone, Debug, Serialize)]
+pub struct FixReport {
+    pub input: PathBuf,
+    pub result: FixResult,
+    pub diagnosis: Option<Box<Diagnosis>>,
+    pub output: Option<PathBuf>,
+    pub winner: Option<StrategyId>,
+    pub attempts: Vec<Attempt>,
+    pub recovered: Option<Recovered>,
+    pub lost: Vec<Loss>,
+    /// Plain sentences; the first answers "did it work?".
+    pub summary: Vec<String>,
+    /// Why the winner won.
+    pub explain: Vec<String>,
+    /// The Canon engine's own report, when it made the winner.
+    pub repair: Option<Box<RepairReport>>,
+    pub notes: Vec<String>,
+    /// A folder's files, or a card image's recordings.
+    pub children: Vec<FixReport>,
+    /// Set while a card image's recordings wait to be repaired.
+    #[serde(skip)]
+    pub expanded: Option<Vec<ExpandedItem>>,
+    /// Technical error text, when the input could not be processed.
+    pub error: Option<String>,
+}
+
+impl FixReport {
+    fn base(input: &Path, result: FixResult) -> Self {
+        FixReport {
+            input: input.to_path_buf(),
+            result,
+            diagnosis: None,
+            output: None,
+            winner: None,
+            attempts: Vec::new(),
+            recovered: None,
+            lost: Vec::new(),
+            summary: Vec::new(),
+            explain: Vec::new(),
+            repair: None,
+            notes: Vec::new(),
+            children: Vec::new(),
+            expanded: None,
+            error: None,
+        }
+    }
+
+    /// The input is healthy.
+    pub fn nothing_to_repair(d: Diagnosis) -> Self {
+        let mut r = Self::base(&d.path, FixResult::NothingToRepair);
+        r.summary.push(d.verdict.message.clone());
+        if d.verdict.kind == VerdictKind::HealthyButHard {
+            if let Some(n) = &d.decode.hardware_note {
+                r.summary.push(n.clone());
+            }
+        }
+        r.diagnosis = Some(Box::new(d));
+        r
+    }
+
+    /// No strategy applies.
+    pub fn no_strategy(d: Diagnosis) -> Self {
+        let mut r = Self::base(&d.path, FixResult::Failed);
+        r.summary.push(d.verdict.message.clone());
+        let needs_ref = d
+            .strategies
+            .iter()
+            .any(|p| matches!(p.applicability, super::Applicability::NeedsReference { .. }));
+        if needs_ref {
+            r.summary.push(
+                "Nothing was written. Give FootageFix a healthy clip recorded on the same camera with \
+                 the same settings (--reference), and try again."
+                    .into(),
+            );
+        } else if matches!(
+            d.verdict.kind,
+            VerdictKind::Empty | VerdictKind::NotAVideo | VerdictKind::CardImage
+        ) {
+            r.summary.push("Nothing was written.".into());
+        } else {
+            r.summary
+                .push("Nothing was written: no repair method applies to this file yet.".into());
+        }
+        for a in &d.advice {
+            r.summary.push(a.message.clone());
+        }
+        r.diagnosis = Some(Box::new(d));
+        r
+    }
+
+    /// The input could not be processed at all.
+    pub fn error(input: &Path, e: &Error) -> Self {
+        let mut r = Self::base(input, FixResult::Failed);
+        let m = e.user_message();
+        r.summary.push(format!("{} {}", m.title, m.message));
+        r.error = Some(e.to_string());
+        r
+    }
+
+    /// A folder: one report per file.
+    pub fn folder(dir: &Path, children: Vec<FixReport>) -> Self {
+        let mut r = Self::base(dir, FixResult::Collection);
+        r.children = children;
+        r.summary.push(collection_summary(&r.children, "file"));
+        r
+    }
+
+    /// A card image whose recordings are repaired next.
+    pub fn expanding(d: Diagnosis, attempts: Vec<Attempt>, items: Vec<ExpandedItem>) -> Self {
+        let mut r = Self::base(&d.path, FixResult::Collection);
+        r.diagnosis = Some(Box::new(d));
+        r.attempts = attempts;
+        r.winner = Some(StrategyId::CardCarve);
+        r.expanded = Some(items);
+        r
+    }
+
+    /// Summary after a card image's recordings were repaired.
+    pub fn finish_expanded(&mut self) {
+        let n = self.children.len();
+        self.summary.insert(
+            0,
+            if n == 0 {
+                "No interrupted recordings were found on the card.".into()
+            } else {
+                format!(
+                    "Found {n} recording(s) on the card. {}",
+                    collection_summary(&self.children, "recording")
+                )
+            },
+        );
+    }
+
+    /// The report after the strategies ran.
+    pub fn from_run(
+        d: Diagnosis,
+        attempts: Vec<Attempt>,
+        winner: Option<&(Candidate, Score)>,
+        output: Option<PathBuf>,
+    ) -> Self {
+        let mut r = Self::base(&d.path, FixResult::Failed);
+        r.attempts = attempts;
+        let Some((c, s)) = winner else {
+            r.summary.push(
+                "FootageFix could not repair this file. Every method it tried failed; nothing was \
+                 written."
+                    .into(),
+            );
+            for a in &r.attempts {
+                match &a.state {
+                    AttemptState::Failed { reason, .. } => {
+                        r.summary.push(format!("{}: {reason}", a.strategy))
+                    }
+                    AttemptState::Scored { score } if !score.passed_gates => r.summary.push(
+                        format!("{}: {}", a.strategy, score.gate_failures.join("; ")),
+                    ),
+                    _ => {}
+                }
+            }
+            for a in &d.advice {
+                r.summary.push(a.message.clone());
+            }
+            r.diagnosis = Some(Box::new(d));
+            return r;
+        };
+        r.result = FixResult::Repaired;
+        r.output = output;
+        r.winner = Some(c.strategy);
+        r.repair = c.detail.clone();
+        r.explain = s.explain.clone();
+        r.recovered = Some(Recovered {
+            seconds: s.video_seconds,
+            video_frames: s.video_frames,
+            tracks: s.tracks,
+        });
+        r.lost = c.losses.clone();
+        r.notes = c.notes.clone();
+        // Anything the estimate expected that no listed loss explains.
+        if let Some(e) = &d.estimate {
+            let listed: f64 = r.lost.iter().filter_map(|l| l.seconds).sum();
+            let gap = e.seconds - s.video_seconds - listed;
+            if gap > (e.seconds * 0.02).max(1.0) && c.expected.seconds.is_none() {
+                r.lost.push(Loss::new(
+                    Some(gap),
+                    format!(
+                        "About {} less than the file's size suggests (estimate from {}). That \
+                         part may be damaged or in a form FootageFix did not recognize.",
+                        clock(gap),
+                        e.basis
+                    ),
+                ));
+            }
+        }
+        let lost_s: f64 = r.lost.iter().filter_map(|l| l.seconds).sum();
+        let total = s.video_seconds + lost_s;
+        r.summary.push(if lost_s > 0.0 {
+            format!(
+                "Recovered {} of about {} ({} frames).",
+                clock(s.video_seconds),
+                clock(total),
+                s.video_frames
+            )
+        } else {
+            format!(
+                "Recovered {} ({} frames). Nothing that was recorded is missing.",
+                clock(s.video_seconds),
+                s.video_frames
+            )
+        });
+        r.summary.extend(r.lost.iter().map(|l| l.message.clone()));
+        r.summary.push(format!(
+            "Method: {} ({}).",
+            c.strategy.describe(),
+            c.strategy
+        ));
+        let others: Vec<String> = r
+            .attempts
+            .iter()
+            .filter(|a| !a.winner)
+            .filter_map(|a| match &a.state {
+                AttemptState::Scored { score } => Some(format!(
+                    "{} scored {}{}",
+                    a.strategy,
+                    score.total,
+                    a.kept
+                        .as_ref()
+                        .map_or(" (deleted)".to_string(), |p| format!(
+                            " (kept as {})",
+                            p.display()
+                        ))
+                )),
+                AttemptState::Failed { reason, .. } => {
+                    Some(format!("{} failed: {reason}", a.strategy))
+                }
+                _ => None,
+            })
+            .collect();
+        if !others.is_empty() {
+            r.summary
+                .push(format!("Other methods: {}.", others.join("; ")));
+        }
+        r.diagnosis = Some(Box::new(d));
+        r
+    }
+}
+
+fn collection_summary(children: &[FixReport], noun: &str) -> String {
+    let count = |k: FixResult| children.iter().filter(|c| c.result == k).count();
+    format!(
+        "{} {noun}(s): {} repaired, {} healthy, {} not repaired.",
+        children.len(),
+        count(FixResult::Repaired),
+        count(FixResult::NothingToRepair),
+        count(FixResult::Failed)
+    )
+}
