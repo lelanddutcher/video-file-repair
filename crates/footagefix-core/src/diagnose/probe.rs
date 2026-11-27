@@ -681,13 +681,38 @@ const LEAD_GAP: usize = 64 << 10;
 /// A keyframe unit: an H.264 IDR or HEVC IRAP slice of at least 64 KiB (the first frame of a
 /// recording is large; PCM and metadata bytes produce small chance units).
 fn key_unit(buf: &[u8], at: usize, hevc_codec: bool) -> Option<usize> {
+    let e = key_frame(buf, at, hevc_codec)?;
+    (e - at >= 64 << 10).then_some(e)
+}
+
+/// A frame unit whose slice is an H.264 IDR or HEVC IRAP slice, of any size from 4 KiB.
+fn key_frame(buf: &[u8], at: usize, hevc_codec: bool) -> Option<usize> {
     let (e, h) = frame_unit(buf, at, hevc_codec)?;
     let key = if hevc_codec {
         (16..=21).contains(&hevc::nal_type(h[0]))
     } else {
         avc::nal_type(h[0]) == 5
     };
-    (key && e - at >= 64 << 10).then_some(e)
+    key.then_some(e)
+}
+
+fn other_codec(name: &'static str) -> &'static str {
+    if name == "HEVC" {
+        "H.264"
+    } else {
+        "HEVC"
+    }
+}
+
+/// The payload starts with a keyframe of the run's codec: after at most 64 zero bytes, the
+/// first bytes are a keyframe unit. A recording starts with one, and the start of the data is
+/// the one place where a small keyframe is not a chance match. Low-resolution proxies (Insta360
+/// `.lrv`: a 20 KB keyframe, then frames under 4 KiB) reach a confirmed run only far later.
+fn payload_starts_with_key(buf: &[u8], hevc_codec: bool) -> Option<usize> {
+    let s = buf.iter().take(65).position(|&b| b != 0)?;
+    // The first non-zero byte is inside the 4-byte length: step back to its start.
+    let at = (0..=s).rev().find(|&a| a + 4 > s && key_frame(buf, a, hevc_codec).is_some())?;
+    Some(at)
 }
 
 /// Frames before a confirmed run at `at` that the run's walk could not reach (a gap wider
@@ -723,6 +748,13 @@ pub fn find_frames(buf: &[u8]) -> Option<(usize, &'static str)> {
                 return Some((i, name));
             }
             let hevc_codec = name == "HEVC";
+            // The run's codec first; the other one too, since a proxy whose frames are all
+            // under 4 KiB is found only by a chance run of the wrong codec.
+            for (hevc, codec) in [(hevc_codec, name), (!hevc_codec, other_codec(name))] {
+                if let Some(at) = payload_starts_with_key(buf, hevc).filter(|&a| a < i) {
+                    return Some((at, codec));
+                }
+            }
             return Some((lead_frames(buf, i, hevc_codec), name));
         }
     }
@@ -981,5 +1013,46 @@ mod tests {
         }
         buf.extend(vec![0x5au8; 100_000]);
         assert_eq!(find_frames(&buf), Some((3000, "HEVC")));
+    }
+
+    fn avc_frame(buf: &mut Vec<u8>, header: u8, size: u32) {
+        buf.extend_from_slice(&size.to_be_bytes());
+        buf.extend_from_slice(&[header, 0x88]);
+        buf.extend(vec![0x33u8; size as usize - 2]);
+    }
+
+    #[test]
+    fn payload_that_starts_with_a_small_keyframe() {
+        // A 20 KB IDR at the start of the data, then 200 KB that the frame walk cannot cross
+        // (small frames and audio in a proxy), then a confirmed run.
+        let run = |lead: &[u8]| {
+            let mut buf = lead.to_vec();
+            avc_frame(&mut buf, 0x65, 20_000);
+            buf.extend(vec![0x5au8; 200_000]);
+            for _ in 0..10 {
+                avc_frame(&mut buf, 0x41, 20_000);
+                buf.extend(vec![0x5au8; 3_000]);
+            }
+            buf.extend(vec![0x5au8; 100_000]);
+            buf
+        };
+        assert_eq!(find_frames(&run(&[])), Some((0, "H.264")));
+        assert_eq!(find_frames(&run(&[0; 7])), Some((7, "H.264")));
+        // The run is found as the other codec (a chance match): the keyframe's codec wins.
+        let mut buf = vec![];
+        avc_frame(&mut buf, 0x65, 20_000);
+        buf.extend(vec![0x5au8; 200_000]);
+        for _ in 0..10 {
+            buf.extend_from_slice(&20_000u32.to_be_bytes());
+            buf.extend_from_slice(&[0x02, 0x01, 0xd0]);
+            buf.extend(vec![0x33u8; 19_997]);
+            buf.extend(vec![0x5au8; 3_000]);
+        }
+        buf.extend(vec![0x5au8; 100_000]);
+        assert_eq!(find_frames(&buf), Some((0, "H.264")));
+        // A non-key slice at the start is not taken: the run starts after the filler.
+        let mut buf = run(&[]);
+        buf[4] = 0x41;
+        assert_eq!(find_frames(&buf), Some((220_004, "H.264")));
     }
 }
