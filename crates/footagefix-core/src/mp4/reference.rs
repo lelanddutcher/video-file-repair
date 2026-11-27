@@ -110,6 +110,10 @@ pub struct RefTrack {
     pub timescale: u32,
     /// Duration of one sample in `timescale` ticks (the most common `stts` delta).
     pub sample_delta: u32,
+    /// Mean sample duration in `timescale` ticks (a single short last sample left out).
+    /// Differs from `sample_delta` when the writer mixes durations to hit a rate the
+    /// timescale cannot express (iPhone: 29.97 fps in 1/600 s ticks, 20 and 21).
+    pub mean_delta: f64,
     pub sample_count: u64,
     /// `stsz` sample size; 0 when sizes vary.
     pub fixed_sample_size: u32,
@@ -328,6 +332,19 @@ fn parse_track(moov_index: usize, trak: &Atom) -> Result<RefTrack, String> {
     )?;
     // The most common delta. Canon writes a single entry; other writers may end with a short one.
     let sample_delta = stts.iter().max_by_key(|e| e.0).map(|e| e.1).unwrap_or(0);
+    let mean_delta = {
+        let mut runs: &[(u32, u32)] = &stts;
+        if runs.len() > 1 && runs.last().is_some_and(|e| e.0 == 1) {
+            runs = &runs[..runs.len() - 1];
+        }
+        let n: u64 = runs.iter().map(|e| e.0 as u64).sum();
+        let ticks: u64 = runs.iter().map(|e| e.0 as u64 * e.1 as u64).sum();
+        if n > 0 {
+            ticks as f64 / n as f64
+        } else {
+            sample_delta as f64
+        }
+    };
 
     let (fixed_sample_size, count, sizes) = tables::parse_stsz(
         stbl.child(b"stsz")
@@ -395,6 +412,7 @@ fn parse_track(moov_index: usize, trak: &Atom) -> Result<RefTrack, String> {
         codec,
         timescale,
         sample_delta,
+        mean_delta,
         sample_count: count as u64,
         fixed_sample_size,
         mean_sample_size,

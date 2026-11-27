@@ -33,6 +33,10 @@ pub struct AacConfig {
     /// unless a reference shows it: allowing it makes chance matches far more likely. (Fill
     /// elements are always allowed; their extension type is checked.)
     pub lead_in: bool,
+    /// Constant bit rate: the size every frame has (give or take a byte of rounding), from
+    /// the `esds` when its maximum and average bit rates are equal. A preference only: a
+    /// frame end there is tried first, the usual search follows.
+    pub cbr_frame_bytes: Option<u32>,
 }
 
 impl AacConfig {
@@ -110,6 +114,7 @@ pub fn parse_asc(b: &[u8]) -> Option<AacConfig> {
         frame_length,
         sbr,
         lead_in: false,
+        cbr_frame_bytes: None,
     })
 }
 
@@ -168,7 +173,60 @@ fn find_dsi(b: &[u8], depth: u32) -> Option<&[u8]> {
 
 /// AAC settings from an `esds` box payload.
 pub fn asc_from_esds(esds: &[u8]) -> Option<AacConfig> {
-    parse_asc(find_dsi(esds.get(4..)?, 0)?)
+    let mut cfg = parse_asc(find_dsi(esds.get(4..)?, 0)?)?;
+    cfg.cbr_frame_bytes = find_dcd(esds.get(4..)?, 0).and_then(|d| cbr_frame_bytes(d, &cfg));
+    Some(cfg)
+}
+
+/// Frame size of a constant-bit-rate stream from a `DecoderConfigDescriptor` body: maximum
+/// and average bit rate equal and non-zero. Not for SBR (its frames cover twice the samples).
+fn cbr_frame_bytes(dcd: &[u8], cfg: &AacConfig) -> Option<u32> {
+    let be = |i: usize| {
+        dcd.get(i..i + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (max, avg) = (be(5)?, be(9)?);
+    let rate = *RATES.get(cfg.sf_index as usize)?;
+    if cfg.sbr || max != avg || avg == 0 {
+        return None;
+    }
+    let bytes = avg as u64 * cfg.frame_length as u64 / (8 * rate as u64);
+    (16..=cfg.max_frame_bytes() as u64)
+        .contains(&bytes)
+        .then_some(bytes as u32)
+}
+
+/// Finds the `DecoderConfigDescriptor` (tag 4) body inside a descriptor list.
+fn find_dcd(b: &[u8], depth: u32) -> Option<&[u8]> {
+    let mut pos = 0;
+    while pos < b.len() && depth < 4 {
+        let tag = b[pos];
+        pos += 1;
+        let len = desc_len(b, &mut pos)?;
+        let body = b.get(pos..pos.checked_add(len)?.min(b.len()))?;
+        pos += len;
+        match tag {
+            4 => return Some(body),
+            3 => {
+                let flags = *body.get(2)?;
+                let mut skip = 3;
+                if flags & 0x80 != 0 {
+                    skip += 2;
+                }
+                if flags & 0x40 != 0 {
+                    skip += 1 + *body.get(skip)? as usize;
+                }
+                if flags & 0x20 != 0 {
+                    skip += 2;
+                }
+                if let Some(d) = find_dcd(body.get(skip..)?, depth + 1) {
+                    return Some(d);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// What the start of a frame says, used to score consistency between frames.

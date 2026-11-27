@@ -82,7 +82,10 @@ A unit is accepted only when all of these hold:
   partitions (types 2–4) only in the Extended profile. HEVC type 62 (Dolby Vision RPU, starting
   `0x19`) only when the entry has `dvcC`/`dvvC`/`dvwC`.
 - The unit ends with a non-zero byte, or with at most 7 zero bytes after one (Canon pads its
-  units with up to 3).
+  units with up to 3). Up to 31 zero bytes are allowed when the unit, its length prefix
+  included, fills a whole number of 32-byte blocks: Ambarella encoders (Insta360) pad every
+  frame to a multiple of 32 bytes inside the last unit's length. 32 or more zero bytes always
+  mean a wrong length that ran into padding or empty space.
 - The body fits the type:
   - **Slices**: the *complete* slice header parses against the known parameter sets. HEVC:
     `check_slice` up to the byte-alignment bit, with slice address, entry points and slice
@@ -173,15 +176,38 @@ The scanner recognizes them by:
   (score ≥ 3); otherwise the first weaker candidate is kept as a fallback.
 
 A chunk is a chain of frames. Its end is where a frame start (checked strictly, section 4.3)
-follows, another track's signature starts (section 5.3), or the data ends. If the chain dies (a
-chance match led nowhere), the last boundary is re-chosen further on (up to 16 times); when a
-chain of four or more frames reached further than every re-chosen one, it is kept (junk after
-good frames is a dead end too). A chain of two or more frames that confirm each other is
-accepted even when what follows it is unknown. With a layout, a frame start after the layout's
-usual audio-to-video gap is only a fallback: the gap's bytes are unknown and can hide the true
-end. After junk, the search for an audio chunk stops at the next frame the blind search finds,
-so a chain can never start inside a frame. A last frame that ends exactly at the end of
-the data is kept only if its size is ordinary for the stream.
+follows, another track's signature starts (section 5.3), or the data ends. A DJI protobuf
+record or a box written into the media data (section 5.3) ends a frame at once: no later
+boundary is searched, because those bytes are never AAC. If the chain dies (a chance match
+led nowhere), the last boundary is re-chosen further on (up to 16 times); when a chain of four
+or more frames reached further than every re-chosen one, it is kept (junk after good frames is
+a dead end too). A chain of two or more frames that confirm each other is accepted even when
+what follows it is unknown. With a layout, a frame start after the layout's usual
+audio-to-video gap is only a fallback: the gap's bytes are unknown and can hide the true end.
+After junk, the search for an audio chunk stops at the next frame the blind search finds, so a
+chain can never start inside a frame. A last frame that ends exactly at the end of the data is
+kept only if its size is ordinary for the stream.
+
+Frame sizes from the reference:
+
+- **Constant bit rate.** This needs a reference layout. When the reference's frames vary by
+  at most 1/32 of their size, that range is tried first. Otherwise, when the `esds` declares
+  equal maximum and average bit rates, the size `avg × 1024 / 8 / rate` (±2 for rounding) is
+  tried, but only when the reference's mean frame is within 2 % of it and its frames spread
+  by at most 10 % of the mean. The `esds` alone is never trusted: Apple declares a constant
+  rate for variable-rate AAC (frames of 6 to 895 bytes), DJI declares one in every mode while
+  some modes vary by up to 60 %, and Canon declares 682 bytes while it writes 675 to 676. The
+  end at that size is taken when what follows confirms it: another frame, video, a protobuf
+  record, another track's start, the reference's gap before video, or a chunk of a track
+  without a signature that the layout places there (Canon's 4-byte `tmcd`).
+- **Smallest frame.** When even the reference's smallest frame is at least half its mean (a
+  rate-controlled encoder that never writes small frames: DJI), no frame shorter than half
+  that smallest frame is accepted. This removes chance boundaries early inside a frame.
+  Variable-rate encoders (Apple) write tiny frames for silence, so they get no bound.
+- **Closest to the mean.** For the same rate-controlled streams, every confirmed end of a frame
+  (another frame that continues it, a frame start, a protobuf record, the end of the data) is
+  collected, and the one whose frame size is closest to the reference's mean wins. Elsewhere
+  the first confirmed end wins.
 
 Full AAC parsing (Huffman decoding of scale factors and spectra) would make the end exact on
 its own; it is not needed on the test data and would require the standard's code tables.
@@ -212,12 +238,26 @@ tracks look the same), so no PCM is claimed rather than claiming it wrongly.
 | GoPro `fdsc` | 16-byte records: `GP`, a type, a zero byte, the size of the next sample. That size is used as an exact hint for the next sample |
 | Sony `rtmd` | every sample starts `00 1c 01 00`; size from the layout |
 | Apple `mebx` | items (`size`, local key id, value) whose key ids the entry's `keys` box declares; a well-known data type fixes the value size. A sample ends where a key repeats. Key ids restart at 1 in every `mebx` track, so a sample that another `mebx` track reads as at least as long is not claimed (with a layout, unless the tracks' size ranges tell them apart); it is left unassigned rather than given to audio |
-| anything else (Canon `cndm`, DJI `djmd`, ...) | fixed or typical sizes from the layout |
+| DJI `djmd`, `dbgi` | protobuf records: a run of length-delimited top-level fields (key byte with wire type 2, field 1–15) whose content parses exactly as protobuf fields. A video length prefix (`00`) or an AAC frame (`00`–`01` mono, `20`–`21` stereo) can never start one. Where a record run ends an AAC frame or stops an AAC search, the check is strict: a complete record, then another record or the end of the bytes read (`meta::dji_records_at`); a record's inner fields look like records too, and a lone match inside AAC bytes is a chance. Both tracks' records are written back to back, so the run is split at a field end whose size fits the layout's range for the track. Without a layout, a lone protobuf track takes the whole run; with two, the run is skipped (left unassigned), never given to audio |
+| anything else (Canon `cndm`, ...) | fixed or typical sizes from the layout |
 
 Headers that belong to no track are skipped: Canon `repi` group headers (`repi`, length, `0x83`,
-type, fixed size, count) and the QuickTime `wide` box. Without a layout they are skipped first;
-with one, only when no predicted chunk explains the bytes (the layout's gaps already count
-them).
+type, fixed size, count), the QuickTime `wide` box, and boxes some writers put inside the media
+data:
+
+- `hoov` or `moov` holding an `mvhd`, and `moof` holding an `mfhd`: iPhones write a provisional
+  movie header and fragment headers every few seconds so that a cut recording can be
+  recovered. The whole box is skipped.
+- `free`/`skip`: skipped whole.
+- `mdat`: only its 8- or 16-byte header is skipped; its payload is scanned.
+
+Without a layout they are skipped first; with one, only when no predicted chunk explains the
+bytes (the layout's gaps already count them). An AAC frame always ends before one.
+
+**Files that start with metadata.** DJI writes its first `djmd` and `dbgi` records and the
+timecode sample before the first frame. The diagnosis therefore starts a headerless payload
+at the protobuf records when they fill the bytes before the first frame (up to 16 bytes left
+for the timecode), not at the frame.
 
 ### 5.4 "Looks like audio"
 
@@ -306,6 +346,22 @@ from targeted runs of the same code.
 | GoPro HERO6 + others (12) | no `moov` | templates | 100 % | 97–100 % | 0 |
 | GoPro | no `moov` | self-layout | 100 % | 99–100 % | 0 |
 
+Before and after the scan-accuracy fixes (no `moov`, 143 clips, same code otherwise; exact
+samples / misassigned samples):
+
+| Make, track | Mode | Before | After |
+|---|---|---|---|
+| Insta360 video | templates | 0.8 % | 100 % |
+| Insta360 AAC | templates | 0.1 % | 100 % |
+| DJI video (Osmo, drones) | templates | 77.8 % | 94.6 % |
+| DJI AAC (Osmo Pocket 3, 9 clips) | templates | 25.5 % / 10,786 | 99.94 % / 0 |
+| DJI AAC | self-layout | 53.9 % / 798 | 99.95 % / 1 |
+| DJI `djmd`/`dbgi` | self-layout | 29.9 % / 8,971 | 99.7 % / 11 |
+| Apple, Canon, GoPro, others | all | unchanged in total | unchanged in total |
+
+Nine single tracks lose 0.5–1.7 % in self-layout mode (Canon R6 II 23.976p AAC 99.95 → 98.2 %,
+DJI drone `djmd`/`dbgi` 100 → 98.6 %, two GoPro clips, two Canon clips); 120 tracks gain.
+
 Apple `mebx` and GoPro `fdsc`/`tmcd` are mostly left unassigned in templates mode by design
 (section 5.3). Canon DSLR MOVs (5D III, 6D, 70D) are 100 % on every track in both modes; the
 Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X II / 5D IV.
@@ -327,7 +383,15 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
 - Canon MP4 bodies with `repi` groups in templates mode: AAC and `cndm` are partly
   misassigned; use the `repi` walk for them.
 - `mebx` tracks that share key ids cannot be told apart without a layout; their samples are
-  left unassigned.
+  left unassigned. The same holds for DJI's two protobuf tracks (`djmd`, `dbgi`).
+- **One video track.** The scanner follows one video track. A recording whose reference has
+  two video tracks in one index (one per lens or angle) gets only the first; the frames of
+  the others stay unassigned, the report says so, and the scorer's coverage term
+  (`pipeline.md` §5) lowers the score. Telling two streams with the same parameter sets apart
+  needs the reference's chunk order and a real broken sample to test it on; the corpus has
+  none. Insta360 X-series cameras do not need it: they write each lens to its own file
+  (`_00_` and `_10_`), each with one video track, and each file is repaired with a healthy
+  clip of the same lens.
 - `Reference::open` (outside this module) rejects GoPro HERO6 originals ("track 5: stts has no
   sample duration") and reports 16 bits for `in24` QuickTime v1 entries; the scan reads the
   entry itself for PCM frame size, and the general test takes templates from the truth.

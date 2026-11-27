@@ -315,6 +315,190 @@ fn finds_every_frame_of_a_clean_stream() {
     );
 }
 
+/// Pads a length-prefixed NAL unit with zero bytes inside its length to a multiple of 32
+/// bytes, as Ambarella encoders (Insta360) do (0 to 31 zero bytes).
+fn pad32(unit: &[u8]) -> Vec<u8> {
+    let mut v = unit.to_vec();
+    while v.len() % 32 != 0 {
+        v.push(0);
+    }
+    let len = (v.len() - 4) as u32;
+    v[..4].copy_from_slice(&len.to_be_bytes());
+    v
+}
+
+#[test]
+fn finds_frames_padded_to_32_bytes() {
+    let mut rng = Rng(0x0a3b_a7e1_1a32_0001);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    for g in 0..30u32 {
+        let idr = g % 10 == 0;
+        let size = 200 + rng.below(2000);
+        let f = pad32(&frame(&mut rng, idr, g % 10, (g % 10) * 2, size));
+        truth.push((0, d.len() as u64, f.len() as u32));
+        d.extend(f);
+        let len = 150 + rng.below(200);
+        let a = aac_frame(&mut rng, 100, len);
+        truth.push((1, d.len() as u64, a.len() as u32));
+        d.extend(a);
+    }
+    // Most frames carry more than the 7 zero bytes other writers use.
+    let long = truth
+        .iter()
+        .filter(|t| t.0 == 0)
+        .filter(|t| d[(t.1 + t.2 as u64 - 8) as usize..(t.1 + t.2 as u64) as usize] == [0; 8])
+        .count();
+    assert!(long >= 10, "{long}");
+    let out = run(&d, 16, &ScanOptions::default());
+    assert_eq!(found(&out), truth, "{:?}", out.notes);
+}
+
+/// A metadata track template with the given sample entry type.
+fn meta_template(kind: &[u8; 4]) -> TrackTemplate {
+    TrackTemplate {
+        handler: FourCC::new(b"meta"),
+        sample_entry: boxed(kind, &[0u8; 8]),
+        timescale: 30000,
+        sample_duration: Some(1001),
+        pcm_frame_bytes: None,
+    }
+}
+
+/// A DJI-style protobuf record: one top-level length-delimited field (`key`) holding a few
+/// small fields and a nested message of about `size` bytes of fixed32 fields with random
+/// values (DJI's records are messages nested inside messages).
+fn dji_record(rng: &mut Rng, key: u8, size: usize) -> Vec<u8> {
+    let varint = |mut v: usize| {
+        let mut out = Vec::new();
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                return out;
+            }
+            out.push(b | 0x80);
+        }
+    };
+    let mut nested = Vec::new();
+    while nested.len() < size {
+        nested.push(0x0d);
+        nested.extend(rng.bytes(4));
+    }
+    let mut inner = vec![0x08, 0x01, 0x10, 0x02, 0x22];
+    inner.extend(varint(nested.len()));
+    inner.extend(nested);
+    let mut rec = vec![key];
+    rec.extend(varint(inner.len()));
+    rec.extend(inner);
+    rec
+}
+
+#[test]
+fn dji_metadata_is_never_taken_for_audio() {
+    let mut rng = Rng(0x0d11_5ca7_0000_0003);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut meta = Vec::new();
+    for g in 0..24u32 {
+        let idr = g % 8 == 0;
+        let size = 300 + rng.below(3000);
+        let f = frame(&mut rng, idr, g % 8, (g % 8) * 2, size);
+        truth.push((0, d.len() as u64, f.len() as u32));
+        d.extend(f);
+        for _ in 0..1 + rng.below(2) {
+            let len = 150 + rng.below(250);
+            let a = aac_frame(&mut rng, 100, len);
+            truth.push((1, d.len() as u64, a.len() as u32));
+            d.extend(a);
+        }
+        let start = d.len() as u64;
+        let r = dji_record(&mut rng, 0x1a, 30);
+        d.extend(r);
+        let n = 600 + rng.below(1500);
+        let r = dji_record(&mut rng, 0x12, n);
+        d.extend(r);
+        meta.push(start..d.len() as u64);
+    }
+    let mut t = templates();
+    t.push(meta_template(b"djmd"));
+    t.push(meta_template(b"dbgi"));
+    let input = ScanInput {
+        src: &d.as_slice(),
+        range: 16..d.len() as u64,
+        tracks: &t,
+        nal_length_size: 0,
+    };
+    let out = scan_with(
+        &input,
+        &ScanOptions::default(),
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    // Every frame; the synthetic AAC frames are random bits, so a chance boundary inside one
+    // may split it, but never into the metadata.
+    let f = found(&out);
+    let video =
+        |v: &[(usize, u64, u32)]| v.iter().filter(|s| s.0 == 0).copied().collect::<Vec<_>>();
+    assert_eq!(video(&f), video(&truth), "{:?}", out.notes);
+    let exact = truth.iter().filter(|t| t.0 == 1 && f.contains(t)).count();
+    let total = truth.iter().filter(|t| t.0 == 1).count();
+    assert!(
+        exact * 100 >= total * 95,
+        "{exact} of {total}: {:?}",
+        out.notes
+    );
+    for s in &out.samples {
+        let r = s.offset..s.offset + s.size as u64;
+        assert!(
+            !meta.iter().any(|m| r.start < m.end && m.start < r.end) || s.track >= 2,
+            "track {} took metadata bytes {r:?}",
+            s.track
+        );
+    }
+}
+
+#[test]
+fn skips_boxes_inside_the_media_data() {
+    // iPhones write a provisional movie header (`hoov`) and fragment headers (`moof`) into the
+    // media data; an AAC chain must end before them and the scan must go on after them.
+    let mut rng = Rng(0x1fb0_7e5e_0000_0004);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    for g in 0..20u32 {
+        let idr = g % 10 == 0;
+        let size = 300 + rng.below(3000);
+        let f = frame(&mut rng, idr, g % 10, (g % 10) * 2, size);
+        truth.push((0, d.len() as u64, f.len() as u32));
+        d.extend(f);
+        for _ in 0..2 {
+            let len = 150 + rng.below(250);
+            let a = aac_frame(&mut rng, 100, len);
+            truth.push((1, d.len() as u64, a.len() as u32));
+            d.extend(a);
+        }
+        if g % 4 == 2 {
+            let (kind, child) = if g % 8 == 2 {
+                (b"hoov", b"mvhd")
+            } else {
+                (b"moof", b"mfhd")
+            };
+            let n = 200 + rng.below(500);
+            let body = rng.bytes(n);
+            let mut inner = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+            inner.extend(child);
+            inner.extend(body);
+            d.extend(boxed(kind, &inner));
+            // A new `mdat` header follows the provisional header.
+            d.extend(b"\0\0\0\x08wide\0\0\0\0mdat");
+        }
+    }
+    let out = run(&d, 16, &ScanOptions::default());
+    assert_eq!(found(&out), truth, "{:?}", out.notes);
+}
+
 #[test]
 fn resyncs_over_junk_and_drops_a_cut_tail() {
     let mut rng = Rng(0x0bad_cafe_dead_beef);

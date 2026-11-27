@@ -41,30 +41,28 @@ every check in `AGENTS.md` moves a format to "Works".
 |---|---|---|
 | Canon `.DAT` (R5 II, R5, R3) | `canon_repi` | 36 real files, 72/72 |
 | MP4/MOV cut short, index at the front | `remux` | 1 real cut-off copy (score 1000); damaged copies of iPhone, Canon, Panasonic originals |
-| MP4/MOV without index, H.264/HEVC + AAC/PCM | `generic_scan` | Damaged copies of 150+ originals; ffmpeg fixtures at 100 %; real: 1 Insta360 (849), 2 unfinished renders (900, 600), 1 DJI (rejected: audio) |
+| MP4/MOV without index, H.264/HEVC + AAC/PCM | `generic_scan` | Damaged copies of 150+ originals; ffmpeg fixtures at 100 %; real: 2 Insta360 (872, 749), 1 DJI (899), 2 unfinished renders (900, 600) |
 | ProRes, AV1, MXF, BRAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
 
 ## Open work
 
 1. **App: general repair.** Add an MP4/MOV flow to the desktop app on top of `pipeline::fix`
    (drop any file, show the diagnosis and the scored candidates).
-2. **Scorer without an expectation.** A file with no index has no expected length, so a scan
-   that finds 3 of 106 frames (Insta360 `.insv` copies) can still score 750. Estimate the
-   length from the payload size and the reference's bitrate, and score against it.
-3. **DJI audio.** On a real interrupted DJI recording and on DJI Osmo Pocket 3 copies without an index, the scan finds every video
-   frame but gives some bytes of the protobuf metadata track to AAC; ffmpeg then refuses the
-   file. Recognize DJI's `dvtm` metadata samples.
-4. **Insta360 dual-lens `.insv`.** Lab copies without an index recover only 2–3 frames.
-5. **Duplicate AAC packets.** On long iPhone XS clips the scan repeats a few audio packets
-   (non-monotonic DTS, +0.29 s drift), so the score drops to 650.
-6. **Headerless payloads that start with metadata.** A bare `mdat` payload that begins with a
-   metadata sample (DJI) is diagnosed as "unknown file", so `generic_scan` does not run.
-7. **MXF** (Sony XAVC Intra, Canon XF, broadcast cameras) is diagnosed but not repaired.
-8. **ProRes and AV1 scanning** (frame headers are self-delimiting: `icpf`, OBUs).
-9. **Sony `.RSV`, Panasonic `.MDT`, Blackmagic `.BRAW`/ProRes**: need real broken samples first.
-10. **Branding.** Name chosen; icon, banner and site are TODO. The app icons are DATfix's
+2. **AAC boundaries without full parsing.** A chance frame boundary inside an AAC frame
+   (end bits and a plausible next frame) still splits or merges a few frames: 3 of 10 637 on
+   the iPhone XS copy (13 decode errors), 2 decode errors each on the DJI modes whose frame
+   sizes vary (3K, 1080p, 2.7K; score 975), and 10 and 92 decode errors on the two real
+   Insta360 files. Full AAC parsing (Huffman decoding of scale factors and spectra) would make
+   every end exact (`docs/design/generic-scan.md` §5.1).
+3. **Several video tracks in one file.** The scanner follows one video track; a reference with
+   two (one per lens or angle) rebuilds only the first and says so. Needs a real sample.
+   Insta360 X-series files hold one lens each and are not affected.
+4. **MXF** (Sony XAVC Intra, Canon XF, broadcast cameras) is diagnosed but not repaired.
+5. **ProRes and AV1 scanning** (frame headers are self-delimiting: `icpf`, OBUs).
+6. **Sony `.RSV`, Panasonic `.MDT`, Blackmagic `.BRAW`/ProRes**: need real broken samples first.
+7. **Branding.** Name chosen; icon, banner and site are TODO. The app icons are DATfix's
    placeholders.
-11. Carried over from DATfix: real-Windows run, Windows code signing, Premiere Pro test
+8. Carried over from DATfix: real-Windows run, Windows code signing, Premiere Pro test
    (`docs/backlog/next.md`).
 
 ## Workspace

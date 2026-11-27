@@ -269,18 +269,20 @@ impl FixReport {
         });
         r.lost = c.losses.clone();
         r.notes = c.notes.clone();
-        // Anything the estimate expected that no listed loss explains.
-        if let Some(e) = &d.estimate {
+        // Anything the estimate expected that no listed loss explains. Without an index of its
+        // own, the strategy is compared with the scorer's estimate (file size and data rate,
+        // share of the media data placed, the reference clip's data rate).
+        if let (None, Some(exp)) = (c.expected.seconds, s.expected_seconds) {
             let listed: f64 = r.lost.iter().filter_map(|l| l.seconds).sum();
-            let gap = e.seconds - s.video_seconds - listed;
-            if gap > (e.seconds * 0.02).max(1.0) && c.expected.seconds.is_none() {
+            let gap = exp - s.video_seconds - listed;
+            if gap > (exp * 0.02).max(1.0) {
                 r.lost.push(Loss::new(
                     Some(gap),
                     format!(
                         "About {} less than the file's size suggests (estimate from {}). That \
                          part may be damaged or in a form FootageFix did not recognize.",
                         clock(gap),
-                        e.basis
+                        s.expected_basis.as_deref().unwrap_or("the file's size")
                     ),
                 ));
             }

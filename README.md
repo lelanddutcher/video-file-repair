@@ -46,11 +46,11 @@ the broken file plus one healthy clip from the same camera.
 | MP4/MOV cut short (index at the start, end of the file missing) | **Works** | 1 real file (a copy of a Canon MP4 cut off at 679 MB) repaired with a perfect score. Lab: cut copies of iPhone, Canon, Panasonic and Sony clips repair to every frame that is still in the file. |
 | iPhone and iPad (Camera app, H.264 or HEVC, AAC) | Needs community samples | Lab: index-less copies of 30+ iPhone modes recover every video frame. |
 | GoPro (HERO6 and similar, H.264 or HEVC) | Needs community samples | Lab: index-less copies recover every video frame and score 987–1000. The two real GoPro files we have were already playable. |
-| DJI drones and Osmo cameras | Not yet | 1 real interrupted DJI recording: the video frames are found, but some metadata bytes are taken for AAC audio and ffmpeg rejects the result. Lab: Osmo Pocket 3 1080p recovers; 4K with mono AAC recovers all video but the audio is rejected (DJI metadata confused with AAC). |
+| DJI drones and Osmo cameras | Partial | 1 real interrupted DJI recording repaired (score 899): every video frame, no decode errors; its audio ends 0.5 s before the video. Lab: index-less copies of every Osmo Pocket 3 mode recover every video frame and score 975–1000. |
 | Sony XAVC S / HS (`.MP4`) | Needs community samples | Lab: index-less copies of A7 IV, A7R V (HEVC 4:2:2) and FX3 clips recover every video frame. |
 | Sony `.RSV` (unfinished recording) | Needs community samples | Not tested. |
 | Panasonic `.MDT` (unfinished recording) | Needs community samples | Not tested. Panasonic `.MOV`/`.MP4` copies without an index repair in the lab. |
-| Insta360 `.insv` | Partial | 1 real interrupted `.insv` repaired (score 849). Lab copies recover only a few frames: the dual-lens layout is not handled yet. |
+| Insta360 `.insv` | Partial | 2 real interrupted files repaired: a lens-00 `.insv` (score 749: 11,464 frames, 6:22, with AAC decode errors) and its `.lrv` proxy (score 872: 10,499 of about 10,629 frames, 10 AAC errors). Lab: index-less copies of every Insta360 mode recover every video frame and score 950–1000. Each lens is its own file; repair each with a healthy clip of the same lens. |
 | Blackmagic (`.braw`, ProRes `.mov`) | Needs community samples | ProRes and BRAW frames are not scanned yet. |
 | Nikon, Fujifilm `.MOV`/`.MP4` (H.264/HEVC) | Needs community samples | Lab copies exist; not run in this release. |
 | Screen recorders and editors (H.264/HEVC renders that never finished) | Partial | 2 real unfinished renders: an H.264 Premiere render repaired (score 900); an HEVC proxy recovered all its frames but with decode errors (score 600). |

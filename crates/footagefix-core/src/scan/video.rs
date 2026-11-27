@@ -329,6 +329,24 @@ fn sei_ok(rbsp: &[u8]) -> bool {
     false
 }
 
+/// Whether the zero bytes at the end of a NAL unit are legal padding. `tail` is the unit's last
+/// (up to 32) bytes and `unit` its size with the length prefix.
+///
+/// - Up to 7 zero bytes after the stop bit: Canon pads with up to 3, and `trailing_zero_8bits`
+///   is legal.
+/// - Up to 31 zero bytes when the unit, prefix included, fills a whole number of 32-byte
+///   blocks: Ambarella encoders (Insta360) pad every frame to a multiple of 32 bytes inside the
+///   last NAL unit's length.
+///
+/// A longer run means a wrong length ran into padding or empty space.
+pub fn trailing_zeros_ok(tail: &[u8], unit: u64) -> bool {
+    let z = tail.iter().rev().take_while(|&&b| b == 0).count();
+    if z == tail.len() {
+        return false;
+    }
+    z <= 7 || (z < 32 && unit % 32 == 0)
+}
+
 impl VideoScanner {
     pub fn new(kind: VideoKind, config: Option<&[u8]>, ls_hint: u8, layered: bool) -> Self {
         let (cfg_ls, nals) = config.map_or((None, Vec::new()), |c| config_nals(kind, c));
@@ -511,11 +529,10 @@ impl VideoScanner {
         }
         // A NAL ends with its stop bit. Some writers (Canon) pad it with a few zero bytes;
         // a long run of zeros at the end is padding a wrong length ran into.
-        if w.byte(end - 1)? == Some(0) {
-            let k = len.min(8);
-            if w.get(end - k, k as usize)?.iter().all(|&b| b == 0) {
-                return Ok(Check::Invalid);
-            }
+        if w.byte(end - 1)? == Some(0)
+            && !trailing_zeros_ok(w.get(end - len.min(32), len.min(32) as usize)?, ls + len)
+        {
+            return Ok(Check::Invalid);
         }
         let class = match self.classify(w, &head, t, start, len, params)? {
             Some(c) => c,
@@ -1149,5 +1166,23 @@ mod tests {
         assert!(!sei_ok(&[5, 0, 0x80]));
         assert!(!sei_ok(&[5, 3, 0xaa, 0xbb, 0x80]));
         assert!(!sei_ok(&[5, 2, 0xaa, 0xbb, 0x81]));
+    }
+
+    #[test]
+    fn trailing_zero_padding() {
+        let tail = |z: usize| {
+            let mut v = vec![0x5a; 32 - z.min(31)];
+            v.resize(32, 0);
+            v
+        };
+        // Up to 7 zero bytes anywhere.
+        assert!(trailing_zeros_ok(&tail(7), 1001));
+        assert!(!trailing_zeros_ok(&tail(8), 1001));
+        // Ambarella (Insta360): up to 31 zero bytes that fill the unit to a multiple of 32.
+        assert!(trailing_zeros_ok(&tail(31), 4 + 1020));
+        assert!(!trailing_zeros_ok(&tail(31), 4 + 1021));
+        // 32 zero bytes: a wrong length ran into empty space.
+        assert!(!trailing_zeros_ok(&[0; 32], 1024));
+        assert!(!trailing_zeros_ok(&[0; 3], 3));
     }
 }

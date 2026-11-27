@@ -373,6 +373,11 @@ fn build_trak(
     let mdhd = trak.find_mut(&[b"mdia", b"mdhd"]).ok_or("no mdhd")?;
     let mut h = TimedHeader::parse(mdhd.payload().unwrap_or_default(), 4)?;
     h.duration = media_duration;
+    // The track's timescale: the reference's, or one the caller chose to express its frame
+    // rate exactly.
+    if h.middle.len() == 4 {
+        h.middle = t.ref_track.timescale.to_be_bytes().to_vec();
+    }
     h.creation_time = time;
     h.modification_time = time;
     mdhd.body = Body::Leaf(h.to_payload());
