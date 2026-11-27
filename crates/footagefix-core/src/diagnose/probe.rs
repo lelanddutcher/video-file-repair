@@ -697,11 +697,7 @@ fn key_frame(buf: &[u8], at: usize, hevc_codec: bool) -> Option<usize> {
 }
 
 fn other_codec(name: &'static str) -> &'static str {
-    if name == "HEVC" {
-        "H.264"
-    } else {
-        "HEVC"
-    }
+    if name == "HEVC" { "H.264" } else { "HEVC" }
 }
 
 /// The payload starts with a keyframe of the run's codec: after at most 64 zero bytes, the
@@ -711,7 +707,9 @@ fn other_codec(name: &'static str) -> &'static str {
 fn payload_starts_with_key(buf: &[u8], hevc_codec: bool) -> Option<usize> {
     let s = buf.iter().take(65).position(|&b| b != 0)?;
     // The first non-zero byte is inside the 4-byte length: step back to its start.
-    let at = (0..=s).rev().find(|&a| a + 4 > s && key_frame(buf, a, hevc_codec).is_some())?;
+    let at = (0..=s)
+        .rev()
+        .find(|&a| a + 4 > s && key_frame(buf, a, hevc_codec).is_some())?;
     Some(at)
 }
 
