@@ -22,7 +22,7 @@ use crate::diagnose::{Container, Diagnosis, MoovState};
 use crate::error::{Error, Result};
 use crate::fourcc::FourCC;
 use crate::mapping::{Chunk, TrackPlan};
-use crate::mp4::reference::{Reference, TrackKind};
+use crate::mp4::reference::{RefTrack, Reference, TrackKind};
 use crate::mp4::tables::MP4_EPOCH_OFFSET;
 use crate::mp4::writer::{self, MoovOptions, TrackOutput};
 use crate::read_at::{FileSource, ReadAt};
@@ -166,9 +166,12 @@ fn video_files(dir: &Path) -> Vec<PathBuf> {
         .map(|rd| {
             rd.filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| {
-                    p.extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "mp4" | "mov"))
+                    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        matches!(
+                            e.to_ascii_lowercase().as_str(),
+                            "mp4" | "mov" | "insv" | "lrv"
+                        )
+                    })
                 })
                 .collect()
         })
@@ -313,6 +316,9 @@ impl Strategy for GenericScan {
             &ctx.cancel,
         )?;
         let built = build_output(&reference, &templates, &codec, &src, &scan)?;
+        // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
+        // not its most common frame duration.
+        let exact_video = exact_rate(&reference.tracks[built.video_index]);
         let mtime = std::fs::metadata(&d.path)
             .and_then(|m| m.modified())
             .ok()
@@ -322,7 +328,10 @@ impl Strategy for GenericScan {
             .plans
             .iter()
             .map(|p| TrackOutput {
-                ref_track: &reference.tracks[p.ref_track],
+                ref_track: match &exact_video {
+                    Some(v) if p.ref_track == built.video_index => v,
+                    _ => &reference.tracks[p.ref_track],
+                },
                 plan: p,
                 video: (p.ref_track == built.video_index).then_some(&built.timing),
             })
@@ -357,7 +366,28 @@ impl Strategy for GenericScan {
             let _ = std::fs::remove_file(out);
         })?;
         let unassigned: u64 = scan.unassigned.iter().map(|r| r.end - r.start).sum();
+        // What a full recovery holds, for the scorer: the share of the media data placed in a
+        // track (zero bytes are padding or never written, not media) and the reference
+        // clip's data rate applied to the media data.
+        let zeros = zero_bytes(&src, &scan.unassigned, ZERO_SAMPLE_BUDGET)?;
+        let media_bytes = (end - start).saturating_sub(zeros);
+        let covered_bytes: u64 = scan.samples.iter().map(|s| s.size as u64).sum();
+        let bitrate_seconds = reference_byte_rate(&reference).map(|r| media_bytes as f64 / r);
         let mut losses = Vec::new();
+        let ref_videos = reference
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Video)
+            .count();
+        if ref_videos > 1 {
+            losses.push(Loss::new(
+                None,
+                format!(
+                    "The healthy clip has {ref_videos} video tracks (one per lens or angle). \
+                     Only the first was rebuilt; the frames of the others are left out."
+                ),
+            ));
+        }
         if unassigned > 1 << 20 {
             losses.push(Loss::new(
                 None,
@@ -392,6 +422,9 @@ impl Strategy for GenericScan {
                 frames: None,
                 seconds: None,
                 basis: "no index; estimate only".into(),
+                media_bytes: Some(media_bytes),
+                covered_bytes: Some(covered_bytes.min(media_bytes)),
+                bitrate_seconds,
             },
             losses,
             dropped_bytes: unassigned,
@@ -399,6 +432,93 @@ impl Strategy for GenericScan {
             notes,
         }))
     }
+}
+
+/// A copy of the reference video track whose timescale and frame duration give its mean
+/// frame rate exactly, when its most common frame duration does not.
+///
+/// iPhones record 29.97 fps in 1/600 s ticks: most frames last 20 ticks (1/30 s), some 21.
+/// A rebuild that gives every frame 20 ticks runs 0.1 % fast: 0.23 s short after 4 minutes,
+/// and the audio drifts by that much. The mean rate is snapped to the nearest standard rate
+/// (NTSC `n × 1000/1001` or whole) within 0.02 %; anything else keeps the reference's timing.
+pub fn exact_rate(t: &RefTrack) -> Option<RefTrack> {
+    let d = t.sample_delta as f64;
+    if t.kind != TrackKind::Video || d <= 0.0 || t.timescale == 0 {
+        return None;
+    }
+    if (t.mean_delta - d).abs() <= d * 1e-4 {
+        return None;
+    }
+    let fps = t.timescale as f64 / t.mean_delta;
+    for base in [24u32, 25, 30, 48, 50, 60, 100, 120, 240] {
+        let ntsc = base as f64 * 1000.0 / 1001.0;
+        let (timescale, delta) = if (fps - ntsc).abs() <= ntsc * 2e-4 {
+            (base * 1000, 1001)
+        } else if (fps - base as f64).abs() <= base as f64 * 2e-4 {
+            if t.timescale % base == 0 {
+                (t.timescale, t.timescale / base)
+            } else {
+                (base * 1000, 1000)
+            }
+        } else {
+            continue;
+        };
+        let mut v = t.clone();
+        v.timescale = timescale;
+        v.sample_delta = delta;
+        v.mean_delta = delta as f64;
+        return Some(v);
+    }
+    None
+}
+
+/// Bytes read at most to count zero bytes in unassigned data; larger ranges are sampled.
+const ZERO_SAMPLE_BUDGET: u64 = 64 << 20;
+
+/// Zero bytes in `ranges`, counted exactly up to `budget` bytes and estimated from evenly
+/// spread 1 MiB samples above that.
+pub fn zero_bytes<R: ReadAt + ?Sized>(src: &R, ranges: &[Range<u64>], budget: u64) -> Result<u64> {
+    const BLOCK: u64 = 1 << 20;
+    let total: u64 = ranges.iter().map(|r| r.end.saturating_sub(r.start)).sum();
+    if total == 0 {
+        return Ok(0);
+    }
+    // Read one block in every `stride` blocks of the concatenated ranges.
+    let stride = total.div_ceil(budget.max(BLOCK)).max(1);
+    let (mut read, mut zeros, mut block) = (0u64, 0u64, 0u64);
+    for r in ranges {
+        let mut pos = r.start;
+        while pos < r.end {
+            let n = (r.end - pos).min(BLOCK);
+            if block % stride == 0 {
+                let b = src
+                    .read_vec(pos, n as usize)
+                    .map_err(|e| Error::io("cannot read the media data".to_string(), e))?;
+                zeros += b.iter().filter(|&&x| x == 0).count() as u64;
+                read += n;
+            }
+            block += 1;
+            pos += n;
+        }
+    }
+    Ok(if read == total {
+        zeros
+    } else {
+        (zeros as f64 * total as f64 / read.max(1) as f64).round() as u64
+    })
+}
+
+/// Bytes per second of the reference clip's media: every track's sample bytes over the video
+/// duration.
+pub fn reference_byte_rate(reference: &Reference) -> Option<f64> {
+    let v = reference.video_track()?;
+    let seconds = v.sample_count as f64 * v.sample_seconds();
+    let bytes: f64 = reference
+        .tracks
+        .iter()
+        .map(|t| t.mean_sample_size * t.sample_count as f64)
+        .sum();
+    (seconds.is_finite() && seconds > 0.0 && bytes > 0.0).then(|| bytes / seconds)
 }
 
 /// Sample tables built from a scan.
@@ -523,4 +643,63 @@ pub fn build_output<R: ReadAt + ?Sized>(
         copy_end,
         damaged,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video_track(timescale: u32, delta: u32, mean: f64) -> RefTrack {
+        RefTrack {
+            moov_index: 0,
+            track_id: 1,
+            handler: FourCC::new(b"vide"),
+            kind: TrackKind::Video,
+            codec: FourCC::new(b"avc1"),
+            timescale,
+            sample_delta: delta,
+            mean_delta: mean,
+            sample_count: 7401,
+            fixed_sample_size: 0,
+            mean_sample_size: 50_000.0,
+            samples_per_chunk: 1,
+            has_ctts: false,
+            has_stss: true,
+            edit_media_time: None,
+            audio: None,
+            video: None,
+        }
+    }
+
+    #[test]
+    fn mixed_frame_durations_get_the_mean_rate() {
+        // iPhone: 29.97 fps in 1/600 s ticks, mostly 20 with some 21.
+        let v = exact_rate(&video_track(600, 20, 600.0 / (30000.0 / 1001.0))).unwrap();
+        assert_eq!((v.timescale, v.sample_delta), (30000, 1001));
+        // Constant durations, or a rate that is not a standard one, stay as they are.
+        assert!(exact_rate(&video_track(30000, 1001, 1001.0)).is_none());
+        assert!(exact_rate(&video_track(600, 20, 20.37)).is_none());
+        // 25 fps in a timescale that holds it exactly.
+        let v = exact_rate(&video_track(600, 25, 24.0)).unwrap();
+        assert_eq!((v.timescale, v.sample_delta), (600, 24));
+    }
+
+    #[test]
+    fn zero_bytes_are_counted_exactly_then_sampled() {
+        // 3 MiB: 1 MiB of zeros, 1 MiB of 0x5a, 1 MiB half zeros.
+        let mut d = vec![0u8; 1 << 20];
+        d.extend(vec![0x5au8; 1 << 20]);
+        d.extend((0..1 << 20).map(|i| if i % 2 == 0 { 0 } else { 7 }));
+        let all = std::iter::once(0..d.len() as u64).collect::<Vec<_>>();
+        let exact = (1 << 20) + (1 << 19);
+        assert_eq!(zero_bytes(&d.as_slice(), &all, 64 << 20).unwrap(), exact);
+        // A budget of one block reads every third block: an estimate.
+        let est = zero_bytes(&d.as_slice(), &all, 1 << 20).unwrap();
+        assert!(est > 0 && est <= d.len() as u64, "{est}");
+        assert_eq!(zero_bytes(&d.as_slice(), &[], 1 << 20).unwrap(), 0);
+        assert_eq!(
+            zero_bytes(&d.as_slice(), std::slice::from_ref(&(5..9)), 1 << 20).unwrap(),
+            4
+        );
+    }
 }

@@ -141,6 +141,7 @@ impl Strategy for Fake {
                 frames: Some(self.expect),
                 seconds: Some(self.expect as f64 / 30.0),
                 basis: "fake".into(),
+                ..Default::default()
             },
             losses: Vec::new(),
             dropped_bytes: 0,
@@ -385,6 +386,7 @@ fn tiny_mp4_measures_cleanly() {
             frames: Some(30),
             seconds: Some(1.0),
             basis: String::new(),
+            ..Default::default()
         },
         None,
     );

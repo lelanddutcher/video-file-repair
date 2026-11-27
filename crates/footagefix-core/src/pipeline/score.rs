@@ -30,6 +30,10 @@ use super::Expectation;
 const MAX_KEY_GAP_SECONDS: f64 = 10.0;
 /// Recovered share of the expected duration that counts as "everything".
 const FULL_SHARE: f64 = 0.98;
+/// A clip's data rate varies with the picture, but a recording does not hold less than half
+/// the seconds the reference clip's data rate predicts for its media bytes. A recovery shorter
+/// than that is short, whatever share of the bytes it placed.
+const RATE_TOLERANCE: f64 = 0.5;
 
 /// How much decoding the scorer does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -106,8 +110,83 @@ pub struct Score {
     pub video_frames: u64,
     pub tracks: usize,
     pub decode: Option<DecodeCheck>,
+    /// The length the duration was compared with, and where it comes from.
+    pub expected_seconds: Option<f64>,
+    pub expected_basis: Option<String>,
     /// One plain sentence per line.
     pub explain: Vec<String>,
+}
+
+/// The length a candidate is compared with.
+#[derive(Clone, Debug, PartialEq)]
+struct Expected {
+    seconds: f64,
+    frames: Option<u64>,
+    basis: String,
+}
+
+/// What a full recovery holds: the strategy's index when it read one. Otherwise the largest
+/// of the estimates that exist, so that a short recovery is never taken for a whole one:
+///
+/// - the diagnosis's estimate (file size and data rate, Canon);
+/// - the recovered length divided by the share of the media data placed in a track (a scan
+///   that placed 9 % of the bytes recovered about 9 % of the recording);
+/// - half the length the reference clip's data rate gives the media data ([`RATE_TOLERANCE`]).
+///
+/// For a given file every estimate is fixed or grows with what is recovered more slowly than
+/// the recovery itself, so the score never falls when more is recovered.
+fn expectation(
+    expected: &Expectation,
+    estimate: Option<&Estimate>,
+    video_seconds: f64,
+    video_frames: u64,
+) -> Option<Expected> {
+    if let Some(s) = expected.seconds.filter(|&s| s > 0.0) {
+        return Some(Expected {
+            seconds: s,
+            frames: expected.frames,
+            basis: expected.basis.clone(),
+        });
+    }
+    let fps = (video_seconds > 0.0).then(|| video_frames as f64 / video_seconds);
+    let mut best: Option<Expected> = None;
+    let mut offer = |seconds: f64, frames: Option<u64>, basis: String| {
+        if seconds.is_finite() && seconds > 0.0 && best.as_ref().is_none_or(|b| seconds > b.seconds)
+        {
+            let frames = frames.or_else(|| fps.map(|f| (seconds * f).round() as u64));
+            best = Some(Expected {
+                seconds,
+                frames,
+                basis,
+            });
+        }
+    };
+    if let Some(e) = estimate {
+        offer(e.seconds, e.frames, e.basis.clone());
+    }
+    if let Some(c) = expected.coverage() {
+        if c > 0.0 && video_seconds > 0.0 {
+            offer(
+                video_seconds / c,
+                None,
+                format!(
+                    "the share of the media data placed in a track ({:.1} %)",
+                    c * 100.0
+                ),
+            );
+        }
+    }
+    if let Some(b) = expected.bitrate_seconds {
+        offer(
+            b * RATE_TOLERANCE,
+            None,
+            format!(
+                "the reference clip's data rate (the media data holds about {})",
+                clock(b)
+            ),
+        );
+    }
+    best
 }
 
 /// Reads a candidate with our own parser and, unless turned off, decodes it with ffmpeg.
@@ -200,12 +279,23 @@ pub fn measure_source<R: ReadAt + ?Sized>(src: &R) -> Measurements {
                 (Some(list.len() as u64), list.first() == Some(&1), Some(gap))
             }
         };
+        // Audio encoders put priming samples first, and the edit list skips them: the
+        // audio that plays is that much shorter than its sample table.
+        let priming = if t.handler.0 == *b"soun" {
+            trak.find(&[b"edts", b"elst"])
+                .and_then(Atom::payload)
+                .and_then(|p| tables::parse_elst_first_media_time(p).ok().flatten())
+                .filter(|&mt| mt > 0)
+                .map_or(0.0, |mt| mt as f64 / t.timescale.max(1) as f64)
+        } else {
+            0.0
+        };
         m.tracks.push(MeasuredTrack {
             track_id: t.track_id,
             handler: t.handler,
             codec: t.codec,
             samples: t.len() as u64,
-            seconds: t.seconds_of(t.len()),
+            seconds: (t.seconds_of(t.len()) - priming).max(0.0),
             keyframes,
             first_is_keyframe: first_key,
             max_keyframe_gap: max_gap,
@@ -266,6 +356,8 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
             video_frames,
             tracks: m.tracks.len(),
             decode: m.decode.clone(),
+            expected_seconds: None,
+            expected_basis: None,
         };
     }
     let mut parts = Vec::new();
@@ -279,23 +371,28 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
     };
 
     // Duration.
-    let exp_seconds = expected
-        .seconds
-        .or_else(|| estimate.map(|e| e.seconds))
-        .filter(|&s| s > 0.0);
-    let duration_full = match exp_seconds {
+    let exp = expectation(expected, estimate, video_seconds, video_frames);
+    let coverage = expected.coverage();
+    let covered_note = coverage.map_or(String::new(), |c| {
+        format!(
+            "; {:.1} % of the media data was placed in a track",
+            c * 100.0
+        )
+    });
+    let duration_full = match &exp {
         Some(e) => {
-            let r = video_seconds / e;
+            let r = video_seconds / e.seconds;
             let full = r >= FULL_SHARE;
             part(
                 "duration",
                 if full { 400.0 } else { 400.0 * r },
                 400,
                 format!(
-                    "{} of about {} recovered ({:.1} %)",
+                    "{} of about {} recovered ({:.1} %, expected from {}){covered_note}",
                     clock(video_seconds),
-                    clock(e),
-                    (r * 100.0).min(100.0)
+                    clock(e.seconds),
+                    (r * 100.0).min(100.0),
+                    e.basis
                 ),
             );
             full
@@ -323,7 +420,7 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
     } else {
         format!("; only {} of them decode", decoded.unwrap_or(0))
     };
-    let exp_frames = expected.frames.or_else(|| estimate.and_then(|e| e.frames));
+    let exp_frames = exp.as_ref().and_then(|e| e.frames);
     let frames_match = match exp_frames.filter(|&f| f > 0) {
         Some(e) => {
             let r = shown.min(e) as f64 / shown.max(e) as f64;
@@ -402,7 +499,7 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
         .collect();
     let in_sync = audio
         .iter()
-        .filter(|a| (a.seconds - video_seconds).abs() <= frame + 1e-6)
+        .filter(|a| (a.seconds - video_seconds).abs() <= frame + packet_slack(a) + 1e-6)
         .count();
     let sync_ok = in_sync == audio.len();
     if audio.is_empty() {
@@ -466,7 +563,35 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
         video_frames,
         tracks: m.tracks.len(),
         decode: m.decode.clone(),
+        expected_seconds: exp.as_ref().map(|e| e.seconds),
+        expected_basis: exp.map(|e| e.basis),
         explain,
+    }
+}
+
+/// Compressed audio (AAC) starts with encoder priming and ends on a whole packet, so its
+/// sample table runs up to about 3 packets (70 ms at 44.1 kHz) past the video even in a
+/// healthy file (iPhone: +44 ms). PCM has none.
+fn packet_slack(a: &MeasuredTrack) -> f64 {
+    let pcm = matches!(
+        &a.codec.0,
+        b"ipcm"
+            | b"fpcm"
+            | b"lpcm"
+            | b"sowt"
+            | b"twos"
+            | b"in24"
+            | b"in32"
+            | b"raw "
+            | b"NONE"
+            | b"fl32"
+            | b"fl64"
+            | b"in16"
+    );
+    if pcm || a.samples == 0 {
+        0.0
+    } else {
+        3.0 * a.seconds / a.samples as f64
     }
 }
 
@@ -527,6 +652,7 @@ mod tests {
             frames: Some(frames),
             seconds: Some(frames as f64 / 30.0),
             basis: "index".into(),
+            ..Default::default()
         }
     }
 
@@ -604,6 +730,85 @@ mod tests {
         let s = score(&m, &Expectation::default(), Some(&est));
         assert!(s.complete, "{:?}", s.explain);
         assert_eq!(s.parts[2].points, 125);
+    }
+
+    /// A scan without an index: `frames` of 106 recovered at 30 fps, `covered` of 26.9 MB
+    /// placed in a track, and a reference whose data rate says the data holds 3.5 s.
+    fn no_index(frames: u64, covered: u64) -> (Measurements, Expectation) {
+        let mut m = clean(frames);
+        m.tracks.truncate(1);
+        let e = Expectation {
+            basis: "no index; estimate only".into(),
+            media_bytes: Some(26_900_000),
+            covered_bytes: Some(covered),
+            bitrate_seconds: Some(106.0 / 30.0),
+            ..Default::default()
+        };
+        (m, e)
+    }
+
+    #[test]
+    fn short_recovery_without_an_index_scores_low() {
+        // The Insta360 case: 4 of 106 frames, 2.3 MB of 26.9 MB placed.
+        let (m, e) = no_index(4, 2_300_000);
+        let s = score(&m, &e, None);
+        assert!(!s.complete, "{:?}", s.explain);
+        assert!(s.total < 450, "{} {:?}", s.total, s.explain);
+        assert!(
+            s.parts[0].note.contains("placed in a track"),
+            "{:?}",
+            s.explain
+        );
+        let (m, e) = no_index(106, 26_800_000);
+        let full = score(&m, &e, None);
+        assert!(full.complete, "{:?}", full.explain);
+        assert_eq!(full.total, 1000);
+    }
+
+    #[test]
+    fn low_coverage_alone_is_penalized() {
+        // The data rate is not available: coverage decides.
+        let (m, mut e) = no_index(53, 13_450_000);
+        e.bitrate_seconds = None;
+        let s = score(&m, &e, None);
+        assert!(!s.complete);
+        assert!((195..=205).contains(&s.parts[0].points), "{:?}", s.explain);
+        // Coverage unknown: the data rate decides (half of 3.5 s is the floor).
+        let (m, mut e) = no_index(10, 0);
+        e.covered_bytes = None;
+        let s = score(&m, &e, None);
+        assert!(s.parts[0].points < 400 * 10 / 53 + 1, "{:?}", s.explain);
+    }
+
+    #[test]
+    fn a_fuller_recovery_never_scores_lower() {
+        let mut last = 0;
+        for frames in 1..=106u64 {
+            let covered = 26_900_000 * frames / 106;
+            let (m, e) = no_index(frames, covered);
+            let s = score(&m, &e, None);
+            assert!(s.total >= last, "{frames} frames: {} < {last}", s.total);
+            last = s.total;
+        }
+        assert_eq!(last, 1000);
+    }
+
+    #[test]
+    fn aac_priming_is_not_drift() {
+        // 300 frames at 30 fps; AAC at 48 kHz, 1024 samples a packet (21.3 ms).
+        let mut m = clean(300);
+        m.tracks[1].codec = FourCC::new(b"mp4a");
+        m.tracks[1].samples = 470;
+        m.tracks[1].seconds = 10.0 + 0.044;
+        let s = score(&m, &exp(300), None);
+        assert_eq!(s.parts[3].points, 100, "{:?}", s.explain);
+        // Half a second is drift, whatever the codec.
+        m.tracks[1].seconds = 10.5;
+        assert_eq!(score(&m, &exp(300), None).parts[3].points, 0);
+        // PCM has no priming: 44 ms is more than a frame.
+        m.tracks[1].codec = FourCC::new(b"ipcm");
+        m.tracks[1].seconds = 10.0 + 0.044;
+        assert_eq!(score(&m, &exp(300), None).parts[3].points, 0);
     }
 
     #[test]

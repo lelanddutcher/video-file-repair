@@ -147,6 +147,7 @@ impl Strategy for Remux {
                 frames: Some(plan.video_frames_kept as u64),
                 seconds: Some(plan.video_seconds_kept),
                 basis: "frames of the file's index that are inside the file".into(),
+                ..Default::default()
             },
             losses,
             dropped_bytes: 0,
@@ -230,6 +231,7 @@ fn run_canon(
             frames: Some(frames),
             seconds: (fps > 0.0).then(|| frames as f64 / fps),
             basis: "complete video frames in Canon's recovery index".into(),
+            ..Default::default()
         },
         losses,
         dropped_bytes: report.unreadable_bytes,

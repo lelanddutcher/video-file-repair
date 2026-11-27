@@ -124,6 +124,22 @@ pub struct Expectation {
     pub seconds: Option<f64>,
     /// Where the numbers come from, in plain words.
     pub basis: String,
+    /// A strategy without an index: bytes of media data it searched (zero bytes left out).
+    pub media_bytes: Option<u64>,
+    /// Of `media_bytes`, the bytes it placed in a track.
+    pub covered_bytes: Option<u64>,
+    /// Seconds that `media_bytes` hold at the reference clip's data rate.
+    pub bitrate_seconds: Option<f64>,
+}
+
+impl Expectation {
+    /// Share of the media data placed in a track (0..=1), when the strategy measured it.
+    pub fn coverage(&self) -> Option<f64> {
+        match (self.media_bytes, self.covered_bytes) {
+            (Some(m), Some(c)) if m > 0 => Some((c as f64 / m as f64).clamp(0.0, 1.0)),
+            _ => None,
+        }
+    }
 }
 
 /// A file a strategy wrote.
