@@ -74,6 +74,30 @@ Headerless detection (no index, no `repi`): a run of length-prefixed H.264/HEVC 
 (four with a slice, or three large slices), eight one-NAL frames at most 16 KiB apart (DJI,
 GoPro), or two ProRes `icpf` frames. NAL units must end inside the 4 MiB read.
 
+- The frame walk tries up to 3 units in each 16 KiB window (a chance unit inside metadata can
+  come before the real next frame), when it starts on a large keyframe. Consecutive HEVC
+  frames repeat the first frame's NAL header bytes; only when no position passes that way, the layer id alone is enough (DJI
+  alternates temporal sub-layers). A wider window would let random AV1 data pass.
+- A confirmed run is extended backwards to a keyframe whose unit ends at most 64 KiB before
+  it: the first frames of a recording are large and so is the audio after them (an Insta360
+  4-channel chunk is ~30 KB), so the walk alone started at the third frame.
+- When the data itself starts (after at most 64 zero bytes) with a keyframe unit of either
+  codec, the payload starts there, with that codec. A recording starts with a keyframe, and
+  at the start of the data a small one is not a chance match. Low-resolution proxies need
+  this: an Insta360 `.lrv` has a 20 KB keyframe and then frames under 4 KiB, so no walk of
+  its own codec succeeds and the first run found was a chance HEVC match 234 KB in.
+- A parameter set of the other codec does not set the codec unless the frames also read as
+  that codec (an H.264 SPS is any `0x67` byte that parses).
+- When DJI protobuf records fill the bytes before the first frame, the payload starts at them
+  (`generic-scan.md` §5.3).
+
+On the corpus's 251 `mdat_only` and `zero_header` copies (AV1 copies included, which must
+stay unrecognized) this finds 225 payloads (222 before); 178 of them start exactly on a
+sample (176 before), 6 get the wrong codec label (41 before), and no AV1 payload is read as
+H.264. More than one unit per window is tried only when the walk starts on a keyframe of at
+least 64 KiB: from a chance unit inside PCM or timecode data, more tries bridged into the
+real frames and started 5 Canon copies too early.
+
 `Verdict.kind`: `Healthy`, `HealthyButHard` (plays elsewhere; this computer may not decode it,
 for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `DamagedIndex`, `Empty`,
 `NotAVideo`, `CardImage`, `Unsupported`.
@@ -107,7 +131,9 @@ pub enum Outcome {
 pub struct Candidate {
     pub strategy: StrategyId,
     pub path: PathBuf,
-    pub expected: Expectation,        // { frames, seconds, basis } the strategy's index promised
+    pub expected: Expectation,        // { frames, seconds, basis } the strategy's index promised;
+                                      // without an index: { media_bytes, covered_bytes,
+                                      // bitrate_seconds } for the scorer (§5)
     pub losses: Vec<Loss>,            // { seconds: Option<f64>, message } in plain words
     pub dropped_bytes: u64,           // input bytes not placed in any track
     pub detail: Option<Box<RepairReport>>, // Canon engine's report, when it made the file
@@ -165,11 +191,32 @@ Points (max 1000):
 
 | Points | Measure |
 |---|---|
-| 400 | Recovered video duration ÷ estimate (from the index, else `mdat` bytes ÷ byte rate). ≥ 98 % counts as full. |
-| 200 | Video frames ÷ frames the index promised (or the estimate). More frames than promised also loses points; frames the decoder does not output (full decode, `-progress` count) count as missing. |
+| 400 | Recovered video duration ÷ expected duration (below). ≥ 98 % counts as full. |
+| 200 | Video frames ÷ frames the index promised (or the expected duration × frame rate). More frames than promised also loses points; frames the decoder does not output (full decode, `-progress` count) count as missing. |
 | 250 | Decode errors: `ffmpeg -v error -f null -` over the whole file when it is under 2 GB, else 3 × 2 s samples (10 %, 50 %, 90 %) and the last 2 s. 0 errors = 250; unchecked = 125 for every candidate. |
-| 100 | Every audio track's duration within one video frame of the video. |
+| 100 | Every audio track's duration within one video frame of the video. Compressed audio (AAC) may run up to 3 packets longer (encoder priming and the last packet's padding: a healthy iPhone file's AAC table is 44 ms longer than its video); priming that the edit list skips is subtracted first. |
 | 50  | First video sample is a keyframe and no two keyframes are more than 10 s apart. |
+
+**Expected duration.** A strategy that read an index (`remux`, the Canon strategies) promises
+its length. `generic_scan` reads no index, so the scorer estimates what a full recovery holds
+and takes the **largest** of the estimates that exist:
+
+1. the diagnosis estimate (file size ÷ data rate; Canon);
+2. **coverage**: recovered seconds ÷ the share of the media data placed in a track. The
+   strategy reports the bytes it searched (zero bytes left out: padding and never-written
+   space are not media) and the bytes it placed. A scan that placed 9 % of the bytes recovered
+   about 9 % of the recording;
+3. **reference data rate**: half the seconds the media bytes hold at the reference clip's
+   data rate (all tracks' sample bytes ÷ the video duration). A clip's rate varies with the
+   picture, but not by half, so a recovery below this floor is short whatever it placed.
+
+For one file, estimate 1 and 3 are fixed and estimate 2 grows more slowly than the recovery,
+so recovering more never lowers the score (`pipeline::score` tests
+`a_fuller_recovery_never_scores_lower`, `short_recovery_without_an_index_scores_low`). Before
+this, a scan with no estimate got the full 400 for any length: an Insta360 copy with 4 of 106
+frames scored 800. `Score.expected_seconds` and `expected_basis` record the estimate; the
+report adds a loss for the gap between it and the recovered length ("About 3.4 s less than the
+file's size suggests …").
 
 Ties: fewer dropped bytes, then more tracks, then the earlier strategy. `Score.explain` lists one
 plain sentence per line, for example "frames 7 205 of 7 205 (index)".
@@ -285,6 +332,14 @@ from the frames itself). Both sides take a PCM track's frame size from its sampl
 `GenericScan` turns the output into one `TrackPlan` per track (contiguous samples share a
 chunk; PCM runs become `size / pcm_frame_bytes` samples), computes keyframes and `ctts` with
 the existing `FrameAnalyzer`, and writes `ftyp + moov + mdat` with `mp4::writer`.
+
+Every rebuilt video frame gets one duration. It is the reference's **mean** frame duration,
+not its most common one: iPhones record 29.97 fps in 1/600 s ticks (most frames 20 ticks, some
+21), and 20 ticks for every frame ran the video 0.1 % fast (0.23 s short after 4 minutes, so
+the audio drifted by that much). `generic::exact_rate` snaps the mean rate to the nearest
+standard rate (NTSC `n × 1000/1001` or whole, within 0.02 %) and gives the track a timescale
+that holds it exactly (30000 and 1001 for 29.97); the writer writes that timescale into
+`mdhd`. Other rates keep the reference's timing.
 
 ## 9. How the Canon code maps in
 
