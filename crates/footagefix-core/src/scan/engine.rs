@@ -34,6 +34,10 @@ const MAX_SAMPLES: usize = 60_000_000;
 const MAX_UNASSIGNED: usize = 200_000;
 /// Progress is reported at least this often (bytes).
 const PROGRESS_STEP: u64 = 4 << 20;
+/// Bytes read to find the end of a run of DJI protobuf records (a `dbgi` record is ~11 KB).
+const DJI_READ: usize = 256 << 10;
+/// Most protobuf record fields in one run.
+const DJI_MAX_FIELDS: usize = 64;
 
 /// How an audio chunk ended.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +77,8 @@ pub struct Engine<'a, 'p> {
     start: u64,
     limit: u64,
     kinds: Vec<ScanKind>,
+    /// A DJI protobuf metadata track exists.
+    dji: bool,
     layout: Option<&'a LayoutModel>,
     video: Option<(usize, VideoScanner)>,
     aac_prev: Vec<Option<FrameStart>>,
@@ -118,6 +124,7 @@ impl<'a, 'p> Engine<'a, 'p> {
             w,
             start: range.start,
             limit: range.end,
+            dji: kinds.iter().any(|k| matches!(k, ScanKind::DjiMeta)),
             kinds,
             layout,
             video,
@@ -247,6 +254,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                 ScanKind::Gpmd => meta::gpmd_start(&head),
                 ScanKind::Rtmd => head.starts_with(&meta::RTMD_PREFIX),
                 ScanKind::Fdsc => meta::fdsc_record(&head).is_some(),
+                ScanKind::DjiMeta => meta::dji_records_at(&head),
                 ScanKind::Mebx { keys } => {
                     !keys.is_empty() && meta::mebx_sample_len(&head, keys).is_some()
                 }
@@ -498,6 +506,14 @@ impl<'a, 'p> Engine<'a, 'p> {
                 }
             }
         }
+        // DJI protobuf records no candidate explains (several such tracks and no layout to
+        // tell them apart): skip the whole run. Its bytes must never reach the AAC search.
+        if self.kinds.iter().any(|k| matches!(k, ScanKind::DjiMeta)) {
+            let data = self.w.get(p, DJI_READ)?.to_vec();
+            if let Some(&e) = meta::dji_record_ends(&data, DJI_MAX_FIELDS).last() {
+                return Ok(Some(Step::Skip((p + e as u64).min(self.limit))));
+            }
+        }
         // A Canon `repi` group header no candidate explains: skip it, its samples follow.
         if let Some(n) = meta::container_header(self.w.get(p, 20)?) {
             return Ok(Some(Step::Header((p + n as u64).min(self.limit))));
@@ -531,6 +547,10 @@ impl<'a, 'p> Engine<'a, 'p> {
         for i in 1..(end - p) as usize {
             let q = p + i as u64;
             let b = &buf[i..];
+            // DJI protobuf records from here on: a chain must not start inside them.
+            if self.dji && meta::dji_records_at(b) {
+                break;
+            }
             if let Some(t) = gpmd {
                 if meta::gpmd_start(b) {
                     if let Some(prop) = self.propose_gpmd(t, q)?.into_iter().next() {
@@ -587,6 +607,11 @@ impl<'a, 'p> Engine<'a, 'p> {
         if e > self.limit {
             return Ok(false);
         }
+        // A DJI protobuf record is a signature of its own, even when the tracks it may belong
+        // to cannot be told apart.
+        if self.dji && meta::dji_records_at(self.w.get(e, 4096)?) {
+            return Ok(true);
+        }
         for (t2, g) in self.candidates(Some(t)) {
             let s = e + g;
             if s > self.limit {
@@ -626,6 +651,7 @@ impl<'a, 'p> Engine<'a, 'p> {
             ScanKind::Pcm { frame_bytes } => self.propose_pcm(t, s, frame_bytes as u64),
             ScanKind::Gpmd => self.propose_gpmd(t, s),
             ScanKind::Fdsc => self.propose_fdsc(t, s),
+            ScanKind::DjiMeta => self.propose_dji(t, s),
             ScanKind::Mebx { keys } => self.propose_mebx(t, s, &keys),
             ScanKind::Tmcd | ScanKind::Rtmd | ScanKind::Other => self.propose_fixed(t, s, &kind),
         }
@@ -655,6 +681,7 @@ impl<'a, 'p> Engine<'a, 'p> {
             ScanKind::Tmcd => size == 4,
             ScanKind::Gpmd => meta::gpmd_start(&head),
             ScanKind::Rtmd => head.starts_with(&meta::RTMD_PREFIX),
+            ScanKind::DjiMeta => meta::dji_records_at(&head),
             ScanKind::Mebx { keys } => {
                 let d = self.w.get(s, size as usize)?;
                 meta::mebx_sample_len(d, keys) == Some(size as usize)
@@ -794,6 +821,65 @@ impl<'a, 'p> Engine<'a, 'p> {
         }
     }
 
+    /// The frame size range of a constant-bit-rate AAC track. It needs a reference layout.
+    /// A layout whose frame sizes vary by at most 1/32 gives the range. Otherwise the `esds`
+    /// size (±2 bytes of rounding) is used, but only when the layout agrees with it.
+    ///
+    /// Writers declare a constant rate for streams that are not constant: Apple for its
+    /// variable-rate AAC, DJI for modes whose frames vary by a few percent. The `esds`
+    /// alone is therefore never trusted.
+    fn aac_cbr_sizes(&self, t: usize, cfg: &AacConfig) -> Option<(u64, u64)> {
+        let tl = self
+            .layout
+            .and_then(|l| l.tracks.get(t))
+            .filter(|tl| tl.samples >= 16)?;
+        let (lo, hi) = (tl.min_sample as u64, tl.max_sample as u64);
+        // A reference whose frames are already tight is exact: Canon declares 682 bytes and
+        // writes 675 to 676.
+        if lo >= 16 && hi - lo <= (hi / 32).max(2) {
+            return Some((lo, hi));
+        }
+        match cfg.cbr_frame_bytes {
+            // The reference agrees: its mean frame is the declared size (within 2 %) and its
+            // frames spread by at most 10 % of the mean. Apple declares a constant rate for
+            // variable-rate streams, and some DJI modes vary by up to 60 %: a frame shorter
+            // than the declared size is then often followed by a protobuf record, and
+            // positions inside that record look like record starts too.
+            Some(b)
+                if (tl.mean_sample - b as f64).abs() <= (b as f64 * 0.02).max(2.0)
+                    && (hi - lo) as f64 <= tl.mean_sample * 0.1 =>
+            {
+                Some((b.saturating_sub(2) as u64, b as u64 + 2))
+            }
+            _ => None,
+        }
+    }
+
+    /// The reference's mean frame size when its encoder is rate-controlled (even its
+    /// smallest frame is at least half the mean: DJI). `None` for variable-rate encoders.
+    fn aac_rate_mean(&self, t: usize) -> Option<f64> {
+        let tl = self.layout.and_then(|l| l.tracks.get(t))?;
+        (tl.samples >= 32 && tl.min_sample >= 64 && tl.min_sample as f64 >= tl.mean_sample / 2.0)
+            .then_some(tl.mean_sample)
+    }
+
+    /// Smallest plausible frame: half the reference's smallest when even its smallest frame
+    /// is at least half the mean (a rate-controlled encoder that never writes small frames:
+    /// DJI). Variable-rate encoders write tiny frames for silence, so no bound is set for
+    /// them.
+    fn aac_min_size(&self, t: usize) -> u64 {
+        match self.layout.and_then(|l| l.tracks.get(t)) {
+            Some(tl)
+                if tl.samples >= 32
+                    && tl.min_sample >= 64
+                    && tl.min_sample as f64 >= tl.mean_sample / 2.0 =>
+            {
+                tl.min_sample as u64 / 2
+            }
+            _ => 4,
+        }
+    }
+
     fn aac_typical(&self, t: usize, frames: &[(u64, u32)]) -> f64 {
         if let Some(tl) = self.layout.and_then(|l| l.tracks.get(t)) {
             if tl.mean_sample > 0.0 {
@@ -819,7 +905,7 @@ impl<'a, 'p> Engine<'a, 'p> {
         resume: u64,
     ) -> io::Result<Option<(u64, Ending)>> {
         let hi = (p + max).min(self.limit);
-        let lo = (p + 4).max(resume);
+        let lo = (p + self.aac_min_size(t)).max(resume);
         if lo > hi {
             return Ok(None);
         }
@@ -831,26 +917,98 @@ impl<'a, 'p> Engine<'a, 'p> {
             .map(|(_, g)| g)
             .take(8)
             .collect();
+        // A constant-bit-rate stream (from the `esds`, or a reference whose frames all have
+        // nearly the same size): the frame end at that size comes first, when what follows
+        // confirms it. Chance boundaries inside the frame are skipped.
+        let sizes = self.aac_cbr_sizes(t, cfg);
+        if let Some((a, b)) = sizes {
+            for q in (p + a).max(lo)..=(p + b).min(hi) {
+                let i = (q - p) as usize;
+                if i < 2 || i > buf.len() || !aac::end_ok(buf[i - 2], buf[i - 1]) {
+                    continue;
+                }
+                if q == self.limit {
+                    return Ok(Some((q, Ending::Limit)));
+                }
+                if self.video_ok_inside(q)? {
+                    return Ok(Some((q, Ending::Video)));
+                }
+                if self.dji && meta::dji_records_at(&buf[i..]) {
+                    return Ok(Some((q, Ending::Other)));
+                }
+                if aac::check_start(&buf[i..], cfg).is_some_and(|n| aac::continuity(info, &n) >= 3)
+                {
+                    return Ok(Some((q, Ending::Open)));
+                }
+                if self.other_start(t, &buf[i..]) {
+                    return Ok(Some((q, Ending::Other)));
+                }
+                // A track without a signature (Canon's 4-byte `tmcd`) between this frame and
+                // the video: the reference's gap before video, or a chunk the layout places.
+                for &g in &video_gaps {
+                    if self.video_ok_inside(q + g)? {
+                        return Ok(Some((q, Ending::Video)));
+                    }
+                }
+                if self.layout.is_some() && self.verify_other(q, t)? {
+                    return Ok(Some((q, Ending::Other)));
+                }
+            }
+        }
         let mut fallback: Option<(u64, Ending)> = None;
         let mut gap_end: Option<(u64, Ending)> = None;
+        // A rate-controlled stream: every confirmed end is collected and the one whose frame
+        // size is closest to the reference's mean wins (a chance boundary early inside a
+        // frame is confirmed by a chance frame start just as well).
+        let mean = self.aac_rate_mean(t);
+        let mut confirmed: Vec<(u64, Ending)> = Vec::new();
+        let pick = |c: &[(u64, Ending)], m: f64| {
+            c.iter()
+                .min_by(|a, b| {
+                    let d = |q: u64| ((q - p) as f64 - m).abs();
+                    d(a.0).total_cmp(&d(b.0))
+                })
+                .copied()
+        };
         for q in lo..=hi {
             let i = (q - p) as usize;
             if i < 2 || i > buf.len() || !aac::end_ok(buf[i - 2], buf[i - 1]) {
                 continue;
             }
-            if q == self.limit {
-                return Ok(Some((q, Ending::Limit)));
-            }
-            if self.video_ok_inside(q)? {
-                return Ok(Some((q, Ending::Video)));
-            }
-            if let Some((_, v)) = &self.video {
-                if v.cut_at(&mut self.w, q, self.limit)? {
-                    return Ok(Some((q, Ending::Video)));
+            // Structure ends the frame for sure; no later end is possible.
+            let structural = if q == self.limit {
+                Some(Ending::Limit)
+            } else if self.video_ok_inside(q)?
+                || match &self.video {
+                    Some((_, v)) => v.cut_at(&mut self.w, q, self.limit)?,
+                    None => false,
                 }
+            {
+                Some(Ending::Video)
+            } else if self.dji && meta::dji_records_at(&buf[i..])
+                || meta::container_header(&buf[i..]).is_some()
+            {
+                // A DJI protobuf record or a box written into the media data (iPhone
+                // `hoov`, `moof`, `mdat`) is never AAC: the frame ends before it.
+                Some(Ending::Other)
+            } else {
+                None
+            };
+            if let Some(ev) = structural {
+                return Ok(match mean {
+                    Some(m) => {
+                        confirmed.push((q, ev));
+                        pick(&confirmed, m)
+                    }
+                    None => Some((q, ev)),
+                });
             }
             if let Some(next) = aac::check_start(&buf[i..], cfg) {
                 if aac::continuity(info, &next) >= 3 {
+                    if mean.is_some() {
+                        confirmed.push((q, Ending::Open));
+                        continue;
+                    }
                     return Ok(Some((q, Ending::Open)));
                 }
                 if fallback.is_none() {
@@ -875,6 +1033,9 @@ impl<'a, 'p> Engine<'a, 'p> {
             if fallback.is_none() && self.other_start(t, &buf[i..]) {
                 fallback = Some((q, Ending::Other));
             }
+        }
+        if let (Some(m), false) = (mean, confirmed.is_empty()) {
+            return Ok(pick(&confirmed, m));
         }
         if gap_end.is_some() {
             return Ok(gap_end);
@@ -924,6 +1085,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                         ScanKind::Gpmd => meta::gpmd_start(data),
                         ScanKind::Rtmd => data.starts_with(&meta::RTMD_PREFIX),
                         ScanKind::Fdsc => meta::fdsc_record(data).is_some(),
+                        ScanKind::DjiMeta => meta::dji_records_at(data),
                         ScanKind::Mebx { keys } => {
                             !keys.is_empty() && meta::mebx_sample_len(data, keys).is_some()
                         }
@@ -1324,6 +1486,62 @@ impl<'a, 'p> Engine<'a, 'p> {
             tmcd_last: None,
             then_video: None,
         }])
+    }
+
+    /// DJI protobuf records at `s`. The run of record fields there holds this track's sample
+    /// and possibly the next metadata track's. With a layout, every field end whose size is
+    /// in the reference's range for this track is a candidate sample end (closest to the
+    /// reference's mean first); the engine verifies what follows each. Without one, the run is
+    /// one sample when this is the only such track, and nothing is claimed otherwise.
+    fn propose_dji(&mut self, t: usize, s: u64) -> io::Result<Vec<Proposal>> {
+        let data = self.w.get(s, DJI_READ)?.to_vec();
+        let ends = meta::dji_record_ends(&data, DJI_MAX_FIELDS);
+        let Some(&run) = ends.last() else {
+            return Ok(Vec::new());
+        };
+        let run_end = s + run as u64;
+        // The run is closed when video (or the end of the data) follows it.
+        let closed = run_end >= self.limit || self.video_ok_inside(run_end)?;
+        let mk = |e: usize, verified: bool| Proposal {
+            track: t,
+            start: s,
+            end: s + e as u64,
+            samples: vec![(s, e as u32)],
+            verified,
+            aac_last: None,
+            tmcd_last: None,
+            then_video: None,
+        };
+        let tl = self
+            .layout
+            .and_then(|l| l.tracks.get(t))
+            .filter(|tl| tl.samples > 0);
+        if let Some(tl) = tl {
+            let lo = tl.min_sample as f64 * 0.8;
+            let hi = tl.max_sample as f64 * 1.25;
+            let mut fits: Vec<usize> = ends
+                .iter()
+                .copied()
+                .filter(|&e| (lo..=hi).contains(&(e as f64)))
+                .collect();
+            fits.sort_by(|a, b| {
+                let d = |x: usize| (x as f64 - tl.mean_sample).abs();
+                d(*a).total_cmp(&d(*b))
+            });
+            return Ok(fits
+                .into_iter()
+                .map(|e| mk(e, closed && e == run))
+                .collect());
+        }
+        let tracks = self
+            .kinds
+            .iter()
+            .filter(|k| matches!(k, ScanKind::DjiMeta))
+            .count();
+        if tracks == 1 && run <= u32::MAX as usize {
+            return Ok(vec![mk(run, closed)]);
+        }
+        Ok(Vec::new())
     }
 
     fn propose_fixed(&mut self, t: usize, s: u64, kind: &ScanKind) -> io::Result<Vec<Proposal>> {

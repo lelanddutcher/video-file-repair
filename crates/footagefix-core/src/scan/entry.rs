@@ -45,6 +45,9 @@ pub enum ScanKind {
     },
     /// GoPro `fdsc` recovery records: 16 bytes, `GP`, a type, the size of the next sample.
     Fdsc,
+    /// DJI protobuf metadata (`djmd` telemetry, `dbgi` debug records): length-delimited
+    /// protobuf fields, written next to each video frame.
+    DjiMeta,
     /// Anything else: placed only by the reference layout.
     Other,
 }
@@ -230,6 +233,7 @@ pub fn classify(t: &TrackTemplate) -> ScanKind {
         (_, b"rtmd") => ScanKind::Rtmd,
         (_, b"mebx") => ScanKind::Mebx { keys: mebx_keys(e) },
         (_, b"fdsc") => ScanKind::Fdsc,
+        (_, b"djmd" | b"dbgi") => ScanKind::DjiMeta,
         _ => ScanKind::Other,
     }
 }

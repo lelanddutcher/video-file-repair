@@ -602,36 +602,134 @@ fn frame_unit(buf: &[u8], at: usize, hevc_codec: bool) -> Option<(usize, [u8; 2]
 /// layer/temporal byte. Cameras that store one NAL unit per frame (DJI, GoPro) interleave
 /// this way. Random data passes the loose H.264 header test about once per 16 KiB, so shorter
 /// runs or wider gaps match compressed AV1 data.
-fn frame_sequence(buf: &[u8], at: usize, hevc_codec: bool) -> bool {
-    let Some((mut end, first)) = frame_unit(buf, at, hevc_codec) else {
+///
+/// `strict` false: HEVC units need the same layer only. Cameras with temporal sub-layers
+/// (DJI) alternate the temporal id from frame to frame.
+fn frame_sequence(buf: &[u8], at: usize, hevc_codec: bool, strict: bool) -> bool {
+    let Some((end, first)) = frame_unit(buf, at, hevc_codec) else {
         return false;
     };
-    const GAP: usize = 16 << 10;
-    let mut count = 1;
-    while count < 8 {
-        if end + GAP + (64 << 10) > buf.len() {
-            // Too close to the end of the bytes read to see the next frame.
-            return count >= 4;
+    // Trying more than one unit per window only from a large keyframe: from a chance unit
+    // inside PCM or timecode data, more tries would also bridge into the real frames.
+    let fanout = if key_unit(buf, at, hevc_codec).is_some() {
+        3
+    } else {
+        1
+    };
+    let walk = Walk {
+        first,
+        hevc_codec,
+        strict,
+        fanout,
+    };
+    let mut budget = 64;
+    frame_walk(buf, end, 1, &walk, &mut budget)
+}
+
+/// The fixed settings of a frame walk.
+struct Walk {
+    /// NAL header bytes of the first unit.
+    first: [u8; 2],
+    hevc_codec: bool,
+    strict: bool,
+    /// Units tried per window.
+    fanout: usize,
+}
+
+/// Continues a frame walk after a unit that ends at `end`. A chance unit inside metadata
+/// (DJI's protobuf records) can come before the real next frame, so up to `fanout` units in
+/// the window are tried, within `budget` units overall.
+fn frame_walk(buf: &[u8], end: usize, count: usize, w: &Walk, budget: &mut u32) -> bool {
+    if count >= 8 {
+        return true;
+    }
+    if end + GAP + (64 << 10) > buf.len() {
+        // Too close to the end of the bytes read to see the next frame.
+        return count >= 4;
+    }
+    let layer = |h: &[u8; 2]| (h[0] & 1, h[1] >> 3);
+    let next = (end..end + GAP).filter_map(|j| {
+        frame_unit(buf, j, w.hevc_codec).filter(|(_, h)| {
+            !w.hevc_codec
+                || if w.strict {
+                    h[1] == w.first[1]
+                } else {
+                    layer(h) == layer(&w.first)
+                }
+        })
+    });
+    for (e, _) in next.take(w.fanout) {
+        if *budget == 0 {
+            return false;
         }
-        let window = end..end + GAP;
-        let next = window.into_iter().find_map(|j| {
-            frame_unit(buf, j, hevc_codec).filter(|(_, h)| !hevc_codec || h[1] == first[1])
-        });
-        match next {
-            Some((e, _)) => {
-                end = e;
-                count += 1;
-            }
-            None => return false,
+        *budget -= 1;
+        if frame_walk(buf, e, count + 1, w, budget) {
+            return true;
         }
     }
-    true
+    false
+}
+
+/// Largest gap between two frames in a frame walk.
+const GAP: usize = 16 << 10;
+
+/// Largest gap before a confirmed frame run that a keyframe may leave: the first frames of a
+/// recording are large and the audio chunk after each can be too (4-channel AAC next to a
+/// 1 MB Insta360 frame: about 30 KB).
+const LEAD_GAP: usize = 64 << 10;
+
+/// A keyframe unit: an H.264 IDR or HEVC IRAP slice of at least 64 KiB (the first frame of a
+/// recording is large; PCM and metadata bytes produce small chance units).
+fn key_unit(buf: &[u8], at: usize, hevc_codec: bool) -> Option<usize> {
+    let (e, h) = frame_unit(buf, at, hevc_codec)?;
+    let key = if hevc_codec {
+        (16..=21).contains(&hevc::nal_type(h[0]))
+    } else {
+        avc::nal_type(h[0]) == 5
+    };
+    (key && e - at >= 64 << 10).then_some(e)
+}
+
+/// Frames before a confirmed run at `at` that the run's walk could not reach (a gap wider
+/// than [`GAP`]). Walks back over units whose end lies at most [`LEAD_GAP`] before the
+/// current start, up to 4 of them, and moves the start only to a keyframe: a recording starts
+/// with one, and a chance unit almost never is one that ends in the right window.
+fn lead_frames(buf: &[u8], at: usize, hevc_codec: bool) -> usize {
+    let mut start = at;
+    let mut best = at;
+    for _ in 0..4 {
+        let lo = start.saturating_sub(LEAD_GAP + (16 << 20));
+        // The unit closest before `start` whose end falls in the window.
+        let prev = (lo..start).rev().find(|&j| {
+            frame_unit(buf, j, hevc_codec).is_some_and(|(e, _)| e <= start && start - e <= LEAD_GAP)
+        });
+        let Some(j) = prev else { break };
+        if key_unit(buf, j, hevc_codec).is_some() {
+            best = j;
+        }
+        start = j;
+    }
+    best
 }
 
 /// The first run of length-prefixed H.264/HEVC NAL units (four with a slice, or three with
 /// two slices covering 64 KiB: All-Intra cameras interleave a few large frames with audio), or
 /// of two ProRes frames (`icpf`). Returns its offset and codec.
 pub fn find_frames(buf: &[u8]) -> Option<(usize, &'static str)> {
+    // A strict walk first: a relaxed one can start a few bytes early on a chance header.
+    for strict in [true, false] {
+        if let Some((i, name)) = find_frames_with(buf, strict) {
+            if name == "Apple ProRes" {
+                return Some((i, name));
+            }
+            let hevc_codec = name == "HEVC";
+            return Some((lead_frames(buf, i, hevc_codec), name));
+        }
+    }
+    None
+}
+
+fn find_frames_with(buf: &[u8], strict: bool) -> Option<(usize, &'static str)> {
     for i in 0..buf.len().saturating_sub(8) {
         if &buf[i + 4..i + 8] == b"icpf" {
             let size = be32(&buf[i..]);
@@ -645,13 +743,15 @@ pub fn find_frames(buf: &[u8]) -> Option<(usize, &'static str)> {
             continue;
         }
         for (hevc_codec, name) in [(true, "HEVC"), (false, "H.264")] {
+            if !strict && !hevc_codec {
+                continue;
+            }
             if nal_header(buf[i + 4], buf[i + 5], hevc_codec).is_none() {
                 continue;
             }
             let (n, vcl, bytes) = chain(buf, i, hevc_codec);
-            if (n >= 4 && vcl > 0)
-                || (n >= 3 && vcl >= 2 && bytes >= 64 << 10)
-                || frame_sequence(buf, i, hevc_codec)
+            if strict && ((n >= 4 && vcl > 0) || (n >= 3 && vcl >= 2 && bytes >= 64 << 10))
+                || frame_sequence(buf, i, hevc_codec, strict)
             {
                 return Some((i, name));
             }
@@ -732,6 +832,22 @@ pub fn probe_payload(buf: &[u8]) -> PayloadProbe {
     }
     if let Some((at, codec)) = find_frames(buf) {
         p.frames_at = Some(at as u64);
+        // A parameter set of the other codec is a chance match (an H.264 SPS is any `0x67`
+        // byte that parses) unless the frames also read as that codec: H.264 slices can pass
+        // the looser HEVC header test, HEVC slices rarely pass H.264's.
+        let sps_fits = |c: &str| {
+            let hevc_codec = c == "HEVC";
+            (c == "HEVC" || c == "H.264") && chain(buf, at, hevc_codec).1 >= 1
+        };
+        if p.codec
+            .as_deref()
+            .is_some_and(|c| c != codec && !sps_fits(c))
+        {
+            p = PayloadProbe {
+                frames_at: Some(at as u64),
+                ..Default::default()
+            };
+        }
         if p.codec.is_none() {
             p.codec = Some(codec.into());
             if codec != "Apple ProRes" {

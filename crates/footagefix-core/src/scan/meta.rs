@@ -158,10 +158,36 @@ pub fn repi_header(data: &[u8]) -> Option<usize> {
 }
 
 /// Length of a header that belongs to no track at the start of `data`: a Canon `repi`
-/// group header, or a QuickTime `wide` placeholder box (8 bytes).
+/// group header, a QuickTime `wide` placeholder box (8 bytes), or a box written into the
+/// middle of the media data:
+///
+/// - `hoov`/`moov` holding an `mvhd`, `moof` holding an `mfhd`: iPhones write a provisional
+///   movie header (`hoov`) and fragment headers every few seconds, so that a recording cut
+///   short can be recovered; the whole box is skipped.
+/// - `free`/`skip`: padding; the whole box is skipped.
+/// - `mdat`: the header of a following media data box (8 or 16 bytes); its payload is
+///   scanned.
+///
 pub fn container_header(data: &[u8]) -> Option<usize> {
     if data.get(..8) == Some(b"\0\0\0\x08wide") {
         return Some(8);
+    }
+    if let Some(h) = data.get(..8) {
+        let size = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize;
+        match &h[4..8] {
+            b"hoov" | b"moov"
+                if data.get(12..16) == Some(b"mvhd") && (24..64 << 20).contains(&size) =>
+            {
+                return Some(size);
+            }
+            b"moof" if data.get(12..16) == Some(b"mfhd") && (24..64 << 20).contains(&size) => {
+                return Some(size);
+            }
+            b"free" | b"skip" if (8..64 << 20).contains(&size) => return Some(size),
+            b"mdat" if size == 1 => return Some(16),
+            b"mdat" if size == 0 || size >= 16 => return Some(8),
+            _ => {}
+        }
     }
     repi_header(data)
 }
@@ -224,6 +250,157 @@ pub fn mebx_sample_len(data: &[u8], keys: &[(u32, Option<u32>)]) -> Option<usize
     (pos > 0).then_some(pos)
 }
 
+/// Reads a protobuf varint at `pos`: the value and the position after it.
+fn varint(d: &[u8], pos: usize) -> Option<(u64, usize)> {
+    let mut v = 0u64;
+    for k in 0..10 {
+        let b = *d.get(pos + k)?;
+        v |= ((b & 0x7f) as u64) << (7 * k);
+        if b & 0x80 == 0 {
+            return Some((v, pos + k + 1));
+        }
+    }
+    None
+}
+
+/// The end of the protobuf field at `pos` in `d` and its wire type, when the field is well
+/// formed (field number 1 or more, a known wire type, the value inside `d`).
+fn proto_field(d: &[u8], pos: usize) -> Option<(usize, u8)> {
+    let (key, p) = varint(d, pos)?;
+    let (field, wire) = (key >> 3, (key & 7) as u8);
+    if field == 0 || field > 1 << 20 {
+        return None;
+    }
+    let end = match wire {
+        0 => varint(d, p)?.1,
+        1 => p + 8,
+        2 => {
+            let (len, q) = varint(d, p)?;
+            q.checked_add(usize::try_from(len).ok()?)?
+        }
+        5 => p + 4,
+        _ => return None,
+    };
+    (end <= d.len()).then_some((end, wire))
+}
+
+/// True when `d` is exactly a sequence of well-formed protobuf fields.
+pub fn proto_message(d: &[u8]) -> bool {
+    let mut pos = 0usize;
+    let mut n = 0u32;
+    while pos < d.len() {
+        match proto_field(d, pos) {
+            Some((e, _)) => pos = e,
+            None => return false,
+        }
+        n += 1;
+        if n > 1 << 16 {
+            return false;
+        }
+    }
+    n > 0
+}
+
+/// One top-level field of a DJI protobuf metadata record (`djmd`, `dbgi`) at `pos`: a
+/// length-delimited field with a one-byte key (field 1 to 15) whose content is itself a
+/// protobuf message of at least 2 bytes. Returns its end.
+///
+/// Video (a length prefix starting `00`) and AAC (`00`-`01` mono, `20`-`21` stereo) can never
+/// start one: their first byte reads as field 0 or as another wire type.
+fn dji_record_field(d: &[u8], pos: usize) -> Option<usize> {
+    let key = *d.get(pos)?;
+    if key & 7 != 2 || key >> 3 == 0 || key & 0x80 != 0 {
+        return None;
+    }
+    let (len, p) = varint(d, pos + 1)?;
+    let end = p.checked_add(usize::try_from(len).ok()?)?;
+    if len < 2 || end > d.len() || !proto_message(&d[p..end]) {
+        return None;
+    }
+    Some(end)
+}
+
+/// Ends (relative to the start of `data`) of the run of DJI protobuf record fields at the
+/// start of `data`, at most `max` of them. Records of the `djmd` and `dbgi` tracks are written
+/// back to back and are both sequences of such fields; where one ends and the next begins
+/// is one of these field ends.
+pub fn dji_record_ends(data: &[u8], max: usize) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut pos = 0usize;
+    while ends.len() < max {
+        match dji_record_field(data, pos) {
+            Some(e) => {
+                ends.push(e);
+                pos = e;
+            }
+            None => break,
+        }
+    }
+    ends
+}
+
+/// True when DJI protobuf metadata records start at the start of `data`, strictly: a
+/// complete first record (its content parses exactly), then another record (which may be cut
+/// by the end of `data`) or the end of `data`. DJI writes `djmd` (~50 bytes) and then `dbgi`
+/// (~10 KB), so a real run passes; a chance match inside AAC or video bytes almost never does
+/// both.
+pub fn dji_records_at(data: &[u8]) -> bool {
+    match dji_record_field(data, 0) {
+        Some(e) => data.len() - e < 16 || dji_record_start(&data[e..]),
+        None => false,
+    }
+}
+
+/// True when a DJI protobuf metadata record starts at the start of `data`. `data` may end
+/// inside the record: then what is there must parse as protobuf fields (a cut
+/// length-delimited field is followed into its content), with at least 4 complete fields.
+pub fn dji_record_start(data: &[u8]) -> bool {
+    if dji_record_field(data, 0).is_some() {
+        return true;
+    }
+    let key = data.first().copied().unwrap_or(0);
+    if key & 7 != 2 || key >> 3 == 0 || key & 0x80 != 0 {
+        return false;
+    }
+    let Some((len, p)) = varint(data, 1) else {
+        return false;
+    };
+    if (len as usize) < 2 || p + (len as usize) <= data.len() {
+        return false;
+    }
+    proto_prefix(&data[p..], 3).is_some_and(|n| n >= 4)
+}
+
+/// Complete fields in `d` when it is a valid start of a protobuf message: every field well
+/// formed, the last one possibly cut by the end of `d`. A cut length-delimited field is
+/// followed into its content, `depth` levels deep. `None` when a field is malformed.
+fn proto_prefix(d: &[u8], depth: u32) -> Option<u32> {
+    let mut pos = 0usize;
+    let mut n = 0u32;
+    while pos < d.len() {
+        if let Some((e, _)) = proto_field(d, pos) {
+            pos = e;
+            n += 1;
+            continue;
+        }
+        // Cut here, or malformed.
+        let (key, q) = match varint(d, pos) {
+            Some(x) => x,
+            None => return Some(n),
+        };
+        if key >> 3 == 0 || !matches!(key & 7, 0 | 1 | 2 | 5) {
+            return None;
+        }
+        if key & 7 == 2 && depth > 0 {
+            if let Some((_, r)) = varint(d, q) {
+                return proto_prefix(&d[r..], depth - 1).map(|m| n + m);
+            }
+        }
+        return Some(n);
+    }
+    Some(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,5 +440,69 @@ mod tests {
         assert!(gpmd_start(devc));
         assert_eq!(gpmf_item_len(devc), Some(20));
         assert!(mebx_ok(&[0, 0, 0, 9, 0, 0, 0, 1, 7]));
+    }
+
+    #[test]
+    fn boxes_inside_the_media_data() {
+        let mut hoov = vec![0, 0, 0x2c, 0x32];
+        hoov.extend(b"hoov\0\0\0\x6cmvhd");
+        assert_eq!(container_header(&hoov), Some(0x2c32));
+        assert_eq!(
+            container_header(b"\0\0\x16\xacmoof\0\0\0\x10mfhd\0\0\0\0"),
+            Some(0x16ac)
+        );
+        assert_eq!(
+            container_header(b"\0\0\0\x08wide\x01\x2b\xdb\x1fmdat"),
+            Some(8)
+        );
+        assert_eq!(
+            container_header(b"\x01\x2b\xdb\x1fmdat\0\0\0\x1f\x06\x05"),
+            Some(8)
+        );
+        assert_eq!(
+            container_header(b"\0\0\0\x01mdat\0\0\0\x01\0\0\0\0"),
+            Some(16)
+        );
+        assert_eq!(
+            container_header(b"\0\0\x01\0free\0\0\0\0\0\0\0\0"),
+            Some(256)
+        );
+        // A `hoov` without a movie header inside, or an empty `free`, is not a box.
+        assert_eq!(container_header(b"\0\0\x2c\x32hoov\0\0\0\x6cmvhx"), None);
+        assert_eq!(container_header(b"\0\0\0\x04free\0\0\0\0\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn dji_protobuf_records() {
+        // A djmd-like record: field 3 holding a message (a nested message, a varint, a
+        // fixed32 and a packed string).
+        let inner = [
+            0x0a, 0x04, 0x08, 0x01, 0x10, 0x02, // field 1: { 1: 1, 2: 2 }
+            0x18, 0x96, 0x01, // field 3: varint 150
+            0x25, 0x00, 0x00, 0x80, 0x3f, // field 4: fixed32 1.0
+            0x2a, 0x03, b'a', b'b', b'c', // field 5: "abc"
+        ];
+        let mut d = vec![0x1a, inner.len() as u8];
+        d.extend(inner);
+        let djmd = d.len();
+        // A dbgi-like record: field 2 holding { 1: 1, 2: fixed32 }.
+        d.extend([0x12, 0x07, 0x08, 0x01, 0x15, 0, 0, 0x80, 0x3f]);
+        let dbgi = d.len();
+        // The next sample: an HEVC frame (length prefix) ends the run.
+        d.extend([0x00, 0x02, 0xc0, 0xcd, 0x28, 0x01]);
+        assert!(dji_record_start(&d));
+        assert_eq!(dji_record_ends(&d, 64), vec![djmd, dbgi]);
+        assert!(dji_records_at(&d));
+        // One record followed by AAC-like bytes is not a run.
+        let mut lone = d[..djmd].to_vec();
+        lone.extend([0x21; 32]);
+        assert!(dji_record_start(&lone) && !dji_records_at(&lone));
+        // AAC frames and NAL length prefixes never start a record.
+        for first in [0x00u8, 0x01, 0x20, 0x21, 0x40] {
+            assert!(!dji_record_start(&[first, 0x04, 0x08, 0x01, 0x10, 0x02]));
+        }
+        // A length that runs past the data, or content that is not a message.
+        assert!(!dji_record_start(&[0x1a, 0x7f, 0x0a, 0x02]));
+        assert!(!dji_record_start(&[0x0a, 0x03, 0x0f, 0xff, 0xff]));
     }
 }

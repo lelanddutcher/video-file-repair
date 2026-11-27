@@ -555,6 +555,18 @@ pub fn diagnose_source<R: ReadAt + ?Sized>(
                 d.payload_offset = Some(at + f);
                 d.notes
                     .push(format!("video frames start at byte {}", at + f));
+                // DJI writes its protobuf metadata records (and a timecode sample) before the
+                // first frame: the payload starts with them, not with the frame.
+                let ends = crate::scan::meta::dji_record_ends(&buf, 64);
+                if let Some(&e) = ends
+                    .last()
+                    .filter(|&&e| e as u64 <= f && f - e as u64 <= 16)
+                {
+                    d.payload_offset = Some(at);
+                    d.notes.push(format!(
+                        "DJI metadata records fill the {e} bytes before the first frame"
+                    ));
+                }
                 d.video = p.codec.clone().map(|codec| VideoFacts {
                     codec,
                     profile: p.profile.clone(),
@@ -1459,6 +1471,56 @@ mod tests {
         let mut g = vec![0u8];
         g.extend(vec![0x37u8; 10_000]);
         assert_eq!(diag(&g, "x.bin").container, Container::Unknown);
+    }
+
+    /// A DJI-style protobuf record: field `key` holding a message of `n` fixed32 fields.
+    fn dji_record(key: u8, n: usize) -> Vec<u8> {
+        let mut inner = Vec::new();
+        for i in 0..n {
+            inner.push(0x0d);
+            inner.extend((i as u32).wrapping_mul(2_654_435_761).to_be_bytes());
+        }
+        let mut v = vec![key];
+        let mut len = inner.len();
+        while len >= 0x80 {
+            v.push((len as u8 & 0x7f) | 0x80);
+            len >>= 7;
+        }
+        v.push(len as u8);
+        v.extend(inner);
+        v
+    }
+
+    /// One-NAL HEVC frame of `size` bytes with header `h`.
+    fn hevc_frame(h: [u8; 2], size: usize) -> Vec<u8> {
+        let mut v = ((size - 4) as u32).to_be_bytes().to_vec();
+        v.extend(h);
+        v.push(0xaf);
+        v.resize(size, 0x5a);
+        v
+    }
+
+    #[test]
+    fn dji_payload_starting_with_metadata_is_headerless() {
+        // DJI: protobuf records and a timecode sample first, then HEVC frames whose temporal
+        // id alternates (sub-layers), with records between them.
+        let mut f = dji_record(0x0a, 30);
+        f.extend(dji_record(0x12, 2000));
+        f.extend([0, 1, 0xf3, 0xe8]);
+        for i in 0..14 {
+            let h = match i {
+                0 => [0x28, 0x01],
+                _ if i % 2 == 1 => [0x02, 0x01],
+                _ => [0x00, 0x02],
+            };
+            f.extend(hevc_frame(h, 24 << 10));
+            f.extend(dji_record(0x1a, 9));
+            f.extend(dji_record(0x12, 2000));
+        }
+        let d = diag(&f, "DJI_0001.MP4");
+        assert_eq!(d.container, Container::Headerless, "{:?}", d.notes);
+        assert_eq!(d.payload_offset, Some(0), "{:?}", d.notes);
+        assert_eq!(d.video.as_ref().unwrap().codec, "HEVC");
     }
 
     #[test]
