@@ -427,7 +427,11 @@ impl Strategy for GenericScan {
         let zeros = zero_bytes(&src, &scan.unassigned, ZERO_SAMPLE_BUDGET)?;
         let media_bytes = (end - start).saturating_sub(zeros);
         let covered_bytes: u64 = scan.samples.iter().map(|s| s.size as u64).sum();
-        let bitrate_seconds = reference_byte_rate(&reference).map(|r| media_bytes as f64 / r);
+        // A healthy clip of another picture size has another data rate: it says nothing about
+        // how long this recording is.
+        let bitrate_seconds = reference_byte_rate(&reference)
+            .filter(|_| opts.picture_size.is_none())
+            .map(|r| media_bytes as f64 / r);
         let mut losses = Vec::new();
         let ref_videos = reference
             .tracks
@@ -671,6 +675,43 @@ fn drop_unfinished_prores_frame<R: ReadAt + ?Sized>(src: &R, scan: &mut ScanOutp
     );
 }
 
+/// Cuts audio that would play past the end of the video. A writer that puts audio ahead of
+/// the frames (Adobe renders, AVFoundation) leaves up to a few seconds of sound with no
+/// picture when the recording is cut off. Only PCM and fixed-duration tracks are cut; a
+/// track keeps at least one sample.
+fn trim_audio_to(plans: &mut [TrackPlan], reference: &Reference, video_seconds: f64) {
+    for p in plans.iter_mut() {
+        let t = &reference.tracks[p.ref_track];
+        if !matches!(t.kind, TrackKind::PcmAudio | TrackKind::CompressedAudio)
+            || !p.steps.is_empty()
+            || t.timescale == 0
+        {
+            continue;
+        }
+        let per = t.sample_delta as f64 / t.timescale as f64;
+        if per <= 0.0 {
+            continue;
+        }
+        let keep = ((video_seconds / per).ceil() as u64).max(1);
+        if keep >= p.sample_count {
+            continue;
+        }
+        let mut left = keep;
+        p.chunks.retain_mut(|c| {
+            if left == 0 {
+                return false;
+            }
+            c.samples = c.samples.min(left.min(u32::MAX as u64) as u32);
+            left -= c.samples as u64;
+            true
+        });
+        if p.fixed_size == 0 {
+            p.sizes.truncate(keep as usize);
+        }
+        p.sample_count = keep;
+    }
+}
+
 pub fn self_delimiting(codec: FourCC) -> bool {
     matches!(
         &codec.0,
@@ -768,6 +809,12 @@ pub fn build_output<R: ReadAt + ?Sized>(
     let mut frames: Vec<FrameInfo> = Vec::with_capacity(vp.sample_count as usize);
     let mut damaged = 0u64;
     let Some(codec) = codec else {
+        let video_seconds = {
+            let t = &reference.tracks[video_index];
+            vp.sample_count as f64 * t.mean_delta / t.timescale.max(1) as f64
+        };
+        let mut plans = plans;
+        trim_audio_to(&mut plans, reference, video_seconds);
         frames.extend(keyflags.iter().enumerate().map(|(i, &sync)| FrameInfo {
             sync,
             order: (0, i as i64),
