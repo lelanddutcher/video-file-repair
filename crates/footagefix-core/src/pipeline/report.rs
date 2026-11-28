@@ -18,6 +18,10 @@ pub struct Loss {
     pub seconds: Option<f64>,
     /// One plain sentence: what is missing and why.
     pub message: String,
+    /// The lost time is still inside the output's duration (the picture holds still over a
+    /// gap), so it does not add to the length the recording should have.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 impl Loss {
@@ -25,6 +29,15 @@ impl Loss {
         Loss {
             seconds,
             message: message.into(),
+            held: false,
+        }
+    }
+
+    /// A loss whose time stays in the output as a held picture.
+    pub fn held(seconds: f64, message: impl Into<String>) -> Self {
+        Loss {
+            held: true,
+            ..Loss::new(Some(seconds), message)
         }
     }
 }
@@ -185,8 +198,8 @@ impl FixReport {
     /// The input could not be processed at all.
     pub fn error(input: &Path, e: &Error) -> Self {
         let mut r = Self::base(input, FixResult::Failed);
-        let m = e.user_message();
-        r.summary.push(format!("{} {}", m.title, m.message));
+        let m = e.user_message_for(super::file_kind(input).as_deref());
+        r.summary.push(format!("{}. {}", m.title, m.message));
         r.error = Some(e.to_string());
         r
     }
@@ -287,9 +300,21 @@ impl FixReport {
                 ));
             }
         }
-        let lost_s: f64 = r.lost.iter().filter_map(|l| l.seconds).sum();
+        let lost_s: f64 = r
+            .lost
+            .iter()
+            .filter(|l| !l.held)
+            .filter_map(|l| l.seconds)
+            .sum();
         let total = s.video_seconds + lost_s;
-        r.summary.push(if lost_s > 0.0 {
+        let held = r.lost.iter().any(|l| l.held);
+        r.summary.push(if held && lost_s <= 0.0 {
+            format!(
+                "Recovered {} ({} frames); some damaged frames were left out.",
+                clock(s.video_seconds),
+                s.video_frames
+            )
+        } else if lost_s > 0.0 {
             format!(
                 "Recovered {} of about {} ({} frames).",
                 clock(s.video_seconds),

@@ -280,11 +280,25 @@ pub struct RemuxPlan {
     pub video_seconds_kept: f64,
     pub video_frames_indexed: usize,
     pub video_frames_kept: usize,
+    /// Video frames of the index inside the file (before damaged ones were left out).
+    pub video_frames_in_file: usize,
+    /// Runs of video frames left out because their data (or a frame they refer to) is damaged.
+    pub dropped_gaps: Vec<DroppedGap>,
     /// Tracks left out because none of their samples are in the file.
     pub dropped_tracks: Vec<String>,
     /// Boxes left out because they could not be cut correctly.
     pub dropped_boxes: Vec<String>,
     pub unwrapped: bool,
+}
+
+/// A run of video frames a remux left out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DroppedGap {
+    /// First frame left out (0-based, decode order).
+    pub first: usize,
+    pub frames: usize,
+    pub start_seconds: f64,
+    pub end_seconds: f64,
 }
 
 impl RemuxPlan {
@@ -305,6 +319,10 @@ fn default_ftyp() -> Vec<u8> {
     Atom::leaf(b"ftyp", p).to_bytes()
 }
 
+/// Samples to leave out of a remux because their data is damaged, per track id (0-based
+/// sample numbers, from [`crate::diagnose::datacheck`]).
+pub type DamagedSamples<'a> = &'a [(u32, Vec<u32>)];
+
 /// Plans a remux of `src` with the parsed `moov`. `ftyp` is the original `ftyp` box, if any.
 /// `limit` is the last byte the samples may use (normally the file size).
 pub fn plan_remux<R: ReadAt + ?Sized>(
@@ -312,6 +330,21 @@ pub fn plan_remux<R: ReadAt + ?Sized>(
     ftyp: Option<Vec<u8>>,
     moov: &Atom,
     limit: u64,
+) -> Result<RemuxPlan, String> {
+    plan_remux_dropping(src, ftyp, moov, limit, &[])
+}
+
+/// [`plan_remux`] that also leaves out damaged samples. A damaged video frame takes the rest of
+/// its group of pictures with it (every frame up to the next keyframe, and the leading
+/// pictures shown before that keyframe), because those frames refer to it. The time of every
+/// left-out sample goes to the sample before it, so the rest keep their times: the picture
+/// holds still over the gap while the sound plays on, in sync.
+pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
+    src: &R,
+    ftyp: Option<Vec<u8>>,
+    moov: &Atom,
+    limit: u64,
+    damaged: DamagedSamples,
 ) -> Result<RemuxPlan, String> {
     let file_size = src.size();
     let mut tracks = Vec::new();
@@ -328,32 +361,52 @@ pub fn plan_remux<R: ReadAt + ?Sized>(
     if keep[video] == 0 {
         return Err("no video frame of the index is inside the file".into());
     }
-    // Other tracks end with the video.
+    let mut masks: Vec<Vec<bool>> = keep.iter().map(|&n| vec![true; n]).collect();
+    let mut gaps = Vec::new();
+    for (i, t) in tracks.iter().enumerate() {
+        let Some((_, list)) = damaged.iter().find(|(id, _)| *id == t.track_id) else {
+            continue;
+        };
+        if i == video {
+            let sync = sync_samples(&moov.children()[t.moov_index]);
+            gaps = drop_damaged_gops(t, &mut masks[i], list, sync.as_deref());
+        } else {
+            for &s in list {
+                if let Some(m) = masks[i].get_mut(s as usize) {
+                    *m = false;
+                }
+            }
+        }
+    }
     let v = &tracks[video];
-    let video_end = v.seconds_of(keep[video]);
+    if !masks[video].iter().any(|&k| k) {
+        return Err("every video frame in the file is damaged".into());
+    }
+    // Other tracks end with the video.
+    let last_video = masks[video].iter().rposition(|&k| k).unwrap_or(0);
+    let video_end = v.seconds_of(last_video + 1);
     for (i, t) in tracks.iter().enumerate() {
         if i == video {
             continue;
         }
-        let mut n = keep[i];
+        let mut n = masks[i].len();
         while n > 0 && t.seconds_of(n) > video_end + 1e-9 {
             n -= 1;
         }
-        keep[i] = n;
+        masks[i].truncate(n);
     }
 
     let mut dropped_tracks = Vec::new();
     let mut dropped_boxes = Vec::new();
     let mut copy_start = u64::MAX;
     let mut copy_end = 0u64;
-    for (t, &n) in tracks.iter().zip(&keep) {
-        if n == 0 {
+    for (t, m) in tracks.iter().zip(&masks) {
+        let (Some(first), Some(last)) = (m.iter().position(|&k| k), m.iter().rposition(|&k| k))
+        else {
             dropped_tracks.push(format!("track {} ({})", t.track_id, t.handler));
             continue;
-        }
-        let first_chunk = t.chunks[0].0;
-        copy_start = copy_start.min(first_chunk.min(t.offsets[0]));
-        let last = n - 1;
+        };
+        copy_start = copy_start.min(t.offsets[first]);
         copy_end = copy_end.max(t.offsets[last] + t.sizes[last] as u64);
     }
     if copy_start >= copy_end {
@@ -362,7 +415,7 @@ pub fn plan_remux<R: ReadAt + ?Sized>(
 
     let ftyp = ftyp.unwrap_or_else(default_ftyp);
     let build = |delta: i64, dropped_boxes: &mut Vec<String>| -> Result<Atom, String> {
-        rebuild_moov(moov, &tracks, &keep, delta, dropped_boxes)
+        rebuild_moov(moov, &tracks, &masks, delta, dropped_boxes)
     };
     let probe = build(0, &mut Vec::new())?;
     let payload_at = ftyp.len() as u64 + probe.encoded_len() + 16;
@@ -370,6 +423,8 @@ pub fn plan_remux<R: ReadAt + ?Sized>(
     let moov_out = build(delta, &mut dropped_boxes)?;
     dropped_boxes.sort();
     dropped_boxes.dedup();
+    let video_kept = masks[video].iter().filter(|&&k| k).count();
+    let ts = v.timescale.max(1) as f64;
     Ok(RemuxPlan {
         ftyp,
         moov: moov_out.to_bytes(),
@@ -377,24 +432,100 @@ pub fn plan_remux<R: ReadAt + ?Sized>(
         copy_end,
         kept: tracks
             .iter()
-            .zip(&keep)
-            .map(|(t, &n)| (t.track_id, t.handler, n, t.len()))
+            .zip(&masks)
+            .map(|(t, m)| {
+                (
+                    t.track_id,
+                    t.handler,
+                    m.iter().filter(|&&k| k).count(),
+                    t.len(),
+                )
+            })
             .collect(),
         video_seconds_indexed: v.seconds_of(v.len()),
         video_seconds_kept: video_end,
         video_frames_indexed: v.len(),
-        video_frames_kept: keep[video],
+        video_frames_kept: video_kept,
+        video_frames_in_file: keep[video],
+        dropped_gaps: gaps
+            .iter()
+            .map(|&(a, b)| DroppedGap {
+                first: a,
+                frames: b - a,
+                start_seconds: v.duration_of(a) as f64 / ts,
+                end_seconds: v.duration_of(b) as f64 / ts,
+            })
+            .collect(),
         dropped_tracks,
         dropped_boxes,
         unwrapped: tracks.iter().any(|t| t.wrapped),
     })
 }
 
+/// 1-based keyframe numbers from a `trak`'s `stss`; `None` when every sample is a keyframe.
+fn sync_samples(trak: &Atom) -> Option<Vec<u32>> {
+    let stss = trak
+        .find(&[b"mdia", b"minf", b"stbl", b"stss"])?
+        .payload()?;
+    tables::parse_stss(stss).ok()
+}
+
+/// Clears the mask for every damaged frame and the frames that depend on it. Returns the
+/// dropped runs as `[first, end)` sample ranges.
+fn drop_damaged_gops(
+    t: &TrackTables,
+    mask: &mut [bool],
+    damaged: &[u32],
+    sync: Option<&[u32]>,
+) -> Vec<(usize, usize)> {
+    let n = mask.len();
+    let is_sync = |i: usize| sync.is_none_or(|s| s.binary_search(&(i as u32 + 1)).is_ok());
+    let mut display = Vec::with_capacity(t.len());
+    let mut dts = 0i64;
+    for i in 0..t.len() {
+        display.push(dts + t.composition.get(i).copied().unwrap_or(0));
+        dts += t.durations[i] as i64;
+    }
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &d in damaged {
+        let d = d as usize;
+        if d >= n || runs.last().is_some_and(|&(_, e)| d < e) {
+            continue;
+        }
+        let mut e = d + 1;
+        if sync.is_some() {
+            while e < n && !is_sync(e) {
+                e += 1;
+            }
+            // Leading pictures of the next keyframe refer to the frames before it.
+            if e < n {
+                let mut j = e + 1;
+                while j < n && display[j] < display[e] {
+                    j += 1;
+                }
+                if j > e + 1 {
+                    for m in &mut mask[e + 1..j] {
+                        *m = false;
+                    }
+                }
+            }
+        }
+        for m in &mut mask[d..e] {
+            *m = false;
+        }
+        match runs.last_mut() {
+            Some((_, end)) if *end == d => *end = e,
+            _ => runs.push((d, e)),
+        }
+    }
+    runs
+}
+
 /// Copies the `moov` with every track cut to `keep[i]` samples and offsets moved by `delta`.
 fn rebuild_moov(
     moov: &Atom,
     tracks: &[TrackTables],
-    keep: &[usize],
+    masks: &[Vec<bool>],
     delta: i64,
     dropped_boxes: &mut Vec<String>,
 ) -> Result<Atom, String> {
@@ -416,10 +547,17 @@ fn rebuild_moov(
         let Some(ti) = tracks.iter().position(|t| t.moov_index == i) else {
             continue;
         };
-        if keep[ti] == 0 {
+        if !masks[ti].iter().any(|&k| k) {
             continue;
         }
-        let (trak, dur) = cut_trak(child, &tracks[ti], keep[ti], movie_ts, delta, dropped_boxes)?;
+        let (trak, dur) = cut_trak(
+            child,
+            &tracks[ti],
+            &masks[ti],
+            movie_ts,
+            delta,
+            dropped_boxes,
+        )?;
         movie_duration = movie_duration.max(dur);
         children.push(trak);
     }
@@ -428,40 +566,78 @@ fn rebuild_moov(
     Ok(Atom::container(b"moov", children))
 }
 
-/// Builds the cut `trak`. Returns it and its duration in the movie timescale.
+/// Builds the cut `trak` with the samples whose `mask` entry is true (samples past the end of
+/// `mask` are left out). Returns it and its duration in the movie timescale.
 fn cut_trak(
     src: &Atom,
     t: &TrackTables,
-    n: usize,
+    mask: &[bool],
     movie_ts: u32,
     delta: i64,
     dropped_boxes: &mut Vec<String>,
 ) -> Result<(Atom, u64), String> {
-    let mut trak = src.clone();
-    let media_duration = t.duration_of(n);
-    let track_duration = super::writer::rescale(media_duration, t.timescale.max(1), movie_ts);
+    let kept: Vec<usize> = (0..mask.len()).filter(|&i| mask[i]).collect();
+    let (&first, &last) = (kept.first().ok_or("no sample kept")?, kept.last().unwrap());
+    // Each kept sample also covers the left-out samples after it (up to the next kept one).
+    let mut durations = Vec::with_capacity(kept.len());
+    for (k, &i) in kept.iter().enumerate() {
+        let next = kept.get(k + 1).copied().unwrap_or(last + 1);
+        let d: u64 = t.durations[i..next].iter().map(|&d| d as u64).sum();
+        durations.push(d.min(u32::MAX as u64) as u32);
+    }
+    let lead = t.duration_of(first);
+    let media_duration: u64 = durations.iter().map(|&d| d as u64).sum();
+    let ts = t.timescale.max(1);
+    let lead_movie = super::writer::rescale(lead, ts, movie_ts);
+    let track_duration = super::writer::rescale(media_duration, ts, movie_ts) + lead_movie;
 
-    let tkhd = trak.find_mut(&[b"tkhd"]).ok_or("no tkhd")?;
-    let mut h = TimedHeader::parse(tkhd.payload().unwrap_or_default(), 8)?;
+    let tkhd = trak_header(src)?;
+    let mut trak = src.clone();
+    let tk = trak.find_mut(&[b"tkhd"]).ok_or("no tkhd")?;
+    let mut h = tkhd;
     h.duration = track_duration;
-    tkhd.body = Body::Leaf(h.to_payload());
+    tk.body = Body::Leaf(h.to_payload());
 
     let mdhd = trak.find_mut(&[b"mdia", b"mdhd"]).ok_or("no mdhd")?;
     let mut h = TimedHeader::parse(mdhd.payload().unwrap_or_default(), 4)?;
     h.duration = media_duration;
     mdhd.body = Body::Leaf(h.to_payload());
 
-    // A single edit covers the track; shorten it with the track. Several edits are kept.
+    // A single edit covers the track; shorten it by exactly the media removed, keeping the
+    // writer's own convention (B-frame shift, audio priming) for the rest. Samples left out at
+    // the start become an empty edit, so the rest keep their place in time.
+    let removed = t.duration_of(t.len()) - media_duration;
+    let cut = super::writer::rescale(removed, ts, movie_ts);
+    let mut edits_kept = false;
     if let Some(elst) = trak.find_mut(&[b"edts", b"elst"]) {
         if let Some(p) = elst.payload() {
             if let Some((segment, media_time)) = single_edit(p) {
-                // Shorten the edit by exactly the media removed; keep the writer's own
-                // convention (B-frame shift, audio priming) for the rest.
-                let removed = t.duration_of(t.len()) - media_duration;
-                let cut = super::writer::rescale(removed, t.timescale.max(1), movie_ts);
-                *elst = tables::build_elst(segment.saturating_sub(cut), media_time);
+                let seg = segment.saturating_sub(cut);
+                *elst = if lead_movie > 0 {
+                    build_elst_entries(&[(lead_movie, -1), (seg, media_time)])
+                } else {
+                    tables::build_elst(seg, media_time)
+                };
+            } else if lead_movie > 0 {
+                dropped_boxes.push(format!("edit list (track {})", t.track_id));
             }
         }
+        edits_kept = true;
+    }
+    if !edits_kept && lead_movie > 0 {
+        let pos = trak
+            .children()
+            .iter()
+            .position(|a| a.kind.0 == *b"mdia")
+            .unwrap_or(0);
+        let edts = Atom::container(
+            b"edts",
+            vec![build_elst_entries(&[
+                (lead_movie, -1),
+                (super::writer::rescale(media_duration, ts, movie_ts), 0),
+            ])],
+        );
+        trak.children_mut().insert(pos, edts);
     }
 
     let stbl = trak
@@ -471,11 +647,11 @@ fn cut_trak(
     for a in stbl.children() {
         match &a.kind.0 {
             b"stsd" => out.push(a.clone()),
-            b"stts" => out.push(cut_stts(&t.durations[..n])),
-            b"ctts" => out.push(cut_runs(a, n)?),
-            b"stss" | b"stps" => out.push(cut_sync(a, n)?),
-            b"sdtp" => out.push(cut_sdtp(a, n)),
-            b"sbgp" => match cut_sbgp(a, n) {
+            b"stts" => out.push(cut_stts(&durations)),
+            b"ctts" => out.push(cut_runs(a, mask)?),
+            b"stss" | b"stps" => out.push(cut_sync(a, mask)?),
+            b"sdtp" => out.push(cut_sdtp(a, mask)),
+            b"sbgp" => match cut_sbgp(a, mask) {
                 Some(cut) => out.push(cut),
                 None => dropped_boxes.push(format!("sbgp (track {})", t.track_id)),
             },
@@ -488,15 +664,25 @@ fn cut_trak(
             )),
         }
     }
-    // stsc, stsz, co64 rebuilt from the kept samples.
-    let chunks = t.chunk_of[n - 1] as usize + 1;
-    let mut per_chunk = vec![0u32; chunks];
-    for &c in &t.chunk_of[..n] {
-        per_chunk[c as usize] += 1;
+    // stsc, stsz, co64 rebuilt from the kept samples. A chunk ends where the original chunk
+    // ends or where a left-out sample breaks it.
+    let mut per_chunk: Vec<u32> = Vec::new();
+    let mut chunks: Vec<(u64, u32)> = Vec::new();
+    let mut prev: Option<usize> = None;
+    for &i in &kept {
+        let same = prev.is_some_and(|p| p + 1 == i && t.chunk_of[p] == t.chunk_of[i]);
+        if same {
+            *per_chunk.last_mut().unwrap() += 1;
+        } else {
+            per_chunk.push(1);
+            chunks.push((t.offsets[i], t.chunks[t.chunk_of[i] as usize].1));
+        }
+        prev = Some(i);
     }
-    out.push(build_stsc_with_index(&per_chunk, &t.chunks[..chunks]));
-    out.push(tables::build_stsz(&t.sizes[..n]));
-    let offsets = t.chunks[..chunks]
+    out.push(build_stsc_with_index(&per_chunk, &chunks));
+    let sizes: Vec<u32> = kept.iter().map(|&i| t.sizes[i]).collect();
+    out.push(tables::build_stsz(&sizes));
+    let offsets = chunks
         .iter()
         .map(|&(o, _)| {
             u64::try_from(o as i64 + delta)
@@ -506,6 +692,38 @@ fn cut_trak(
     out.push(tables::build_co64(&offsets));
     *stbl = Atom::container(b"stbl", out);
     Ok((trak, track_duration))
+}
+
+fn trak_header(trak: &Atom) -> Result<TimedHeader, String> {
+    TimedHeader::parse(
+        trak.child(b"tkhd")
+            .and_then(Atom::payload)
+            .ok_or("no tkhd")?,
+        8,
+    )
+}
+
+/// `elst` with several edits: `(segment duration in the movie timescale, media time)`, where
+/// media time -1 is an empty edit.
+fn build_elst_entries(edits: &[(u64, i64)]) -> Atom {
+    let v1 = edits
+        .iter()
+        .any(|&(d, m)| d > u32::MAX as u64 || m > i32::MAX as i64);
+    let mut p = Vec::new();
+    p.put_u32(if v1 { 1 << 24 } else { 0 });
+    p.put_u32(edits.len() as u32);
+    for &(d, m) in edits {
+        if v1 {
+            p.put_u64(d);
+            p.put_u64(m as u64);
+        } else {
+            p.put_u32(d as u32);
+            p.put_u32(m as i32 as u32);
+        }
+        p.put_u16(1);
+        p.put_u16(0);
+    }
+    Atom::leaf(b"elst", p)
 }
 
 /// `(segment duration, media time)` of an edit list with exactly one edit.
@@ -534,39 +752,65 @@ fn cut_stts(durations: &[u32]) -> Atom {
     tables::build_stts(&runs)
 }
 
-/// Cuts a run-length table of `(count, value)` entries (`ctts`) to `n` samples.
-fn cut_runs(a: &Atom, n: usize) -> Result<Atom, String> {
+/// Keeps the kept samples' entries of a run-length table of `(count, value)` (`ctts`).
+fn cut_runs(a: &Atom, mask: &[bool]) -> Result<Atom, String> {
     let p = a.payload().ok_or("ctts is not a leaf")?;
     let mut r = ByteReader::new(p);
     let vf = r.u32()?;
     let entries = r.u32()?;
-    let mut out = Vec::new();
-    let mut left = n as u64;
-    let mut kept = 0u32;
-    let mut body = Vec::new();
-    for _ in 0..entries {
-        if left == 0 {
-            break;
-        }
-        let count = r.u32()? as u64;
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    let mut i = 0usize;
+    'outer: for _ in 0..entries {
+        let count = r.u32()?;
         let value = r.u32()?;
-        let take = count.min(left);
-        body.put_u32(take as u32);
-        body.put_u32(value);
-        left -= take;
-        kept += 1;
+        for _ in 0..count {
+            if i >= mask.len() {
+                break 'outer;
+            }
+            if mask[i] {
+                match runs.last_mut() {
+                    Some((c, v)) if *v == value => *c += 1,
+                    _ => runs.push((1, value)),
+                }
+            }
+            i += 1;
+        }
     }
+    let mut out = Vec::new();
     out.put_u32(vf);
-    out.put_u32(kept);
-    out.extend_from_slice(&body);
+    out.put_u32(runs.len() as u32);
+    for (c, v) in runs {
+        out.put_u32(c);
+        out.put_u32(v);
+    }
     Ok(Atom::leaf(&a.kind.0, out))
 }
 
-/// Keeps the sync sample numbers that are at most `n`.
-fn cut_sync(a: &Atom, n: usize) -> Result<Atom, String> {
+/// New 1-based numbers of the kept samples (0 for samples left out).
+fn renumber(mask: &[bool]) -> Vec<u32> {
+    let mut n = 0;
+    mask.iter()
+        .map(|&k| {
+            if k {
+                n += 1;
+                n
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
+/// Keeps the sync sample numbers of kept samples, renumbered.
+fn cut_sync(a: &Atom, mask: &[bool]) -> Result<Atom, String> {
     let p = a.payload().ok_or("stss is not a leaf")?;
     let list = tables::parse_stss(p)?;
-    let kept: Vec<u32> = list.into_iter().filter(|&s| s as usize <= n).collect();
+    let new = renumber(mask);
+    let kept: Vec<u32> = list
+        .into_iter()
+        .filter_map(|s| new.get((s as usize).checked_sub(1)?).copied())
+        .filter(|&s| s > 0)
+        .collect();
     let mut out = Vec::new();
     out.extend_from_slice(&p[..4]);
     out.put_u32(kept.len() as u32);
@@ -576,40 +820,53 @@ fn cut_sync(a: &Atom, n: usize) -> Result<Atom, String> {
     Ok(Atom::leaf(&a.kind.0, out))
 }
 
-/// Cuts a sample-to-group box (`sbgp`) to `n` samples.
-fn cut_sbgp(a: &Atom, n: usize) -> Option<Atom> {
+/// Keeps the kept samples' entries of a sample-to-group box (`sbgp`).
+fn cut_sbgp(a: &Atom, mask: &[bool]) -> Option<Atom> {
     let p = a.payload()?;
     let mut r = ByteReader::new(p);
     let vf = r.u32().ok()?;
     let head = if vf >> 24 == 1 { 12 } else { 8 };
     let mut r = ByteReader::new(p.get(head..)?);
     let entries = r.u32().ok()?;
-    let mut body = Vec::new();
-    let mut left = n as u64;
-    let mut kept = 0u32;
-    for _ in 0..entries {
-        if left == 0 {
-            break;
-        }
-        let count = r.u32().ok()? as u64;
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    let mut i = 0usize;
+    'outer: for _ in 0..entries {
+        let count = r.u32().ok()?;
         let index = r.u32().ok()?;
-        let take = count.min(left);
-        body.put_u32(take as u32);
-        body.put_u32(index);
-        left -= take;
-        kept += 1;
+        for _ in 0..count {
+            if i >= mask.len() {
+                break 'outer;
+            }
+            if mask[i] {
+                match runs.last_mut() {
+                    Some((c, v)) if *v == index => *c += 1,
+                    _ => runs.push((1, index)),
+                }
+            }
+            i += 1;
+        }
     }
     let mut out = p[..head].to_vec();
-    out.put_u32(kept);
-    out.extend_from_slice(&body);
+    out.put_u32(runs.len() as u32);
+    for (c, v) in runs {
+        out.put_u32(c);
+        out.put_u32(v);
+    }
     Some(Atom::leaf(b"sbgp", out))
 }
 
 /// `sdtp` holds one byte per sample after its 4-byte header.
-fn cut_sdtp(a: &Atom, n: usize) -> Atom {
+fn cut_sdtp(a: &Atom, mask: &[bool]) -> Atom {
     let p = a.payload().unwrap_or_default();
-    let end = (4 + n).min(p.len());
-    Atom::leaf(b"sdtp", p[..end].to_vec())
+    let mut out = p[..4.min(p.len())].to_vec();
+    for (i, &k) in mask.iter().enumerate() {
+        if k {
+            if let Some(&b) = p.get(4 + i) {
+                out.push(b);
+            }
+        }
+    }
+    Atom::leaf(b"sdtp", out)
 }
 
 /// `stsc` that keeps each chunk's sample description index.
@@ -685,6 +942,41 @@ mod tests {
     }
 
     #[test]
+    fn damaged_frame_takes_its_gop_and_the_next_keyframes_leading_pictures() {
+        // Decode order: I0 P1 B2 B3 | I4 B5 B6 P7 (I4 at 4; B5, B6 shown before I4).
+        // Display:      0  3  1  2  |  6  4  5  9
+        let mut t = tables(vec![0, 2, -1, -1, 2, -1, -1, 2]);
+        t.durations = vec![1; 8];
+        let mut mask = vec![true; 8];
+        let runs = drop_damaged_gops(&t, &mut mask, &[1], Some(&[1, 5]));
+        assert_eq!(runs, vec![(1, 4)]);
+        assert_eq!(mask, [true, false, false, false, true, false, false, true]);
+        // Without stss every frame is a keyframe: only the damaged one goes.
+        let mut mask = vec![true; 8];
+        drop_damaged_gops(&t, &mut mask, &[6], None);
+        assert_eq!(mask.iter().filter(|&&k| !k).count(), 1);
+    }
+
+    #[test]
+    fn kept_samples_keep_their_time() {
+        let mask = [true, false, false, true, true];
+        let sync = {
+            let mut p = Vec::new();
+            p.put_u32(0);
+            p.put_u32(2);
+            p.put_u32(1);
+            p.put_u32(4);
+            Atom::leaf(b"stss", p)
+        };
+        let cut = cut_sync(&sync, &mask).unwrap();
+        assert_eq!(
+            tables::parse_stss(cut.payload().unwrap()).unwrap(),
+            vec![1, 2]
+        );
+        assert_eq!(renumber(&mask), vec![1, 0, 0, 2, 3]);
+    }
+
+    #[test]
     fn stsc_keeps_partial_last_chunk() {
         let a = build_stsc_with_index(&[3, 3, 1], &[(0, 1), (10, 1), (20, 1)]);
         let e = tables::parse_stsc(a.payload().unwrap()).unwrap();
@@ -700,7 +992,7 @@ mod tests {
         p.put_u32(1000);
         p.put_u32(5);
         p.put_u32(2000);
-        let cut = cut_runs(&Atom::leaf(b"ctts", p), 7).unwrap();
+        let cut = cut_runs(&Atom::leaf(b"ctts", p), &[true; 7]).unwrap();
         let v = tables::parse_ctts(cut.payload().unwrap()).unwrap();
         assert_eq!(v, vec![1000, 1000, 1000, 1000, 1000, 2000, 2000]);
     }

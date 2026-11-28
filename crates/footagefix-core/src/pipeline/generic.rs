@@ -206,6 +206,29 @@ pub fn template_clip(d: &Diagnosis, reference: &ReferenceSource) -> Option<PathB
 // The strategy
 // ---------------------------------------------------------------------------------------------
 
+/// The error for a healthy clip whose video the scanner cannot follow yet. It names the codec,
+/// so the user knows that another clip would not help.
+fn unsupported_codec(codec: crate::FourCC, no_config: bool, detail: String) -> Error {
+    let name = crate::diagnose::codec_name(codec);
+    let known = matches!(&codec.0, b"avc1" | b"avc3" | b"hvc1" | b"hev1");
+    if known && no_config {
+        return Error::Unsupported(format!(
+            "The healthy clip's {name} settings (avcC/hvcC) are missing from its sample entry, \
+             so its frames cannot be read ({detail})."
+        ));
+    }
+    let plan = match &codec.0 {
+        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"av01" => {
+            " Support for it is planned."
+        }
+        _ => "",
+    };
+    Error::Unsupported(format!(
+        "The video is {name}. Rebuilding a file without an index works for H.264 and HEVC video \
+         so far; {name} frames cannot be found yet.{plan}"
+    ))
+}
+
 /// Rebuilds the index of an MP4/MOV without one: scanner output + a healthy clip's settings.
 pub struct GenericScan;
 
@@ -270,10 +293,7 @@ impl Strategy for GenericScan {
             vf.and_then(|v| v.config_kind),
             vf.map_or(&[][..], |v| &v.config),
         )
-        .map_err(|e| Error::BadReference {
-            path: clip.clone(),
-            reason: e,
-        })?;
+        .map_err(|e| unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e))?;
         let src = FileSource::open(&d.path)
             .map_err(|e| Error::io(format!("cannot open {}", d.path.display()), e))?;
         let start = d

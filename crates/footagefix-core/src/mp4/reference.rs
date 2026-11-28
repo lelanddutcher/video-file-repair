@@ -43,6 +43,17 @@ pub fn sniff_not_a_clip(head: &[u8]) -> Option<&'static str> {
     if head.len() >= 4 && head[0..4] == [0x1a, 0x45, 0xdf, 0xa3] {
         return Some("a Matroska or WebM video, not a camera MP4");
     }
+    if head.starts_with(&[0x06, 0x0e, 0x2b, 0x34]) {
+        return Some("an MXF video. FootageFix takes settings only from MP4 or MOV clips so far");
+    }
+    // MPEG-TS (188-byte packets) or M2TS (a 4-byte timestamp before each packet). No MP4 box
+    // can start this way: its first box would be over 1 GB, or of a type starting with 'G'.
+    if head.first() == Some(&0x47) || head.get(4) == Some(&0x47) {
+        return Some(
+            "an MPEG transport stream (.MTS/.M2TS). FootageFix takes settings only from MP4 or \
+             MOV clips so far",
+        );
+    }
     if head.iter().all(|&b| b == 0) && !head.is_empty() {
         return Some("empty (it starts with only zero bytes)");
     }
@@ -211,7 +222,9 @@ impl Reference {
         let mut parsed =
             atom::parse_atoms(&moov_bytes).map_err(|e| bad(format!("broken moov: {e}")))?;
         let moov = parsed.pop().ok_or_else(|| bad("empty moov".into()))?;
-        let mut reference = Self::from_parts(path, src.size(), ftyp, moov).map_err(bad)?;
+        let durations = fragment_durations(src, &boxes, &moov);
+        let mut reference =
+            Self::from_parts_with(path, src.size(), ftyp, moov, &durations).map_err(bad)?;
         if let Some(mdat) = find(b"mdat") {
             // Sample the first groups only; that is enough to see every stream. Give up after
             // a few MB without a header: bodies without `repi` have none at all.
@@ -235,6 +248,18 @@ impl Reference {
         ftyp: Vec<u8>,
         moov: Atom,
     ) -> Result<Reference, String> {
+        Self::from_parts_with(path, file_size, ftyp, moov, &[])
+    }
+
+    /// [`Reference::from_parts`] for a fragmented clip: `durations` gives (track id, sample
+    /// duration) for tracks whose own tables list no samples.
+    pub fn from_parts_with(
+        path: &Path,
+        file_size: u64,
+        ftyp: Vec<u8>,
+        moov: Atom,
+        durations: &[(u32, u32)],
+    ) -> Result<Reference, String> {
         if ftyp.len() < 12 {
             return Err("ftyp box is too short".into());
         }
@@ -253,7 +278,8 @@ impl Reference {
             if trak.kind.0 != *b"trak" {
                 continue;
             }
-            let t = parse_track(i, trak).map_err(|e| format!("track {}: {e}", tracks.len() + 1))?;
+            let t = parse_track(i, trak, durations)
+                .map_err(|e| format!("track {}: {e}", tracks.len() + 1))?;
             tracks.push(t);
         }
         if tracks.is_empty() {
@@ -291,8 +317,53 @@ impl Reference {
     }
 }
 
+/// Sample durations of a fragmented clip, per track id: the `trex` default, else the most
+/// common duration in the first fragment. Empty for a clip that is not fragmented.
+fn fragment_durations<R: ReadAt + ?Sized>(
+    src: &R,
+    boxes: &[atom::TopBox],
+    moov: &Atom,
+) -> Vec<(u32, u32)> {
+    use super::fragment;
+    if moov.child(b"mvex").is_none() {
+        return Vec::new();
+    }
+    let defaults = fragment::trex_defaults(moov);
+    let mut out: Vec<(u32, u32)> = defaults
+        .iter()
+        .filter(|d| d.1 > 0)
+        .map(|d| (d.0, d.1))
+        .collect();
+    let Some(m) = boxes.iter().find(|b| b.kind.0 == *b"moof") else {
+        return out;
+    };
+    if m.size > (16 << 20) || m.offset.saturating_add(m.size) > src.size() {
+        return out;
+    }
+    let Ok(bytes) = src.read_vec(m.offset + m.header_len, (m.size - m.header_len) as usize) else {
+        return out;
+    };
+    for tf in fragment::parse_moof(&bytes, &defaults).unwrap_or_default() {
+        if out.iter().any(|o| o.0 == tf.track_id) {
+            continue;
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for s in tf.runs.iter().flat_map(|r| &r.samples) {
+            *counts.entry(s.duration).or_insert(0u32) += 1;
+        }
+        if let Some((&d, _)) = counts.iter().filter(|e| *e.0 > 0).max_by_key(|e| *e.1) {
+            out.push((tf.track_id, d));
+        }
+    }
+    out
+}
+
 /// Reads the facts we need from one `trak`.
-fn parse_track(moov_index: usize, trak: &Atom) -> Result<RefTrack, String> {
+fn parse_track(
+    moov_index: usize,
+    trak: &Atom,
+    durations: &[(u32, u32)],
+) -> Result<RefTrack, String> {
     let tkhd = trak
         .child(b"tkhd")
         .and_then(Atom::payload)
@@ -331,7 +402,14 @@ fn parse_track(moov_index: usize, trak: &Atom) -> Result<RefTrack, String> {
             .ok_or("no stts")?,
     )?;
     // The most common delta. Canon writes a single entry; other writers may end with a short one.
-    let sample_delta = stts.iter().max_by_key(|e| e.0).map(|e| e.1).unwrap_or(0);
+    // A fragmented clip lists no samples here; its fragments give the duration.
+    let sample_delta = stts
+        .iter()
+        .max_by_key(|e| e.0)
+        .map(|e| e.1)
+        .filter(|&d| d > 0)
+        .or_else(|| durations.iter().find(|d| d.0 == track_id).map(|d| d.1))
+        .unwrap_or(0);
     let mean_delta = {
         let mut runs: &[(u32, u32)] = &stts;
         if runs.len() > 1 && runs.last().is_some_and(|e| e.0 == 1) {
@@ -339,7 +417,7 @@ fn parse_track(moov_index: usize, trak: &Atom) -> Result<RefTrack, String> {
         }
         let n: u64 = runs.iter().map(|e| e.0 as u64).sum();
         let ticks: u64 = runs.iter().map(|e| e.0 as u64 * e.1 as u64).sum();
-        if n > 0 {
+        if n > 0 && ticks > 0 {
             ticks as f64 / n as f64
         } else {
             sample_delta as f64

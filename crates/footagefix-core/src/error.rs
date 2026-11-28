@@ -244,6 +244,34 @@ impl Error {
         }
     }
 
+    /// [`Error::user_message`] worded for the kind of file the user gave: `kind` is its format
+    /// in capitals (`MP4`, `MOV`, `INSV`). The messages are written for Canon `.DAT` files;
+    /// for any other file they name that file's format instead. `None` or `DAT` keeps them.
+    pub fn user_message_for(&self, kind: Option<&str>) -> UserMessage {
+        let mut m = self.user_message();
+        let Some(k) = kind.filter(|k| !k.eq_ignore_ascii_case("dat")) else {
+            return m;
+        };
+        let fix = |s: &str| -> String {
+            s.replace("This camera's .DAT can't", &format!("This {k} file can't"))
+                .replace("this .DAT file", &format!("this {k} file"))
+                .replace("the .DAT file", &format!("the {k} file"))
+                .replace("This .DAT file", &format!("This {k} file"))
+                .replace("this .DAT", &format!("this {k} file"))
+                .replace("the .DAT", &format!("the {k} file"))
+                .replace("This .DAT", &format!("This {k} file"))
+                .replace("in a .DAT", &format!("in a {k} file"))
+                .replace("in .DAT", &format!("in {k} files"))
+        };
+        m.title = fix(&m.title);
+        m.message = fix(&m.message);
+        m.next_step = fix(&m.next_step);
+        for r in &mut m.reasons {
+            *r = fix(r);
+        }
+        m
+    }
+
     /// The error in plain words: title, message, next step. The technical text stays in
     /// `to_string()`.
     pub fn user_message(&self) -> UserMessage {
@@ -335,7 +363,7 @@ impl Error {
             Error::Unsupported(what) => msg(
                 "unsupported",
                 "This camera's .DAT can't be repaired yet",
-                what.clone(),
+                capitalize(what),
                 &format!(
                     "Keep the .DAT file unchanged. Please share a sample in a GitHub issue \
                      ({ISSUES_URL}) so a later version of FootageFix can support this camera."
@@ -499,6 +527,19 @@ fn gb(bytes: u64) -> String {
     }
 }
 
+/// `what` with a capital first letter and a full stop, so it reads as a sentence.
+fn capitalize(what: &str) -> String {
+    let mut c = what.trim().chars();
+    let mut s: String = match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => return String::new(),
+    };
+    if !s.ends_with(['.', '!', '?', ')']) {
+        s.push('.');
+    }
+    s
+}
+
 fn file_name(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -564,5 +605,24 @@ pub fn io_message(source: &std::io::Error) -> UserMessage {
         message: message.into(),
         next_step: next.into(),
         reasons: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn messages_name_the_format_the_user_gave() {
+        let e = Error::Unsupported("the scan found no video frames in the file".into());
+        let m = e.user_message_for(Some("MP4"));
+        assert_eq!(m.title, "This MP4 file can't be repaired yet");
+        assert_eq!(m.message, "The scan found no video frames in the file.");
+        assert!(!m.next_step.contains(".DAT"), "{}", m.next_step);
+        assert_eq!(
+            e.user_message_for(Some("DAT")).title,
+            e.user_message().title
+        );
+        assert!(e.user_message().title.contains(".DAT"));
     }
 }

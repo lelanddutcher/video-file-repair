@@ -303,6 +303,59 @@ pub fn measure_source<R: ReadAt + ?Sized>(src: &R) -> Measurements {
             offset_box: t.offset_box,
         });
     }
+    // A fragmented file lists its samples in the fragments (`moof`), not in the `moov`.
+    if moov.child(b"mvex").is_some() {
+        let defaults = crate::mp4::fragment::trex_defaults(&moov);
+        let mut read = |o: u64, n: usize| src.read_vec(o, n).ok();
+        let timescales: Vec<(u32, u32)> = moov
+            .children()
+            .iter()
+            .filter(|a| a.kind.0 == *b"trak")
+            .filter_map(|trak| {
+                let tk = trak.child(b"tkhd")?.payload()?;
+                let id = tables::TimedHeader::parse(tk, 8)
+                    .ok()?
+                    .middle
+                    .get(..4)?
+                    .to_vec();
+                let mdhd = trak.find(&[b"mdia", b"mdhd"])?.payload()?;
+                let ts = tables::TimedHeader::parse(mdhd, 4).ok()?.timescale();
+                Some((u32::from_be_bytes(id.try_into().ok()?), ts))
+            })
+            .collect();
+        let mut per: Vec<(u32, u64, u64, u64)> = Vec::new(); // id, samples, ticks, outside
+        crate::mp4::fragment::for_each_sample(&boxes, &defaults, &mut read, &mut |id, o, n, d| {
+            let i = match per.iter().position(|p| p.0 == id) {
+                Some(i) => i,
+                None => {
+                    per.push((id, 0, 0, 0));
+                    per.len() - 1
+                }
+            };
+            per[i].1 += 1;
+            per[i].2 += d as u64;
+            if o.saturating_add(n as u64) > size {
+                per[i].3 += 1;
+            }
+        });
+        for (id, n, ticks, outside) in per {
+            let Some(t) = m.tracks.iter_mut().find(|t| t.track_id == id) else {
+                continue;
+            };
+            let ts = timescales
+                .iter()
+                .find(|x| x.0 == id)
+                .map_or(1, |x| x.1.max(1));
+            t.samples += n;
+            t.seconds += ticks as f64 / ts as f64;
+            t.samples_outside += outside;
+            if t.keyframes.is_some() {
+                t.keyframes = None;
+                t.max_keyframe_gap = None;
+                t.first_is_keyframe = true;
+            }
+        }
+    }
     m
 }
 

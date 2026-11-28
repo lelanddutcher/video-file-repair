@@ -415,6 +415,7 @@ pub fn fix_with(
         input,
         &diagnose::DiagnoseOptions {
             decode_check: opts.score.decode != DecodeMode::Off,
+            ..Default::default()
         },
     )?;
     let cancel = opts
@@ -499,6 +500,14 @@ fn check_output(input: &Path, output: &Path, overwrite: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The format of the file the user gave, for messages: its extension in capitals (`MP4`,
+/// `MOV`). `None` without an extension.
+pub fn file_kind(path: &Path) -> Option<String> {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_ascii_uppercase())
+        .filter(|e| !e.is_empty() && e.len() <= 5)
 }
 
 /// Suffix of the hidden folder that holds candidates while a fix runs.
@@ -606,8 +615,8 @@ fn run(
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&out);
-                let m = e.user_message();
-                let reason = format!("{} {}", m.title, m.message).trim().to_string();
+                let m = e.user_message_for(file_kind(&d.path).as_deref());
+                let reason = format!("{}. {}", m.title, m.message).trim().to_string();
                 events(&PipelineEvent::StrategyFailed {
                     strategy: s.id(),
                     reason: reason.clone(),

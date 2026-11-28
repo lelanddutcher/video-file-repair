@@ -313,3 +313,110 @@ fn generic_scan_builds_an_index_from_scanner_output() {
     assert_eq!(decoded, video_frames);
     assert!(errors.trim().is_empty(), "{errors}");
 }
+
+/// A block of zeros in the middle of the media data, under an intact index: the diagnosis
+/// finds it, and remux leaves out the damaged frames and the rest of their GOP.
+#[test]
+fn zeroed_block_under_an_intact_index_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(good) = make_mp4(dir.path(), "good.mp4", true) else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let mut bytes = std::fs::read(&good).unwrap();
+    let mid = bytes.len() * 55 / 100;
+    bytes[mid..mid + 16 * 1024].fill(0);
+    let damaged = dir.path().join("damaged.mp4");
+    std::fs::write(&damaged, &bytes).unwrap();
+    let d = diagnose::diagnose(&damaged).unwrap();
+    assert_eq!(
+        d.verdict.kind,
+        VerdictKind::DamagedData,
+        "{}",
+        d.verdict.message
+    );
+    let check = d.mp4.as_ref().unwrap().data_check.as_ref().unwrap();
+    assert!(check.damaged_samples > 0 && check.complete);
+
+    let out = dir.path().join("out");
+    let r = pipeline::fix(
+        &damaged,
+        &FixOptions {
+            out_dir: Some(out.clone()),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    assert_eq!(r.winner, Some(StrategyId::Remux));
+    let rec = r.recovered.as_ref().unwrap();
+    assert!(
+        rec.video_frames >= 60 && rec.video_frames < 120,
+        "{}",
+        rec.video_frames
+    );
+    // The picture holds still over the gap: the length stays 4 s, in sync with the sound.
+    assert!((rec.seconds - 4.0).abs() < 0.1, "{}", rec.seconds);
+    assert!(r.lost.iter().any(|l| l.message.contains("damaged")));
+    let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
+    assert_eq!(decoded, rec.video_frames);
+    assert!(errors.trim().is_empty(), "{errors}");
+}
+
+/// A fragmented MP4 cut inside its last fragment keeps every complete fragment and the
+/// samples of the last one that are in the file.
+#[test]
+fn fragmented_mp4_cut_in_its_last_fragment_is_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ff) = ffmpeg() else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let frag = dir.path().join("frag.mp4");
+    let ok = Command::new(ff)
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=640x360:rate=30")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+        .args([
+            "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "30",
+        ])
+        .args(["-c:a", "aac", "-shortest"])
+        .args(["-movflags", "+frag_keyframe+empty_moov+default_base_moof"])
+        .arg(&frag)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    // The healthy fragmented file works as a reference (durations from its fragments).
+    let reference = footagefix_core::mp4::reference::Reference::open(&frag).unwrap();
+    assert!(reference.video_track().unwrap().sample_delta > 0);
+
+    let bytes = std::fs::read(&frag).unwrap();
+    let cut = dir.path().join("cut.mp4");
+    std::fs::write(&cut, &bytes[..bytes.len() - 20_000]).unwrap();
+    let d = diagnose::diagnose(&cut).unwrap();
+    assert_eq!(
+        d.verdict.kind,
+        VerdictKind::Truncated,
+        "{}",
+        d.verdict.message
+    );
+    let out = dir.path().join("out");
+    let r = pipeline::fix(
+        &cut,
+        &FixOptions {
+            out_dir: Some(out.clone()),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    assert_eq!(r.winner, Some(StrategyId::Remux));
+    let frames = r.recovered.as_ref().unwrap().video_frames;
+    assert!(frames > 60 && frames < 120, "{frames}");
+    let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
+    assert_eq!(decoded, frames);
+    assert!(errors.trim().is_empty(), "{errors}");
+}

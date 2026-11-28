@@ -7,6 +7,7 @@
 //! It is fast on any size: it reads the first 4 MiB, the last 1 MiB, the top-level box headers,
 //! the index (`moov`) when there is one, and a few small probes. It never walks the whole file.
 
+pub mod datacheck;
 mod probe;
 
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-pub use probe::PayloadProbe;
+pub use probe::{PayloadProbe, codec_name};
 
 use crate::error::{Error, Result};
 use crate::fourcc::FourCC;
@@ -173,6 +174,8 @@ pub struct Mp4Facts {
     pub samples_past_end: u64,
     /// Encoder or writer string (`©too`).
     pub writer: Option<String>,
+    /// What the data the index points to looks like (complete, unfragmented index only).
+    pub data_check: Option<datacheck::DataCheck>,
 }
 
 /// What the Canon recovery index shows (sampled, not walked to the end).
@@ -373,11 +376,16 @@ impl Diagnosis {
 pub struct DiagnoseOptions {
     /// Ask ffmpeg to decode the first frame of a healthy file.
     pub decode_check: bool,
+    /// Check the data a complete index points to ([`datacheck`]).
+    pub data_check: bool,
 }
 
 impl Default for DiagnoseOptions {
     fn default() -> Self {
-        DiagnoseOptions { decode_check: true }
+        DiagnoseOptions {
+            decode_check: true,
+            data_check: true,
+        }
     }
 }
 
@@ -495,6 +503,18 @@ pub fn diagnose_source<R: ReadAt + ?Sized>(
         } else {
             Container::Mp4
         };
+        let mut facts = facts;
+        if opts.data_check && facts.moov == MoovState::Present && !facts.fragmented {
+            if let Some(m) = &moov {
+                let tracks: Vec<_> = crate::mp4::remux::read_tracks(m, len)
+                    .into_iter()
+                    .filter_map(|t| t.ok())
+                    .collect();
+                if tracks.iter().any(|t| t.handler.0 == *b"vide") {
+                    facts.data_check = Some(datacheck::check(src, m, &tracks, len));
+                }
+            }
+        }
         d.moov = moov;
         d.ftyp = ftyp;
         d.mp4 = Some(facts);
@@ -1231,6 +1251,9 @@ fn verdict(d: &Diagnosis) -> Verdict {
                     format!("{name} has no video track (it may be an audio-only file)."),
                 );
             }
+            if let Some(c) = m.data_check.as_ref().filter(|c| c.is_damaged()) {
+                return v(K::DamagedData, damaged_data_message(&what, c));
+            }
             if d.decode.first_frame_decodes == Some(false) {
                 let e = d.decode.decode_error.clone().unwrap_or_default();
                 return v(
@@ -1309,6 +1332,30 @@ fn verdict(d: &Diagnosis) -> Verdict {
             ),
         ),
     }
+}
+
+/// The verdict for a complete index that points at damaged data.
+fn damaged_data_message(what: &str, c: &datacheck::DataCheck) -> String {
+    let video: Vec<_> = c.spans.iter().filter(|s| s.handler.0 == *b"vide").collect();
+    let frames: u64 = video.iter().map(|s| (s.last - s.first + 1) as u64).sum();
+    let place = match video.first() {
+        Some(s) if video.len() == 1 => format!(" at {}", secs(s.start_seconds)),
+        Some(_) => format!(" in {} places", video.len()),
+        None => String::new(),
+    };
+    let what_lost = if frames > 0 {
+        format!("{frames} video frame(s){place}")
+    } else {
+        format!("{} audio packet(s)", c.damaged_samples)
+    };
+    format!(
+        "This {what} has a complete index, but {what_lost} point to data that is damaged \
+         ({}). Players freeze, smear or stop there. FootageFix can write a copy that leaves the \
+         damaged part out and keeps the sound in sync.",
+        c.spans
+            .first()
+            .map_or("unreadable data", |s| s.reason.as_str())
+    )
 }
 
 /// In-camera and vendor-tool advice, worded from `docs/research/video-repair-market.md`.
@@ -1404,6 +1451,7 @@ mod tests {
             bytes,
             &DiagnoseOptions {
                 decode_check: false,
+                ..Default::default()
             },
         )
         .unwrap()

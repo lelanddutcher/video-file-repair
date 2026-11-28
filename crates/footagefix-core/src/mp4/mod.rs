@@ -7,6 +7,7 @@
 
 pub mod atom;
 pub mod bytes;
+pub mod fragment;
 pub mod reference;
 pub mod remux;
 pub mod synth;
