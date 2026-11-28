@@ -424,7 +424,7 @@ fn card_verdict(path: &Path) -> Verdict {
 }
 
 /// [`diagnose`] over any byte source. `path` names the file (extension, messages).
-pub fn diagnose_source<R: ReadAt + ?Sized>(
+pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     path: &Path,
     src: &R,
     opts: &DiagnoseOptions,

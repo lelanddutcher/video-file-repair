@@ -17,9 +17,11 @@
 //!   ends with a non-zero `ID_END` byte).
 //! - PCM and metadata are not checked: zeros there are silence or padding, and play.
 //!
-//! It reads at most about 250 000 small probes, so it stays fast on large files, and it stops
-//! after [`TIME_BUDGET`].
+//! Up to 2 GiB of samples it probes every unit densely; beyond that at most 60 000 probes,
+//! at least 256 KiB apart, so it stays fast on large files. It stops after [`TIME_BUDGET`].
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -33,8 +35,12 @@ use crate::read_at::ReadAt;
 const ZERO_PROBE: usize = 32;
 /// Smallest distance between zero probes inside one sample.
 const MIN_STRIDE: u64 = 64 << 10;
-/// Zero probes for the whole file, at most (the stride grows with the file).
-const MAX_PROBES: u64 = 250_000;
+/// Zero probes for a large file, at most (the stride grows with the file).
+const MAX_PROBES: u64 = 60_000;
+/// Sample bytes up to which every unit is probed densely.
+const DENSE_LIMIT: u64 = 2 << 30;
+/// Smallest probe distance in a larger file.
+const LARGE_STRIDE: u64 = 256 << 10;
 /// NAL units shorter than this are probed every [`SMALL_STRIDE`] bytes.
 const SMALL_UNIT: u64 = 256 << 10;
 const SMALL_STRIDE: u64 = 4 << 10;
@@ -44,6 +50,9 @@ const EDGE: u64 = 64;
 const MAX_UNITS: usize = 512;
 /// Damaged spans listed in the report, at most.
 const MAX_SPANS: usize = 32;
+/// Readers that check samples at once, and samples each takes at a time.
+const READERS: usize = 8;
+const PER_TASK: usize = 64;
 /// The check stops after this long.
 pub const TIME_BUDGET: Duration = Duration::from_secs(30);
 
@@ -142,7 +151,7 @@ struct Cache<'a, R: ?Sized> {
     buf: Vec<u8>,
 }
 
-const BLOCK: usize = 32 << 10;
+const BLOCK: usize = 16 << 10;
 
 impl<'a, R: ReadAt + ?Sized> Cache<'a, R> {
     fn new(src: &'a R) -> Self {
@@ -169,6 +178,17 @@ impl<'a, R: ReadAt + ?Sized> Cache<'a, R> {
         let s = (pos - self.at) as usize;
         Some(&self.buf[s..s + len])
     }
+
+    /// A probe: from the cache when it holds the bytes, else one small read that leaves the
+    /// cache alone (probes far apart must not pull whole blocks).
+    fn probe(&mut self, pos: u64, out: &mut [u8; ZERO_PROBE]) -> bool {
+        if pos >= self.at && pos + ZERO_PROBE as u64 <= self.at + self.buf.len() as u64 {
+            let s = (pos - self.at) as usize;
+            out.copy_from_slice(&self.buf[s..s + ZERO_PROBE]);
+            return true;
+        }
+        self.src.read_exact_at(out, pos).is_ok()
+    }
 }
 
 fn be(b: &[u8]) -> u64 {
@@ -187,11 +207,10 @@ fn zero_probe<R: ReadAt + ?Sized>(
     }
     let last = end - ZERO_PROBE as u64;
     let mut p = start;
+    let mut b = [0u8; ZERO_PROBE];
     loop {
-        if let Some(b) = c.get(p, ZERO_PROBE) {
-            if b.iter().all(|&x| x == 0) {
-                return Some(p);
-            }
+        if c.probe(p, &mut b) && b.iter().all(|&x| x == 0) {
+            return Some(p);
         }
         if p == last {
             return None;
@@ -320,7 +339,7 @@ fn check_sample<R: ReadAt + ?Sized>(
 }
 
 /// Checks every sample the index lists inside the file (`limit`: the file size).
-pub fn check<R: ReadAt + ?Sized>(
+pub fn check<R: ReadAt + Sync + ?Sized>(
     src: &R,
     moov: &Atom,
     tracks: &[TrackTables],
@@ -337,37 +356,65 @@ pub fn check<R: ReadAt + ?Sized>(
         .filter(|(_, k)| k.is_some())
         .map(|(t, _)| t.sizes.iter().map(|&s| s as u64).sum::<u64>())
         .sum();
-    let stride = (bytes / MAX_PROBES).max(MIN_STRIDE);
+    // Up to 2 GiB of samples: probes at least every 64 KiB, small units every 4 KiB. Larger
+    // files: at least 256 KiB apart and at most [`MAX_PROBES`] in all, so the check stays a
+    // few seconds on any size.
+    let stride = if bytes <= DENSE_LIMIT {
+        MIN_STRIDE
+    } else {
+        (bytes / MAX_PROBES).max(LARGE_STRIDE)
+    };
     let mut out = DataCheck {
         complete: true,
         ..Default::default()
     };
-    let mut cache = Cache::new(src);
-    'tracks: for (t, kind) in tracks.iter().zip(&kinds) {
+    // Reads are latency-bound (a cold 4.9 GB file took 29 s with one reader): each track's
+    // samples are split into blocks checked by several readers at once.
+    let timed_out = AtomicBool::new(false);
+    for (t, kind) in tracks.iter().zip(&kinds) {
         let Some(kind) = *kind else { continue };
         let n = t.samples_within(limit);
-        let mut damaged = Vec::new();
-        let mut reasons = Vec::new();
-        for i in 0..n {
-            if i % 256 == 0 && started.elapsed() > TIME_BUDGET {
-                out.complete = false;
-                if !damaged.is_empty() {
-                    out.damaged.push((t.track_id, damaged));
-                }
-                spans_of(&mut out, t, &reasons);
-                break 'tracks;
+        let next = AtomicUsize::new(0);
+        let found: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+        let checked = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..READERS {
+                scope.spawn(|| {
+                    let mut cache = Cache::new(src);
+                    loop {
+                        let start = next.fetch_add(PER_TASK, Ordering::Relaxed);
+                        if start >= n {
+                            break;
+                        }
+                        if started.elapsed() > TIME_BUDGET {
+                            timed_out.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        let end = (start + PER_TASK).min(n);
+                        for i in start..end {
+                            if let Some(why) =
+                                check_sample(&mut cache, kind, t.offsets[i], t.sizes[i], stride)
+                            {
+                                found.lock().unwrap().push((i as u32, why));
+                            }
+                        }
+                        checked.fetch_add(end - start, Ordering::Relaxed);
+                    }
+                });
             }
-            out.samples_checked += 1;
-            if let Some(why) = check_sample(&mut cache, kind, t.offsets[i], t.sizes[i], stride) {
-                damaged.push(i as u32);
-                reasons.push((i as u32, why));
-            }
-        }
-        out.damaged_samples += damaged.len() as u64;
-        if !damaged.is_empty() {
-            out.damaged.push((t.track_id, damaged));
+        });
+        out.samples_checked += checked.into_inner() as u64;
+        let mut reasons = found.into_inner().unwrap();
+        reasons.sort_by_key(|r| r.0);
+        if !reasons.is_empty() {
+            out.damaged
+                .push((t.track_id, reasons.iter().map(|r| r.0).collect()));
         }
         spans_of(&mut out, t, &reasons);
+        if timed_out.load(Ordering::Relaxed) {
+            out.complete = false;
+            break;
+        }
     }
     out.damaged_samples = out.damaged.iter().map(|(_, v)| v.len() as u64).sum();
     out

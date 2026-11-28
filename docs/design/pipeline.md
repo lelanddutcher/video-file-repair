@@ -105,16 +105,19 @@ it lists:
 
 - H.264/HEVC: the sample splits into length-prefixed NAL units that end exactly at the sample's
   end, each with a legal header. Three zero bytes in a row cannot occur inside a NAL unit
-  (emulation prevention), so a 32-byte probe of zeros inside one is damage. Units under 256 KiB
-  are probed every 4 KiB (their bytes are in the 32 KiB read cache anyway); larger ones every
-  64 KiB or more, so that the whole file takes at most about 250 000 probes. The last probe of
-  each unit sits at its end.
+  (emulation prevention), so a 32-byte probe of zeros inside one is damage. Up to 2 GiB of
+  samples, units under 256 KiB are probed every 4 KiB and larger ones every 64 KiB. Above
+  2 GiB, probes are at least 256 KiB apart and at most 60 000 in all, each a 32-byte read. The
+  last probe of each unit sits at its end.
 - ProRes: the `size`/`icpf` frame header, then zero probes. Other video (AV1, VP9): zero probes.
 - AAC: the first 16 or the last 8 bytes all zero. Every AAC frame ends with a non-zero `ID_END`
   byte.
 - PCM and metadata are not checked: zeros there are silence or padding and play.
 
-The check stops after 30 s (`DataCheck.complete` = false). Damaged samples make the verdict
+The reads are latency-bound, so 8 readers check blocks of 64 samples at once. A cold 4.5 GB
+file takes about 8 s at background priority on the Mac Studio (1 s when cached); one reader
+took 29 s and probes that pulled whole 32 KiB blocks did not finish in 30 s. The check stops
+after 30 s (`DataCheck.complete` = false). Damaged samples make the verdict
 `DamagedData` and are listed per track in `Mp4Facts.data_check` (runs of samples with their
 time and byte range). On the corpus's 146 healthy MP4/MOV originals it finds no damage; it finds
 the damage in 103 of 105 `zeroed_mid` copies (in the other two the zeros fall only on PCM
