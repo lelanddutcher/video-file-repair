@@ -345,6 +345,10 @@ impl Strategy for GenericScan {
             },
             &ctx.cancel,
         )?;
+        let mut scan = scan;
+        if codec.is_none() && vt.codec.0 != *b"av01" {
+            drop_unfinished_prores_frame(&src, &mut scan);
+        }
         let built = build_output(&reference, &templates, codec.as_ref(), &src, &scan)?;
         // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
         // not its most common frame duration.
@@ -612,6 +616,61 @@ pub struct Built {
 
 /// True for video codecs whose frames delimit themselves (ProRes, AV1): the scanner finds
 /// them without NAL unit settings, and display order is decode order.
+/// Zero bytes at the end of a ProRes frame's coded picture that mark it as only partly
+/// written. Whole frames end within a few bytes of their picture data size.
+const PRORES_UNFINISHED_ZEROS: u64 = 1024;
+
+/// True when the ProRes frame at `offset` was only partly written: its coded picture
+/// (picture header plus picture data) ends in a run of zero bytes. A camera that stops in the
+/// middle of a frame leaves the rest of it as the zeros it preallocated.
+pub fn prores_unfinished<R: ReadAt + ?Sized>(src: &R, offset: u64, size: u32) -> bool {
+    let Ok(h) = src.read_vec(offset, 10) else {
+        return false;
+    };
+    if h.len() < 10 || &h[4..8] != b"icpf" {
+        return false;
+    }
+    let ph = 8 + u16::from_be_bytes([h[8], h[9]]) as u64;
+    let Ok(p) = src.read_vec(offset + ph, 5) else {
+        return false;
+    };
+    if p.len() < 5 {
+        return false;
+    }
+    let pdata = u32::from_be_bytes([p[1], p[2], p[3], p[4]]) as u64;
+    let coded_end = (ph + pdata).min(size as u64);
+    if coded_end < ph + PRORES_UNFINISHED_ZEROS {
+        return false;
+    }
+    src.read_vec(
+        offset + coded_end - PRORES_UNFINISHED_ZEROS,
+        PRORES_UNFINISHED_ZEROS as usize,
+    )
+    .is_ok_and(|z| z.len() == PRORES_UNFINISHED_ZEROS as usize && z.iter().all(|&b| b == 0))
+}
+
+/// Leaves out the last ProRes frame when it was only partly written ([`prores_unfinished`]):
+/// it would decode with its lower part missing.
+fn drop_unfinished_prores_frame<R: ReadAt + ?Sized>(src: &R, scan: &mut ScanOutput) {
+    let Some(i) = scan.samples.iter().rposition(|s| {
+        src.read_vec(s.offset + 4, 4)
+            .is_ok_and(|t| t.as_slice() == b"icpf")
+    }) else {
+        return;
+    };
+    let s = &scan.samples[i];
+    if !prores_unfinished(src, s.offset, s.size) {
+        return;
+    }
+    let range = s.offset..s.offset + s.size as u64;
+    scan.samples.remove(i);
+    scan.unassigned.push(range);
+    scan.unassigned.sort_by_key(|r| r.start);
+    scan.notes.push(
+        "the last video frame was only partly written (its end is zeros) and was left out".into(),
+    );
+}
+
 pub fn self_delimiting(codec: FourCC) -> bool {
     matches!(
         &codec.0,
@@ -752,6 +811,44 @@ pub fn build_output<R: ReadAt + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partly_written_last_prores_frame_is_left_out() {
+        use crate::scan::framed::tests::prores_frame;
+        let whole = prores_frame(20_000, 1920, 1080, 0x55);
+        let mut padded = prores_frame(20_000, 1920, 1080, 0x55);
+        // A whole frame may end in a few zero bytes.
+        padded[20_000 - 64..].fill(0);
+        let mut cut = prores_frame(20_000, 1920, 1080, 0x55);
+        cut[12_000..].fill(0);
+        assert!(!prores_unfinished(&whole, 0, 20_000));
+        assert!(!prores_unfinished(&padded, 0, 20_000));
+        assert!(prores_unfinished(&cut, 0, 20_000));
+
+        let mut data = whole.clone();
+        data.extend(&cut);
+        let sample = |offset| ScannedSample {
+            track: 0,
+            offset,
+            size: 20_000,
+            keyframe: true,
+            time_hint: None,
+        };
+        let mut scan = ScanOutput {
+            samples: vec![sample(0), sample(20_000)],
+            ..Default::default()
+        };
+        drop_unfinished_prores_frame(&data, &mut scan);
+        assert_eq!(scan.samples, vec![sample(0)]);
+        assert_eq!(scan.unassigned, vec![20_000..40_000]);
+        // A whole last frame stays.
+        let mut scan = ScanOutput {
+            samples: vec![sample(0)],
+            ..Default::default()
+        };
+        drop_unfinished_prores_frame(&data, &mut scan);
+        assert_eq!(scan.samples.len(), 1);
+    }
 
     fn video_track(timescale: u32, delta: u32, mean: f64) -> RefTrack {
         RefTrack {
