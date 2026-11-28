@@ -699,3 +699,379 @@ fn survives_random_bytes_and_tiny_inputs() {
     let out = scan(&input, &mut |_| {}, &AtomicBool::new(false)).unwrap();
     assert!(out.samples.is_empty());
 }
+
+// ----- ProRes, AV1, AC-3, Opus, APAC -------------------------------------------------------
+
+/// A visual sample entry of type `kind`, 640×360, with child boxes `children`.
+fn visual_entry(kind: &[u8; 4], children: &[u8]) -> Vec<u8> {
+    let mut v = vec![0u8; 78];
+    v[24..26].copy_from_slice(&640u16.to_be_bytes());
+    v[26..28].copy_from_slice(&360u16.to_be_bytes());
+    v.extend_from_slice(children);
+    boxed(kind, &v)
+}
+
+/// A sound sample entry (version 0) of type `kind` with `channels` × `bits`.
+fn sound_entry(kind: &[u8; 4], channels: u16, bits: u16, children: &[u8]) -> Vec<u8> {
+    let mut a = vec![0u8; 28];
+    a[16..18].copy_from_slice(&channels.to_be_bytes());
+    a[18..20].copy_from_slice(&bits.to_be_bytes());
+    a.extend_from_slice(children);
+    boxed(kind, &a)
+}
+
+fn template(handler: &[u8; 4], entry: Vec<u8>, pcm: Option<u32>) -> TrackTemplate {
+    TrackTemplate {
+        handler: FourCC::new(handler),
+        sample_entry: entry,
+        timescale: 48000,
+        sample_duration: Some(1024),
+        pcm_frame_bytes: pcm,
+    }
+}
+
+/// Stereo 16-bit PCM of a slow sine: `frames` frames.
+fn pcm(frames: usize, phase: usize) -> Vec<u8> {
+    let mut v = Vec::with_capacity(frames * 4);
+    for i in 0..frames {
+        let x = (((i + phase) as f64) * 0.031).sin() * 6000.0;
+        let s = (x as i16).to_le_bytes();
+        v.extend(s);
+        v.extend(s);
+    }
+    v
+}
+
+fn scan_tracks(d: &[u8], tracks: &[TrackTemplate], layout: Option<&LayoutModel>) -> ScanOutput {
+    let input = ScanInput {
+        src: &d,
+        range: 16..d.len() as u64,
+        tracks,
+        nal_length_size: 0,
+    };
+    let opts = ScanOptions {
+        layout,
+        ..Default::default()
+    };
+    scan_with(&input, &opts, &mut |_| {}, &AtomicBool::new(false)).unwrap()
+}
+
+/// Layout of a synthetic stream from its truth. PCM chunks are expanded to frames.
+fn layout_of(truth: &[(usize, u64, u32)], tracks: usize, pcm: &[(usize, u32)]) -> LayoutModel {
+    let mut per: Vec<Vec<(u64, u32)>> = vec![Vec::new(); tracks];
+    for &(t, o, s) in truth {
+        match pcm.iter().find(|p| p.0 == t) {
+            Some(&(_, fb)) => {
+                per[t].extend((0..s / fb).map(|k| (o + (k * fb) as u64, fb)));
+            }
+            None => per[t].push((o, s)),
+        }
+    }
+    layout_from_samples(&per, Some(16))
+}
+
+#[test]
+fn prores_with_pcm_in_both_orders() {
+    use super::framed::tests::prores_frame;
+    let tracks = vec![
+        template(b"vide", visual_entry(b"apcn", &[]), None),
+        template(b"soun", sound_entry(b"sowt", 2, 16, &[]), Some(4)),
+    ];
+    let mut rng = Rng(0x0dd5_eed5);
+    for audio_first in [false, true] {
+        let mut d = vec![0u8; 16];
+        let mut truth = Vec::new();
+        for g in 0..12 {
+            let mut push = |d: &mut Vec<u8>, t: usize, b: Vec<u8>| {
+                truth.push((t, d.len() as u64, b.len() as u32));
+                d.extend(b);
+            };
+            let a = pcm(2002, g * 2002);
+            if audio_first {
+                push(&mut d, 1, a.clone());
+            }
+            for _ in 0..2 {
+                let f = prores_frame(4000 + rng.below(3000), 640, 360, rng.next() as u8 | 1);
+                push(&mut d, 0, f);
+            }
+            if !audio_first {
+                push(&mut d, 1, a);
+            }
+        }
+        let layout = layout_of(&truth, 2, &[(1, 4)]);
+        for l in [None, Some(&layout)] {
+            let out = scan_tracks(&d, &tracks, l);
+            assert_eq!(
+                found(&out),
+                truth,
+                "audio first {audio_first}, layout {}",
+                l.is_some()
+            );
+            assert!(out.samples.iter().all(|s| s.keyframe));
+        }
+    }
+}
+
+#[test]
+fn av1_interleaved_with_aac() {
+    use super::framed::tests::{av1c, frame as av1_frame, obu, sequence_header};
+    use crate::codec::av1;
+    let sh = sequence_header(640, 360);
+    let tracks = vec![
+        template(
+            b"vide",
+            visual_entry(b"av01", &boxed(b"av1C", &av1c(&sh))),
+            None,
+        ),
+        templates()[1].clone(),
+    ];
+    let mut rng = Rng(0xa1a1_0042);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut keys = Vec::new();
+    let mut hint = 0u32;
+    for i in 0..40 {
+        // A key unit every 16, a show-existing unit every fourth, otherwise a hidden and a
+        // shown frame, or a shown frame alone; one AAC frame after each.
+        let tu = if i % 16 == 0 {
+            hint = 0;
+            let mut k = obu(av1::OBU_SEQUENCE_HEADER, &sh);
+            k.extend(av1_frame(0, true, 0, 3000 + rng.below(2000)));
+            k
+        } else if i % 4 == 2 {
+            hint += 1;
+            obu(av1::OBU_FRAME_HEADER, &[0b1010_1000])
+        } else if i % 4 == 1 {
+            hint += 1;
+            let mut h = av1_frame(1, false, hint + 1, 400 + rng.below(400));
+            h.extend(av1_frame(1, true, hint, 200 + rng.below(400)));
+            h
+        } else {
+            hint += 1;
+            av1_frame(1, true, hint, 200 + rng.below(900))
+        };
+        keys.push(i % 16 == 0);
+        truth.push((0, d.len() as u64, tu.len() as u32));
+        d.extend(tu);
+        let a = {
+            let (g, l) = (100 + rng.below(5) as u32, 150 + rng.below(250));
+            aac_frame(&mut rng, g, l)
+        };
+        truth.push((1, d.len() as u64, a.len() as u32));
+        d.extend(a);
+    }
+    let layout = layout_of(&truth, 2, &[]);
+    for l in [None, Some(&layout)] {
+        let out = scan_tracks(&d, &tracks, l);
+        assert_eq!(found(&out), truth, "layout {}", l.is_some());
+        let k: Vec<bool> = out
+            .samples
+            .iter()
+            .filter(|s| s.track == 0)
+            .map(|s| s.keyframe)
+            .collect();
+        assert_eq!(k, keys);
+    }
+}
+
+#[test]
+fn ac3_and_eac3_between_video_frames() {
+    use super::audio::tests::{ac3_frame, eac3_frame};
+    for eac3 in [false, true] {
+        let mut rng = Rng(0xac3 + eac3 as u64);
+        let entry = if eac3 {
+            sound_entry(
+                b"ec-3",
+                2,
+                16,
+                &boxed(b"dec3", &[0x01, 0x00, 0x20, 0x04, 0x00]),
+            )
+        } else {
+            sound_entry(b"ac-3", 2, 16, &boxed(b"dac3", &[0x10, 0x10, 0x60]))
+        };
+        let tracks = vec![templates()[0].clone(), template(b"soun", entry, None)];
+        let mut d = vec![0u8; 16];
+        let mut truth = Vec::new();
+        let mut fnum = 0;
+        for g in 0..10 {
+            for f in 0..2 {
+                let idr = g % 5 == 0 && f == 0;
+                if idr {
+                    fnum = 0;
+                }
+                let fr = {
+                    let n = 300 + rng.below(2000);
+                    frame(&mut rng, idr, fnum, fnum * 2, n)
+                };
+                fnum += 1;
+                truth.push((0, d.len() as u64, fr.len() as u32));
+                d.extend(fr);
+            }
+            for _ in 0..1 + rng.below(3) {
+                let s = if eac3 {
+                    // Two frames of three blocks make one sample.
+                    let mut s = eac3_frame(384, 0, 0, 3, rng.next() as u8);
+                    s.extend(eac3_frame(384, 0, 0, 3, rng.next() as u8));
+                    s
+                } else {
+                    ac3_frame(16, rng.next() as u8)
+                };
+                truth.push((1, d.len() as u64, s.len() as u32));
+                d.extend(s);
+            }
+        }
+        let out = scan_tracks(&d, &tracks, None);
+        assert_eq!(found(&out), truth, "eac3 {eac3}");
+    }
+}
+
+/// H.264 frames, then a chunk of track 1 (`audio(g)`), `groups` times.
+fn video_and(
+    rng: &mut Rng,
+    groups: usize,
+    mut audio: impl FnMut(&mut Rng, usize) -> Vec<Vec<u8>>,
+) -> (Vec<u8>, Vec<(usize, u64, u32)>) {
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut fnum = 0;
+    for g in 0..groups {
+        for f in 0..2 {
+            let idr = g % 5 == 0 && f == 0;
+            if idr {
+                fnum = 0;
+            }
+            let fr = {
+                let n = 300 + rng.below(2000);
+                frame(rng, idr, fnum, fnum * 2, n)
+            };
+            fnum += 1;
+            truth.push((0, d.len() as u64, fr.len() as u32));
+            d.extend(fr);
+        }
+        for p in audio(rng, g) {
+            truth.push((1, d.len() as u64, p.len() as u32));
+            d.extend(p);
+        }
+    }
+    (d, truth)
+}
+
+#[test]
+fn opus_constant_size_is_split_and_variable_size_left_out() {
+    let dops = boxed(b"dOps", &[0, 2, 0x01, 0x38, 0, 0, 0xbb, 0x80, 0, 0, 0]);
+    let tracks = vec![
+        templates()[0].clone(),
+        template(b"soun", sound_entry(b"Opus", 2, 16, &dops), None),
+    ];
+    let packet = |rng: &mut Rng, n: usize| {
+        let mut p = vec![0xfc];
+        p.extend(rng.bytes(n - 1));
+        p
+    };
+    // Constant bit rate: every packet 160 bytes.
+    let mut rng = Rng(0x0905);
+    let (d, truth) = video_and(&mut rng, 10, |r, _| {
+        (0..3).map(|_| packet(r, 160)).collect()
+    });
+    let layout = layout_of(&truth, 2, &[]);
+    let mut layout = layout;
+    layout.tracks[1].sample_lead = vec![0xfc];
+    let out = scan_tracks(&d, &tracks, Some(&layout));
+    assert_eq!(found(&out), truth);
+    // Variable bit rate: the chunks are recognized and left out; video is untouched.
+    let (d, truth) = video_and(&mut rng, 10, |r, _| {
+        (0..3)
+            .map(|_| {
+                let n = 120 + r.below(80);
+                packet(r, n)
+            })
+            .collect()
+    });
+    let mut layout = layout_of(&truth, 2, &[]);
+    layout.tracks[1].sample_lead = vec![0xfc];
+    layout.tracks[1].chunk_lead = truth
+        .iter()
+        .filter(|t| t.0 == 1)
+        .map(|t| [d[t.1 as usize], d[t.1 as usize + 1]])
+        .collect();
+    let out = scan_tracks(&d, &tracks, Some(&layout));
+    let video: Vec<_> = truth.iter().filter(|t| t.0 == 0).copied().collect();
+    assert_eq!(found(&out), video);
+    assert!(
+        out.notes
+            .iter()
+            .any(|n| n.contains("recognized but left out"))
+    );
+}
+
+#[test]
+fn apac_chunks_are_left_out_and_aac_stays_exact() {
+    let tracks = vec![
+        templates()[0].clone(),
+        templates()[1].clone(),
+        template(b"soun", sound_entry(b"apac", 4, 16, &[]), None),
+    ];
+    let mut rng = Rng(0xa9ac);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut apac = Vec::new();
+    let mut fnum = 0;
+    for g in 0..12 {
+        for f in 0..2 {
+            let idr = g % 6 == 0 && f == 0;
+            if idr {
+                fnum = 0;
+            }
+            let fr = {
+                let n = 300 + rng.below(2000);
+                frame(&mut rng, idr, fnum, fnum * 2, n)
+            };
+            fnum += 1;
+            truth.push((0, d.len() as u64, fr.len() as u32));
+            d.extend(fr);
+        }
+        for _ in 0..3 {
+            let a = {
+                let (g, l) = (100 + rng.below(5) as u32, 150 + rng.below(250));
+                aac_frame(&mut rng, g, l)
+            };
+            truth.push((1, d.len() as u64, a.len() as u32));
+            d.extend(a);
+        }
+        for _ in 0..3 {
+            let mut p = vec![0x4b, 0x18 + rng.below(2) as u8];
+            let n = 300 + rng.below(600);
+            p.extend(rng.bytes(n));
+            apac.push((2, d.len() as u64, p.len() as u32));
+            d.extend(p);
+        }
+    }
+    let mut all = truth.clone();
+    all.extend(apac.iter().copied());
+    all.sort_by_key(|t| t.1);
+    let mut layout = layout_of(&all, 3, &[]);
+    layout.tracks[2].chunk_lead = vec![[0x4b, 0x18], [0x4b, 0x19]];
+    let out = scan_tracks(&d, &tracks, Some(&layout));
+    // Video exact; AAC exact but for at most one chance boundary (section 5.1 of the design);
+    // no found sample takes APAC bytes.
+    let got = found(&out);
+    let video =
+        |v: &[(usize, u64, u32)]| v.iter().filter(|t| t.0 == 0).copied().collect::<Vec<_>>();
+    assert_eq!(video(&got), video(&truth));
+    let aac_exact = got.iter().filter(|g| g.0 == 1 && truth.contains(g)).count();
+    assert!(
+        aac_exact + 1 >= truth.iter().filter(|t| t.0 == 1).count(),
+        "{aac_exact}"
+    );
+    for g in &got {
+        assert!(
+            !apac
+                .iter()
+                .any(|a| g.1 < a.1 + a.2 as u64 && a.1 < g.1 + g.2 as u64),
+            "{g:?} takes APAC bytes"
+        );
+    }
+    let left: u64 = apac.iter().map(|a| a.2 as u64).sum();
+    let un: u64 = out.unassigned.iter().map(|r| r.end - r.start).sum();
+    assert!(un >= left, "{un} < {left}");
+}

@@ -5,6 +5,7 @@
 //! (usually a 4-byte big-endian length, then the NAL unit). Parameter sets are not repeated in
 //! the stream; they come from the reference clip.
 
+pub mod av1;
 pub mod avc;
 pub mod bits;
 pub mod hevc;

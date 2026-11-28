@@ -217,15 +217,9 @@ fn unsupported_codec(codec: crate::FourCC, no_config: bool, detail: String) -> E
              so its frames cannot be read ({detail})."
         ));
     }
-    let plan = match &codec.0 {
-        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"av01" => {
-            " Support for it is planned."
-        }
-        _ => "",
-    };
     Error::Unsupported(format!(
-        "The video is {name}. Rebuilding a file without an index works for H.264 and HEVC video \
-         so far; {name} frames cannot be found yet.{plan}"
+        "The video is {name}. Rebuilding a file without an index works for H.264, HEVC, Apple \
+         ProRes and AV1 video so far; {name} frames cannot be found yet."
     ))
 }
 
@@ -288,12 +282,22 @@ impl Strategy for GenericScan {
             .video_track()
             .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?;
         let vf = vt.video.as_ref();
-        let codec = VideoCodec::from_config(
-            vt.codec,
-            vf.and_then(|v| v.config_kind),
-            vf.map_or(&[][..], |v| &v.config),
-        )
-        .map_err(|e| unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e))?;
+        // ProRes and AV1 frames delimit themselves and need no parameter sets; every other
+        // codec needs its NAL unit configuration.
+        let codec = if self_delimiting(vt.codec) {
+            None
+        } else {
+            Some(
+                VideoCodec::from_config(
+                    vt.codec,
+                    vf.and_then(|v| v.config_kind),
+                    vf.map_or(&[][..], |v| &v.config),
+                )
+                .map_err(|e| {
+                    unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e)
+                })?,
+            )
+        };
         let src = FileSource::open(&d.path)
             .map_err(|e| Error::io(format!("cannot open {}", d.path.display()), e))?;
         let start = d
@@ -304,9 +308,15 @@ impl Strategy for GenericScan {
             .as_ref()
             .and_then(|m| m.mdat.as_ref())
             .map_or(src.size(), |m| start + m.payload_in_file);
-        let end = payload_end
-            .min(src.size().saturating_sub(d.tail_zero_bytes))
-            .max(start);
+        // Zero bytes at the end of the file were never written, except that ProRes and AV1
+        // frames can end in zero padding: their frames carry exact sizes, so zeros are never
+        // taken for a frame, and the scan keeps the whole file.
+        let tail = if self_delimiting(vt.codec) {
+            0
+        } else {
+            d.tail_zero_bytes
+        };
+        let end = payload_end.min(src.size().saturating_sub(tail)).max(start);
         events(&PipelineEvent::Phase {
             strategy: self.id(),
             message: format!(
@@ -319,7 +329,7 @@ impl Strategy for GenericScan {
             src: &src,
             range: start..end,
             tracks: &templates,
-            nal_length_size: codec.length_size(),
+            nal_length_size: codec.as_ref().map_or(0, VideoCodec::length_size),
             reference: Some(&reference),
         };
         let id = self.id();
@@ -335,7 +345,7 @@ impl Strategy for GenericScan {
             },
             &ctx.cancel,
         )?;
-        let built = build_output(&reference, &templates, &codec, &src, &scan)?;
+        let built = build_output(&reference, &templates, codec.as_ref(), &src, &scan)?;
         // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
         // not its most common frame duration.
         let exact_video = exact_rate(&reference.tracks[built.video_index]);
@@ -356,7 +366,28 @@ impl Strategy for GenericScan {
                 video: (p.ref_track == built.video_index).then_some(&built.timing),
             })
             .collect();
-        let opts = MoovOptions::default();
+        // ProRes frames carry their picture size. A healthy clip recorded in another mode
+        // gives the wrong size: the rebuilt file takes the frames' own.
+        let mut opts = MoovOptions::default();
+        let mut size_note = None;
+        if codec.is_none() && vt.codec.0 != *b"av01" {
+            let first = scan.samples.iter().find(|s| s.track == built.video_index);
+            if let Some(h) = first.and_then(|s| src.read_vec(s.offset, 20).ok()) {
+                if h.len() == 20 && &h[4..8] == b"icpf" {
+                    let w = u16::from_be_bytes([h[16], h[17]]);
+                    let ht = u16::from_be_bytes([h[18], h[19]]);
+                    let entry = vf.map(|v| (v.width, v.height));
+                    if w > 0 && ht > 0 && entry != Some((w, ht)) {
+                        opts.picture_size = Some((w as u32, ht as u32));
+                        size_note = Some(format!(
+                            "the frames are {w}x{ht} pixels and the healthy clip's are {}; the \
+                             rebuilt file uses the frames' size",
+                            entry.map_or("unknown".into(), |(a, b)| format!("{a}x{b}"))
+                        ));
+                    }
+                }
+            }
+        }
         let (probe, _) = writer::build_moov_with(&reference, &outputs, 0, mtime, &opts)
             .map_err(Error::Unsupported)?;
         let payload_at = reference.ftyp.len() as u64 + probe.encoded_len() + 16;
@@ -408,6 +439,32 @@ impl Strategy for GenericScan {
                 ),
             ));
         }
+        for (ti, t) in reference.tracks.iter().enumerate() {
+            if t.kind == TrackKind::Video || built.plans.iter().any(|p| p.ref_track == ti) {
+                continue;
+            }
+            if t.handler.0 == *b"soun" {
+                let name = crate::diagnose::codec_name(t.codec);
+                let why = match &t.codec.0 {
+                    b"apac" => {
+                        " Apple does not publish the APAC format, so its packets cannot be found \
+                         without the index."
+                    }
+                    b"Opus" => {
+                        " Opus packets carry no length, so only constant-bit-rate Opus can be \
+                         split without the index."
+                    }
+                    _ => "",
+                };
+                losses.push(Loss::new(
+                    None,
+                    format!(
+                        "The {name} audio track could not be rebuilt and was left out; the video \
+                         and the other tracks were rebuilt.{why}"
+                    ),
+                ));
+            }
+        }
         if unassigned > 1 << 20 {
             losses.push(Loss::new(
                 None,
@@ -418,6 +475,7 @@ impl Strategy for GenericScan {
             ));
         }
         let mut notes = scan.notes.clone();
+        notes.extend(size_note);
         notes.push(format!(
             "codec settings from {} (scanner: {})",
             clip.display(),
@@ -552,11 +610,22 @@ pub struct Built {
     pub damaged: u64,
 }
 
+/// True for video codecs whose frames delimit themselves (ProRes, AV1): the scanner finds
+/// them without NAL unit settings, and display order is decode order.
+pub fn self_delimiting(codec: FourCC) -> bool {
+    matches!(
+        &codec.0,
+        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"aprh" | b"aprn" | b"av01"
+    )
+}
+
 /// Turns scanner output into one [`TrackPlan`] per track and the video timing tables.
+/// `codec` is `None` for self-delimiting codecs ([`self_delimiting`]): their keyframe flags
+/// come from the scan and display order is decode order.
 pub fn build_output<R: ReadAt + ?Sized>(
     reference: &Reference,
     templates: &[TrackTemplate],
-    codec: &VideoCodec,
+    codec: Option<&VideoCodec>,
     src: &R,
     scan: &ScanOutput,
 ) -> Result<Built> {
@@ -637,9 +706,24 @@ pub fn build_output<R: ReadAt + ?Sized>(
         .filter(|s| s.track == video_index)
         .map(|s| s.keyframe)
         .collect();
-    let mut analyzer = FrameAnalyzer::new(codec.clone());
     let mut frames: Vec<FrameInfo> = Vec::with_capacity(vp.sample_count as usize);
     let mut damaged = 0u64;
+    let Some(codec) = codec else {
+        frames.extend(keyflags.iter().enumerate().map(|(i, &sync)| FrameInfo {
+            sync,
+            order: (0, i as i64),
+            ..Default::default()
+        }));
+        return Ok(Built {
+            timing: timing::video_timing(&frames),
+            plans,
+            video_index,
+            copy_start,
+            copy_end,
+            damaged,
+        });
+    };
+    let mut analyzer = FrameAnalyzer::new(codec.clone());
     for (i, (o, s)) in vp.sample_locations().enumerate() {
         let f = match analyzer.analyze(src, o, s) {
             Ok(f) => f,

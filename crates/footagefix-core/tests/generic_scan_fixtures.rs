@@ -1,4 +1,5 @@
-//! Generic scanner accuracy on synthetic recordings made with ffmpeg.
+//! Generic scanner accuracy on synthetic recordings made with ffmpeg: H.264, HEVC, ProRes and
+//! AV1 video; AAC, PCM, AC-3, E-AC-3 and Opus audio.
 //!
 //! Each fixture is encoded twice with the same settings: a 20 s "broken" clip and a 6 s
 //! "reference" clip with different picture and sound. The broken clip loses its `moov`
@@ -27,6 +28,13 @@ struct Fixture {
     ext: &'static str,
     video: &'static [&'static str],
     audio: &'static [&'static str],
+    /// The audio packets can be split without the index. When false (variable-rate Opus),
+    /// the audio must be left out: no sample found, no byte given to another track.
+    audio_split: bool,
+    /// Samples per track that may be missing in the cut variant. AV1 + AAC: the AAC frames
+    /// right before a cut AV1 unit that starts with a hidden frame cannot be confirmed (a
+    /// hidden frame's header is too weak a sign of a cut frame).
+    cut_slack: u64,
 }
 
 const FIXTURES: &[Fixture] = &[
@@ -37,6 +45,8 @@ const FIXTURES: &[Fixture] = &[
             "-c:v", "libx264", "-preset", "veryfast", "-bf", "3", "-g", "30",
         ],
         audio: &["-c:a", "aac", "-b:a", "128k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "h264_nob_aac_mov",
@@ -45,12 +55,16 @@ const FIXTURES: &[Fixture] = &[
             "-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-g", "60",
         ],
         audio: &["-c:a", "aac", "-b:a", "160k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "h264_baseline_aac_mono",
         ext: "mp4",
         video: &["-c:v", "libx264", "-profile:v", "baseline", "-g", "30"],
         audio: &["-c:a", "aac", "-b:a", "64k", "-ac", "1"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "hevc_bframes_aac",
@@ -64,6 +78,8 @@ const FIXTURES: &[Fixture] = &[
             "bframes=4:keyint=30:log-level=error",
         ],
         audio: &["-c:a", "aac", "-b:a", "128k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "hevc_nob_aac",
@@ -77,6 +93,8 @@ const FIXTURES: &[Fixture] = &[
             "bframes=0:keyint=60:log-level=error",
         ],
         audio: &["-c:a", "aac", "-b:a", "96k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "h264_pcm16_mov",
@@ -85,6 +103,8 @@ const FIXTURES: &[Fixture] = &[
             "-c:v", "libx264", "-preset", "veryfast", "-bf", "2", "-g", "30",
         ],
         audio: &["-c:a", "pcm_s16le", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "h264_pcm24_mov",
@@ -93,6 +113,8 @@ const FIXTURES: &[Fixture] = &[
             "-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-g", "30",
         ],
         audio: &["-c:a", "pcm_s24le", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "hevc10_422_pcm24_mov",
@@ -108,6 +130,8 @@ const FIXTURES: &[Fixture] = &[
             "bframes=3:keyint=24:log-level=error",
         ],
         audio: &["-c:a", "pcm_s24le", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
     },
     Fixture {
         name: "h264_inband_params_aac",
@@ -125,6 +149,79 @@ const FIXTURES: &[Fixture] = &[
             "repeat-headers=1",
         ],
         audio: &["-c:a", "aac", "-b:a", "128k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
+    },
+    Fixture {
+        name: "prores_pcm16_mov",
+        ext: "mov",
+        video: &["-c:v", "prores_ks", "-profile:v", "2"],
+        audio: &["-c:a", "pcm_s16le", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
+    },
+    Fixture {
+        name: "prores4444_pcm24_mov",
+        ext: "mov",
+        video: &[
+            "-c:v",
+            "prores_ks",
+            "-profile:v",
+            "4",
+            "-pix_fmt",
+            "yuva444p10le",
+        ],
+        audio: &["-c:a", "pcm_s24le", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
+    },
+    Fixture {
+        name: "av1_aac",
+        ext: "mp4",
+        video: &["-c:v", "libsvtav1", "-preset", "10", "-g", "30"],
+        audio: &["-c:a", "aac", "-b:a", "128k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 2,
+    },
+    Fixture {
+        name: "h264_ac3",
+        ext: "mp4",
+        video: &[
+            "-c:v", "libx264", "-preset", "veryfast", "-bf", "2", "-g", "30",
+        ],
+        audio: &["-c:a", "ac3", "-b:a", "192k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
+    },
+    Fixture {
+        name: "h264_eac3",
+        ext: "mp4",
+        video: &[
+            "-c:v", "libx264", "-preset", "veryfast", "-bf", "2", "-g", "30",
+        ],
+        audio: &["-c:a", "eac3", "-b:a", "192k", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
+    },
+    Fixture {
+        name: "h264_opus_cbr",
+        ext: "mp4",
+        video: &[
+            "-c:v", "libx264", "-preset", "veryfast", "-bf", "2", "-g", "30",
+        ],
+        audio: &["-c:a", "libopus", "-b:a", "128k", "-vbr", "off", "-ac", "2"],
+        audio_split: true,
+        cut_slack: 0,
+    },
+    Fixture {
+        name: "h264_opus_vbr",
+        ext: "mp4",
+        video: &[
+            "-c:v", "libx264", "-preset", "veryfast", "-bf", "2", "-g", "30",
+        ],
+        audio: &["-c:a", "libopus", "-b:a", "128k", "-ac", "2"],
+        audio_split: false,
+        cut_slack: 0,
     },
 ];
 
@@ -324,8 +421,26 @@ fn scanner_recovers_ffmpeg_fixtures() {
                         s.order_mismatch
                     ));
                     // With the reference layout the bar is the brief's: 99.9 % exact and no
-                    // byte of one track given to another.
-                    if mode == "layout" && (s.accuracy() < 0.999 || s.misassigned > 0) {
+                    // byte of one track given to another. Audio that cannot be split must be
+                    // left out entirely.
+                    let unsplit = !f.audio_split && handlers[s.track].starts_with("soun");
+                    if unsplit && (s.found > 0 || s.misassigned > 0) {
+                        failures.push(format!(
+                            "{} {variant} {} not left out",
+                            f.name, handlers[s.track]
+                        ));
+                    } else if !unsplit
+                        && mode == "layout"
+                        && s.misassigned == 0
+                        && variant == "truncated"
+                        && s.exact + f.cut_slack >= s.truth
+                        && f.cut_slack > 0
+                    {
+                        // Within the allowance for samples right before the cut.
+                    } else if !unsplit
+                        && mode == "layout"
+                        && (s.accuracy() < 0.999 || s.misassigned > 0)
+                    {
                         failures.push(format!("{} {variant} {}", f.name, handlers[s.track]));
                     }
                 }

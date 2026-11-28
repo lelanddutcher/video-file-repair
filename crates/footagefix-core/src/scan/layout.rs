@@ -41,6 +41,11 @@ pub struct TrackLayout {
     pub byte_gcd: u64,
     /// AAC: the reference's frames start with data stream elements (`None`: not read).
     pub aac_lead_in: Option<bool>,
+    /// Opus and APAC: the first two bytes of the reference's chunks that occur in at least
+    /// one chunk in ten (empty: not read).
+    pub chunk_lead: Vec<[u8; 2]>,
+    /// Opus: the first byte (TOC) of every reference packet read (empty: not read).
+    pub sample_lead: Vec<u8>,
 }
 
 /// How often track `to` follows track `from`, and the bytes between them.
@@ -337,6 +342,13 @@ pub fn learn_layout_from(reference: &Reference, src: &dyn ReadAt) -> LayoutModel
         if t.codec.0 == *b"mp4a" {
             model.tracks[i].aac_lead_in = aac_lead_in(reference, t, src);
         }
+        if matches!(&t.codec.0, b"apac" | b"Opus") {
+            let locs = reference.sample_locations(t).unwrap_or_default();
+            if let Some((chunks, samples)) = lead_bytes(&locs, src) {
+                model.tracks[i].chunk_lead = chunks;
+                model.tracks[i].sample_lead = samples;
+            }
+        }
     }
     model
 }
@@ -359,6 +371,47 @@ fn aac_lead_in(reference: &Reference, t: &RefTrack, src: &dyn ReadAt) -> Option<
         }
     }
     (n > 0).then_some(lead * 2 > n)
+}
+
+/// The first two bytes of a track's chunks (those in at least a tenth of the chunks read) and
+/// the first byte of its samples, read from up to 256 chunks and 4096 samples. `samples` are
+/// the track's `(offset, size)` in file order; a chunk starts where a sample does not follow
+/// the one before it.
+pub fn lead_bytes(samples: &[(u64, u32)], src: &dyn ReadAt) -> Option<(Vec<[u8; 2]>, Vec<u8>)> {
+    let mut chunks: HashMap<[u8; 2], u32> = HashMap::new();
+    let mut n = 0u32;
+    let mut prev_end = None;
+    for &(off, size) in samples {
+        let starts = prev_end != Some(off);
+        prev_end = Some(off + size as u64);
+        if !starts || n >= 256 {
+            continue;
+        }
+        let mut b = [0u8; 2];
+        if size < 2 || src.read_exact_at(&mut b, off).is_err() {
+            continue;
+        }
+        *chunks.entry(b).or_default() += 1;
+        n += 1;
+    }
+    let mut lead: Vec<[u8; 2]> = top(chunks)
+        .into_iter()
+        .filter(|&(_, c)| c * 10 >= n)
+        .map(|(k, _)| k)
+        .collect();
+    lead.sort();
+    let mut first: Vec<u8> = Vec::new();
+    for &(off, size) in samples.iter().take(4096) {
+        let mut b = [0u8; 1];
+        if size == 0 || src.read_exact_at(&mut b, off).is_err() {
+            continue;
+        }
+        if !first.contains(&b[0]) {
+            first.push(b[0]);
+        }
+    }
+    first.sort();
+    (n > 0).then_some((lead, first))
 }
 
 /// Track and offset (from the `mdat` payload start) of the reference's first chunk.

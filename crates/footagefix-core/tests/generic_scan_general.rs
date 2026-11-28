@@ -314,10 +314,23 @@ fn scanner_on_general_corpus() {
                 modes.push(("layout", Some(scan::learn_layout_from(&r, &rs))));
             }
         }
-        modes.push((
-            "self-layout",
-            Some(scan::layout_from_samples(&orig_samples, Some(mo + mh))),
-        ));
+        let mut own = scan::layout_from_samples(&orig_samples, Some(mo + mh));
+        // Tracks recognized by their chunks' first bytes (APAC, Opus) need the media.
+        if let Ok(os) = FileSource::open(&case.original) {
+            for (i, t) in templates.iter().enumerate() {
+                let codec = scan::entry::entry_type(&t.sample_entry).map(|c| c.0);
+                if matches!(codec.as_ref(), Some(b"apac" | b"Opus")) {
+                    if let (Some(tl), Some((c, f))) = (
+                        own.tracks.get_mut(i),
+                        scan::lead_bytes(&orig_samples[i], &os),
+                    ) {
+                        tl.chunk_lead = c;
+                        tl.sample_lead = f;
+                    }
+                }
+            }
+        }
+        modes.push(("self-layout", Some(own)));
         for (mode, layout) in &modes {
             let input = ScanInput {
                 src: &src,

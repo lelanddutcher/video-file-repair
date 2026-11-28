@@ -26,7 +26,24 @@ pub enum ScanKind {
         /// Dolby Vision: RPU NAL units (type 62) follow each picture.
         dolby: bool,
     },
+    /// Video whose frames delimit themselves (ProRes, AV1).
+    Framed {
+        kind: super::framed::FramedKind,
+        /// `av1C` payload (AV1).
+        config: Option<Vec<u8>>,
+        /// Picture size from the visual sample entry.
+        width: u32,
+        height: u32,
+    },
     Aac(AacConfig),
+    /// Dolby AC-3 or E-AC-3: sync word, frame size from the header, CRC.
+    Ac3(super::audio::Ac3Config),
+    /// Opus: a TOC byte and no length; split only when the reference's packets all have the
+    /// same size.
+    Opus(super::audio::OpusConfig),
+    /// Apple Positional Audio (APAC). The format is not published: its chunks are recognized
+    /// by the bytes the reference's chunks start with and left unassigned.
+    Apac,
     /// Uncompressed audio; `frame_bytes` = channels × bytes per sample.
     Pcm {
         frame_bytes: u32,
@@ -54,7 +71,7 @@ pub enum ScanKind {
 
 impl ScanKind {
     pub fn is_video(&self) -> bool {
-        matches!(self, ScanKind::Video { .. })
+        matches!(self, ScanKind::Video { .. } | ScanKind::Framed { .. })
     }
 }
 
@@ -215,6 +232,20 @@ pub fn classify(t: &TrackTemplate) -> ScanKind {
                 .iter()
                 .any(|k| find_child(e, 86, k).is_some()),
         },
+        (_, b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"aprh" | b"aprn") => {
+            ScanKind::Framed {
+                kind: super::framed::FramedKind::ProRes,
+                config: None,
+                width: be16(e, 32).unwrap_or(0),
+                height: be16(e, 34).unwrap_or(0),
+            }
+        }
+        (_, b"av01") => ScanKind::Framed {
+            kind: super::framed::FramedKind::Av1,
+            config: find_child(e, 86, b"av1C").map(<[u8]>::to_vec),
+            width: be16(e, 32).unwrap_or(0),
+            height: be16(e, 34).unwrap_or(0),
+        },
         (_, b"mp4a") => {
             let esds = find_child(e, sound_children_at(e), b"esds");
             match esds.and_then(super::aac::asc_from_esds) {
@@ -222,6 +253,21 @@ pub fn classify(t: &TrackTemplate) -> ScanKind {
                 None => ScanKind::Other,
             }
         }
+        (_, b"ac-3" | b"ec-3") => {
+            let eac3 = codec.0 == *b"ec-3";
+            let cfg = find_child(
+                e,
+                sound_children_at(e),
+                if eac3 { b"dec3" } else { b"dac3" },
+            );
+            ScanKind::Ac3(super::audio::Ac3Config::from_box(eac3, cfg))
+        }
+        (_, b"Opus") => ScanKind::Opus(super::audio::OpusConfig::from_dops(find_child(
+            e,
+            sound_children_at(e),
+            b"dOps",
+        ))),
+        (b"soun", b"apac") => ScanKind::Apac,
         (b"soun", _) if PCM_CODECS.iter().any(|c| **c == codec.0) => {
             match t.pcm_frame_bytes.or_else(|| pcm_frame_bytes(e, codec)) {
                 Some(frame_bytes) if frame_bytes > 0 => ScanKind::Pcm { frame_bytes },

@@ -586,6 +586,11 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
                     d.notes.push(format!(
                         "DJI metadata records fill the {e} bytes before the first frame"
                     ));
+                } else if pcm_before(&buf[..f as usize]) {
+                    // Apple writes the first audio chunk before the first frame.
+                    d.payload_offset = Some(at);
+                    d.notes
+                        .push(format!("audio fills the {f} bytes before the first frame"));
                 }
                 d.video = p.codec.clone().map(|codec| VideoFacts {
                     codec,
@@ -1441,6 +1446,19 @@ fn advice(d: &Diagnosis) -> Vec<Advice> {
         );
     }
     out
+}
+
+/// True when the bytes before the first frame look like PCM audio: at least 4 KiB, and the
+/// last 64 KiB (or all of them) pass the audio statistics for a common frame size (16- or
+/// 24-bit, mono to quad).
+fn pcm_before(b: &[u8]) -> bool {
+    if b.len() < 4096 {
+        return false;
+    }
+    let tail = &b[b.len().saturating_sub(64 << 10)..];
+    [2u32, 4, 6, 8, 12]
+        .iter()
+        .any(|&fb| crate::scan::meta::pcm_like(tail, fb))
 }
 
 #[cfg(test)]
