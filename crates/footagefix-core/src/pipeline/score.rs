@@ -191,6 +191,16 @@ fn expectation(
 
 /// Reads a candidate with our own parser and, unless turned off, decodes it with ffmpeg.
 pub fn measure(path: &Path, opts: &super::ScoreOptions) -> Measurements {
+    measure_until(path, opts, None)
+}
+
+/// [`measure`] that stops decoding when `cancel` is set (the decode then reports
+/// [`ffmpeg::CANCELLED`]; the caller checks the flag).
+pub fn measure_until(
+    path: &Path,
+    opts: &super::ScoreOptions,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Measurements {
     let mut m = match FileSource::open(path) {
         Ok(src) => measure_source(&src),
         Err(e) => Measurements {
@@ -200,7 +210,7 @@ pub fn measure(path: &Path, opts: &super::ScoreOptions) -> Measurements {
     };
     if m.open_error.is_none() && opts.decode != DecodeMode::Off {
         let secs = m.video().map_or(0.0, |v| v.seconds);
-        m.decode = ffmpeg::decode_check(path, secs, opts.decode == DecodeMode::Full);
+        m.decode = ffmpeg::decode_check_until(path, secs, opts.decode == DecodeMode::Full, cancel);
     }
     m
 }

@@ -28,6 +28,8 @@ use serde::{Deserialize, Serialize};
 
 /// Card recovery: scan a card image, copy recordings off it, image a card.
 pub mod card;
+/// The general flow: diagnose and repair any video with the repair pipeline.
+pub mod general;
 
 /// How many candidate clips a folder search checks before it gives up.
 const MAX_CANDIDATES: usize = 60;

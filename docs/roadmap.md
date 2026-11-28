@@ -10,7 +10,8 @@ this file orders that work into phases and records the baseline numbers each pha
 - **Engine and CLI:** `footagefix fix` diagnoses a file and then runs the strategy pipeline:
   remux → canon_repi → builtin_profile → generic_scan → card_carve → salvage (not built). It
   scores each result out of 1000 and keeps the best.
-- **App:** the Tauri app still has only DATfix's Canon `.DAT` and memory-card flows.
+- **App:** the main screen repairs any video with the pipeline (Phase 3, `feat/app-general-repair`);
+  DATfix's Canon `.DAT` and memory-card flows are one click away.
 - **Merged:** `fix/scan-accuracy` (scan fixes).
 - **Merged:** `fix/engine-round2` (Phase 1 round 2).
 - **This branch:** `feat/prores-av1-audio`, Phase 2 items 1–3: ProRes and AV1 scanning; AC-3,
@@ -141,7 +142,9 @@ Ordered by how often people search for each format and how much real footage we 
 
 ## Phase 3 — The app
 
-1. **One drop zone ("show me the broken file").** The user drops a file and the app does the
+Status: items 1 and 3 built, item 2 in part (`feat/app-general-repair`, 2026-11-28).
+
+1. **One drop zone ("show me the broken file").** Built. The user drops a file and the app does the
    rest:
    - It explains the diagnosis in plain words.
    - It asks for a healthy clip only when that helps.
@@ -149,8 +152,9 @@ Ordered by how often people search for each format and how much real footage we 
    - It shows the result as preview frames from the middle and the end, the recovered duration
      against the expected duration, and a plain quality label.
    - Every strategy's score sits under "Details".
-2. **Batch:** a folder or a whole card, for every brand. Today only Canon `.DAT` card recovery
-   exists.
+2. **Batch:** a folder or a whole card, for every brand. A dropped folder works (every video in
+   it, a few folders deep, with a summary list). A whole card image still goes to the Canon card
+   recovery.
 3. **Keep the DATfix flows** (Canon `.DAT`, memory card) reachable.
 
 ## Phase 4 — Ship

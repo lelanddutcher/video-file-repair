@@ -22,6 +22,10 @@ pub struct Loss {
     /// gap), so it does not add to the length the recording should have.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// Where the lost time lies in the recording, `[from, to]` in seconds, when known. The app
+    /// draws it on a timeline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<[f64; 2]>,
 }
 
 impl Loss {
@@ -30,7 +34,14 @@ impl Loss {
             seconds,
             message: message.into(),
             held: false,
+            span: None,
         }
+    }
+
+    /// The same loss, placed at `from..to` seconds in the recording.
+    pub fn with_span(mut self, from: f64, to: f64) -> Self {
+        self.span = Some([from, to]);
+        self
     }
 
     /// A loss whose time stays in the output as a held picture.

@@ -1,9 +1,37 @@
 # FootageFix user guide: how to repair a Canon `.DAT` file
 
-> This guide covers the desktop app, which today repairs Canon `.DAT` files. For MP4 and MOV
-> files, use `footagefix fix` (see the [README](../../README.md#usage)). The screenshots were
+> Most of this guide is about Canon `.DAT` files. For any other video (MP4, MOV, GoPro, DJI,
+> iPhone, Insta360), start with [Repair any video](#repair-any-video). The screenshots were
 > taken when the app was called DATfix; they will be replaced when the FootageFix branding is
 > done.
+
+## Repair any video
+
+1. Open FootageFix. Drop the broken video on the window, or click to choose it. You can also
+   drop a folder: FootageFix then repairs every video in it and lists how each one went.
+2. FootageFix reads the file and says what is wrong, in one sentence. It only reads the file.
+3. Some files lost the part that says how the video was recorded. For those, FootageFix asks
+   for **a healthy clip from the same camera**, recorded with the same settings. Choose any short
+   clip that plays. If a healthy clip is next to the broken file, FootageFix uses it by itself.
+4. Press **Repair**. Each repair method shows its own progress line. **Cancel** stops the
+   repair and deletes what it wrote.
+5. The result shows:
+   - a label: **Fully recovered**, **Mostly recovered** or **Partly recovered**, with the
+     reason;
+   - two pictures from the repaired video, from the middle and from the end;
+   - how much was recovered, and a bar that marks any lost or damaged part;
+   - **Show in Finder** (or **Show in Explorer**), **Play** and **Save as…**;
+   - under **Details**, the score of every method FootageFix tried.
+
+The repaired video is a new file named `<name>_repaired.MP4`, next to the broken file. To save
+somewhere else, click **Change…** before you press **Repair**. If the folder is read-only (for
+example a locked card), FootageFix asks where to save before it starts.
+
+FootageFix cannot repair some formats yet: MXF, AVCHD (`.MTS`), ProRes RAW and others. It says
+so, and it links to a form where you can offer a sample file.
+
+For a Canon `.DAT` with every option, click **Canon .DAT with more options…** on the first
+screen. For a deleted or 0-byte file, click **Recover from a memory card…**.
 
 **Your Canon camera left a `.DAT` file instead of an `.MP4` because the recording was cut off: the
 battery died, the card was removed, or the camera stopped with an error such as Err 70.** FootageFix

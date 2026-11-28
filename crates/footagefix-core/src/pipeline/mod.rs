@@ -584,7 +584,16 @@ fn run(
         let out = ctx.work_dir.join(format!("{}.mp4", s.id().name()));
         match s.run(d, ctx, &out, events) {
             Ok(Outcome::Candidate(c)) => {
-                let m = score::measure(&c.path, &opts.score);
+                events(&PipelineEvent::Phase {
+                    strategy: s.id(),
+                    message: "Checking that the result plays".into(),
+                });
+                let m = score::measure_until(&c.path, &opts.score, Some(&ctx.cancel));
+                if ctx.cancelled() {
+                    let _ = std::fs::remove_file(&c.path);
+                    cleanup(&scored);
+                    return Err(Error::Cancelled);
+                }
                 let sc = score::score(&m, &c.expected, d.estimate.as_ref());
                 events(&PipelineEvent::Scored {
                     strategy: s.id(),
