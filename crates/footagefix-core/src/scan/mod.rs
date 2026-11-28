@@ -216,7 +216,12 @@ pub fn scan_with(
     )) = kinds.iter().enumerate().find(|(_, k)| k.is_video())
     {
         let mut v = framed::FramedScanner::new(*kind, config.as_deref(), *width, *height);
-        if let Some(tl) = layout.and_then(|l| l.tracks.get(i)) {
+        // A ProRes frame header is checked field by field, and a healthy clip of another
+        // picture size or quality has much smaller frames: no size cap from the reference.
+        if let Some(tl) = layout
+            .and_then(|l| l.tracks.get(i))
+            .filter(|_| *kind == framed::FramedKind::Av1)
+        {
             if tl.max_sample > 0 {
                 v.max_frame = (tl.max_sample as u64 * 4).max(4 << 20);
             }
