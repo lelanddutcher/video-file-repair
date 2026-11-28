@@ -7,11 +7,28 @@ export interface Capabilities {
   referenceFree: boolean;
 }
 
+/** The ffmpeg that checks repairs (engine `Checker`). */
+export interface Checker {
+  found: boolean;
+  /** "bundled" ships with the app; "env" is FOOTAGEFIX_FFMPEG; "path" is the system PATH. */
+  source: "bundled" | "env" | "path" | null;
+  path: string | null;
+}
+
+/** The decode check of a repaired file (engine `DecodeView`). */
+export interface DecodeView {
+  status: "clean" | "errors" | "failed" | "stopped" | "skipped";
+  errors: number;
+  summary: string;
+  firstError: string | null;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
   os: "macos" | "windows" | "linux" | string;
   capabilities: Capabilities;
+  checker: Checker;
   /** Forced theme for screenshots (FOOTAGEFIX_DEV_THEME), else null. */
   theme: "light" | "dark" | null;
 }
@@ -78,6 +95,7 @@ export interface RepairOutcome {
   rotationDegrees: number | null;
   /** Reference-clip metadata left out of the file. */
   withheldMetadata: string[];
+  decode: DecodeView;
 }
 
 /** The "Advanced" options of one file. */
@@ -90,7 +108,7 @@ export interface RepairChoices {
 /** What a memory card said about a recording copied off it (engine `RecordingHint`). Opaque to the page. */
 export type RecordingHint = Record<string, unknown>;
 
-export type Stage = "indexing" | "checkingReference" | "analyzingVideo" | "writing";
+export type Stage = "indexing" | "checkingReference" | "analyzingVideo" | "writing" | "checking";
 
 export type Progress =
   | { type: "stage"; stage: Stage; label: string }
@@ -211,6 +229,7 @@ const channel = (onProgress?: (p: Progress) => void) =>
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  thirdPartyNotices: () => invoke<string>("third_party_notices"),
   sortPaths: (paths: string[]) => invoke<{ dats: string[]; clips: string[] }>("sort_paths", { paths }),
   inspectDat: (job: string, dat: string, onProgress?: (p: Progress) => void) =>
     invoke<DatSummary>("inspect_dat", { job, dat, progress: channel(onProgress) }),

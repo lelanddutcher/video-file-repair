@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use footagefix_core::Error as CoreError;
+use footagefix_core::ffmpeg::{self, DecodeCheck, DecodeCoverage, ToolSource};
 use footagefix_core::inspect::{InspectReport, inspect_with};
 use footagefix_core::layout::{self, DatLayout};
 use footagefix_core::mp4::reference::Reference;
@@ -143,6 +144,32 @@ pub struct RepairOutcome {
     pub rotation_degrees: Option<u32>,
     /// Reference-clip metadata left out of the file, for "Details".
     pub withheld_metadata: Vec<String>,
+    /// The decode check of the repaired file.
+    pub decode: DecodeView,
+}
+
+/// The program that checks a repaired file by decoding it (ffmpeg).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checker {
+    pub found: bool,
+    /// "bundled" (ships with the app), "env" (`FOOTAGEFIX_FFMPEG`) or "path".
+    pub source: Option<ToolSource>,
+    pub path: Option<PathBuf>,
+}
+
+/// How the decode check of a repaired file went, ready to show.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecodeView {
+    /// "clean", "errors", "failed", "stopped" or "skipped" (no checker).
+    pub status: &'static str,
+    /// Lines ffmpeg reported as errors.
+    pub errors: u32,
+    /// One plain sentence.
+    pub summary: String,
+    /// ffmpeg's first error line, for "Details".
+    pub first_error: Option<String>,
 }
 
 /// Per-file choices from the page's "Advanced" section.
@@ -194,6 +221,8 @@ pub enum Stage {
     CheckingReference,
     AnalyzingVideo,
     Writing,
+    /// Decoding the repaired file with ffmpeg.
+    Checking,
 }
 
 /// An error the page can show as-is: a title, an explanation, and the next step.
@@ -251,6 +280,97 @@ pub type AppResult<T> = Result<T, AppError>;
 pub fn capabilities() -> Capabilities {
     Capabilities {
         reference_free: true,
+    }
+}
+
+/// Tells the engine where the bundled `ffmpeg` and `ffprobe` are: the folder of the app's own
+/// executable, where Tauri puts `externalBin` sidecars (`Contents/MacOS` in a macOS bundle, the
+/// install folder on Windows). Call once at start-up.
+pub fn use_bundled_tools() {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        ffmpeg::set_bundled_dir(dir);
+    }
+}
+
+/// Which ffmpeg the decode checks use, if any.
+pub fn checker() -> Checker {
+    let tool = ffmpeg::find_ffmpeg();
+    Checker {
+        found: tool.is_some(),
+        source: tool.as_ref().map(|t| t.source),
+        path: tool.map(|t| t.path),
+    }
+}
+
+/// Decodes the repaired file with ffmpeg: every frame up to 2 GB, else pieces at 10, 50 and
+/// 90 % and the end. Stops when `cancel` is set; the file is kept either way.
+pub fn decode_repaired(
+    output: &Path,
+    duration_seconds: f64,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(Progress),
+) -> DecodeView {
+    if ffmpeg::find_ffmpeg().is_none() {
+        return decode_view(None);
+    }
+    on_progress(Progress::Stage {
+        stage: Stage::Checking,
+        label: "Checking that the repaired video plays".into(),
+    });
+    decode_view(ffmpeg::decode_check_until(
+        output,
+        duration_seconds,
+        false,
+        Some(cancel),
+    ))
+}
+
+fn decode_view(check: Option<DecodeCheck>) -> DecodeView {
+    let Some(c) = check else {
+        return DecodeView {
+            status: "skipped",
+            errors: 0,
+            summary: "Not checked: the video checker (ffmpeg) is missing from this install. \
+                      Reinstall FootageFix to check repairs."
+                .into(),
+            first_error: None,
+        };
+    };
+    let what = match c.coverage {
+        DecodeCoverage::Full => "every frame",
+        DecodeCoverage::Sampled => "samples from the start, middle and end",
+        DecodeCoverage::FirstFrame => "the first frame",
+    };
+    let (status, summary) = if c.first_error.as_deref() == Some(ffmpeg::CANCELLED) {
+        (
+            "stopped",
+            "The check was stopped. The repaired file was kept.".to_string(),
+        )
+    } else if c.open_failed {
+        (
+            "failed",
+            "The checker could not open the repaired file.".to_string(),
+        )
+    } else if c.errors == 0 {
+        ("clean", format!("Checked: {what} decodes without errors."))
+    } else {
+        (
+            "errors",
+            format!(
+                "Checked {what}: {} decode error{}. Some frames may show damage.",
+                c.errors,
+                if c.errors == 1 { "" } else { "s" }
+            ),
+        )
+    };
+    DecodeView {
+        status,
+        errors: c.errors,
+        summary,
+        first_error: c.first_error,
     }
 }
 
@@ -473,6 +593,7 @@ pub fn repair(
     on_progress: &mut dyn FnMut(Progress),
 ) -> AppResult<RepairOutcome> {
     preflight(dat, output)?;
+    let stop = Arc::clone(&cancel);
     let opts = RepairOptions {
         // Never replace an existing file. `suggest_output` picks a free name.
         overwrite: false,
@@ -492,6 +613,7 @@ pub fn repair(
         forward(ev, on_progress)
     })
     .map_err(map_error)?;
+    let decode = decode_repaired(&report.output, report.duration_seconds, &stop, on_progress);
     let audio_tracks = report
         .tracks
         .iter()
@@ -511,6 +633,7 @@ pub fn repair(
         date_source: date_source_text(report.date_source).into(),
         rotation_degrees: report.rotation.map(Rotation::degrees).filter(|&d| d != 0),
         withheld_metadata: report.withheld_metadata,
+        decode,
     })
 }
 

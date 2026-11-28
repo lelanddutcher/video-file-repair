@@ -117,6 +117,8 @@ pub struct AppInfo {
     /// "macos", "windows" or "linux".
     os: &'static str,
     capabilities: Capabilities,
+    /// The ffmpeg that checks repairs. The page warns when it is missing.
+    checker: engine::Checker,
     /// "light" or "dark" when `FOOTAGEFIX_DEV_THEME` forces a theme (screenshots), else null.
     theme: Option<String>,
 }
@@ -129,10 +131,17 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         version: info.version.to_string(),
         os: std::env::consts::OS,
         capabilities: engine::capabilities(),
+        checker: engine::checker(),
         theme: std::env::var("FOOTAGEFIX_DEV_THEME")
             .ok()
             .filter(|t| t == "light" || t == "dark"),
     }
+}
+
+/// Licenses of the programs that ship with the app (FFmpeg, dav1d), for the About section.
+#[tauri::command]
+pub fn third_party_notices() -> &'static str {
+    include_str!("../../../THIRD_PARTY_NOTICES.md")
 }
 
 /// `.DAT` files and `.MP4` clips found in dropped or chosen paths.

@@ -6,7 +6,12 @@
 #   footagefix-cli-<v>-aarch64-apple-darwin.tar.gz   CLI + README.md + LICENSE
 #   footagefix-cli-<v>-x86_64-apple-darwin.tar.gz
 #   footagefix-cli-<v>-x86_64-pc-windows-msvc.zip
+#   ffmpeg-<f>.tar.xz, dav1d-<d>.tar.xz, build-ffmpeg.sh
+#                                                the source of the bundled LGPL ffmpeg sidecars
 #   SHA256SUMS.txt                               checksum of every file above
+#
+# The desktop apps carry ffmpeg and ffprobe as Tauri sidecars, built by ffmpeg.yml
+# (docs/dev/ffmpeg-bundling.md). The source assets above are how the release meets the LGPL.
 #
 # Triggers:
 #   - Tag `v*` (for example v0.2.0): <v> = tag without the "v". The job fails fast unless the
@@ -75,8 +80,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Release version: $version"
 
+  ffmpeg:
+    uses: ./.github/workflows/ffmpeg.yml
+
   build:
-    needs: version
+    needs: [version, ffmpeg]
     strategy:
       fail-fast: false
       matrix:
@@ -116,11 +124,22 @@ jobs:
         working-directory: app
         run: npm ci
 
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: ffmpeg-${{ matrix.app-target }}
+          path: app/src-tauri/binaries
+
+      # Artifacts lose the executable bit.
+      - name: Make the ffmpeg sidecars executable
+        shell: bash
+        run: chmod 755 app/src-tauri/binaries/* && ls -l app/src-tauri/binaries
+
       # GitHub sets CI=true, which makes Tauri skip the Finder layout script in the .dmg step
       # (it needs Finder automation rights). The .dmg is plain but valid.
+      # tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars (`bundle.externalBin`).
       - name: Build desktop app
         working-directory: app
-        run: npx tauri build --target ${{ matrix.app-target }}
+        run: npx tauri build --target ${{ matrix.app-target }} --config src-tauri/tauri.ffmpeg.conf.json
         # To sign and notarize, uncomment this block and add the repository secrets.
         # env:
         #   # macOS signing and notarization
@@ -132,6 +151,18 @@ jobs:
         #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         #   # Windows: set bundle.windows.certificateThumbprint (or signCommand) in
         #   # tauri.conf.json and import the certificate in a step before this one.
+
+      - name: Check the app carries ffmpeg and ffprobe
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            dir=target/universal-apple-darwin/release/bundle/macos/FootageFix.app/Contents
+            for b in ffmpeg ffprobe; do test -x "$dir/MacOS/$b"; done
+            test -f "$dir/Resources/THIRD_PARTY_NOTICES.md"
+          else
+            for b in ffmpeg ffprobe; do test -f "target/x86_64-pc-windows-msvc/release/$b.exe"; done
+          fi
 
       - name: Build command-line tool
         shell: bash
@@ -198,6 +229,10 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # LGPL 2.1 section 6: the source of the bundled ffmpeg travels with the binaries.
+      - name: Add the ffmpeg source
+        run: scripts/build-ffmpeg.sh sources dist
+
       - name: Check names and write SHA256SUMS.txt
         shell: bash
         working-directory: dist
@@ -208,7 +243,8 @@ jobs:
             "FootageFix_${VERSION}_windows_x64-setup.exe" \
             "footagefix-cli-${VERSION}-aarch64-apple-darwin.tar.gz" \
             "footagefix-cli-${VERSION}-x86_64-apple-darwin.tar.gz" \
-            "footagefix-cli-${VERSION}-x86_64-pc-windows-msvc.zip"; do
+            "footagefix-cli-${VERSION}-x86_64-pc-windows-msvc.zip" \
+            build-ffmpeg.sh; do
             [[ -s "$f" ]] || { echo "::error::missing asset $f"; exit 1; }
           done
           sha256sum -- * | LC_ALL=C sort -k2 > SHA256SUMS.txt

@@ -32,6 +32,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .setup(|app| {
+            // Decode checks use the ffmpeg that ships next to the app (docs/dev/ffmpeg-bundling.md).
+            engine::use_bundled_tools();
             let window = app
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines a window labelled \"main\"");
@@ -73,6 +75,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::third_party_notices,
             commands::sort_paths,
             commands::inspect_dat,
             commands::check_reference,

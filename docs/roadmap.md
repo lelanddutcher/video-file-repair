@@ -155,8 +155,9 @@ Ordered by how often people search for each format and how much real footage we 
 
 ## Phase 4 — Ship
 
-1. **Verification without a system ffmpeg.** The scorer calls `ffprobe`/`ffmpeg`, and users do
-   not have them installed. **This needs a decision** (below).
+1. **Verification without a system ffmpeg.** Decided 2026-11-27: the desktop app bundles a
+   decode-only LGPL ffmpeg/ffprobe as sidecars (`docs/dev/ffmpeg-bundling.md`). The CLI keeps
+   using `PATH` or `FOOTAGEFIX_FFMPEG`.
 2. **Signing:**
    - macOS: Developer ID and notarization, as for DATfix.
    - Windows: unsigned, like DATfix, unless code signing is bought.
@@ -178,11 +179,6 @@ Ordered by how often people search for each format and how much real footage we 
 
 ## Decisions needed (human)
 
-- **How to verify on users' machines.**
-  - Option 1: bundle an LGPL ffmpeg/ffprobe build as a sidecar. This is simple, but it adds about
-    30–80 MB and brings license obligations.
-  - Option 2: write a built-in verifier that parses frames and does a structural check without
-    decoding. This is smaller, but weaker than a real decode.
 - **Windows code signing:** costs money.
 - **Beta testers:** who to invite, and when.
 - **Branding:** a FootageFix icon and banner, from the creative desk.

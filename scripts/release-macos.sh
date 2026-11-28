@@ -14,6 +14,10 @@
 #   FOOTAGEFIX_NOTARYTOOL       optional. A command that takes `notarytool` arguments (default:
 #                           `xcrun notarytool`). Set it to a wrapper script to notarize elsewhere.
 #
+# The app bundles ffmpeg and ffprobe (docs/dev/ffmpeg-bundling.md). This script builds them with
+# scripts/build-ffmpeg.sh when app/src-tauri/binaries/ has none; Tauri signs them with the same
+# identity and the hardened runtime, and the checks below fail if it did not.
+#
 # Run from a GUI-session shell (codesign may need keychain access).
 # Optional: upload to a draft release with
 #   gh release upload v<version> <out-dir>/FootageFix_<version>_macos_universal.dmg --clobber
@@ -32,17 +36,38 @@ FINAL="$OUT/FootageFix_${VERSION}_macos_universal.dmg"
 
 step() { printf '\n== %s\n' "$*"; }
 
+SIDECARS="$ROOT/app/src-tauri/binaries"
+if [ ! -x "$SIDECARS/ffmpeg-$TARGET" ] || [ ! -x "$SIDECARS/ffprobe-$TARGET" ]; then
+  step "Build the bundled ffmpeg and ffprobe ($TARGET)"
+  "$ROOT/scripts/build-ffmpeg.sh" "$TARGET"
+fi
+
 step "Build and sign FootageFix $VERSION ($IDENTITY)"
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 (cd "$ROOT/app" && npm ci --silent)
 # CI=true skips Finder's DMG layout script, which needs an automation permission.
-(cd "$ROOT/app" && APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true cargo tauri build --target "$TARGET")
+# tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars.
+(cd "$ROOT/app" && APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
+  cargo tauri build --target "$TARGET" --config src-tauri/tauri.ffmpeg.conf.json)
 
 APP="$BUNDLE/macos/FootageFix.app"
 DMG="$(ls "$BUNDLE"/dmg/FootageFix_*.dmg | head -1)"
 codesign --verify --deep --strict "$APP"
 SIGINFO="$(codesign -dv "$APP" 2>&1)"
 [[ "$SIGINFO" == *"(runtime)"* ]] || { echo "hardened runtime missing" >&2; exit 1; }
+TEAM="$(sed -n 's/^TeamIdentifier=//p' <<<"$SIGINFO")"
+# Notarization rejects any executable without a Developer ID signature and the hardened runtime.
+for bin in ffmpeg ffprobe; do
+  SIDE="$APP/Contents/MacOS/$bin"
+  [ -x "$SIDE" ] || { echo "$bin is missing from the app" >&2; exit 1; }
+  codesign --verify --strict "$SIDE"
+  SIDEINFO="$(codesign -dv "$SIDE" 2>&1)"
+  [[ "$SIDEINFO" == *"(runtime)"* ]] || { echo "$bin: hardened runtime missing" >&2; exit 1; }
+  [ "$(sed -n 's/^TeamIdentifier=//p' <<<"$SIDEINFO")" = "$TEAM" ] ||
+    { echo "$bin is not signed by the app's team ($TEAM)" >&2; exit 1; }
+  ARCHS="$(lipo -archs "$SIDE")"
+  [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] || { echo "$bin is not universal" >&2; exit 1; }
+done
 codesign --verify "$DMG"
 
 mkdir -p "$OUT"

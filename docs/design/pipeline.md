@@ -26,7 +26,7 @@ two strategies inside the pipeline. The input is never opened for writing.
 | `diagnose/` | `Diagnosis` and `diagnose()`: container, vendor, bitstream, decode check, verdict, advice. |
 | `pipeline/mod.rs` | `Strategy` trait, `Applicability`, `Candidate`, `PipelineEvent`, the runner `fix()`. |
 | `pipeline/tests.rs` | Runner tests with fake strategies. |
-| `ffmpeg.rs` | Optional decode checks through an installed `ffmpeg` (never needed to repair). |
+| `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
 | `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
@@ -202,7 +202,7 @@ Runner rules:
 ## 5. Scorer
 
 `measure(path, opts) -> Measurements` parses the candidate with our own box parser and, when
-ffmpeg is installed, decodes it. `score(&Measurements, &Expectation, &Diagnosis) -> Score` is pure
+ffmpeg is found (`ffmpeg::find_ffmpeg`), decodes it. `score(&Measurements, &Expectation, &Diagnosis) -> Score` is pure
 and deterministic.
 
 Hard gates (fail = rejected):
@@ -417,7 +417,7 @@ that holds it exactly (30000 and 1001 for 29.97); the writer writes that timesca
 | `repair::repair` with `Builtin` | `builtin_profile`. |
 | `RepairReport` (truncation, gaps, unreadable, trimmed) | `Candidate.losses`, `FixReport.repair`. |
 | `carve::scan_path` + `extract` | `card_carve` (`Outcome::Expanded`). |
-| `select::ffmpeg_path` | Decode check in diagnosis and scorer. |
+| `ffmpeg::ffmpeg_path` | Decode check in diagnosis and scorer. |
 | `mp4::writer::build_moov_with` + `write_file` | `generic_scan` output. |
 
 ## 10. Verification (2026-11-27)
