@@ -74,7 +74,7 @@ interface Item {
 }
 
 const state = {
-  info: { name: "FootageFix", version: "", os: "macos", capabilities: { referenceFree: false }, theme: null } as AppInfo,
+  info: { name: "FootageFix", version: "", os: "macos", capabilities: { referenceFree: false }, checker: { found: true, source: null, path: null }, theme: null } as AppInfo,
   items: [] as Item[],
   refChoice: { kind: "auto" } as RefChoice,
   /** null = save next to each .DAT. */
@@ -432,6 +432,7 @@ function render() {
   const footer = h("footer", { class: "foot" }, [
     `Free and open source · Not affiliated with Canon`,
     state.info.version ? h("span", { class: "muted" }, ` · v${state.info.version}`) : null,
+    renderAbout(),
   ]);
   if (state.view === "card") {
     root.replaceChildren(header, ...renderCard(), footer);
@@ -440,6 +441,7 @@ function render() {
   }
   const sections: (HTMLElement | null)[] = [
     header,
+    renderCheckerMissing(),
     renderFiles(),
     state.items.some((i) => i.summary) ? renderReference() : null,
     state.items.some((i) => i.summary) ? renderOutput() : null,
@@ -846,14 +848,63 @@ function renderPartials(): HTMLElement | null {
   ]);
 }
 
+/** A warning when the app's own ffmpeg is missing: repairs still work, but are not checked. */
+function renderCheckerMissing(): HTMLElement | null {
+  if (state.info.checker.found) return null;
+  return h("div", { class: "notice", role: "status", id: "checker-missing" }, [
+    h("strong", {}, "The video checker is missing. "),
+    "FootageFix can still repair files, but it cannot check that a repaired video plays. Reinstall FootageFix to get the checker (ffmpeg) back.",
+  ]);
+}
+
+let notices: string | null = null;
+
+/** "About": the licenses of FFmpeg and the other programs that ship with the app. */
+function renderAbout(): HTMLElement {
+  const box = h("details", { class: "tech about", id: "about" }, [
+    h("summary", {}, "About and licenses"),
+    h("p", { class: "small" }, [
+      `${state.info.name} is MIT-licensed. It checks repairs with FFmpeg (LGPL 2.1), which ships with the app as separate programs. `,
+      state.info.checker.found
+        ? `Checker in use: ${state.info.checker.source === "bundled" ? "the bundled FFmpeg" : state.info.checker.source === "env" ? "FOOTAGEFIX_FFMPEG" : "FFmpeg from the system PATH"}.`
+        : "Checker: missing.",
+    ]),
+    h("pre", { id: "notices" }, notices ?? "Loading…"),
+  ]);
+  box.addEventListener("toggle", () => {
+    if (!(box as HTMLDetailsElement).open || notices) return;
+    void api
+      .thirdPartyNotices()
+      .then((t) => {
+        notices = t;
+        const pre = document.getElementById("notices");
+        if (pre) pre.textContent = t;
+      })
+      .catch(() => undefined);
+  });
+  return box;
+}
+
+/** The decode check line under a finished repair. */
+function decodeLine(o: RepairOutcome): HTMLElement {
+  const d = o.decode;
+  const ok = d.status === "clean";
+  return h("p", { class: ok ? "small" : "small notice", id: "decode-check" }, [
+    ok ? h("span", { "aria-hidden": "true" }, "✓ ") : null,
+    d.summary,
+  ]);
+}
+
 /** Progress, result or error of a repair, inside the item card. */
 function renderRun(item: Item): Child {
   const r = item.run;
   if (r.status === "running") {
     const frac = r.total ? (r.done ?? 0) / r.total : 0;
-    // The index was read when the file was added, so a repair has three steps. If the file
-    // changed since, it is read again first ("Getting ready").
-    const stepNo = { indexing: 0, checkingReference: 1, analyzingVideo: 2, writing: 3 }[r.stage ?? "checkingReference"];
+    // The index was read when the file was added, so a repair has three steps, and a fourth
+    // (the decode check) when ffmpeg is there. If the file changed since, it is read again
+    // first ("Getting ready").
+    const stepNo = { indexing: 0, checkingReference: 1, analyzingVideo: 2, writing: 3, checking: 4 }[r.stage ?? "checkingReference"];
+    const steps = state.info.checker.found ? 4 : 3;
     const amount =
       r.total && r.unit === "bytes"
         ? `${fmt.bytes(r.done ?? 0)} of ${fmt.bytes(r.total)}`
@@ -863,7 +914,7 @@ function renderRun(item: Item): Child {
     const speed = r.rate && r.unit === "bytes" ? `${fmt.bytes(r.rate)}/s` : r.rate ? `${Math.round(r.rate)} frames/s` : "";
     const left = r.rate && r.total ? fmt.eta((r.total - (r.done ?? 0)) / r.rate) : "";
     return h("div", { class: "run" }, [
-      h("p", { class: "stage" }, stepNo ? `Step ${stepNo} of 3: ${r.stageLabel ?? "Starting"}` : `Getting ready: ${r.stageLabel ?? "Starting"}`),
+      h("p", { class: "stage" }, stepNo ? `Step ${stepNo} of ${steps}: ${r.stageLabel ?? "Starting"}` : `Getting ready: ${r.stageLabel ?? "Starting"}`),
       progressBar(frac, r.stageLabel ?? "Repair progress"),
       h("p", { class: "muted small" }, [amount, speed, left].filter(Boolean).join(" · ") || " "),
     ]);
@@ -879,6 +930,7 @@ function renderRun(item: Item): Child {
         `${o.videoFrames.toLocaleString()} frames · ${o.audioTracks} audio track${o.audioTracks === 1 ? "" : "s"} · ${fmt.bytes(o.bytesWritten)} · saved as ${fmt.baseName(o.output)}`,
       ),
       h("p", { class: "small" }, o.settings),
+      decodeLine(o),
       o.rebuilt.length ? h("ul", { class: "small rebuilt" }, o.rebuilt.map((x) => h("li", {}, x))) : null,
       h("div", { class: "row" }, [
         h("button", { id: `reveal-${item.id}`, class: "primary", type: "button", onclick: () => void revealItemInDir(o.output).catch(openFailed) }, reveal),
@@ -895,6 +947,7 @@ function renderRun(item: Item): Child {
             ? h("li", {}, `Left out from the reference clip (privacy): ${o.withheldMetadata.join("; ")}`)
             : null,
           ...o.notes.map((n) => h("li", {}, n)),
+          o.decode.firstError ? h("li", {}, `First decode error: ${o.decode.firstError}`) : null,
         ]),
       ),
     ]);
@@ -1143,6 +1196,7 @@ async function devAutorun() {
           outcome: i.run.outcome,
           error: i.run.error?.kind,
           partialsNote: state.partialsNote,
+          checker: state.info.checker,
         })),
       ),
     );

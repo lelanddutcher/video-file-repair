@@ -1,22 +1,130 @@
-//! Optional checks with an installed `ffmpeg`.
+//! Optional checks with `ffmpeg`.
 //!
-//! FootageFix never needs ffmpeg to repair a file. When the user has it on `PATH`, the diagnosis
-//! asks it whether the first frame decodes, and the scorer counts decode errors in each
-//! candidate. ffmpeg runs as a separate program; nothing links to it.
+//! FootageFix never needs ffmpeg to repair a file. When ffmpeg is found, the diagnosis asks it
+//! whether the first frame decodes, and the scorer counts decode errors in each candidate.
+//! ffmpeg runs as a separate program; nothing links to it.
+//!
+//! Where ffmpeg and ffprobe come from, first match wins ([`find_ffmpeg`]):
+//!
+//! 1. The file named by `FOOTAGEFIX_FFMPEG` (or `FOOTAGEFIX_FFPROBE`).
+//! 2. The bundled copy, in the folder set with [`set_bundled_dir`]. The desktop app ships its
+//!    own LGPL build there (`docs/dev/ffmpeg-bundling.md`). The CLI never sets it.
+//! 3. The first match on `PATH`.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-pub use crate::select::ffmpeg_path;
+/// Environment variable that names the `ffmpeg` program to use.
+pub const FFMPEG_ENV: &str = "FOOTAGEFIX_FFMPEG";
+/// Environment variable that names the `ffprobe` program to use.
+pub const FFPROBE_ENV: &str = "FOOTAGEFIX_FFPROBE";
+
+/// Where a tool was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolSource {
+    /// `FOOTAGEFIX_FFMPEG` or `FOOTAGEFIX_FFPROBE`.
+    Env,
+    /// The copy that ships with the app.
+    Bundled,
+    /// The system `PATH`.
+    Path,
+}
+
+/// A located `ffmpeg` or `ffprobe`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Tool {
+    pub path: PathBuf,
+    pub source: ToolSource,
+}
+
+static BUNDLED_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the folder that holds the bundled `ffmpeg` and `ffprobe` (the app's executable folder).
+/// Call once at start-up; later calls are ignored and return `false`.
+pub fn set_bundled_dir(dir: PathBuf) -> bool {
+    BUNDLED_DIR.set(dir).is_ok()
+}
+
+/// The folder set with [`set_bundled_dir`], if any.
+pub fn bundled_dir() -> Option<&'static Path> {
+    BUNDLED_DIR.get().map(PathBuf::as_path)
+}
+
+/// `ffmpeg`, by the lookup order in the module docs.
+pub fn find_ffmpeg() -> Option<Tool> {
+    locate(
+        "ffmpeg",
+        std::env::var_os(FFMPEG_ENV),
+        bundled_dir(),
+        std::env::var_os("PATH"),
+    )
+}
+
+/// `ffprobe`, by the lookup order in the module docs.
+pub fn find_ffprobe() -> Option<Tool> {
+    locate(
+        "ffprobe",
+        std::env::var_os(FFPROBE_ENV),
+        bundled_dir(),
+        std::env::var_os("PATH"),
+    )
+}
+
+/// The `ffmpeg` program to run, or `None` when there is none.
+pub fn ffmpeg_path() -> Option<PathBuf> {
+    find_ffmpeg().map(|t| t.path)
+}
+
+/// The `ffprobe` program to run, or `None` when there is none.
+pub fn ffprobe_path() -> Option<PathBuf> {
+    find_ffprobe().map(|t| t.path)
+}
+
+/// The lookup order, with its inputs passed in so tests need no global state. `name` has no
+/// `.exe`; it is added on Windows. An override that is empty or names no file is skipped.
+fn locate(
+    name: &str,
+    env_override: Option<OsString>,
+    bundled: Option<&Path>,
+    path_var: Option<OsString>,
+) -> Option<Tool> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let found = |path: PathBuf, source| path.is_file().then_some(Tool { path, source });
+    env_override
+        .filter(|v| !v.is_empty())
+        .and_then(|v| found(PathBuf::from(v), ToolSource::Env))
+        .or_else(|| bundled.and_then(|d| found(d.join(&file), ToolSource::Bundled)))
+        .or_else(|| {
+            path_var.and_then(|paths| {
+                std::env::split_paths(&paths).find_map(|d| found(d.join(&file), ToolSource::Path))
+            })
+        })
+}
+
+/// The error text of a check stopped through its `cancel` flag.
+pub const CANCELLED: &str = "cancelled";
 
 /// Files at or below this size are decoded completely; larger files are sampled.
 pub const FULL_DECODE_LIMIT: u64 = 2_000_000_000;
 
 /// Runs `cmd` and waits at most `timeout`. Kills it on timeout.
 pub fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output, String> {
+    run_until(cmd, timeout, None)
+}
+
+/// Like [`run_with_timeout`], and also kills the program as soon as `cancel` is set.
+pub fn run_until(
+    cmd: &mut Command,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Output, String> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -48,6 +156,11 @@ pub fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output, 
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("timed out after {} s", timeout.as_secs()));
+            }
+            Ok(None) if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CANCELLED.into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => return Err(format!("cannot wait for ffmpeg: {e}")),
@@ -147,7 +260,18 @@ pub fn first_frame(path: &Path) -> Option<DecodeCheck> {
 /// `full` is set), else samples. `duration` is the video duration in seconds (for sampling).
 /// `None` when ffmpeg is not installed.
 pub fn decode_check(path: &Path, duration: f64, full: bool) -> Option<DecodeCheck> {
-    let c = decode_check_with(path, duration, full, true)?;
+    decode_check_until(path, duration, full, None)
+}
+
+/// [`decode_check`] that stops when `cancel` is set. A stopped check has `open_failed` set
+/// and [`CANCELLED`] as its `first_error`.
+pub fn decode_check_until(
+    path: &Path,
+    duration: f64,
+    full: bool,
+    cancel: Option<&AtomicBool>,
+) -> Option<DecodeCheck> {
+    let c = decode_check_with(path, duration, full, true, cancel)?;
     // An audio codec this ffmpeg has no decoder for (Apple `apac`) is not damage: check the
     // video alone then.
     if c.open_failed
@@ -155,17 +279,23 @@ pub fn decode_check(path: &Path, duration: f64, full: bool) -> Option<DecodeChec
             .as_deref()
             .is_some_and(|e| e.contains("no decoder found"))
     {
-        return decode_check_with(path, duration, full, false);
+        return decode_check_with(path, duration, full, false, cancel);
     }
     Some(c)
 }
 
-fn decode_check_with(path: &Path, duration: f64, full: bool, audio: bool) -> Option<DecodeCheck> {
+fn decode_check_with(
+    path: &Path,
+    duration: f64,
+    full: bool,
+    audio: bool,
+    cancel: Option<&AtomicBool>,
+) -> Option<DecodeCheck> {
     let ffmpeg = ffmpeg_path()?;
     let audio_map: &[&str] = if audio { &["-map", "0:a?"] } else { &[] };
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if full || size <= FULL_DECODE_LIMIT || duration <= 10.0 {
-        let out = run_with_timeout(
+        let out = run_until(
             ffmpeg_cmd(&ffmpeg)
                 .arg("-i")
                 .arg(path)
@@ -174,6 +304,7 @@ fn decode_check_with(path: &Path, duration: f64, full: bool, audio: bool) -> Opt
                 .args(["-nostats", "-progress", "pipe:1"])
                 .args(["-f", "null", "-"]),
             Duration::from_secs(4 * 3600),
+            cancel,
         );
         let frames = out.as_ref().ok().and_then(progress_frames);
         let mut c = check_from(out, DecodeCoverage::Full);
@@ -190,7 +321,7 @@ fn decode_check_with(path: &Path, duration: f64, full: bool, audio: bool) -> Opt
         (duration - 2.0).max(0.0),
     ];
     for start in starts {
-        let out = run_with_timeout(
+        let out = run_until(
             ffmpeg_cmd(&ffmpeg)
                 .args(["-ss", &format!("{start:.3}")])
                 .arg("-i")
@@ -199,12 +330,17 @@ fn decode_check_with(path: &Path, duration: f64, full: bool, audio: bool) -> Opt
                 .args(audio_map)
                 .args(["-f", "null", "-"]),
             Duration::from_secs(600),
+            cancel,
         );
+        let stopped = matches!(&out, Err(e) if e == CANCELLED);
         let c = check_from(out, DecodeCoverage::Sampled);
         errors += c.errors;
         open_failed |= c.open_failed;
-        if first_error.is_none() {
+        if first_error.is_none() || stopped {
             first_error = c.first_error;
+        }
+        if stopped {
+            break;
         }
     }
     Some(DecodeCheck {
@@ -238,14 +374,69 @@ fn check_from(out: Result<Output, String>, coverage: DecodeCoverage) -> DecodeCh
     }
 }
 
-/// `ffprobe` next to `ffmpeg`, when present.
-pub fn ffprobe_path() -> Option<PathBuf> {
-    let ffmpeg = ffmpeg_path()?;
-    let name = if cfg!(windows) {
-        "ffprobe.exe"
-    } else {
-        "ffprobe"
-    };
-    let p = ffmpeg.with_file_name(name);
-    p.is_file().then_some(p)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Creates `dir/name` (with `.exe` on Windows) and returns its path.
+    fn fake(dir: &Path, name: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&p, b"").unwrap();
+        p
+    }
+
+    #[test]
+    fn lookup_order_is_env_then_bundled_then_path() {
+        let t = tempfile::tempdir().unwrap();
+        let env_file = fake(&t.path().join("env"), "my-ffmpeg");
+        let bundled = t.path().join("bundled");
+        let bundled_file = fake(&bundled, "ffmpeg");
+        let path_a = t.path().join("path-a");
+        let path_b = t.path().join("path-b");
+        let path_file = fake(&path_b, "ffmpeg");
+        std::fs::create_dir_all(&path_a).unwrap();
+        let path_var = Some(std::env::join_paths([&path_a, &path_b]).unwrap());
+        let env = Some(env_file.clone().into_os_string());
+        let tool = |path: &PathBuf, source| {
+            Some(Tool {
+                path: path.clone(),
+                source,
+            })
+        };
+
+        // 1. The override wins over everything.
+        assert_eq!(
+            locate("ffmpeg", env.clone(), Some(&bundled), path_var.clone()),
+            tool(&env_file, ToolSource::Env)
+        );
+        // 2. Without it, the bundled copy wins over PATH.
+        assert_eq!(
+            locate("ffmpeg", None, Some(&bundled), path_var.clone()),
+            tool(&bundled_file, ToolSource::Bundled)
+        );
+        // An empty override, or one that names no file, is skipped.
+        assert_eq!(
+            locate("ffmpeg", Some("".into()), Some(&bundled), None),
+            tool(&bundled_file, ToolSource::Bundled)
+        );
+        let missing = Some(t.path().join("nope").into_os_string());
+        assert_eq!(
+            locate("ffmpeg", missing, Some(&bundled), None),
+            tool(&bundled_file, ToolSource::Bundled)
+        );
+        // 3. Then the first PATH folder that has it (the CLI: no bundled folder).
+        assert_eq!(
+            locate("ffmpeg", None, None, path_var.clone()),
+            tool(&path_file, ToolSource::Path)
+        );
+        // A bundled folder without the tool falls through to PATH.
+        assert_eq!(
+            locate("ffmpeg", None, Some(&path_a), path_var.clone()),
+            tool(&path_file, ToolSource::Path)
+        );
+        // Nothing anywhere.
+        assert_eq!(locate("ffprobe", None, Some(&bundled), path_var), None);
+        assert_eq!(locate("ffmpeg", None, None, None), None);
+    }
 }

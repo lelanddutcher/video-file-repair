@@ -778,3 +778,18 @@ details.advanced {
 .adv-help {
   margin: 2px 0 0;
 }
+
+.foot details.about {
+  margin: 8px auto 0;
+  max-width: 560px;
+  text-align: left;
+}
+
+.foot details.about summary {
+  text-align: center;
+}
+
+.foot details.about pre {
+  white-space: pre-wrap;
+  max-height: 260px;
+}

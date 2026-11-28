@@ -48,6 +48,7 @@ pub struct FixArgs {
     #[arg(long)]
     pub force: bool,
     /// Decode every candidate completely with ffmpeg (default: files over 2 GB are sampled).
+    /// ffmpeg is the file named by FOOTAGEFIX_FFMPEG, else the first one on PATH.
     #[arg(long, conflicts_with = "no_decode")]
     pub full_decode: bool,
     /// Do not decode candidates with ffmpeg.
@@ -213,7 +214,9 @@ fn print_diagnosis(d: &Diagnosis) {
     }
     let dec = &d.decode;
     match (dec.ffmpeg_found, dec.first_frame_decodes) {
-        (false, _) => println!("  decode check: skipped (ffmpeg not found)"),
+        (false, _) => {
+            println!("  decode check: skipped (no ffmpeg on PATH or in FOOTAGEFIX_FFMPEG)")
+        }
         (true, Some(true)) => println!("  decode check: the first frame decodes with ffmpeg"),
         (true, Some(false)) => println!(
             "  decode check: the first frame does not decode ({})",

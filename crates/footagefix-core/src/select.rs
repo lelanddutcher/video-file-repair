@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use crate::codec::{self, FrameAnalyzer, VideoCodec, verify_frame};
 use crate::error::{Error, Reason, Result};
+use crate::ffmpeg::ffmpeg_path;
 use crate::hybrid;
 use crate::layout::{DatLayout, fps_text, friendly_body};
 use crate::mapping::{self, Mapping, TrackPlan};
@@ -841,20 +842,6 @@ pub fn choose_profile_from<R: ReadAt + ?Sized>(
         path: PathBuf::from(&chosen.label),
     });
     Ok(chosen)
-}
-
-/// Finds `ffmpeg` on `PATH`.
-pub fn ffmpeg_path() -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|d| d.join(name))
-            .find(|p| p.is_file())
-    })
 }
 
 /// Writes the first frames with the candidate's video settings to a temporary MP4 and asks

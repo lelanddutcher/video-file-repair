@@ -15,6 +15,10 @@ cut off, and turns it into a playable MP4. Free and open source (MIT).
 `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS) or
 `Get-FileHash <file> -Algorithm SHA256` (Windows).
 
+The desktop apps include FFmpeg (LGPL 2.1) to check repairs. Its source and build script are
+attached below (`ffmpeg-*.tar.xz`, `dav1d-*.tar.xz`, `build-ffmpeg.sh`); the app's **About and
+licenses** section has the details.
+
 The Mac app is signed with an Apple Developer ID and notarized by Apple, so it opens normally.
 The Windows installers are not code-signed yet: SmartScreen may warn about an unknown publisher.
 Choose **More info**, then **Run anyway**.

@@ -33,6 +33,9 @@
     "longDescription": "Free, open-source repair for broken camera video: MP4 and MOV with a missing index, Canon .DAT, GoPro, DJI, iPhone. Nothing uploaded. Not affiliated with any camera maker.",
     "copyright": "MIT License",
     "license": "MIT",
+    "resources": {
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
