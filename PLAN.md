@@ -1,6 +1,7 @@
 # FootageFix — plan
 
-Status (2026-11-27): **bootstrap.** The engine and CLI repair MP4/MOV files with no index or a
+Status (2026-11-28): **bootstrap; Phase 1 round 2 done** (corpus numbers in `docs/roadmap.md`).
+The engine and CLI repair MP4/MOV files with no index or a
 cut-short index, and Canon `.DAT` files. The desktop app still has only the Canon `.DAT` flow.
 Branding is a placeholder (DATfix's icons).
 

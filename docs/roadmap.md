@@ -1,6 +1,6 @@
 # FootageFix — roadmap
 
-Status and next steps as of 2026-11-27. `PLAN.md` holds the goal and the numbered open work;
+Status and next steps as of 2026-11-28. `PLAN.md` holds the goal and the numbered open work;
 this file orders that work into phases and records the baseline numbers each phase must beat.
 
 ## Where we are
@@ -11,69 +11,96 @@ this file orders that work into phases and records the baseline numbers each pha
   remux → canon_repi → builtin_profile → generic_scan → card_carve → salvage (not built). It
   scores each result out of 1000 and keeps the best.
 - **App:** the Tauri app still has only DATfix's Canon `.DAT` and memory-card flows.
-- **In progress:** branch `fix/scan-accuracy`.
-  - The scorer now measures a result against the expected length.
-  - DJI metadata is no longer read as audio.
-  - Insta360 padded frames are found.
-  - iPhone frame timing and in-mdat boxes are fixed.
-  - A headerless payload now starts at the first keyframe.
+- **Merged:** `fix/scan-accuracy` (scan fixes).
+- **This branch:** `fix/engine-round2`, Phase 1 round 2: a data check under an intact index,
+  fragmented cuts, reference clips, messages.
 - **Sibling project:** DATfix (`lelanddutcher/dat-file-repair`) went public on 2026-11-27 as
   v0.1.0, with a notarized Mac installer. FootageFix's `canon_repi` strategy is DATfix's engine.
 
-## Baseline (commit a3e9dda, before `fix/scan-accuracy`)
+## Current numbers (branch `fix/engine-round2`, 2026-11-28)
 
 The full general corpus: 1,088 cases.
 - "Synthetic" cases are healthy camera clips that were damaged on purpose.
 - "Real" cases are broken files collected from real cameras and editing apps.
-
-No case crashed. One case timed out: a 2.9 GB HEVC file with no index, which needed more than 10
-minutes.
 
 A case passes only when it has all three:
 - every frame,
 - a clean decode,
 - audio within 50 ms of video.
 
-| Measure | Baseline | Target for a public beta |
-|---|---:|---:|
-| Synthetic cases that pass all three | 215 / 895 (24 %) | 70 % |
-| Real broken files with any usable output | 14 / 37 (38 %) | 60 % |
-| Cases that score ≥ 900 with < 95 % of frames | 34 | 0 |
-| Timeouts at 10 minutes | 1 | 0 |
+"Every frame" means the truth's count of intact video samples. For a zeroed block under an
+intact index (`zeroed_mid`), some intact frames cannot decode: they refer to a damaged frame
+until the next keyframe. The second figure counts those cases against the frames that can
+decode (intact frames minus the rest of each damaged GOP).
+
+| Measure | Baseline | Now | Target for a public beta |
+|---|---:|---:|---:|
+| Synthetic cases that pass all three | 215 / 895 (24 %) | 260 / 895 (29 %); 339 (38 %) with the decodable count for `zeroed_mid` | 70 % |
+| Real broken files with any usable output | 14 / 37 (38 %) | 15 / 37 (41 %) | 60 % |
+| Cases that score ≥ 900 with < 95 % of frames | 34 | 17 | 0 |
+| Timeouts at 10 minutes | 1 | 0 | 0 |
 
 By damage type (median score; share with full frames):
 
-| Damage | Median score | Full frames |
-|---|---:|---:|
-| no index (`no_moov`) | 900 | 78 % |
-| bare media data (`mdat_only`) | 900 | 76 % |
-| cut at 37 % / 91 % | 900 | 76 % / 71 % |
-| zeroed header | 694 | 23 % |
-| zeroed block, no index | 800 | 21 % |
-| zeroed block, index intact | 0 | 0 % |
-| fragmented MP4, cut in last fragment | 0 | 0 % |
+| Damage | Baseline median | Now | Baseline full frames | Now |
+|---|---:|---:|---:|---:|
+| no index (`no_moov`) | 900 | 1000 | 79 % | 85 % |
+| bare media data (`mdat_only`) | 900 | 900 | 76 % | 84 % |
+| cut at 37 % | 900 | 979 | 75 % | 85 % |
+| cut at 91 % | 900 | 937 | 72 % | 76 % |
+| zeroed header | 694 | 811 | 23 % | 23 % |
+| zeroed block, no index | 800 | 821 | 21 % | 23 % |
+| zeroed block, index intact | 0 | 1000 | 0 % | 87 % (decodable count) |
+| fragmented MP4, cut in last fragment | 0 | 1000 | 0 % | 100 % |
+
+Notes on the comparison:
+- The baseline ran at commit a3e9dda, before `fix/scan-accuracy` merged. Part of the gain on
+  `no_moov`, `mdat_only` and the cuts comes from that branch, not from round 2. Round 2 owns the
+  `zeroed_mid`, fragmented and reference-clip changes.
+- `zeroed_mid`: 103 of 105 are now repaired (101 decode cleanly); 2 are correctly left alone
+  (the zeros fall only on PCM audio, which plays as silence).
+- The 17 high-score, low-frame cases are now all `zero_header`, `zeroed_mid_no_moov` and four
+  `remux` cuts of very short clips (3–20 frames). The scorer has no index to compare against for
+  the first two; the scan finds 77–94 % of frames there.
+- Timeouts: the run used 8 jobs at background priority on a busy CI machine, and 8 cases hit the
+  10-minute limit from CPU starvation. Run alone (2 jobs, same priority), all 8 finished in
+  16–175 s; those results are in the table. r27 (2.9 GB HEVC, no index) took 51 s and scores 899.
+- Wall times are not comparable with the baseline (18 jobs at normal priority).
+
+## Baseline (commit a3e9dda, before `fix/scan-accuracy`)
+
+No case crashed. One case timed out: a 2.9 GB HEVC file with no index, which needed more than 10
+minutes. Its numbers are the "Baseline" columns above.
 
 The corpus lives outside the repo (`$FOOTAGEFIX_SCAN_GENERAL`). Re-run it at background priority
-on shared machines (`taskpolicy -b` on macOS), and pause while CI gates run.
+on shared machines (`taskpolicy -b` on macOS), and pause while CI gates run. Pause the whole
+process tree (the runner's children run in their own sessions) and count the per-case limit
+only while not paused.
 
 ## Phase 1 — Engine correctness
 
 Goal: the numbers above reach the beta targets on MP4/MOV.
 
-1. **Merge `fix/scan-accuracy`.** Then re-run the corpus and replace the baseline table.
-2. **Zeroed block with an intact index.** 100 of 105 such cases are called healthy and nothing
+Round 2 (`fix/engine-round2`) did items 1–6; the table above has the results. What is left for
+the beta targets: zeroed headers and zeroed blocks without an index (scan accuracy, 23 % full
+frames), ProRes and AV1 scanning (Phase 2), and MXF/MTS.
+
+1. **Merge `fix/scan-accuracy`.** Done.
+2. **Zeroed block with an intact index.** Done: the diagnosis checks the data the index points
+   to; `remux` leaves out the damaged GOPs and holds the picture, in sync. 100 of 105 such cases are called healthy and nothing
    is written.
    - Check the data that the index points to: sample-size sanity, the NAL/frame header at
      each offset, and zero runs.
    - Then write a file that drops or repairs the damaged GOPs and keeps A/V sync.
    - This is the most common real-world failure after a card error.
-3. **Reference clips that fail to open.** 55 cases: mostly ProRes and AV1, plus some H.264.
-   Parse their sample entries, even where the scanner cannot use them yet.
-4. **Fragmented MP4 cut inside its last fragment.** Keep every complete fragment, and rebuild the
-   last one from its `trun` or by scanning.
-5. **Large files with no index.** Make the scanner linear-time, so the 2.9 GB case finishes in
-   minutes, not more than 10.
-6. **Messages.** Name the format the user gave. Today, one MP4 failure mentions ".DAT".
+3. **Reference clips that fail to open.** Done: ProRes, AV1 and fragmented clips open; the
+   scan fails with a message that names the codec (27 ProRes, 18 AV1 cases) or the container
+   (6 MXF references). The 3 fragmented `zero_header` cases now repair (score 884–940).
+4. **Fragmented MP4 cut inside its last fragment.** Done (`mp4/fragment.rs`): 12 of 12
+   fragmented copies repaired (`fragmented_cut`, cuts at 37 % and 91 %).
+5. **Large files with no index.** Done: the 2.9 GB case takes 51 s at background priority
+   (the scan and write about 10 s, the scoring the rest).
+6. **Messages.** Done: failures name the input's format (`Error::user_message_for`).
 
 ## Phase 2 — Format breadth
 
