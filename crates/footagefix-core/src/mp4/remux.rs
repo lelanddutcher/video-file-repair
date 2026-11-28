@@ -382,11 +382,13 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
     if !masks[video].iter().any(|&k| k) {
         return Err("every video frame in the file is damaged".into());
     }
-    // Other tracks end with the video.
+    // Other tracks end with the video, when the video's end was cut. (A full-length video
+    // keeps the other tracks whole: AAC priming makes them look a little longer.)
     let last_video = masks[video].iter().rposition(|&k| k).unwrap_or(0);
     let video_end = v.seconds_of(last_video + 1);
+    let video_cut = last_video + 1 < v.len();
     for (i, t) in tracks.iter().enumerate() {
-        if i == video {
+        if i == video || !video_cut {
             continue;
         }
         let mut n = masks[i].len();

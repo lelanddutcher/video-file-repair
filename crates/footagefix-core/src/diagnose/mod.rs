@@ -1352,8 +1352,10 @@ fn damaged_data_message(what: &str, c: &datacheck::DataCheck) -> String {
         "This {what} has a complete index, but {what_lost} point to data that is damaged \
          ({}). Players freeze, smear or stop there. FootageFix can write a copy that leaves the \
          damaged part out and keeps the sound in sync.",
-        c.spans
+        video
             .first()
+            .copied()
+            .or(c.spans.first())
             .map_or("unreadable data", |s| s.reason.as_str())
     )
 }
