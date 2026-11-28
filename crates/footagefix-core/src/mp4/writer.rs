@@ -161,6 +161,9 @@ pub struct MoovOptions {
     pub model: Option<String>,
     /// Display rotation of the video track. `None` keeps the reference's matrix.
     pub rotation: Option<Rotation>,
+    /// Picture size of the video track, when the frames' own size differs from the
+    /// reference's (ProRes frames carry it in their header). `None` keeps the reference's.
+    pub picture_size: Option<(u32, u32)>,
 }
 
 /// What [`build_moov_with`] left out.
@@ -343,6 +346,12 @@ fn build_trak(
             h.tail[TKHD_MATRIX].copy_from_slice(&m);
         }
     }
+    if let (Some((w, ht)), true) = (opts.picture_size, t.video.is_some()) {
+        if h.tail.len() >= 60 {
+            h.tail[52..56].copy_from_slice(&(w << 16).to_be_bytes());
+            h.tail[56..60].copy_from_slice(&(ht << 16).to_be_bytes());
+        }
+    }
     tkhd.body = Body::Leaf(h.to_payload());
 
     // Edit list: one edit covering the whole track. Video with B-frames starts `shift` frames
@@ -386,7 +395,17 @@ fn build_trak(
     let stbl = trak
         .find_mut(&[b"mdia", b"minf", b"stbl"])
         .ok_or("no stbl")?;
-    let stsd = stbl.child(b"stsd").cloned().ok_or("no stsd")?;
+    let mut stsd = stbl.child(b"stsd").cloned().ok_or("no stsd")?;
+    if let (Some((w, ht)), true) = (opts.picture_size, t.video.is_some()) {
+        // The first visual sample entry's width and height (entry bytes 32..36).
+        if let Some(mut p) = stsd.payload().map(<[u8]>::to_vec) {
+            if p.len() >= 44 && w <= 0xffff && ht <= 0xffff {
+                p[40..42].copy_from_slice(&(w as u16).to_be_bytes());
+                p[42..44].copy_from_slice(&(ht as u16).to_be_bytes());
+                stsd.body = Body::Leaf(p);
+            }
+        }
+    }
     for a in stbl.children() {
         if !matches!(
             &a.kind.0,

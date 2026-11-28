@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::{Error, Result};
 
 use super::aac::{self, AacConfig, FrameStart};
+use super::audio::{self, Ac3Config, OpusConfig};
 use super::entry::{MebxKeys, ScanKind};
+use super::framed::VideoWalker;
 use super::layout::LayoutModel;
 use super::meta;
 use super::video::{Au, VideoScanner};
@@ -80,7 +82,7 @@ pub struct Engine<'a, 'p> {
     /// A DJI protobuf metadata track exists.
     dji: bool,
     layout: Option<&'a LayoutModel>,
-    video: Option<(usize, VideoScanner)>,
+    video: Option<(usize, VideoWalker)>,
     aac_prev: Vec<Option<FrameStart>>,
     tmcd_last: Vec<Option<u32>>,
     out: ScanOutput,
@@ -98,6 +100,14 @@ pub struct Engine<'a, 'p> {
     verify_nesting: u32,
     /// Set when a look-ahead ran out of budget; such a result is not remembered.
     verify_exhausted: bool,
+    /// Per track: bytes and chunks recognized but left unassigned (samples that cannot be
+    /// split: APAC, variable-rate Opus).
+    opaque: Vec<(u64, u32)>,
+    /// The last run of zero bytes measured: `[start, end)`.
+    zero_run: Option<(u64, u64)>,
+    /// Per track: a PCM chunk with sound (not all zero bytes) was found. From then on, zero
+    /// blocks are damage or unwritten space, not silence.
+    pcm_heard: Vec<bool>,
     /// Look-ahead results by (end, track): `(true, d)` = confirmed with depth `d`,
     /// `(false, d)` = nothing found with depth `d`. The same position is asked about again
     /// and again while chunk ends are searched.
@@ -115,7 +125,7 @@ impl<'a, 'p> Engine<'a, 'p> {
         range: std::ops::Range<u64>,
         kinds: Vec<ScanKind>,
         layout: Option<&'a LayoutModel>,
-        video: Option<(usize, VideoScanner)>,
+        video: Option<(usize, VideoWalker)>,
         cancel: &'p AtomicBool,
         progress: &'p mut dyn FnMut(u64),
     ) -> Self {
@@ -141,6 +151,9 @@ impl<'a, 'p> Engine<'a, 'p> {
             verify_budget: VERIFY_BUDGET,
             verify_nesting: 0,
             verify_exhausted: false,
+            opaque: vec![(0, 0); n],
+            zero_run: None,
+            pcm_heard: vec![false; n],
             verify_memo: std::collections::HashMap::new(),
         }
     }
@@ -258,6 +271,16 @@ impl<'a, 'p> Engine<'a, 'p> {
                 ScanKind::Mebx { keys } => {
                     !keys.is_empty() && meta::mebx_sample_len(&head, keys).is_some()
                 }
+                ScanKind::Ac3(cfg) => ac3_frame_ok(&head, cfg),
+                // Only with the reference's lead bytes: a TOC byte alone fits almost anything.
+                ScanKind::Opus(cfg) => {
+                    self.layout.and_then(|l| l.tracks.get(t)).is_some_and(|tl| {
+                        !tl.sample_lead.is_empty() && audio::opus_start(&head, cfg, &tl.sample_lead)
+                    })
+                }
+                ScanKind::Apac => self.layout.and_then(|l| l.tracks.get(t)).is_some_and(|tl| {
+                    head.len() >= 2 && tl.chunk_lead.contains(&[head[0], head[1]])
+                }),
                 _ => false,
             };
             if ok {
@@ -442,8 +465,15 @@ impl<'a, 'p> Engine<'a, 'p> {
     }
 
     fn commit(&mut self, p: &Proposal) -> Result<()> {
+        if p.samples.is_empty() {
+            // A chunk whose samples cannot be split: recognized, but left unassigned.
+            self.unassigned(p.start, p.end);
+            let o = &mut self.opaque[p.track];
+            o.0 += p.end - p.start;
+            o.1 += 1;
+        }
         for &(off, size) in &p.samples {
-            let keyframe = !matches!(self.kinds[p.track], ScanKind::Video { .. });
+            let keyframe = !self.kinds[p.track].is_video();
             self.push_sample(ScannedSample {
                 track: p.track,
                 offset: off,
@@ -454,6 +484,18 @@ impl<'a, 'p> Engine<'a, 'p> {
         }
         if p.aac_last.is_some() {
             self.aac_prev[p.track] = p.aac_last;
+        }
+        if matches!(self.kinds[p.track], ScanKind::Pcm { .. }) && !self.pcm_heard[p.track] {
+            let n = (p.end - p.start).min(4096) as usize;
+            if self
+                .w
+                .get(p.start, n)
+                .map_err(io_err)?
+                .iter()
+                .any(|&b| b != 0)
+            {
+                self.pcm_heard[p.track] = true;
+            }
         }
         if p.tmcd_last.is_some() {
             self.tmcd_last[p.track] = p.tmcd_last;
@@ -535,9 +577,32 @@ impl<'a, 'p> Engine<'a, 'p> {
             })
             .collect();
         let gpmd = self.kinds.iter().position(|k| matches!(k, ScanKind::Gpmd));
-        if aac.is_empty() && gpmd.is_none() {
+        let ac3: Vec<(usize, Ac3Config)> = self
+            .kinds
+            .iter()
+            .enumerate()
+            .filter_map(|(i, k)| match k {
+                ScanKind::Ac3(c) => Some((i, *c)),
+                _ => None,
+            })
+            .collect();
+        if aac.is_empty() && gpmd.is_none() && ac3.is_empty() {
             return Ok(None);
         }
+        // Zero padding first (some cameras pad every frame to a slot): the window starts
+        // after it.
+        let from = p;
+        let mut p = p;
+        while p < stop {
+            let b = self.w.get(p, (stop - p).min(1 << 16) as usize)?;
+            let z = b.iter().take_while(|&&x| x == 0).count() as u64;
+            p += z;
+            if z < b.len() as u64 || b.is_empty() {
+                break;
+            }
+        }
+        // The search below starts one byte after `p`: start it at the first non-zero byte.
+        let p = if p > from { p - 1 } else { p };
         // Only up to the next frame found: a chain must not start inside it or cross it.
         let end = (p + WINDOW).min(stop);
         if end <= p + 1 {
@@ -560,6 +625,16 @@ impl<'a, 'p> Engine<'a, 'p> {
                     }
                 }
             }
+            for (t, cfg) in &ac3 {
+                if audio::ac3_header(b, cfg).is_none() {
+                    continue;
+                }
+                if let Some(prop) = self.propose_ac3(*t, q, cfg)?.into_iter().next() {
+                    if prop.end <= stop {
+                        return Ok(Some(prop));
+                    }
+                }
+            }
             for (t, cfg) in &aac {
                 if aac::check_start(b, cfg).is_none() {
                     continue;
@@ -572,6 +647,14 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
         }
         Ok(None)
+    }
+
+    /// True when a frame that the end of the data cuts starts at `e`.
+    fn video_cut(&mut self, e: u64) -> io::Result<bool> {
+        match &self.video {
+            Some((_, v)) if e < self.limit => v.cut_at(&mut self.w, e, self.limit),
+            _ => Ok(false),
+        }
     }
 
     /// True when something valid follows a chunk of `t` that ends at `e`. Gives up (false)
@@ -618,7 +701,8 @@ impl<'a, 'p> Engine<'a, 'p> {
                 continue;
             }
             if Some(t2) == self.video_index() {
-                if self.video_ok(s, true)? {
+                // A frame starts here, or one that the end of the data cuts.
+                if self.video_ok(s, true)? || self.video_cut(s)? {
                     return Ok(true);
                 }
                 continue;
@@ -646,13 +730,16 @@ impl<'a, 'p> Engine<'a, 'p> {
             return Ok(vec![p]);
         }
         match kind {
-            ScanKind::Video { .. } => Ok(Vec::new()),
+            ScanKind::Video { .. } | ScanKind::Framed { .. } => Ok(Vec::new()),
             ScanKind::Aac(cfg) => self.propose_aac(t, s, &cfg),
             ScanKind::Pcm { frame_bytes } => self.propose_pcm(t, s, frame_bytes as u64),
             ScanKind::Gpmd => self.propose_gpmd(t, s),
             ScanKind::Fdsc => self.propose_fdsc(t, s),
             ScanKind::DjiMeta => self.propose_dji(t, s),
             ScanKind::Mebx { keys } => self.propose_mebx(t, s, &keys),
+            ScanKind::Ac3(cfg) => self.propose_ac3(t, s, &cfg),
+            ScanKind::Opus(cfg) => self.propose_opus(t, s, &cfg),
+            ScanKind::Apac => self.propose_opaque(t, s),
             ScanKind::Tmcd | ScanKind::Rtmd | ScanKind::Other => self.propose_fixed(t, s, &kind),
         }
     }
@@ -987,9 +1074,11 @@ impl<'a, 'p> Engine<'a, 'p> {
                 Some(Ending::Video)
             } else if self.dji && meta::dji_records_at(&buf[i..])
                 || meta::container_header(&buf[i..]).is_some()
+                || zero_padding(&buf[i..])
             {
-                // A DJI protobuf record or a box written into the media data (iPhone
-                // `hoov`, `moof`, `mdat`) is never AAC: the frame ends before it.
+                // A DJI protobuf record, a box written into the media data (iPhone
+                // `hoov`, `moof`, `mdat`) or zero padding is never AAC: the frame ends
+                // before it.
                 Some(Ending::Other)
             } else {
                 None
@@ -1089,6 +1178,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                         ScanKind::Mebx { keys } => {
                             !keys.is_empty() && meta::mebx_sample_len(data, keys).is_some()
                         }
+                        ScanKind::Ac3(cfg) => ac3_frame_ok(data, cfg),
                         _ => false,
                     }
             })
@@ -1124,6 +1214,11 @@ impl<'a, 'p> Engine<'a, 'p> {
         {
             return Ok(out);
         }
+        // A frame starts here: not audio, however much its bytes look like it (smooth ProRes
+        // pictures pass the audio statistics).
+        if self.video.is_some() && self.video_ok(s, true)? {
+            return Ok(out);
+        }
         if let Some(tl) = tl {
             for &(bytes, _) in &tl.run_bytes {
                 if bytes == 0 || bytes % fb != 0 || bytes > u32::MAX as u64 {
@@ -1135,6 +1230,9 @@ impl<'a, 'p> Engine<'a, 'p> {
                 }
                 let sample = self.w.get(s, bytes.min(PCM_BLOCK * 2) as usize)?;
                 if !meta::pcm_like(sample, fb as u32) {
+                    continue;
+                }
+                if self.pcm_heard[t] && self.all_zero_probes(s, e)? {
                     continue;
                 }
                 out.push(mk(s, e, false, None));
@@ -1150,16 +1248,35 @@ impl<'a, 'p> Engine<'a, 'p> {
         } else {
             s
         };
+        // With a layout, a chunk at most twice the reference's longest: a longer run of
+        // audio-like bytes is something else (a zeroed block after silent audio).
+        let longest = tl.and_then(|tl| tl.run_bytes.iter().map(|r| r.0).max());
         if let Some((e, ending)) = self.pcm_edge(t, start, fb)? {
             let end = start + (e - start) / fb * fb;
-            if end > start && !out.iter().any(|p| p.end == end) && end - start <= u32::MAX as u64 {
+            let too_long = longest.is_some_and(|m| end - start > m.saturating_mul(2));
+            if end > start
+                && !too_long
+                && !out.iter().any(|p| p.end == end)
+                && end - start <= u32::MAX as u64
+            {
                 let then = (ending == Ending::Video && e != end).then_some(e);
-                out.push(mk(
-                    start,
-                    end,
-                    matches!(ending, Ending::Video | Ending::Limit),
-                    then,
-                ));
+                let verified = matches!(ending, Ending::Video | Ending::Limit);
+                // One PCM track: audio that runs up to a frame is one chunk. It goes before
+                // the layout's sizes, which can chain through a long chunk when the reference
+                // has only a few chunks of different sizes. (With several PCM tracks the
+                // run can hold chunks of all of them, so the layout decides.)
+                let single = self
+                    .kinds
+                    .iter()
+                    .filter(|k| matches!(k, ScanKind::Pcm { .. }))
+                    .count()
+                    == 1;
+                let p = mk(start, end, verified, then);
+                if verified && single {
+                    out.insert(0, p);
+                } else {
+                    out.push(p);
+                }
             }
         }
         Ok(out)
@@ -1212,8 +1329,9 @@ impl<'a, 'p> Engine<'a, 'p> {
         let block = PCM_BLOCK.div_ceil(fb) * fb;
         let max_len = match self.layout.and_then(|l| l.tracks.get(t)) {
             Some(tl) if !tl.run_bytes.is_empty() => {
+                // Twice the reference's longest chunk: `propose_pcm` refuses longer ones.
                 let m = tl.run_bytes.iter().map(|r| r.0).max().unwrap_or(0);
-                (m * 4).clamp(block * 4, MAX_PCM_CHUNK)
+                (m * 2 + block).clamp(block * 4, MAX_PCM_CHUNK)
             }
             _ => MAX_PCM_CHUNK,
         };
@@ -1235,6 +1353,17 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             if pos - s > max_len {
                 return Ok(None);
+            }
+            // Zero bytes always look like quiet audio and hide nothing: skip whole zero
+            // blocks at once (the last one is checked as usual).
+            let z = self.zero_blocks(pos, block, max_len + 1 - (pos - s))?;
+            if z > 1 && self.pcm_heard[t] {
+                // Sound before, zeros now: the chunk ended (damage or unwritten space).
+                return Ok((pos > s).then_some((pos, Ending::Other)));
+            }
+            if z > 1 {
+                pos += (z - 1) * block;
+                continue;
             }
             let n = block.min(self.limit - pos);
             let data = self.w.get(pos, n as usize)?;
@@ -1281,8 +1410,11 @@ impl<'a, 'p> Engine<'a, 'p> {
                     // Only small frames can hide there: a long one would have made the
                     // block stop looking like audio.
                     let q = pos + i as u64;
+                    // ProRes frames carry `icpf` and their size: a frame of any size counts
+                    // (smooth pictures can make ProRes blocks look like quiet audio).
+                    let framed = matches!(v, VideoWalker::Framed(_));
                     let hit = v.probe_here(&mut self.w, q, self.limit)?.is_some_and(|p| {
-                        VideoScanner::accepts(&p, false) && p.vcl_end - q <= 1 << 16
+                        VideoScanner::accepts(&p, false) && (framed || p.vcl_end - q <= 1 << 16)
                     });
                     if hit {
                         return Ok(Some((q, Ending::Video)));
@@ -1336,6 +1468,227 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             pos += block;
         }
+    }
+
+    // ----- AC-3, Opus, APAC --------------------------------------------------------------
+
+    /// A chunk of AC-3 or E-AC-3 frames at `s`. Every frame's CRC must check, so the chunk
+    /// confirms itself. E-AC-3 frames are grouped into samples of six blocks of substream 0
+    /// (with the dependent substreams that follow them).
+    fn propose_ac3(&mut self, t: usize, s: u64, cfg: &Ac3Config) -> io::Result<Vec<Proposal>> {
+        let mut samples: Vec<(u64, u32)> = Vec::new();
+        let mut cur: Option<(u64, u8)> = None;
+        let mut p = s;
+        for _ in 0..100_000 {
+            if p >= self.limit {
+                break;
+            }
+            let head = self.w.get(p, 8)?.to_vec();
+            let Some(h) = audio::ac3_header(&head, cfg) else {
+                break;
+            };
+            if p + h.size as u64 > self.limit || !audio::ac3_crc_ok(self.w.get(p, h.size)?) {
+                break;
+            }
+            if cfg.eac3 {
+                let first = !h.dependent && h.substream == 0;
+                cur = match cur {
+                    Some((st, b)) if first && b >= 6 => {
+                        samples.push((st, (p - st) as u32));
+                        Some((p, h.blocks))
+                    }
+                    Some((st, b)) if first => Some((st, b + h.blocks)),
+                    Some(c) => Some(c),
+                    None if first => Some((p, h.blocks)),
+                    None => break,
+                };
+            } else {
+                samples.push((p, h.size as u32));
+            }
+            p += h.size as u64;
+        }
+        if let Some((st, b)) = cur {
+            if b >= 6 {
+                samples.push((st, (p - st) as u32));
+            }
+        }
+        let Some(&(o, n)) = samples.last() else {
+            return Ok(Vec::new());
+        };
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end: o + n as u64,
+            samples,
+            verified: true,
+            aac_last: None,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    /// Opus packets at `s`. They carry no length: with a reference whose packets all have
+    /// one size (constant bit rate), the chunk is split at that size; otherwise the chunk is
+    /// only recognized ([`Engine::propose_opaque`]).
+    fn propose_opus(&mut self, t: usize, s: u64, cfg: &OpusConfig) -> io::Result<Vec<Proposal>> {
+        let Some(tl) = self.layout.and_then(|l| l.tracks.get(t)) else {
+            return Ok(Vec::new());
+        };
+        let leads = tl.sample_lead.clone();
+        if !audio::opus_start(self.w.get(s, 2)?, cfg, &leads) {
+            return Ok(Vec::new());
+        }
+        if tl.fixed_sample_size == 0 {
+            return self.propose_opaque(t, s);
+        }
+        let size = tl.fixed_sample_size as u64;
+        let counts: Vec<u32> = tl.run_samples.iter().map(|r| r.0).collect();
+        let most = counts.iter().copied().max().unwrap_or(64).max(1) as usize * 2;
+        let mut samples: Vec<(u64, u32)> = Vec::new();
+        let mut p = s;
+        while samples.len() < most && p + size <= self.limit {
+            if !samples.is_empty() && self.video_ok(p, true)? {
+                break;
+            }
+            if !audio::opus_start(self.w.get(p, 2)?, cfg, &leads) {
+                break;
+            }
+            samples.push((p, size as u32));
+            p += size;
+        }
+        // The data ends inside the next packet: the chain is complete up to the cut.
+        let cut = p < self.limit
+            && p + size > self.limit
+            && audio::opus_start(self.w.get(p, 2)?, cfg, &leads);
+        let mut out = Vec::new();
+        let mut lens: Vec<usize> = vec![samples.len()];
+        lens.extend(
+            counts
+                .iter()
+                .map(|&c| c as usize)
+                .filter(|&c| c < samples.len()),
+        );
+        for n in lens {
+            if n == 0 || out.iter().any(|q: &Proposal| q.samples.len() == n) {
+                continue;
+            }
+            let end = s + n as u64 * size;
+            let verified = end == self.limit
+                || (cut && n == samples.len())
+                || self.video_ok(end, true)?
+                || self.video_cut(end)?;
+            out.push(Proposal {
+                track: t,
+                start: s,
+                end,
+                samples: samples[..n].to_vec(),
+                verified,
+                aac_last: None,
+                tmcd_last: None,
+                then_video: None,
+            });
+        }
+        Ok(out)
+    }
+
+    /// A chunk of a track whose samples cannot be split (APAC; variable-rate Opus). It must
+    /// start with bytes the reference's chunks start with; it ends at the next frame start or
+    /// another track's signature. It holds no samples: its bytes are left unassigned, and
+    /// they never reach the AAC or PCM search.
+    fn propose_opaque(&mut self, t: usize, s: u64) -> io::Result<Vec<Proposal>> {
+        let Some(tl) = self.layout.and_then(|l| l.tracks.get(t)) else {
+            return Ok(Vec::new());
+        };
+        let head = self.w.get(s, 2)?;
+        // Opus: the TOC byte of the reference's packets (the second byte is payload).
+        let lead = match self.kinds[t] {
+            ScanKind::Opus(_) => head.first().is_some_and(|b| tl.sample_lead.contains(b)),
+            _ => head.len() >= 2 && tl.chunk_lead.contains(&[head[0], head[1]]),
+        };
+        if !lead {
+            return Ok(Vec::new());
+        }
+        let longest = tl.run_bytes.iter().map(|r| r.0).max().unwrap_or(0);
+        if longest == 0 {
+            return Ok(Vec::new());
+        }
+        let stop = (s + longest * 2).min(self.limit);
+        const BLOCK: u64 = 1 << 16;
+        let mut q = s + 1;
+        let mut end = None;
+        'search: while q < stop {
+            if self.cancelled() {
+                return Ok(Vec::new());
+            }
+            let n = BLOCK.min(stop - q);
+            let buf = self.w.get(q, (n + 32) as usize)?.to_vec();
+            for i in 0..n as usize {
+                let e = q + i as u64;
+                let b = &buf[i..];
+                let video = match &self.video {
+                    Some((_, v)) => v.prefilter(b),
+                    None => false,
+                };
+                if (video && self.video_ok_inside(e)?) || self.other_start(t, b) {
+                    end = Some(e);
+                    break 'search;
+                }
+            }
+            q += n;
+        }
+        let end = match end {
+            Some(e) => e,
+            None if stop == self.limit => self.limit,
+            None => return Ok(Vec::new()),
+        };
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end,
+            samples: Vec::new(),
+            verified: true,
+            aac_last: None,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    /// True when the start, middle and end (4 KiB each) of `[a, b)` are all zero bytes.
+    fn all_zero_probes(&mut self, a: u64, b: u64) -> io::Result<bool> {
+        for at in [a, a + (b - a) / 2, b.saturating_sub(4096).max(a)] {
+            let n = (b - at).min(4096) as usize;
+            if self.w.get(at, n)?.iter().any(|&x| x != 0) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whole blocks of `block` zero bytes from `pos` on (at most about `max` bytes looked
+    /// at). The run's extent is remembered: the look-ahead asks about the same zeroed region
+    /// from many positions.
+    fn zero_blocks(&mut self, pos: u64, block: u64, max: u64) -> io::Result<u64> {
+        let end = match self.zero_run {
+            Some((a, b)) if pos >= a && pos < b => b,
+            _ => {
+                let first = self.w.get(pos, block as usize)?;
+                if (first.len() as u64) < block || first.iter().any(|&x| x != 0) {
+                    return Ok(0);
+                }
+                let mut q = pos + block;
+                while q < self.limit && q - pos < max {
+                    let c = self.w.get(q, 1 << 16)?;
+                    let z = c.iter().take_while(|&&x| x == 0).count() as u64;
+                    q += z;
+                    if c.is_empty() || z < c.len() as u64 {
+                        break;
+                    }
+                }
+                self.zero_run = Some((pos, q));
+                q
+            }
+        };
+        Ok((end - pos) / block)
     }
 
     // ----- Metadata ----------------------------------------------------------------------
@@ -1552,6 +1905,15 @@ impl<'a, 'p> Engine<'a, 'p> {
             _ => 0,
         };
         let mut out = Vec::new();
+        // Timecode that has counted up never starts a chunk at zero again: zero bytes there
+        // are damage or empty space (a zeroed block would otherwise pass, 4 bytes at a time).
+        if matches!(kind, ScanKind::Tmcd)
+            && size == 4
+            && self.tmcd_last[t].is_some_and(|v| v > 0)
+            && self.w.get(s, 4)? == [0, 0, 0, 0]
+        {
+            return Ok(out);
+        }
         if size == 0 {
             // Variable sizes: only whole chunks of a size the reference used, one sample each.
             let Some(tl) = tl else { return Ok(out) };
@@ -1773,7 +2135,7 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             // CRA pictures count as keyframes only when no RASL picture (which needs pictures
             // before the CRA) follows, unless the caller or the reference said otherwise.
-            if v.kind == super::entry::VideoKind::Hevc && v.cra_sync.is_none() {
+            if v.cra_pending() {
                 for k in 0..self.vtypes.len() {
                     if self.vtypes[k] != 21 {
                         continue;
@@ -1792,7 +2154,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                 .count();
             self.out.notes.push(format!(
                 "video: {frames} frames, {keys} keyframes{}",
-                if v.in_band_params > 0 {
+                if v.in_band_params() > 0 {
                     ", parameter sets found in the stream"
                 } else {
                     ""
@@ -1807,9 +2169,21 @@ impl<'a, 'p> Engine<'a, 'p> {
             let what = match k {
                 ScanKind::Aac(_) => "AAC frames",
                 ScanKind::Pcm { .. } => "PCM chunks",
+                ScanKind::Ac3(c) if c.eac3 => "E-AC-3 samples",
+                ScanKind::Ac3(_) => "AC-3 frames",
+                ScanKind::Opus(_) => "Opus packets",
+                ScanKind::Apac => "APAC packets",
                 _ => "samples",
             };
             self.out.notes.push(format!("track {}: {n} {what}", t + 1));
+            let (bytes, chunks) = self.opaque[t];
+            if chunks > 0 {
+                self.out.notes.push(format!(
+                    "track {}: {bytes} bytes in {chunks} chunks recognized but left out (its \
+                     packets cannot be told apart without the index)",
+                    t + 1
+                ));
+            }
         }
         let junk: u64 = self.out.unassigned.iter().map(|r| r.end - r.start).sum();
         if junk > 0 {
@@ -1825,4 +2199,16 @@ impl<'a, 'p> Engine<'a, 'p> {
         }
         Ok(self.out)
     }
+}
+
+/// True when `data` starts with a whole AC-3 or E-AC-3 frame whose CRC checks.
+fn ac3_frame_ok(data: &[u8], cfg: &Ac3Config) -> bool {
+    audio::ac3_header(data, cfg)
+        .is_some_and(|h| h.size <= data.len() && audio::ac3_crc_ok(&data[..h.size]))
+}
+
+/// True when `data` starts with at least 64 zero bytes: padding some cameras write between
+/// chunks. Coded audio never holds such a run.
+fn zero_padding(data: &[u8]) -> bool {
+    data.len() >= 64 && data[..64].iter().all(|&b| b == 0)
 }

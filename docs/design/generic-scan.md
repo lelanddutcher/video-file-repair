@@ -153,7 +153,53 @@ long "length" near the end proves nothing by itself (any byte near the end can l
 start of a long unit), so the data counts as cut inside a frame only when the cut unit's header
 checks as the first slice of a frame, or as another slice of the current frame.
 
-## 5. Audio and metadata between video chunks
+### 4.7 Video whose frames delimit themselves: ProRes and AV1
+
+`scan/framed.rs` walks these codecs. The scan loop treats them like the NAL unit walker: the
+same frame-start probe, the same score thresholds (3 at a structural position, 4 in a blind
+search) and the same "the next frame is valid" bonus (+2, or +1 at the end of the data).
+
+**ProRes** (`apch`, `apcn`, `apcs`, `apco`, `ap4h`, `ap4x`). A sample is one frame. It starts
+with its size (4 bytes) and `icpf`, then the frame header and the picture header.
+
+| Check | Points |
+|---|---|
+| Frame header legal: header size 20–1024 bytes and room for both quantization matrices it declares, version 0 or 1, width and height not zero, chroma format 4:2:2 or 4:4:4, interlace mode 0–2, alpha type 0–2, reserved bits zero; frame size below the limit | 2 |
+| Picture header: its size (top 5 bits) at least 8, its data size inside the frame | +1 |
+| Picture size equals the frames found so far, or before any, the sample entry's | +1 |
+
+The frame-size limit is not taken from the healthy clip: a 1080p reference capped frames at
+4 MiB and lost every frame of a 5K recording. Until 16 frames are seen, the limit is 256 MiB;
+after that, four times the largest frame found (at least 4 MiB). A frame of another size than the frames before
+it ends the run. The healthy clip may have
+another size (a different recording mode): its size only adds a point, it does not decide.
+Every ProRes frame is a keyframe. The PCM chunks between frames are found as in section 5.2:
+both writer orders (DJI writes video then audio, Apple writes audio first) recover every
+sample in the tests.
+
+**AV1** (`av01` with `av1C`). A sample is one temporal unit: OBUs with a header and a LEB128
+size (temporal delimiters are removed in MP4). The walker reads a unit OBU by OBU:
+
+- every header is legal (forbidden and reserved bits zero, a type that exists, the size field
+  present, extension reserved bits zero), and every size fits;
+- a unit starts with a sequence header, metadata, a frame header or a frame OBU;
+- a sequence header parses completely and ends with its trailing bits. With `av1C` it must
+  equal the configuration OBU (3 points; 2 when it parses but differs). Without `av1C`, the
+  first in-band one is learned (3 points);
+- a frame or frame header parses up to `order_hint` (`codec/av1.rs`). A header that shows an
+  existing frame must end exactly with its trailing bits (3 points: 21 fixed bits). A shown
+  frame whose `order_hint` is the next one expected scores 3; other frames score 1. Expected
+  hints count shown frames: each shown frame or shown existing frame advances by one;
+- tile groups only follow a frame header OBU; padding only when another OBU follows it;
+  metadata needs a known type and its trailing bits;
+- the unit ends where a shown frame is followed by the next sequence header, metadata or
+  frame. A unit without a shown frame is rejected.
+
+A keyframe is a unit with a sequence header and a shown key frame. Display order is decode
+order. A unit with a weak score (under 3) continues a run only when another valid unit follows
+it.
+
+
 
 ### 5.1 AAC
 
@@ -266,6 +312,33 @@ of a channel are close (mean step < 0.6 × mean level), or the signal is quiet (
 the samples below 1/16 of full scale). Both byte orders and 16/24-bit samples are tried. Loud
 noise-like audio can fail; a failure is treated as "unknown", never as proof of video.
 
+### 5.5 AC-3, E-AC-3, Opus and APAC
+
+`scan/audio.rs`:
+
+- **AC-3** (`ac-3`, `dac3`). Each frame starts with `0B 77`; the sample rate code and frame
+  size code give its size; `bsid` is at most 8; sample rate and channel mode must match
+  `dac3`. The CRC over the frame after the sync word must be zero, so a chain of frames
+  confirms itself. One frame is one sample.
+- **E-AC-3** (`ec-3`, `dec3`). The same sync word and CRC, an 11-bit frame size, `bsid` 11–16.
+  Frames are grouped into samples of six blocks of substream 0 (one, two, three or six frames)
+  with the dependent substreams that follow them.
+- **Opus** (`Opus`, `dOps`). A packet starts with a TOC byte and carries no length; even a
+  decoder needs the length (CELT reads bits from both ends of the packet). Packets are split
+  only when every packet of the reference has one size (constant bit rate, `-vbr off`): each
+  packet must start with a TOC byte the reference's packets use. Variable-rate Opus chunks are
+  recognized (the first two bytes are ones the reference's chunks start with) and left out.
+- **APAC** (Apple Positional Audio, iPhone 16 and later). Apple does not publish the format.
+  The packets show no sync word or length field (the first two bytes of most packets are
+  `4B 18` or `4B 19`, but not of all). Packet boundaries are therefore not recovered: a chunk
+  is recognized by the bytes the reference's chunks start with, ends at the next frame or
+  another track's signature, and is left out. This keeps its bytes from the AAC search. The
+  output has no APAC track; the AAC track (stereo, recorded beside APAC) carries the sound.
+
+`learn_layout_from` reads the first two bytes of the reference's chunks and the first byte of
+its samples for Opus and APAC tracks (`TrackLayout::chunk_lead`, `sample_lead`). Without a
+layout, Opus and APAC chunks are not claimed.
+
 ## 6. The layout model
 
 `learn_layout` reads the reference's sample tables (no media bytes) and records:
@@ -368,8 +441,14 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
 
 ## 9. Known limits
 
-- Codecs: H.264 and HEVC video; AAC (LC; HE-AAC frames are found by their core syntax), PCM,
-  and the metadata kinds above. AV1, ProRes, VP9, MJPEG, Opus and AC-3 are not scanned yet.
+- Codecs: H.264, HEVC, ProRes and AV1 video; AAC (LC; HE-AAC frames are found by their core
+  syntax), PCM, AC-3, E-AC-3 and constant-rate Opus audio, and the metadata kinds above. VP9
+  and MJPEG are not scanned. Variable-rate Opus and APAC chunks are recognized and left out
+  (section 5.5).
+- AV1: an OBU without a size field (allowed for the last OBU of a sample) ends the walk; such
+  streams are not followed. A frame OBU followed by more tile groups (a frame split into
+  several tile groups) is not followed either. Spatial layers (several shown frames in one
+  unit) are not supported.
 - H.264 interlaced streams that store each field as its own access unit, FMO (slice groups),
   and `pic_order_cnt_type` 1 get weaker checks or no display order.
 - Without a layout: PCM chunk starts can include a short vendor header (Canon: 20 bytes);
@@ -377,8 +456,8 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
   signature is not found.
 - Fragmented MP4 (`moof`) is a different repair (`mp4/fragment.rs`, through `remux`); the
   scanner skips `moof` boxes it meets in the data.
-- Unknown audio codecs (Apple `apac`, Opus, AC-3) are not scanned; their bytes can end up next
-  to AAC chunks.
+- Audio codecs with no known structure (ALAC, MP3 in MP4, ...) are not scanned; their bytes
+  can end up next to AAC chunks.
 - Canon family B without a layout: stale buffer copies of a frame start, a few KiB before the
   real one, still win sometimes (22 misassigned video samples over 11 files).
 - Canon MP4 bodies with `repi` groups in templates mode: AAC and `cndm` are partly
@@ -399,8 +478,8 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
 - **Reference clips.** `Reference::open` reads ProRes and AV1 clips, and fragmented clips (their
   `moov` lists no samples; the sample durations come from `trex` or the first `moof`). MXF and
   MPEG-TS clips are refused with a message that names the format. When the clip's video is a
-  codec the scanner cannot follow yet (ProRes, AV1, VP9, ...), `generic_scan` fails with a
-  message that names the codec ("The video is Apple ProRes. Rebuilding a file without an index
-  works for H.264 and HEVC video so far ..."), not with "the healthy clip can't be read".
+  codec the scanner cannot follow yet (VP9, MJPEG, ...), `generic_scan` fails with a message
+  that names the codec ("The video is VP9. Rebuilding a file without an index works for H.264,
+  HEVC, Apple ProRes and AV1 video so far ..."), not with "the healthy clip can't be read".
 - A layout learned from the same clip that is being repaired is optimistic; the general-corpus
   report marks such runs `self-layout`.

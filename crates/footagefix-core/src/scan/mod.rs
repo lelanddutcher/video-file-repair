@@ -35,10 +35,12 @@
 //! ```
 
 pub mod aac;
+pub mod audio;
 pub mod avc_check;
 mod engine;
 pub mod entry;
 pub mod eval;
+pub mod framed;
 pub mod layout;
 pub mod meta;
 pub mod video;
@@ -58,7 +60,8 @@ use crate::read_at::ReadAt;
 
 pub use entry::{ScanKind, VideoKind};
 pub use layout::{
-    LayoutModel, TrackLayout, Transition, layout_from_samples, learn_layout, learn_layout_from,
+    LayoutModel, TrackLayout, Transition, layout_from_samples, lead_bytes, learn_layout,
+    learn_layout_from,
 };
 
 /// The reference parser's result, under the name the pipeline uses.
@@ -149,7 +152,7 @@ pub fn scan_with(
     let size = input.src.size();
     let range = input.range.start.min(size)..input.range.end.min(size);
     let layout = opts.layout.filter(|l| !l.is_empty());
-    // A video track in a codec the scanner cannot walk (AV1, ProRes, ...): its frames would
+    // A video track in a codec the scanner cannot walk (VP9, MJPEG, ...): its frames would
     // be read as junk and audio searched for blindly through all of them. Say so instead.
     if let Some(t) = input
         .tracks
@@ -166,7 +169,7 @@ pub fn scan_with(
                 vec![range]
             },
             notes: vec![format!(
-                "video codec {codec} cannot be scanned yet (H.264 and HEVC can)"
+                "video codec {codec} cannot be scanned yet (H.264, HEVC, ProRes and AV1 can)"
             )],
         });
     }
@@ -201,7 +204,29 @@ pub fn scan_with(
             }
         }
         v.cra_sync = opts.cra_is_sync.or(layout.and_then(|l| l.cra_is_sync));
-        video = Some((i, v));
+        video = Some((i, framed::VideoWalker::Nal(v)));
+    } else if let Some((
+        i,
+        ScanKind::Framed {
+            kind,
+            config,
+            width,
+            height,
+        },
+    )) = kinds.iter().enumerate().find(|(_, k)| k.is_video())
+    {
+        let mut v = framed::FramedScanner::new(*kind, config.as_deref(), *width, *height);
+        // A ProRes frame header is checked field by field, and a healthy clip of another
+        // picture size or quality has much smaller frames: no size cap from the reference.
+        if let Some(tl) = layout
+            .and_then(|l| l.tracks.get(i))
+            .filter(|_| *kind == framed::FramedKind::Av1)
+        {
+            if tl.max_sample > 0 {
+                v.max_frame = (tl.max_sample as u64 * 4).max(4 << 20);
+            }
+        }
+        video = Some((i, framed::VideoWalker::Framed(v)));
     }
     let cap = if opts.buffer_size == 0 {
         window::DEFAULT_CAPACITY

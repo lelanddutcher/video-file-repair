@@ -98,7 +98,21 @@ pub fn counting(vals: &[u32]) -> usize {
 /// True when `data` starts with eight big-endian counters that count up by one (a run of
 /// timecode samples).
 pub fn counters_at(data: &[u8]) -> bool {
-    data.len() >= 32 && tmcd_run(&data[..32])
+    if data.len() < 32 {
+        return false;
+    }
+    // Called at every frame position of long audio: no allocation, and most positions fail
+    // on the first pair.
+    let v = |i: usize| u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+    let (a, b) = (v(0), v(4));
+    if b != a.wrapping_add(1) && b != a {
+        return false;
+    }
+    let mut vals = [0u32; 8];
+    for (i, x) in vals.iter_mut().enumerate() {
+        *x = v(4 * i);
+    }
+    counting(&vals) == 7
 }
 
 fn gpmf_key_ok(k: &[u8]) -> bool {

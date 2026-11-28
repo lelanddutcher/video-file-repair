@@ -12,12 +12,13 @@ this file orders that work into phases and records the baseline numbers each pha
   scores each result out of 1000 and keeps the best.
 - **App:** the Tauri app still has only DATfix's Canon `.DAT` and memory-card flows.
 - **Merged:** `fix/scan-accuracy` (scan fixes).
-- **This branch:** `fix/engine-round2`, Phase 1 round 2: a data check under an intact index,
-  fragmented cuts, reference clips, messages.
+- **Merged:** `fix/engine-round2` (Phase 1 round 2).
+- **This branch:** `feat/prores-av1-audio`, Phase 2 items 1–3: ProRes and AV1 scanning; AC-3,
+  E-AC-3 and Opus audio; APAC and variable-bit-rate Opus are left out and reported.
 - **Sibling project:** DATfix (`lelanddutcher/dat-file-repair`) went public on 2026-11-27 as
   v0.1.0, with a notarized Mac installer. FootageFix's `canon_repi` strategy is DATfix's engine.
 
-## Current numbers (branch `fix/engine-round2`, 2026-11-28)
+## Current numbers (round 2 measured; Phase 2 projected, 2026-11-28)
 
 The full general corpus: 1,088 cases.
 - "Synthetic" cases are healthy camera clips that were damaged on purpose.
@@ -33,12 +34,28 @@ intact index (`zeroed_mid`), some intact frames cannot decode: they refer to a d
 until the next keyframe. The second figure counts those cases against the frames that can
 decode (intact frames minus the rest of each damaged GOP).
 
-| Measure | Baseline | Now | Target for a public beta |
-|---|---:|---:|---:|
-| Synthetic cases that pass all three | 215 / 895 (24 %) | 260 / 895 (29 %); 339 (38 %) with the decodable count for `zeroed_mid` | 70 % |
-| Real broken files with any usable output | 14 / 37 (38 %) | 15 / 37 (41 %) | 60 % |
-| Cases that score ≥ 900 with < 95 % of frames | 34 | 17 | 0 |
-| Timeouts at 10 minutes | 1 | 0 | 0 |
+| Measure | Baseline | Round 2 | Now (Phase 2) | Target for a public beta |
+|---|---:|---:|---:|---:|
+| Synthetic cases that pass all three | 215 / 895 (24 %) | 260 / 895 (29 %); 339 (38 %) with the decodable count for `zeroed_mid` | 287 / 895 (32 %); 366 (41 %) with the decodable count | 70 % |
+| Real broken files with any usable output | 14 / 37 (38 %) | 15 / 37 (41 %) | 21 / 37 (57 %) | 60 % |
+| Cases that score ≥ 900 with < 95 % of frames | 34 | 17 | 17 | 0 |
+| Timeouts at 10 minutes | 1 | 0 | 0 | 0 |
+
+"Now (Phase 2)" is round 2 plus a re-run of every case Phase 2 changes: the 27 ProRes cases,
+the 18 AV1 cases and the 8 iPhone cases with APAC audio (commit 4abe5ff). A full re-run of all
+1,088 cases at background priority was started and had not finished when this was written; CI
+gates paused it for most of the day. Its results replace this column when they land.
+
+Phase 2 cases, round 2 → now (all 45 ProRes and AV1 cases failed in round 2: the scan could not
+read their frames):
+
+| Group | Repaired | Every frame | Pass all three | Notes |
+|---|---:|---:|---:|---|
+| ProRes, damaged copies (4 originals) | 22 / 22 | 22 / 22 | 18 / 22 | The 4 misses are `zero_header` and `mdat_only` copies whose audio is 0.2–2 s off. |
+| ProRes, real | 5 / 5 | — | — | 4 pass every check in `AGENTS.md` (scores 999–1000); an iPhone ProRes copy scores 836 (5 AAC timing errors). |
+| AV1, damaged copies (9 originals) | 16 / 16 | 9 / 16 | 9 / 16 | Every `no_moov` copy is whole (950–1000). The 7 `zeroed_mid_no_moov` copies find frames again only at the next keyframe (501–786). |
+| AV1, real | 1 / 2 | — | — | An encode: 3,600 frames, score 999. A transcoder's temp file finds no frames: its encoder settings differ from the reference. |
+| iPhone with APAC audio (7 damaged copies) | 7 / 7 | 4 / 7 | 0 / 7 | Same as round 2, but scores rose from 565–1000 to 628–1000: A/V offsets fell from 0.2–0.65 s to 0–0.14 s and decode errors from 7–85 to 3–75. APAC is left out and reported; the errors left are AAC timestamp warnings. |
 
 By damage type (median score; share with full frames):
 
@@ -106,10 +123,13 @@ frames), ProRes and AV1 scanning (Phase 2), and MXF/MTS.
 
 Ordered by how often people search for each format and how much real footage we hold.
 
-1. **ProRes** (Apple, DJI, Atomos, iPhone). Frames are self-delimiting (`icpf`), so scanning is
-   reliable.
-2. **Audio codecs:** Opus, AC-3, and Apple `apac`.
-3. **AV1** (OBUs are self-delimiting).
+1. **ProRes** (Apple, DJI, Atomos, iPhone). Done (`feat/prores-av1-audio`): `icpf` frames,
+   PCM in both writer orders, the frames' own picture size, a half-written last frame left out.
+2. **Audio codecs.** Done: AC-3 and E-AC-3 (sync word, size, CRC) and constant-bit-rate Opus.
+   Blocked: Apple `apac` (no published specification; packets have no sync word or length)
+   and variable-bit-rate Opus (no packet length). Both tracks are left out and reported.
+3. **AV1.** Done: OBU and temporal-unit walk with sequence and frame header checks. Open:
+   resync after a zeroed block happens only at the next keyframe.
 4. **AVCHD `.MTS`/`.M2TS`** (Sony, Panasonic, Canon camcorders). MPEG-TS can re-synchronise
    itself: drop the bad packets and remux. This is cheaper than MXF and covers the camcorder
    searches (for example, the Canon Vixia `.DAT` question).

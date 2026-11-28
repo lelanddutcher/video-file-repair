@@ -217,15 +217,9 @@ fn unsupported_codec(codec: crate::FourCC, no_config: bool, detail: String) -> E
              so its frames cannot be read ({detail})."
         ));
     }
-    let plan = match &codec.0 {
-        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"av01" => {
-            " Support for it is planned."
-        }
-        _ => "",
-    };
     Error::Unsupported(format!(
-        "The video is {name}. Rebuilding a file without an index works for H.264 and HEVC video \
-         so far; {name} frames cannot be found yet.{plan}"
+        "The video is {name}. Rebuilding a file without an index works for H.264, HEVC, Apple \
+         ProRes and AV1 video so far; {name} frames cannot be found yet."
     ))
 }
 
@@ -288,12 +282,22 @@ impl Strategy for GenericScan {
             .video_track()
             .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?;
         let vf = vt.video.as_ref();
-        let codec = VideoCodec::from_config(
-            vt.codec,
-            vf.and_then(|v| v.config_kind),
-            vf.map_or(&[][..], |v| &v.config),
-        )
-        .map_err(|e| unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e))?;
+        // ProRes and AV1 frames delimit themselves and need no parameter sets; every other
+        // codec needs its NAL unit configuration.
+        let codec = if self_delimiting(vt.codec) {
+            None
+        } else {
+            Some(
+                VideoCodec::from_config(
+                    vt.codec,
+                    vf.and_then(|v| v.config_kind),
+                    vf.map_or(&[][..], |v| &v.config),
+                )
+                .map_err(|e| {
+                    unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e)
+                })?,
+            )
+        };
         let src = FileSource::open(&d.path)
             .map_err(|e| Error::io(format!("cannot open {}", d.path.display()), e))?;
         let start = d
@@ -304,9 +308,15 @@ impl Strategy for GenericScan {
             .as_ref()
             .and_then(|m| m.mdat.as_ref())
             .map_or(src.size(), |m| start + m.payload_in_file);
-        let end = payload_end
-            .min(src.size().saturating_sub(d.tail_zero_bytes))
-            .max(start);
+        // Zero bytes at the end of the file were never written, except that ProRes and AV1
+        // frames can end in zero padding: their frames carry exact sizes, so zeros are never
+        // taken for a frame, and the scan keeps the whole file.
+        let tail = if self_delimiting(vt.codec) {
+            0
+        } else {
+            d.tail_zero_bytes
+        };
+        let end = payload_end.min(src.size().saturating_sub(tail)).max(start);
         events(&PipelineEvent::Phase {
             strategy: self.id(),
             message: format!(
@@ -319,7 +329,7 @@ impl Strategy for GenericScan {
             src: &src,
             range: start..end,
             tracks: &templates,
-            nal_length_size: codec.length_size(),
+            nal_length_size: codec.as_ref().map_or(0, VideoCodec::length_size),
             reference: Some(&reference),
         };
         let id = self.id();
@@ -335,7 +345,11 @@ impl Strategy for GenericScan {
             },
             &ctx.cancel,
         )?;
-        let built = build_output(&reference, &templates, &codec, &src, &scan)?;
+        let mut scan = scan;
+        if codec.is_none() && vt.codec.0 != *b"av01" {
+            drop_unfinished_prores_frame(&src, &mut scan);
+        }
+        let built = build_output(&reference, &templates, codec.as_ref(), &src, &scan)?;
         // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
         // not its most common frame duration.
         let exact_video = exact_rate(&reference.tracks[built.video_index]);
@@ -356,7 +370,28 @@ impl Strategy for GenericScan {
                 video: (p.ref_track == built.video_index).then_some(&built.timing),
             })
             .collect();
-        let opts = MoovOptions::default();
+        // ProRes frames carry their picture size. A healthy clip recorded in another mode
+        // gives the wrong size: the rebuilt file takes the frames' own.
+        let mut opts = MoovOptions::default();
+        let mut size_note = None;
+        if codec.is_none() && vt.codec.0 != *b"av01" {
+            let first = scan.samples.iter().find(|s| s.track == built.video_index);
+            if let Some(h) = first.and_then(|s| src.read_vec(s.offset, 20).ok()) {
+                if h.len() == 20 && &h[4..8] == b"icpf" {
+                    let w = u16::from_be_bytes([h[16], h[17]]);
+                    let ht = u16::from_be_bytes([h[18], h[19]]);
+                    let entry = vf.map(|v| (v.width, v.height));
+                    if w > 0 && ht > 0 && entry != Some((w, ht)) {
+                        opts.picture_size = Some((w as u32, ht as u32));
+                        size_note = Some(format!(
+                            "the frames are {w}x{ht} pixels and the healthy clip's are {}; the \
+                             rebuilt file uses the frames' size",
+                            entry.map_or("unknown".into(), |(a, b)| format!("{a}x{b}"))
+                        ));
+                    }
+                }
+            }
+        }
         let (probe, _) = writer::build_moov_with(&reference, &outputs, 0, mtime, &opts)
             .map_err(Error::Unsupported)?;
         let payload_at = reference.ftyp.len() as u64 + probe.encoded_len() + 16;
@@ -392,7 +427,11 @@ impl Strategy for GenericScan {
         let zeros = zero_bytes(&src, &scan.unassigned, ZERO_SAMPLE_BUDGET)?;
         let media_bytes = (end - start).saturating_sub(zeros);
         let covered_bytes: u64 = scan.samples.iter().map(|s| s.size as u64).sum();
-        let bitrate_seconds = reference_byte_rate(&reference).map(|r| media_bytes as f64 / r);
+        // A healthy clip of another picture size has another data rate: it says nothing about
+        // how long this recording is.
+        let bitrate_seconds = reference_byte_rate(&reference)
+            .filter(|_| opts.picture_size.is_none())
+            .map(|r| media_bytes as f64 / r);
         let mut losses = Vec::new();
         let ref_videos = reference
             .tracks
@@ -408,6 +447,32 @@ impl Strategy for GenericScan {
                 ),
             ));
         }
+        for (ti, t) in reference.tracks.iter().enumerate() {
+            if t.kind == TrackKind::Video || built.plans.iter().any(|p| p.ref_track == ti) {
+                continue;
+            }
+            if t.handler.0 == *b"soun" {
+                let name = crate::diagnose::codec_name(t.codec);
+                let why = match &t.codec.0 {
+                    b"apac" => {
+                        " Apple does not publish the APAC format, so its packets cannot be found \
+                         without the index."
+                    }
+                    b"Opus" => {
+                        " Opus packets carry no length, so only constant-bit-rate Opus can be \
+                         split without the index."
+                    }
+                    _ => "",
+                };
+                losses.push(Loss::new(
+                    None,
+                    format!(
+                        "The {name} audio track could not be rebuilt and was left out; the video \
+                         and the other tracks were rebuilt.{why}"
+                    ),
+                ));
+            }
+        }
         if unassigned > 1 << 20 {
             losses.push(Loss::new(
                 None,
@@ -418,6 +483,7 @@ impl Strategy for GenericScan {
             ));
         }
         let mut notes = scan.notes.clone();
+        notes.extend(size_note);
         notes.push(format!(
             "codec settings from {} (scanner: {})",
             clip.display(),
@@ -552,11 +618,114 @@ pub struct Built {
     pub damaged: u64,
 }
 
+/// True for video codecs whose frames delimit themselves (ProRes, AV1): the scanner finds
+/// them without NAL unit settings, and display order is decode order.
+/// Zero bytes at the end of a ProRes frame's coded picture that mark it as only partly
+/// written. Whole frames end within a few bytes of their picture data size.
+const PRORES_UNFINISHED_ZEROS: u64 = 1024;
+
+/// True when the ProRes frame at `offset` was only partly written: its coded picture
+/// (picture header plus picture data) ends in a run of zero bytes. A camera that stops in the
+/// middle of a frame leaves the rest of it as the zeros it preallocated.
+pub fn prores_unfinished<R: ReadAt + ?Sized>(src: &R, offset: u64, size: u32) -> bool {
+    let Ok(h) = src.read_vec(offset, 10) else {
+        return false;
+    };
+    if h.len() < 10 || &h[4..8] != b"icpf" {
+        return false;
+    }
+    let ph = 8 + u16::from_be_bytes([h[8], h[9]]) as u64;
+    let Ok(p) = src.read_vec(offset + ph, 5) else {
+        return false;
+    };
+    if p.len() < 5 {
+        return false;
+    }
+    let pdata = u32::from_be_bytes([p[1], p[2], p[3], p[4]]) as u64;
+    let coded_end = (ph + pdata).min(size as u64);
+    if coded_end < ph + PRORES_UNFINISHED_ZEROS {
+        return false;
+    }
+    src.read_vec(
+        offset + coded_end - PRORES_UNFINISHED_ZEROS,
+        PRORES_UNFINISHED_ZEROS as usize,
+    )
+    .is_ok_and(|z| z.len() == PRORES_UNFINISHED_ZEROS as usize && z.iter().all(|&b| b == 0))
+}
+
+/// Leaves out the last ProRes frame when it was only partly written ([`prores_unfinished`]):
+/// it would decode with its lower part missing.
+fn drop_unfinished_prores_frame<R: ReadAt + ?Sized>(src: &R, scan: &mut ScanOutput) {
+    let Some(i) = scan.samples.iter().rposition(|s| {
+        src.read_vec(s.offset + 4, 4)
+            .is_ok_and(|t| t.as_slice() == b"icpf")
+    }) else {
+        return;
+    };
+    let s = &scan.samples[i];
+    if !prores_unfinished(src, s.offset, s.size) {
+        return;
+    }
+    let range = s.offset..s.offset + s.size as u64;
+    scan.samples.remove(i);
+    scan.unassigned.push(range);
+    scan.unassigned.sort_by_key(|r| r.start);
+    scan.notes.push(
+        "the last video frame was only partly written (its end is zeros) and was left out".into(),
+    );
+}
+
+/// Cuts audio that would play past the end of the video. A writer that puts audio ahead of
+/// the frames (Adobe renders, AVFoundation) leaves up to a few seconds of sound with no
+/// picture when the recording is cut off. Only PCM and fixed-duration tracks are cut; a
+/// track keeps at least one sample.
+fn trim_audio_to(plans: &mut [TrackPlan], reference: &Reference, video_seconds: f64) {
+    for p in plans.iter_mut() {
+        let t = &reference.tracks[p.ref_track];
+        if !matches!(t.kind, TrackKind::PcmAudio | TrackKind::CompressedAudio)
+            || !p.steps.is_empty()
+            || t.timescale == 0
+        {
+            continue;
+        }
+        let per = t.sample_delta as f64 / t.timescale as f64;
+        if per <= 0.0 {
+            continue;
+        }
+        let keep = ((video_seconds / per).ceil() as u64).max(1);
+        if keep >= p.sample_count {
+            continue;
+        }
+        let mut left = keep;
+        p.chunks.retain_mut(|c| {
+            if left == 0 {
+                return false;
+            }
+            c.samples = c.samples.min(left.min(u32::MAX as u64) as u32);
+            left -= c.samples as u64;
+            true
+        });
+        if p.fixed_size == 0 {
+            p.sizes.truncate(keep as usize);
+        }
+        p.sample_count = keep;
+    }
+}
+
+pub fn self_delimiting(codec: FourCC) -> bool {
+    matches!(
+        &codec.0,
+        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"av01"
+    )
+}
+
 /// Turns scanner output into one [`TrackPlan`] per track and the video timing tables.
+/// `codec` is `None` for self-delimiting codecs ([`self_delimiting`]): their keyframe flags
+/// come from the scan and display order is decode order.
 pub fn build_output<R: ReadAt + ?Sized>(
     reference: &Reference,
     templates: &[TrackTemplate],
-    codec: &VideoCodec,
+    codec: Option<&VideoCodec>,
     src: &R,
     scan: &ScanOutput,
 ) -> Result<Built> {
@@ -637,9 +806,30 @@ pub fn build_output<R: ReadAt + ?Sized>(
         .filter(|s| s.track == video_index)
         .map(|s| s.keyframe)
         .collect();
-    let mut analyzer = FrameAnalyzer::new(codec.clone());
     let mut frames: Vec<FrameInfo> = Vec::with_capacity(vp.sample_count as usize);
     let mut damaged = 0u64;
+    let Some(codec) = codec else {
+        let video_seconds = {
+            let t = &reference.tracks[video_index];
+            vp.sample_count as f64 * t.mean_delta / t.timescale.max(1) as f64
+        };
+        let mut plans = plans;
+        trim_audio_to(&mut plans, reference, video_seconds);
+        frames.extend(keyflags.iter().enumerate().map(|(i, &sync)| FrameInfo {
+            sync,
+            order: (0, i as i64),
+            ..Default::default()
+        }));
+        return Ok(Built {
+            timing: timing::video_timing(&frames),
+            plans,
+            video_index,
+            copy_start,
+            copy_end,
+            damaged,
+        });
+    };
+    let mut analyzer = FrameAnalyzer::new(codec.clone());
     for (i, (o, s)) in vp.sample_locations().enumerate() {
         let f = match analyzer.analyze(src, o, s) {
             Ok(f) => f,
@@ -668,6 +858,44 @@ pub fn build_output<R: ReadAt + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partly_written_last_prores_frame_is_left_out() {
+        use crate::scan::framed::tests::prores_frame;
+        let whole = prores_frame(20_000, 1920, 1080, 0x55);
+        let mut padded = prores_frame(20_000, 1920, 1080, 0x55);
+        // A whole frame may end in a few zero bytes.
+        padded[20_000 - 64..].fill(0);
+        let mut cut = prores_frame(20_000, 1920, 1080, 0x55);
+        cut[12_000..].fill(0);
+        assert!(!prores_unfinished(&whole, 0, 20_000));
+        assert!(!prores_unfinished(&padded, 0, 20_000));
+        assert!(prores_unfinished(&cut, 0, 20_000));
+
+        let mut data = whole.clone();
+        data.extend(&cut);
+        let sample = |offset| ScannedSample {
+            track: 0,
+            offset,
+            size: 20_000,
+            keyframe: true,
+            time_hint: None,
+        };
+        let mut scan = ScanOutput {
+            samples: vec![sample(0), sample(20_000)],
+            ..Default::default()
+        };
+        drop_unfinished_prores_frame(&data, &mut scan);
+        assert_eq!(scan.samples, vec![sample(0)]);
+        assert_eq!(scan.unassigned, vec![20_000..40_000]);
+        // A whole last frame stays.
+        let mut scan = ScanOutput {
+            samples: vec![sample(0)],
+            ..Default::default()
+        };
+        drop_unfinished_prores_frame(&data, &mut scan);
+        assert_eq!(scan.samples.len(), 1);
+    }
 
     fn video_track(timescale: u32, delta: u32, mean: f64) -> RefTrack {
         RefTrack {

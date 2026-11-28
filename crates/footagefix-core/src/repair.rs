@@ -894,6 +894,7 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
         // The camera that made the .DAT, when its records say; else the reference's own.
         model: lay.body.map(str::to_string),
         rotation: opts.rotation,
+        picture_size: None,
     };
     let (probe, _) =
         writer::build_moov_with(&reference, &outputs, 0, time, &moov_opts).map_err(bad_ref)?;
