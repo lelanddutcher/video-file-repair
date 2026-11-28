@@ -168,7 +168,10 @@ with its size (4 bytes) and `icpf`, then the frame header and the picture header
 | Picture header: its size (top 5 bits) at least 8, its data size inside the frame | +1 |
 | Picture size equals the frames found so far, or before any, the sample entry's | +1 |
 
-A frame of another size than the frames before it ends the run. The healthy clip may have
+The frame-size limit is not taken from the healthy clip: a 1080p reference capped frames at
+4 MiB and lost every frame of a 5K recording. Until 16 frames are seen, the limit is 256 MiB;
+after that, four times the largest frame found (at least 4 MiB). A frame of another size than the frames before
+it ends the run. The healthy clip may have
 another size (a different recording mode): its size only adds a point, it does not decide.
 Every ProRes frame is a keyframe. The PCM chunks between frames are found as in section 5.2:
 both writer orders (DJI writes video then audio, Apple writes audio first) recover every

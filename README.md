@@ -51,13 +51,18 @@ the broken file plus one healthy clip from the same camera.
 | Sony `.RSV` (unfinished recording) | Needs community samples | Not tested. |
 | Panasonic `.MDT` (unfinished recording) | Needs community samples | Not tested. Panasonic `.MOV`/`.MP4` copies without an index repair in the lab. |
 | Insta360 `.insv` | Partial | 2 real interrupted files repaired: a lens-00 `.insv` (score 749: 11,464 frames, 6:22, with AAC decode errors) and its `.lrv` proxy (score 872: 10,499 of about 10,629 frames, 10 AAC errors). Lab: index-less copies of every Insta360 mode recover every video frame and score 950–1000. Each lens is its own file; repair each with a healthy clip of the same lens. |
-| Blackmagic (`.braw`, ProRes `.mov`) | Needs community samples | ProRes and BRAW frames are not scanned yet. |
+| ProRes `.mov` without an index (renders, recorders, DJI, Apple) | **Works** | 4 real broken files pass every check: an unfinished 9.2 GB ProRes 422 HQ 5K render (1,219 frames, score 999), a cut-off ProRes proxy (504 frames, score 999; its half-written last frame is left out), and two unfinished Mac renders (score 1000). A fifth, an interrupted copy of an iPhone ProRes clip with AAC, recovers 1,275 frames with 5 audio timing errors (score 836). Lab: index-less copies of DJI and Apple ProRes clips (422 HQ, Standard, 4444) recover every frame with PCM audio in both writer orders. A healthy clip of another picture size still works: the frames' own size is used. |
+| AV1 `.mp4` without an index | Partial | 1 real unfinished AV1 encode repaired: 3,600 frames, no decode errors, score 999. A second, a transcoder's temporary file, is not: its encoder settings differ from every healthy clip we have. Lab: index-less copies of GoPro, DJI and Apple AV1 clips recover every frame. After a zeroed block, frames are found again only from the next keyframe, and the audio in between is lost. |
+| Blackmagic `.braw` | Needs community samples | BRAW frames are not scanned yet. |
 | Nikon, Fujifilm `.MOV`/`.MP4` (H.264/HEVC) | Needs community samples | Lab copies exist; not run in this release. |
 | Screen recorders and editors (H.264/HEVC renders that never finished) | Partial | 2 real unfinished renders: an H.264 Premiere render repaired (score 900); an HEVC proxy recovered all its frames but with decode errors (score 600). |
-| ProRes, AV1, MXF, fragmented MP4 (`moof`) | Not supported yet | FootageFix says so instead of guessing. |
+| MXF, ProRes RAW, VP9 | Not supported yet | FootageFix says so instead of guessing. |
 
-Codecs the frame scan understands: H.264 and HEVC video; AAC and PCM audio; GoPro, Apple,
-Sony and Canon metadata tracks. Details: [the scanner](docs/design/generic-scan.md).
+Codecs the frame scan understands: H.264, HEVC, ProRes and AV1 video; AAC, PCM, AC-3, E-AC-3
+and constant-bit-rate Opus audio; GoPro, Apple, Sony and Canon metadata tracks. Apple's spatial
+audio (APAC, on recent iPhones) and variable-bit-rate Opus cannot be split without the index:
+those tracks are left out, the report says so, and the video and the other tracks are still
+rebuilt. Details: [the scanner](docs/design/generic-scan.md).
 
 ## Usage
 

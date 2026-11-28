@@ -388,7 +388,15 @@ parameter sets, display order is decode order (no `ctts`), and the keyframe flag
 scan (every ProRes frame; AV1 samples with a sequence header and a shown key frame). A ProRes
 frame header holds the picture size. When it differs from the healthy clip's (a clip recorded in
 another mode), the output's `tkhd` and sample entry take the frames' size
-(`MoovOptions::picture_size`) and a note says so. A reference audio track that the scan could
+(`MoovOptions::picture_size`) and a note says so. The reference's data rate then says nothing
+about this recording's length, so the scorer does not use it as an estimate. A last ProRes
+frame whose coded picture ends in 1 KiB or more of zeros was only partly written (the camera or
+encoder stopped mid-frame): it is left out (`generic::prores_unfinished`), because it decodes
+with its lower part missing. Audio that would play past the last frame is cut at the video's
+end (`generic::trim_audio_to`): writers that put audio ahead of the frames (Adobe renders,
+AVFoundation) leave up to a few seconds of sound with no picture when a recording is cut off.
+This applies to ProRes and AV1 only for now; the H.264 and HEVC paths keep that audio. A
+reference audio track that the scan could
 not fill (Apple `apac`, variable-rate Opus) is left out of the output with a loss that names the
 codec; the video and the other tracks are still written.
 

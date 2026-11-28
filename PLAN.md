@@ -46,7 +46,10 @@ every check in `AGENTS.md` moves a format to "Works".
 | MP4/MOV with a zeroed block under an intact index | `remux` (data check, damaged GOPs left out) | Damaged copies (`zeroed_mid`) of 103 originals |
 | Fragmented MP4 cut in its last fragment | `remux` (`mp4/fragment.rs`) | Damaged copies of 3 fragmented originals |
 | MP4/MOV without index, H.264/HEVC + AAC/PCM | `generic_scan` | Damaged copies of 150+ originals; ffmpeg fixtures at 100 %; real: 2 Insta360 (872, 749), 1 DJI (899), 2 unfinished renders (900, 600) |
-| ProRes, AV1, MXF, BRAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
+| MP4/MOV without index, ProRes + PCM/AAC | `generic_scan` (self-delimiting `icpf` frames) | Damaged copies of 4 DJI and Apple originals (21 of 22 cases score 900–1000, every frame found); real: 4 pass every check (999–1000), 1 iPhone ProRes copy at 836 (AAC timing) |
+| MP4 without index, AV1 + AAC | `generic_scan` (OBU walk) | Damaged copies of 9 GoPro, DJI and Apple originals: every `no_moov` copy 950–1000, every frame; real: 1 encode at 999, 1 transcoder temp file fails (settings differ from the reference) |
+| AC-3, E-AC-3, constant-bit-rate Opus audio | `generic_scan` | ffmpeg fixtures only; no corpus file has them |
+| MXF, BRAW, ProRes RAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
 
 ## Open work
 
@@ -62,8 +65,14 @@ every check in `AGENTS.md` moves a format to "Works".
    two (one per lens or angle) rebuilds only the first and says so. Needs a real sample.
    Insta360 X-series files hold one lens each and are not affected.
 4. **MXF** (Sony XAVC Intra, Canon XF, broadcast cameras) is diagnosed but not repaired.
-5. **ProRes and AV1 scanning** (frame headers are self-delimiting: `icpf`, OBUs).
-6. **Sony `.RSV`, Panasonic `.MDT`, Blackmagic `.BRAW`/ProRes**: need real broken samples first.
+5. **Audio the scan cannot split, and AV1 after damage.**
+   - Apple APAC (spatial audio on recent iPhones) is blocked: Apple publishes no
+     specification, and its packets carry no sync word or length. The track is left out and
+     the report says so.
+   - Variable-bit-rate Opus is left out the same way; an Opus packet carries no length.
+   - After a zeroed block, the AV1 walk finds frames again only at the next keyframe; the
+     audio in between is lost (`zeroed_mid_no_moov` copies score 501–786).
+6. **Sony `.RSV`, Panasonic `.MDT`, Blackmagic `.BRAW`**: need real broken samples first.
 7. **Branding.** Name chosen; icon, banner and site are TODO. The app icons are DATfix's
    placeholders.
 8. Carried over from DATfix: real-Windows run, Windows code signing, Premiere Pro test
