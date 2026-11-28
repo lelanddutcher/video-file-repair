@@ -615,7 +615,7 @@ pub struct Built {
 pub fn self_delimiting(codec: FourCC) -> bool {
     matches!(
         &codec.0,
-        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"aprh" | b"aprn" | b"av01"
+        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"av01"
     )
 }
 

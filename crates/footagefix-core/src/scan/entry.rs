@@ -232,14 +232,12 @@ pub fn classify(t: &TrackTemplate) -> ScanKind {
                 .iter()
                 .any(|k| find_child(e, 86, k).is_some()),
         },
-        (_, b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" | b"aprh" | b"aprn") => {
-            ScanKind::Framed {
-                kind: super::framed::FramedKind::ProRes,
-                config: None,
-                width: be16(e, 32).unwrap_or(0),
-                height: be16(e, 34).unwrap_or(0),
-            }
-        }
+        (_, b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x") => ScanKind::Framed {
+            kind: super::framed::FramedKind::ProRes,
+            config: None,
+            width: be16(e, 32).unwrap_or(0),
+            height: be16(e, 34).unwrap_or(0),
+        },
         (_, b"av01") => ScanKind::Framed {
             kind: super::framed::FramedKind::Av1,
             config: find_child(e, 86, b"av1C").map(<[u8]>::to_vec),
