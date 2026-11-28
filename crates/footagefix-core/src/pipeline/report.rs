@@ -321,6 +321,12 @@ impl FixReport {
                 clock(total),
                 s.video_frames
             )
+        } else if !r.lost.is_empty() {
+            format!(
+                "Recovered {} ({} frames); some data was left out.",
+                clock(s.video_seconds),
+                s.video_frames
+            )
         } else {
             format!(
                 "Recovered {} ({} frames). Nothing that was recorded is missing.",
