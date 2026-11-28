@@ -50,7 +50,12 @@ impl Strategy for Remux {
             return not_applicable("the file has no readable index to rewrite");
         }
         if m.fragmented {
-            return not_applicable("fragmented files are not rewritten yet");
+            if !m.last_fragment_complete {
+                return applicable(
+                    "the file was cut inside its last fragment; the complete fragments are kept",
+                );
+            }
+            return not_applicable("every fragment is complete");
         }
         if !m.tracks.iter().any(|t| t.handler.0 == *b"vide") {
             return not_applicable("the index has no video track");
@@ -63,6 +68,12 @@ impl Strategy for Remux {
         }
         if m.offsets_wrapped {
             return applicable("32-bit offsets wrapped around 4 GiB");
+        }
+        if let Some(c) = m.data_check.as_ref().filter(|c| c.is_damaged()) {
+            return applicable(format!(
+                "the index points to {} damaged sample(s); they can be left out",
+                c.damaged_samples
+            ));
         }
         not_applicable("the index is complete and points inside the file")
     }
@@ -79,11 +90,20 @@ impl Strategy for Remux {
             .moov
             .as_ref()
             .ok_or(Error::Unsupported("no index".into()))?;
+        if d.mp4.as_ref().is_some_and(|m| m.fragmented) {
+            return trim_fragments(d, ctx, &src, moov, out, events);
+        }
         events(&PipelineEvent::Phase {
             strategy: self.id(),
             message: "rewriting the index".into(),
         });
-        let plan = remux::plan_remux(&src, d.ftyp.clone(), moov, src.size())
+        let damaged = d
+            .mp4
+            .as_ref()
+            .and_then(|m| m.data_check.as_ref())
+            .map(|c| c.damaged.clone())
+            .unwrap_or_default();
+        let plan = remux::plan_remux_dropping(&src, d.ftyp.clone(), moov, src.size(), &damaged)
             .map_err(|e| Error::Unsupported(format!("the index cannot be rewritten: {e}")))?;
         crate::volume::check_fits(&crate::volume::parent_dir(out), plan.output_size())?;
         src.sequential_hint(true);
@@ -111,14 +131,54 @@ impl Strategy for Remux {
         })?;
         let mut losses = Vec::new();
         let missing = plan.video_seconds_indexed - plan.video_seconds_kept;
-        if plan.video_frames_kept < plan.video_frames_indexed {
+        let gap_frames: usize = plan.dropped_gaps.iter().map(|g| g.frames).sum();
+        let tail_frames = plan.video_frames_indexed - plan.video_frames_kept - gap_frames;
+        if tail_frames > 0 && plan.video_frames_in_file < plan.video_frames_indexed {
             losses.push(Loss::new(
                 Some(missing),
                 format!(
                     "The last {} ({} frames) listed in the file's index are not in the file: \
                      the file was cut short.",
                     clock(missing),
-                    plan.video_frames_indexed - plan.video_frames_kept
+                    plan.video_frames_indexed - plan.video_frames_in_file
+                ),
+            ));
+        } else if tail_frames > 0 && missing > 0.0 {
+            losses.push(Loss::new(
+                Some(missing),
+                format!(
+                    "The last {} ({tail_frames} frames) were damaged and were left out.",
+                    clock(missing),
+                ),
+            ));
+        }
+        for g in &plan.dropped_gaps {
+            let lost = g.end_seconds - g.start_seconds;
+            losses.push(Loss::held(
+                lost,
+                format!(
+                    "{} of video from {} to {} ({} frames) was damaged and was left out; the \
+                     picture holds still there while the sound plays on.",
+                    clock(lost),
+                    clock(g.start_seconds),
+                    clock(g.end_seconds),
+                    g.frames
+                ),
+            ));
+        }
+        let audio_left_out: usize = plan
+            .kept
+            .iter()
+            .filter(|k| k.1.0 != *b"vide")
+            .filter_map(|k| damaged.iter().find(|(id, _)| *id == k.0))
+            .map(|(_, v)| v.len())
+            .sum();
+        if audio_left_out > 0 {
+            losses.push(Loss::new(
+                None,
+                format!(
+                    "{audio_left_out} damaged audio packet(s) were left out (a short silence at \
+                     each)."
                 ),
             ));
         }
@@ -146,7 +206,11 @@ impl Strategy for Remux {
             expected: Expectation {
                 frames: Some(plan.video_frames_kept as u64),
                 seconds: Some(plan.video_seconds_kept),
-                basis: "frames of the file's index that are inside the file".into(),
+                basis: if plan.dropped_gaps.is_empty() {
+                    "frames of the file's index that are inside the file".into()
+                } else {
+                    "frames of the file's index that are inside the file and undamaged".into()
+                },
                 ..Default::default()
             },
             losses,
@@ -155,6 +219,172 @@ impl Strategy for Remux {
             notes,
         }))
     }
+}
+
+/// Writes a fragmented file cut inside its last fragment: every complete fragment, and the part
+/// of the last one whose samples are in the file (`mp4::fragment`).
+fn trim_fragments(
+    d: &Diagnosis,
+    ctx: &Context,
+    src: &FileSource,
+    moov: &crate::mp4::atom::Atom,
+    out: &Path,
+    events: &mut dyn FnMut(&PipelineEvent),
+) -> Result<Outcome> {
+    use crate::mp4::fragment;
+    events(&PipelineEvent::Phase {
+        strategy: StrategyId::Remux,
+        message: "keeping the complete fragments".into(),
+    });
+    let boxes = crate::mp4::atom::scan_top_level(src)
+        .map_err(|e| Error::io(format!("cannot read {}", d.path.display()), e))?;
+    let defaults = fragment::trex_defaults(moov);
+    let tracks = d.mp4.as_ref().map(|m| m.tracks.clone()).unwrap_or_default();
+    let video = tracks
+        .iter()
+        .find(|t| t.handler.0 == *b"vide")
+        .map(|t| (t.track_id, t.timescale));
+    let timescales: Vec<(u32, u32)> = tracks.iter().map(|t| (t.track_id, t.timescale)).collect();
+    let mut read = |o: u64, n: usize| src.read_vec(o, n).ok();
+    let mut plan =
+        fragment::plan_trim(&boxes, src.size(), &defaults, video, &timescales, &mut read)
+            .map_err(|e| Error::Unsupported(format!("the fragments cannot be cut: {e}")))?;
+    // The movie extends header (`mehd`) gives the uncut length; players would show it. Turn it
+    // into free space (same size, so nothing moves).
+    if let Some(mb) = boxes.iter().find(|b| b.kind.0 == *b"moov") {
+        if let Some(bytes) = read(mb.offset, mb.size.min(64 << 20) as usize) {
+            if let Some(at) = fragment::find_child_box(&bytes, &[b"mvex", b"mehd"]) {
+                plan.patches
+                    .push((mb.offset + at as u64 + 4, b"free".to_vec()));
+            }
+            if let Some((vid, ts)) = video {
+                let (_, ticks) =
+                    fragment::count_track(&boxes, plan.copy_end, &defaults, vid, &mut read);
+                let kept = ticks as f64 / ts.max(1) as f64 - plan.video_seconds_lost.unwrap_or(0.0);
+                for (at, b) in fragment::cap_durations(&bytes, kept) {
+                    plan.patches.push((mb.offset + at as u64, b));
+                }
+            }
+        }
+    }
+    if plan.fragments_kept == 0 {
+        return Err(Error::Unsupported(
+            "the file was cut inside its first fragment: no complete fragment is left".into(),
+        ));
+    }
+    crate::volume::check_fits(&crate::volume::parent_dir(out), plan.copy_end)?;
+    src.sequential_hint(true);
+    copy_with_patches(
+        src,
+        out,
+        plan.copy_end,
+        &plan.patches,
+        &mut |done, total| {
+            events(&PipelineEvent::Progress {
+                strategy: StrategyId::Remux,
+                stage: "writing".into(),
+                done,
+                total,
+            });
+            !ctx.cancelled()
+        },
+    )
+    .inspect_err(|_| {
+        let _ = std::fs::remove_file(out);
+    })?;
+    let mut losses = Vec::new();
+    let mut frames = None;
+    let mut seconds = None;
+    if let Some((vid, ts)) = video {
+        let (n, ticks) = fragment::count_track(&boxes, plan.copy_end, &defaults, vid, &mut read);
+        // The last fragment's header was rewritten in the output; count it there.
+        let kept_n = n - plan.video_lost.min(n);
+        frames = Some(kept_n);
+        let lost_s = plan.video_seconds_lost.unwrap_or(0.0);
+        seconds = Some(ticks as f64 / ts.max(1) as f64 - lost_s);
+        if plan.video_lost > 0 {
+            losses.push(Loss::new(
+                Some(lost_s),
+                format!(
+                    "The last {} ({} frames) of the last fragment are not in the file: the file \
+                     was cut short.",
+                    clock(lost_s),
+                    plan.video_lost
+                ),
+            ));
+        }
+    }
+    let mut notes = vec![format!(
+        "{} complete fragment(s) kept; the last fragment keeps {} of its {} samples.",
+        plan.fragments_kept, plan.last_kept, plan.last_listed
+    )];
+    if plan
+        .patches
+        .iter()
+        .any(|p| p.1.get(4..8) == Some(b"free") && p.1.len() == 8)
+    {
+        notes.push(
+            "Whole-file indexes (sidx, mfra) were blanked; they described the uncut file.".into(),
+        );
+    }
+    Ok(Outcome::Candidate(Candidate {
+        strategy: StrategyId::Remux,
+        path: out.to_path_buf(),
+        expected: Expectation {
+            frames,
+            seconds,
+            basis: "frames of the fragments that are inside the file".into(),
+            ..Default::default()
+        },
+        losses,
+        dropped_bytes: src.size() - plan.copy_end,
+        detail: None,
+        notes,
+    }))
+}
+
+/// Copies `[0, end)` of `src` to a new file at `out`, with `patches` written over the copy.
+fn copy_with_patches(
+    src: &FileSource,
+    out: &Path,
+    end: u64,
+    patches: &[(u64, Vec<u8>)],
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<()> {
+    use std::io::Write;
+    let io = |e| Error::io(format!("cannot write {}", out.display()), e);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+        .map_err(io)?;
+    let mut w = std::io::BufWriter::with_capacity(1 << 20, file);
+    let mut buf = vec![0u8; 8 << 20];
+    let mut pos = 0u64;
+    while pos < end {
+        let n = (end - pos).min(buf.len() as u64) as usize;
+        src.read_exact_at(&mut buf[..n], pos)
+            .map_err(|e| Error::io("cannot read the input".to_string(), e))?;
+        for (at, bytes) in patches {
+            let (a, b) = (*at, at + bytes.len() as u64);
+            if b <= pos || a >= pos + n as u64 {
+                continue;
+            }
+            let from = a.max(pos);
+            let to = b.min(pos + n as u64);
+            buf[(from - pos) as usize..(to - pos) as usize]
+                .copy_from_slice(&bytes[(from - a) as usize..(to - a) as usize]);
+        }
+        w.write_all(&buf[..n]).map_err(io)?;
+        pos += n as u64;
+        if !progress(pos, end) {
+            drop(w);
+            let _ = std::fs::remove_file(out);
+            return Err(Error::Cancelled);
+        }
+    }
+    w.flush().map_err(io)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------

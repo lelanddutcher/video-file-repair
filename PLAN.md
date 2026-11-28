@@ -1,6 +1,7 @@
 # FootageFix — plan
 
-Status (2026-11-27): **bootstrap.** The engine and CLI repair MP4/MOV files with no index or a
+Status (2026-11-28): **bootstrap; Phase 1 round 2 done** (corpus numbers in `docs/roadmap.md`).
+The engine and CLI repair MP4/MOV files with no index or a
 cut-short index, and Canon `.DAT` files. The desktop app still has only the Canon `.DAT` flow.
 Branding is a placeholder (DATfix's icons).
 
@@ -25,7 +26,8 @@ the R5 Mark II, R5 and R3, 72 of 72 repairs passed) is in `docs/testing/corpus-r
 1. **Diagnose.** Read the box structure, find the `mdat`, look for an index, a Canon `repi`
    stream or a card image. About a second; reads only.
 2. **Try each strategy that applies**, in order:
-   `remux` (index present but lists data past the end) → `canon_repi` → `builtin_profile` →
+   `remux` (index present but lists data past the end, points at damaged data, or a fragmented
+   file cut in its last fragment) → `canon_repi` → `builtin_profile` →
    `generic_scan` (no index: `scan/` finds every frame and audio packet; a healthy clip from the
    same camera gives the codec settings and the chunk layout, `docs/design/generic-scan.md`) →
    `card_carve` → `salvage` (not built).
@@ -41,6 +43,8 @@ every check in `AGENTS.md` moves a format to "Works".
 |---|---|---|
 | Canon `.DAT` (R5 II, R5, R3) | `canon_repi` | 36 real files, 72/72 |
 | MP4/MOV cut short, index at the front | `remux` | 1 real cut-off copy (score 1000); damaged copies of iPhone, Canon, Panasonic originals |
+| MP4/MOV with a zeroed block under an intact index | `remux` (data check, damaged GOPs left out) | Damaged copies (`zeroed_mid`) of 103 originals |
+| Fragmented MP4 cut in its last fragment | `remux` (`mp4/fragment.rs`) | Damaged copies of 3 fragmented originals |
 | MP4/MOV without index, H.264/HEVC + AAC/PCM | `generic_scan` | Damaged copies of 150+ originals; ffmpeg fixtures at 100 %; real: 2 Insta360 (872, 749), 1 DJI (899), 2 unfinished renders (900, 600) |
 | ProRes, AV1, MXF, BRAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
 

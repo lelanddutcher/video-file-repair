@@ -98,6 +98,31 @@ H.264. More than one unit per window is tried only when the walk starts on a key
 least 64 KiB: from a chance unit inside PCM or timecode data, more tries bridged into the
 real frames and started 5 Canon copies too early.
 
+**Data check** (`diagnose/datacheck.rs`). An index can be complete while the data it points
+to is not: a card error or a failed copy can zero a block in the middle of the media data.
+When the `moov` is complete and not fragmented, the diagnosis reads a little of every sample
+it lists:
+
+- H.264/HEVC: the sample splits into length-prefixed NAL units that end exactly at the sample's
+  end, each with a legal header. Three zero bytes in a row cannot occur inside a NAL unit
+  (emulation prevention), so a 32-byte probe of zeros inside one is damage. Up to 2 GiB of
+  samples, units under 256 KiB are probed every 4 KiB and larger ones every 64 KiB. Above
+  2 GiB, probes are at least 256 KiB apart and at most 60 000 in all, each a 32-byte read. The
+  last probe of each unit sits at its end.
+- ProRes: the `size`/`icpf` frame header, then zero probes. Other video (AV1, VP9): zero probes.
+- AAC: the first 16 or the last 8 bytes all zero. Every AAC frame ends with a non-zero `ID_END`
+  byte.
+- PCM and metadata are not checked: zeros there are silence or padding and play.
+
+The reads are latency-bound, so 8 readers check blocks of 64 samples at once. A cold 4.5 GB
+file takes about 8 s at background priority on the Mac Studio (1 s when cached); one reader
+took 29 s and probes that pulled whole 32 KiB blocks did not finish in 30 s. The check stops
+after 30 s (`DataCheck.complete` = false). Damaged samples make the verdict
+`DamagedData` and are listed per track in `Mp4Facts.data_check` (runs of samples with their
+time and byte range). On the corpus's 146 healthy MP4/MOV originals it finds no damage; it finds
+the damage in 103 of 105 `zeroed_mid` copies (in the other two the zeros fall only on PCM
+samples, which play as silence).
+
 `Verdict.kind`: `Healthy`, `HealthyButHard` (plays elsewhere; this computer may not decode it,
 for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `DamagedIndex`, `Empty`,
 `NotAVideo`, `CardImage`, `Unsupported`.
@@ -150,7 +175,7 @@ Order (least invasive first):
 
 | # | Strategy | Applies when | Implementation |
 |---|---|---|---|
-| 1 | `remux` | MP4/MOV with a readable `moov` that is damaged: samples past the end of the file, 32-bit `stco` offsets that wrapped in a file over 4 GiB, `moov` after `mdat`. | Pure Rust (`mp4/remux.rs`): keep the `moov`, cut each track's tables to the samples inside the file, unwrap offsets, write `co64`, copy the payload. No ffmpeg. |
+| 1 | `remux` | MP4/MOV with a readable `moov` that is damaged: samples past the end of the file, 32-bit `stco` offsets that wrapped in a file over 4 GiB, `moov` after `mdat`, samples whose data the data check found damaged; or a fragmented MP4 cut inside its last fragment. | Pure Rust (`mp4/remux.rs`, `mp4/fragment.rs`): keep the `moov`, cut each track's tables to the samples inside the file and leave out damaged ones, unwrap offsets, write `co64`, copy the payload. A fragmented file keeps its complete fragments and gets its last one rebuilt. No ffmpeg. |
 | 2 | `canon_repi` | Canon `repi` index found. | Existing engine, `ReferenceSource` from the user (`File`, `Dir`) or `Auto`. |
 | 3 | `builtin_profile` | Canon `repi` found and a built-in profile may fit. | Existing engine, `ReferenceSource::Builtin`. |
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs track templates from a reference clip (P2.1) and the scanner (§8). Scans `payload_offset..` the end of the data. | Scanner output → `TrackPlan`s → existing `mp4::writer`. |
@@ -246,7 +271,32 @@ not losses.
 
 `--no-decode` turns ffmpeg off everywhere (diagnosis and scoring).
 
+Messages name the format the user gave. The engine's error texts were written for Canon `.DAT`
+files; `Error::user_message_for(kind)` rewords them for the input's format (`pipeline::file_kind`:
+the extension in capitals), so a failed MP4 says "This MP4 file can't be repaired yet", not
+".DAT".
+
 Remux details learned while building it:
+
+- **Damaged samples** (`remux::plan_remux_dropping`). A damaged video frame takes the rest of
+  its GOP with it: every frame up to the next keyframe (`stss`), and the leading pictures after
+  that keyframe (shown before it, so they refer to the frames before it). A damaged AAC packet
+  goes alone. Each left-out sample's duration is added to the kept sample before it, so every
+  kept sample keeps its time: the picture holds still over the gap and the sound plays on, in
+  sync, and the length does not change. Samples left out at the very start become an empty edit
+  (`elst` media time -1). Chunks are split where a left-out sample breaks them; `ctts`, `stss`,
+  `sdtp` and `sbgp` keep the kept samples' entries. The loss is reported with its time span
+  ("1.62 s of video from 16.40 s to 18.02 s (72 frames) was damaged and was left out"); such a
+  loss is `held`, so it does not add to the expected length in the summary.
+- **Fragmented MP4 cut inside its last fragment** (`fragment::plan_trim`). Every complete
+  `moof`+`mdat` is copied unchanged. The last `moof` is rebuilt with each `trun` cut to the
+  samples whose bytes are in the file, then padded with a `free` box to its old size, so every
+  data offset (relative to the `moof` or absolute) still points to the same bytes; its `mdat`
+  header gets the new size. Sound that would play past the video's end is cut too. `sidx`,
+  `mfra` and `mehd` (which describe the uncut file) become `free` boxes of the same size, and
+  the `mvhd`, `tkhd`, `mdhd` and single-edit `elst` durations are capped at the kept length.
+  When the cut falls inside the last `moof`, the file ends before it. The scorer counts a
+  fragmented file's samples from its fragments.
 
 - Cut B-frame video at a **display-closed** point: the largest prefix whose display times all
   come before every later frame's. Otherwise players drop the frames shown after missing ones.
@@ -365,7 +415,7 @@ that holds it exactly (30000 and 1001 for 29.97); the writer writes that timesca
   judged healthy; MXF and MTS reported unsupported; moov-less and truncated variants judged
   missing-index or truncated; 221 of 232 headerless H.264/HEVC/ProRes payloads recognized; no
   AV1 payload misread as H.264. Known gap: mid-file damage under a healthy index is not seen
-  without a full decode (`salvage` is a stub).
+  without a full decode (`salvage` is a stub). Fixed in round 2 by the data check (§3).
 - Remux of a cut ffmpeg MP4 (B-frames, AAC): every frame left in the index decodes.
 - `generic_scan` with an oracle scanner: the rebuilt file decodes every frame.
 

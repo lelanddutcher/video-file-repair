@@ -131,6 +131,12 @@ enum ProfilesAction {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
+    // Messages name the format of the file the user gave (MP4, MOV), not ".DAT".
+    let kind = match &cli.command {
+        Command::Fix(a) if a.input.is_file() => footagefix_core::pipeline::file_kind(&a.input),
+        Command::Diagnose(a) if a.input.is_file() => footagefix_core::pipeline::file_kind(&a.input),
+        _ => None,
+    };
     let result = match cli.command {
         Command::Inspect { dat } => run_inspect(&dat, json),
         Command::Fix(args) => match fix::run_fix(&args, json) {
@@ -178,7 +184,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            let m = e.user_message();
+            let m = e.user_message_for(kind.as_deref());
             if json {
                 emit_json(&serde_json::json!({
                     "event": "error", "kind": m.kind, "title": m.title, "message": m.message,

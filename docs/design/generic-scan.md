@@ -375,7 +375,8 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
 - Without a layout: PCM chunk starts can include a short vendor header (Canon: 20 bytes);
   recordings with several PCM tracks give no PCM; metadata with variable sizes and no
   signature is not found.
-- Fragmented MP4 (`moof`) is a different repair and is not handled here.
+- Fragmented MP4 (`moof`) is a different repair (`mp4/fragment.rs`, through `remux`); the
+  scanner skips `moof` boxes it meets in the data.
 - Unknown audio codecs (Apple `apac`, Opus, AC-3) are not scanned; their bytes can end up next
   to AAC chunks.
 - Canon family B without a layout: stale buffer copies of a frame start, a few KiB before the
@@ -392,8 +393,14 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
   none. Insta360 X-series cameras do not need it: they write each lens to its own file
   (`_00_` and `_10_`), each with one video track, and each file is repaired with a healthy
   clip of the same lens.
-- `Reference::open` (outside this module) rejects GoPro HERO6 originals ("track 5: stts has no
-  sample duration") and reports 16 bits for `in24` QuickTime v1 entries; the scan reads the
-  entry itself for PCM frame size, and the general test takes templates from the truth.
+- `Reference::open` (outside this module) reports 16 bits for `in24` QuickTime v1 entries; the
+  scan reads the entry itself for PCM frame size, and the general test takes templates from the
+  truth.
+- **Reference clips.** `Reference::open` reads ProRes and AV1 clips, and fragmented clips (their
+  `moov` lists no samples; the sample durations come from `trex` or the first `moof`). MXF and
+  MPEG-TS clips are refused with a message that names the format. When the clip's video is a
+  codec the scanner cannot follow yet (ProRes, AV1, VP9, ...), `generic_scan` fails with a
+  message that names the codec ("The video is Apple ProRes. Rebuilding a file without an index
+  works for H.264 and HEVC video so far ..."), not with "the healthy clip can't be read".
 - A layout learned from the same clip that is being repaired is optimistic; the general-corpus
   report marks such runs `self-layout`.

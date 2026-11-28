@@ -147,22 +147,31 @@ pub fn first_frame(path: &Path) -> Option<DecodeCheck> {
 /// `full` is set), else samples. `duration` is the video duration in seconds (for sampling).
 /// `None` when ffmpeg is not installed.
 pub fn decode_check(path: &Path, duration: f64, full: bool) -> Option<DecodeCheck> {
+    let c = decode_check_with(path, duration, full, true)?;
+    // An audio codec this ffmpeg has no decoder for (Apple `apac`) is not damage: check the
+    // video alone then.
+    if c.open_failed
+        && c.first_error
+            .as_deref()
+            .is_some_and(|e| e.contains("no decoder found"))
+    {
+        return decode_check_with(path, duration, full, false);
+    }
+    Some(c)
+}
+
+fn decode_check_with(path: &Path, duration: f64, full: bool, audio: bool) -> Option<DecodeCheck> {
     let ffmpeg = ffmpeg_path()?;
+    let audio_map: &[&str] = if audio { &["-map", "0:a?"] } else { &[] };
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if full || size <= FULL_DECODE_LIMIT || duration <= 10.0 {
         let out = run_with_timeout(
             ffmpeg_cmd(&ffmpeg)
                 .arg("-i")
                 .arg(path)
-                .args([
-                    "-map",
-                    "0:v?",
-                    "-map",
-                    "0:a?",
-                    "-nostats",
-                    "-progress",
-                    "pipe:1",
-                ])
+                .args(["-map", "0:v?"])
+                .args(audio_map)
+                .args(["-nostats", "-progress", "pipe:1"])
                 .args(["-f", "null", "-"]),
             Duration::from_secs(4 * 3600),
         );
@@ -186,7 +195,9 @@ pub fn decode_check(path: &Path, duration: f64, full: bool) -> Option<DecodeChec
                 .args(["-ss", &format!("{start:.3}")])
                 .arg("-i")
                 .arg(path)
-                .args(["-t", "2", "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]),
+                .args(["-t", "2", "-map", "0:v?"])
+                .args(audio_map)
+                .args(["-f", "null", "-"]),
             Duration::from_secs(600),
         );
         let c = check_from(out, DecodeCoverage::Sampled);
