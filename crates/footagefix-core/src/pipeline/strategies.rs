@@ -134,37 +134,46 @@ impl Strategy for Remux {
         let gap_frames: usize = plan.dropped_gaps.iter().map(|g| g.frames).sum();
         let tail_frames = plan.video_frames_indexed - plan.video_frames_kept - gap_frames;
         if tail_frames > 0 && plan.video_frames_in_file < plan.video_frames_indexed {
-            losses.push(Loss::new(
-                Some(missing),
-                format!(
-                    "The last {} ({} frames) listed in the file's index are not in the file: \
+            losses.push(
+                Loss::new(
+                    Some(missing),
+                    format!(
+                        "The last {} ({} frames) listed in the file's index are not in the file: \
                      the file was cut short.",
-                    clock(missing),
-                    plan.video_frames_indexed - plan.video_frames_in_file
-                ),
-            ));
+                        clock(missing),
+                        plan.video_frames_indexed - plan.video_frames_in_file
+                    ),
+                )
+                .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
+            );
         } else if tail_frames > 0 && missing > 0.0 {
-            losses.push(Loss::new(
-                Some(missing),
-                format!(
-                    "The last {} ({tail_frames} frames) were damaged and were left out.",
-                    clock(missing),
-                ),
-            ));
+            losses.push(
+                Loss::new(
+                    Some(missing),
+                    format!(
+                        "The last {} ({tail_frames} frames) were damaged and were left out.",
+                        clock(missing),
+                    ),
+                )
+                .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
+            );
         }
         for g in &plan.dropped_gaps {
             let lost = g.end_seconds - g.start_seconds;
-            losses.push(Loss::held(
-                lost,
-                format!(
-                    "{} of video from {} to {} ({} frames) was damaged and was left out; the \
+            losses.push(
+                Loss::held(
+                    lost,
+                    format!(
+                        "{} of video from {} to {} ({} frames) was damaged and was left out; the \
                      picture holds still there while the sound plays on.",
-                    clock(lost),
-                    clock(g.start_seconds),
-                    clock(g.end_seconds),
-                    g.frames
-                ),
-            ));
+                        clock(lost),
+                        clock(g.start_seconds),
+                        clock(g.end_seconds),
+                        g.frames
+                    ),
+                )
+                .with_span(g.start_seconds, g.end_seconds),
+            );
         }
         let audio_left_out: usize = plan
             .kept

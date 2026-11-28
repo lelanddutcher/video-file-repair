@@ -267,7 +267,8 @@ pub struct FixReport {
 Losses come from the winning strategy (truncated tail, damaged regions, unreadable sectors,
 samples past the end of the file) and from the estimate (recovered vs expected, only when the
 strategy had no index of its own). Trimmed audio, empty tail space and dropped boxes are notes,
-not losses.
+not losses. A loss whose place in the recording is known carries `span: [from, to]` in seconds
+(`remux`: a damaged stretch left out, or the cut-off tail); the app draws it on a timeline.
 
 `--no-decode` turns ffmpeg off everywhere (diagnosis and scoring).
 
@@ -315,7 +316,14 @@ with `--json`:
 `strategy_failed {strategy, reason}`, `scored {strategy, score}`,
 `chosen {strategy, output}`, then the CLI prints `result {fix: FixReport}`.
 
-Canon engine events are translated into `phase`/`progress`/`note`.
+Canon engine events are translated into `phase`/`progress`/`note`. Before it scores a
+candidate, the runner sends `phase {strategy, message: "Checking that the result plays"}`; the
+decode check stops when the run is cancelled (`score::measure_until`), and the run then deletes
+every candidate and ends with `Cancelled`.
+
+The desktop app's general flow (`app/src-tauri/src/engine/general.rs`) calls
+`pipeline::diagnose_and_plan` and `pipeline::fix` directly and turns these events into one
+progress line per strategy and stage.
 
 ## 8. Interface for the unindexed scanner (`src/scan/`, other agent)
 

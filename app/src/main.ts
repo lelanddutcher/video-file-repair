@@ -20,6 +20,7 @@ import { api, asAppError, type AppError, type AppInfo, type CardScanView, type D
 import { card, initCard, openCard, renderCard, scanImage, makeImage, scanDirect, cancelJob as cancelCardJob, repairAll as cardRepairAll } from "./card";
 import * as fmt from "./format";
 import { h, type Child } from "./dom";
+import { addPaths as addGeneralPaths, devGeneralRun, initGeneral, renderGeneral } from "./general";
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -86,8 +87,11 @@ const state = {
   /** Unfinished files from a repair that was killed, found next to the outputs. */
   partials: [] as PartialView[],
   partialsNote: null as string | null,
-  /** "card" shows the "Recover from a memory card" screens. */
-  view: "main" as "main" | "card",
+  /** "general" is the main screen (any video, general.ts); "main" is the Canon .DAT flow;
+   *  "card" shows the "Recover from a memory card" screens. */
+  view: "general" as "general" | "main" | "card",
+  /** The screen the card screens go back to. */
+  cardFrom: "general" as "general" | "main",
   /** Shown above the list after recordings were copied off a card. */
   cardNote: null as { text: string; problems: string[]; clipsDir: string | null } | null,
   /** Ids of <details> sections the person opened, so a re-render keeps them open. */
@@ -427,10 +431,16 @@ function render() {
   const focusedId = (document.activeElement as HTMLElement | null)?.id;
   const header = h("header", { class: "top" }, [
     h("h1", {}, state.info.name),
-    h("p", { class: "lede" }, "Get back the video from a Canon .DAT file. Your original file is never changed."),
+    h(
+      "p",
+      { class: "lede" },
+      state.view === "main"
+        ? "Get back the video from a Canon .DAT file. Your original file is never changed."
+        : "Repair a broken video from any camera, phone or drone. Nothing is uploaded, and your original file is never changed.",
+    ),
   ]);
   const footer = h("footer", { class: "foot" }, [
-    `Free and open source · Not affiliated with Canon`,
+    `Free and open source · Not affiliated with any camera maker`,
     state.info.version ? h("span", { class: "muted" }, ` · v${state.info.version}`) : null,
     renderAbout(),
   ]);
@@ -439,8 +449,17 @@ function render() {
     if (focusedId) document.getElementById(focusedId)?.focus();
     return;
   }
+  if (state.view === "general") {
+    const sections = [header, renderCheckerMissing(), ...renderGeneral(), footer];
+    root.replaceChildren(...sections.filter((x): x is HTMLElement => x !== null));
+    if (focusedId) document.getElementById(focusedId)?.focus();
+    return;
+  }
   const sections: (HTMLElement | null)[] = [
     header,
+    state.repairing
+      ? null
+      : h("div", { class: "back-row" }, [h("button", { id: "back-general", class: "link", type: "button", onclick: () => showGeneral() }, "← Repair any video")]),
     renderCheckerMissing(),
     renderFiles(),
     state.items.some((i) => i.summary) ? renderReference() : null,
@@ -491,9 +510,18 @@ function renderFiles(): HTMLElement {
   ]);
 }
 
-function enterCard(opts: { lookingFor?: string; hintPath?: string }) {
+function enterCard(opts: { lookingFor?: string; hintPath?: string; image?: string }) {
+  if (state.view !== "card") state.cardFrom = state.view;
   state.view = "card";
   openCard(opts);
+  if (opts.image) void scanImage(opts.image);
+}
+
+/** Back to the main "any video" screen. */
+function showGeneral() {
+  state.view = "general";
+  render();
+  window.scrollTo(0, 0);
 }
 
 /** Where the files in the list came from, after a card recovery. */
@@ -1103,12 +1131,37 @@ async function start() {
     spinner,
     os: () => state.info.os,
     close: () => {
-      state.view = "main";
+      state.view = state.cardFrom;
       render();
       window.scrollTo(0, 0);
     },
     repair: repairFromCard,
     devScreen,
+  });
+  initGeneral({
+    render,
+    scheduleRender,
+    announce,
+    toast: showToast,
+    detailsBox,
+    progressBar,
+    spinner,
+    os: () => state.info.os,
+    checkerFound: () => state.info.checker.found,
+    dragging: () => state.dragging,
+    openCard: (image) => {
+      enterCard({ image });
+      render();
+    },
+    openDat: (paths) => {
+      state.view = "main";
+      render();
+      window.scrollTo(0, 0);
+      if (paths.length) void addPaths(paths);
+    },
+    devScreen,
+    setDevPause: (ms) => (devPauseMs = ms),
+    report: (line) => api.devReport(line),
   });
   try {
     state.info = await api.appInfo();
@@ -1132,7 +1185,8 @@ async function start() {
       } else if (p.type === "drop") {
         state.dragging = false;
         render();
-        void addPaths(p.paths);
+        if (state.view === "general") void addGeneralPaths(p.paths);
+        else if (state.view === "main") void addPaths(p.paths);
       } else {
         state.dragging = false;
         render();
@@ -1158,6 +1212,12 @@ async function devAutorun() {
     await devCardRun(cfg.card);
     return;
   }
+  if (cfg.general) {
+    await devGeneralRun(cfg.general);
+    return;
+  }
+  // The Canon .DAT flow.
+  state.view = "main";
   if (cfg.outDir) state.outDir = cfg.outDir;
   if (cfg.reference === "builtin") state.refChoice = { kind: "builtin" };
   else if (cfg.reference) {
@@ -1165,7 +1225,7 @@ async function devAutorun() {
     state.refChoice = isClip ? { kind: "file", path: cfg.reference } : { kind: "folder", path: cfg.reference };
   }
   devPauseMs = cfg.pauseMs ?? 0;
-  await addPaths(cfg.dats);
+  await addPaths(cfg.dats ?? []);
   // Wait until every file is read and has a reference result.
   await waitUntilReady();
   for (const i of state.items) {

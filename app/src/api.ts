@@ -259,7 +259,8 @@ export const api = {
 
 /** Test hook settings (see `dev_autorun` in commands.rs). */
 export interface DevAutorun {
-  dats: string[];
+  /** .DAT files for the Canon .DAT flow. */
+  dats?: string[];
   /** A clip, a folder to search, or "builtin". */
   reference?: string;
   /** Press "Delete them" when unfinished files from a killed repair are found. */
@@ -280,6 +281,8 @@ export interface DevAutorun {
   pauseMs?: number;
   /** Drive the "Recover from a memory card" flow instead (see card.ts). */
   card?: DevCardRun;
+  /** Drive the general "any video" flow instead (see general.ts). */
+  general?: DevGeneralRun;
 }
 
 export interface DevCardRun {
@@ -296,6 +299,131 @@ export interface DevCardRun {
   /** Press "Repair all" (default true). */
   repair?: boolean;
   /** Press Cancel this many milliseconds after the scan starts. */
+  cancelAfterMs?: number;
+  /** Wait this long on each screen, after announcing it, so a script can take a screenshot. */
+  pauseMs?: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Any video: diagnose and repair with the repair pipeline (src-tauri/src/engine/general.rs)
+// ---------------------------------------------------------------------------------------------
+
+export interface MethodView {
+  id: string;
+  /** Plain name, e.g. "Fix the file's table of contents". */
+  label: string;
+  state: "ready" | "needsClip" | "no";
+  why: string;
+}
+
+export interface Unsupported {
+  name: string;
+  message: string;
+  /** The community-samples issue form. */
+  link: string;
+}
+
+export interface FileDiagnosis {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  status: "broken" | "healthy" | "unsupported" | "empty" | "notVideo" | "cardImage";
+  headline: string;
+  explanation: string;
+  format: string;
+  camera: string | null;
+  picture: string | null;
+  sound: string | null;
+  expectedSeconds: number | null;
+  canRepair: boolean;
+  clipNeed: "no" | "needed" | "helps";
+  clipWhy: string | null;
+  clip: string | null;
+  clipFound: boolean;
+  unsupported: Unsupported | null;
+  warnings: string[];
+  methods: MethodView[];
+  technical: string;
+}
+
+export type FixProgress =
+  | { type: "methodStarted"; method: string; label: string }
+  | { type: "stage"; method: string; label: string }
+  | { type: "step"; method: string; done: number; total: number; unit: "bytes" | "frames" }
+  | { type: "scored"; method: string; score: number; complete: boolean }
+  | { type: "methodFailed"; method: string; reason: string }
+  | { type: "methodSkipped"; method: string; reason: string }
+  | { type: "previews" };
+
+export interface LostView {
+  message: string;
+  seconds: number | null;
+  from: number | null;
+  to: number | null;
+  held: boolean;
+}
+
+export interface Preview {
+  label: string;
+  atSeconds: number;
+  /** A data: URL, or null when the frame could not be extracted. */
+  image: string | null;
+}
+
+export interface AttemptView {
+  id: string;
+  label: string;
+  state: "won" | "scored" | "failed" | "skipped";
+  score: number | null;
+  note: string;
+  explain: string[];
+}
+
+export interface FixOutcome {
+  result: "repaired" | "healthy" | "failed";
+  output: string | null;
+  quality: { level: "full" | "mostly" | "partly"; label: string } | null;
+  headline: string;
+  recoveredSeconds: number | null;
+  expectedSeconds: number | null;
+  videoFrames: number | null;
+  lost: LostView[];
+  leftOut: string[];
+  decodeErrors: number | null;
+  previews: Preview[];
+  attempts: AttemptView[];
+  summary: string[];
+  error: AppError | null;
+  details: string;
+}
+
+export interface OutputPlan {
+  output: string;
+  problem: AppError | null;
+}
+
+export const generalApi = {
+  expandPaths: (paths: string[]) => invoke<string[]>("expand_paths", { paths }),
+  diagnose: (path: string, clip: string | null) => invoke<FileDiagnosis>("diagnose_file", { path, clip }),
+  planOutput: (input: string, dir: string | null, taken: string[]) => invoke<OutputPlan>("plan_output", { input, dir, taken }),
+  fix: (job: string, input: string, clip: string | null, output: string, onProgress: (p: FixProgress) => void) =>
+    invoke<FixOutcome>("fix_file", { job, input, clip, output, progress: new Channel<FixProgress>(onProgress) }),
+  saveAs: (from: string, to: string, input: string) => invoke<string>("save_repaired_as", { from, to, input }),
+};
+
+/** Test hook for the general flow (FOOTAGEFIX_DEV_AUTORUN `{"general": {...}}`). */
+export interface DevGeneralRun {
+  /** Files or folders to drop. */
+  files: string[];
+  /** A healthy clip to choose when the diagnosis asks for one. */
+  clip?: string;
+  /** Folder for the repaired files. */
+  outDir?: string;
+  /** Press Repair (default true). */
+  repair?: boolean;
+  /** Keep the "diagnosing" screen up this long (it is otherwise too quick to capture). */
+  holdDiagnosingMs?: number;
+  /** Press Cancel this many milliseconds after Repair. */
   cancelAfterMs?: number;
   /** Wait this long on each screen, after announcing it, so a script can take a screenshot. */
   pauseMs?: number;

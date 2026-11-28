@@ -53,6 +53,9 @@ users are expected to install ffmpeg themselves.
   - decoders for the formats FootageFix repairs: H.264, HEVC, ProRes, AV1, MPEG-2, MPEG-4, MJPEG,
     DNxHD, AAC, AC-3, E-AC-3, Opus, MP3, ALAC, FLAC and PCM;
   - the `null` output, and the two encoders it needs (`wrapped_avframe`, `pcm_s16le`);
+  - the JPEG encoder (`mjpeg`) and the `image2pipe` output, for the two preview frames the
+    result screen shows (`ffmpeg -ss <t> -i out.mp4 -frames:v 1 -c:v mjpeg -f image2pipe -`).
+    It is FFmpeg's own LGPL code and needs no library;
   - the filters ffmpeg inserts on its own (format conversion, resampling).
 - `--disable-autodetect` keeps the build from picking up whatever libraries the build machine
   happens to have. That makes it repeatable.
@@ -88,7 +91,8 @@ about 26 MB to about 61 MB, and its `.dmg` is about 22 MB.
 ### Adding a decoder
 
 Add it to `COMPONENTS` in the script and to the configure line in `THIRD_PARTY_NOTICES.md`.
-Never add an encoder, a GPL component (`libx264`, `libx265`, …) or a non-free one (`libfdk_aac`).
+Never add a video or audio encoder beyond the preview's JPEG encoder, a GPL component
+(`libx264`, `libx265`, …) or a non-free one (`libfdk_aac`).
 `--enable-gpl` or `--enable-nonfree` would change the license of the whole build. The CI check
 fails if either appears in `ffmpeg -buildconf`.
 

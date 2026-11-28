@@ -81,9 +81,11 @@ Run `footagefix --help` or `footagefix <command> --help` for every option. Add `
 machine-readable output, `--keep-candidates` to keep every method's result, `--try-all` to run
 every method even after one recovered everything.
 
-**App.** The desktop app (macOS and Windows) currently has the Canon `.DAT` flow: drop the
-`.DAT` (or the card folder), press **Repair**. MP4/MOV repair in the app is planned
-([PLAN.md](PLAN.md)). The [user guide](docs/user/guide.md) walks through the app.
+**App.** The desktop app (macOS and Windows): drop the broken video (or a folder of them) and
+press **Repair**. The app says what is wrong in plain words, asks for a healthy clip from the
+same camera only when one is needed, and shows preview frames and what was lost. The Canon
+`.DAT` screens with every option and **Recover from a memory card…** are one click away. The
+[user guide](docs/user/guide.md) walks through the app.
 
 ## Why a healthy clip is needed
 

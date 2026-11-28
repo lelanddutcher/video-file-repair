@@ -2,7 +2,8 @@
 
 Status (2026-11-28): **bootstrap; Phase 1 round 2 done** (corpus numbers in `docs/roadmap.md`).
 The engine and CLI repair MP4/MOV files with no index or a
-cut-short index, and Canon `.DAT` files. The desktop app still has only the Canon `.DAT` flow.
+cut-short index, and Canon `.DAT` files. The desktop app's main screen takes any video
+(`feat/app-general-repair`); the Canon `.DAT` and memory-card flows stay reachable from it.
 Branding is a placeholder (DATfix's icons).
 
 ## Goal
@@ -53,8 +54,11 @@ every check in `AGENTS.md` moves a format to "Works".
 
 ## Open work
 
-1. **App: general repair.** Add an MP4/MOV flow to the desktop app on top of `pipeline::fix`
-   (drop any file, show the diagnosis and the scored candidates).
+1. **App: general repair.** Built (`feat/app-general-repair`): one drop zone for any file or
+   folder, the diagnosis in plain words, a healthy clip asked for only when needed, progress per
+   strategy with Cancel, and a result with preview frames, lost time on a timeline and every
+   strategy's score under "Details". Open: batch over a whole card image for non-Canon cameras
+   (a dropped folder works).
 2. **AAC boundaries without full parsing.** A chance frame boundary inside an AAC frame
    (end bits and a plausible next frame) still splits or merges a few frames: 3 of 10 637 on
    the iPhone XS copy (13 decode errors), 2 decode errors each on the DJI modes whose frame

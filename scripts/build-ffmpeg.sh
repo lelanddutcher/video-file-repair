@@ -3,7 +3,8 @@
 #
 # Why: the app checks every repair by decoding it with ffmpeg (`docs/design/pipeline.md` §5).
 # Most users have no ffmpeg, so the app carries its own. The build is decode-only: no encoders
-# except the two the `-f null` output needs, no network, no GPL or non-free code. The license
+# except the two the `-f null` output needs and the JPEG encoder for the result screen's preview
+# frames, no network, no GPL or non-free code. The license
 # duties are in `docs/dev/ffmpeg-bundling.md`.
 #
 # Usage: scripts/build-ffmpeg.sh <target> [out-dir]
@@ -47,8 +48,8 @@ COMPONENTS=(
   --disable-shared --enable-static --enable-libdav1d
   --enable-protocol=file,pipe
   --enable-demuxer=mov,mxf,h264,hevc,obu,aac,ac3,eac3,mp3,wav
-  --enable-muxer=null
-  --enable-encoder=wrapped_avframe,pcm_s16le
+  --enable-muxer=null,image2pipe
+  --enable-encoder=wrapped_avframe,pcm_s16le,mjpeg
   --enable-decoder=h264,hevc,prores,libdav1d,mpeg2video,mpeg4,mjpeg,dnxhd
   --enable-decoder=aac,ac3,eac3,opus,mp3,alac,flac
   --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be

@@ -671,3 +671,31 @@ Notes from turning the Canon engine into "diagnose → strategies → score → 
 - `footagefix diagnose` over the 1,395-file general corpus took under 1 s per file (largest 32 GB
   Canon `.DAT`: 0.98 s). Running it over a large mixed corpus found three wrong verdicts in an
   hour that synthetic tests had not.
+
+## General repair flow in the app (2026-11-28)
+
+The app's main screen (`app/src/general.ts`, `app/src-tauri/src/engine/general.rs`) runs the
+repair pipeline on any file. Notes from building it:
+
+- **Use the pipeline's own plan to decide what to ask.** `diagnose_and_plan` already says, per
+  strategy, `Applicable`, `NeedsReference` or `NotApplicable`. "Needs a healthy clip" is
+  "nothing applies, and something needs a reference"; "a clip would help" is "something applies,
+  and something else needs a reference". The page never guesses from the container.
+- **A sibling clip may be damaged.** With `ReferenceSource::Auto`, `generic_scan` takes the
+  first same-extension file next to the input whose index opens. In the general corpus the
+  siblings are other damaged copies, so test the "needs a clip" screen on a copy in a folder of
+  its own.
+- **The engine's tolerance decides "Fully recovered".** The report adds an estimate loss only
+  when the gap is over 2 % or 1 s; the page's label uses the same rule, else a scan that
+  recovered everything reads "Mostly recovered (about 24.4 s of 25.1 s)".
+- **Preview frames need an encoder.** The bundled ffmpeg was decode-only, so it could not write
+  a JPEG. The build now adds FFmpeg's own `mjpeg` encoder and the `image2pipe` output
+  (`docs/dev/ffmpeg-bundling.md`). Frames go to the page as `data:` URLs; nothing is written to
+  disk.
+- **Dev hook.** `FOOTAGEFIX_DEV_AUTORUN='{"general": {...}}'` drives this flow (`DevGeneralRun`
+  in `app/src/api.ts`): `files` (files or folders), `clip` (chosen when the diagnosis asks for
+  one), `outDir`, `repair`, `holdDiagnosingMs` (keeps the quick "Checking the file…" screen up),
+  `cancelAfterMs` and `pauseMs`. With `pauseMs` it announces `empty`, `diagnosing`, `diagnosed`,
+  `clip-chosen`, `repairing`, `done` and `done-bottom`. `FOOTAGEFIX_DEV_SLOW_MS=500` keeps the
+  progress bar on screen for small files. A scripted run without a bundle uses `cargo tauri
+  build --debug --no-bundle` (a plain `cargo build` loads the page from the dev server).

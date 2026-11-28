@@ -16,6 +16,7 @@ use tauri::{AppHandle, State};
 use crate::engine::card::{
     self, CardDevice, CardProgress, CardScanView, CardSession, PreparedCard,
 };
+use crate::engine::general::{self, FileDiagnosis, FixOutcome, FixProgress};
 use crate::engine::{
     self, AppError, AppResult, Capabilities, DatIndex, DatSummary, PartialView, Progress,
     ReferenceMatch, RepairChoices, RepairOutcome,
@@ -311,6 +312,79 @@ pub fn cancel_job(state: State<'_, AppState>, job: String) {
     if let Some(flag) = state.jobs.lock().unwrap().get(&job) {
         flag.store(true, Ordering::SeqCst);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Any video: diagnose and repair with the repair pipeline (engine/general.rs)
+// ---------------------------------------------------------------------------------------------
+
+/// Dropped files stay as they are; dropped folders become the videos inside them.
+#[tauri::command]
+pub async fn expand_paths(paths: Vec<PathBuf>) -> AppResult<Vec<PathBuf>> {
+    background(move || Ok(general::expand(&paths))).await
+}
+
+/// Diagnoses one file. `clip` is a healthy clip the person chose.
+#[tauri::command]
+pub async fn diagnose_file(path: PathBuf, clip: Option<PathBuf>) -> AppResult<FileDiagnosis> {
+    background(move || general::diagnose_file(&path, clip.as_deref())).await
+}
+
+/// Where a repaired file goes, and what stops it from being saved there.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputPlan {
+    output: PathBuf,
+    problem: Option<AppError>,
+}
+
+/// A free output name (never the input, never an existing file) and its disk checks.
+#[tauri::command]
+pub async fn plan_output(
+    input: PathBuf,
+    dir: Option<PathBuf>,
+    taken: Vec<PathBuf>,
+) -> AppResult<OutputPlan> {
+    background(move || {
+        let output = general::suggest_output(&input, dir.as_deref(), &taken);
+        let problem = general::output_problem(&input, &output);
+        Ok(OutputPlan { output, problem })
+    })
+    .await
+}
+
+/// Repairs one file with the pipeline. Progress streams through `progress`.
+#[tauri::command]
+pub async fn fix_file(
+    state: State<'_, AppState>,
+    job: String,
+    input: PathBuf,
+    clip: Option<PathBuf>,
+    output: PathBuf,
+    progress: Channel<FixProgress>,
+) -> AppResult<FixOutcome> {
+    let (cancel, _guard) = state.start_job(&job);
+    // Test hook (see repair_dat): slow each progress step so the screen can be captured.
+    let slow = std::env::var("FOOTAGEFIX_DEV_SLOW_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(std::time::Duration::from_millis);
+    background(move || {
+        general::fix_file(&input, clip.as_deref(), &output, cancel, &mut |p| {
+            let step = matches!(p, FixProgress::Step { .. });
+            let _ = progress.send(p);
+            if let Some(d) = slow.filter(|_| step) {
+                std::thread::sleep(d);
+            }
+        })
+    })
+    .await
+}
+
+/// Moves a repaired file to a place the person chose ("Save as…").
+#[tauri::command]
+pub async fn save_repaired_as(from: PathBuf, to: PathBuf, input: PathBuf) -> AppResult<PathBuf> {
+    background(move || general::save_as(&from, &to, &input)).await
 }
 
 // ---------------------------------------------------------------------------------------------
