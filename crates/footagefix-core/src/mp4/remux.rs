@@ -384,9 +384,8 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
     }
     // Other tracks end with the video, when the video's end was cut. (A full-length video
     // keeps the other tracks whole: AAC priming makes them look a little longer.)
-    let last_video = masks[video].iter().rposition(|&k| k).unwrap_or(0);
-    let video_end = v.seconds_of(last_video + 1);
-    let video_cut = last_video + 1 < v.len();
+    let video_end = v.seconds_of(masks[video].len());
+    let video_cut = masks[video].len() < v.len();
     for (i, t) in tracks.iter().enumerate() {
         if i == video || !video_cut {
             continue;
@@ -579,11 +578,13 @@ fn cut_trak(
     dropped_boxes: &mut Vec<String>,
 ) -> Result<(Atom, u64), String> {
     let kept: Vec<usize> = (0..mask.len()).filter(|&i| mask[i]).collect();
-    let (&first, &last) = (kept.first().ok_or("no sample kept")?, kept.last().unwrap());
+    let first = *kept.first().ok_or("no sample kept")?;
     // Each kept sample also covers the left-out samples after it (up to the next kept one).
     let mut durations = Vec::with_capacity(kept.len());
     for (k, &i) in kept.iter().enumerate() {
-        let next = kept.get(k + 1).copied().unwrap_or(last + 1);
+        // Left-out samples after the last kept one (inside the mask) are damaged ones: the
+        // last kept sample holds over them too. Samples past the mask are cut off.
+        let next = kept.get(k + 1).copied().unwrap_or(mask.len());
         let d: u64 = t.durations[i..next].iter().map(|&d| d as u64).sum();
         durations.push(d.min(u32::MAX as u64) as u32);
     }
