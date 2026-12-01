@@ -137,9 +137,30 @@ jobs:
       # GitHub sets CI=true, which makes Tauri skip the Finder layout script in the .dmg step
       # (it needs Finder automation rights). The .dmg is plain but valid.
       # tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars (`bundle.externalBin`).
+      #
+      # The bundling step fails now and then on the hosted runners for reasons outside the
+      # repo: bundle_dmg.sh (hdiutil) on macOS, and a bad download of the WiX or NSIS tools on
+      # Windows ("hash mismatch of downloaded file"). The same commit builds on the next try,
+      # so retry. Compiled code is reused, so a retry costs only the bundling. --verbose
+      # keeps bundle_dmg.sh's own output in the log.
       - name: Build desktop app
         working-directory: app
-        run: npx tauri build --target ${{ matrix.app-target }} --config src-tauri/tauri.ffmpeg.conf.json
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            npx tauri build --verbose --target ${{ matrix.app-target }} \
+              --config src-tauri/tauri.ffmpeg.conf.json && exit 0
+            echo "::warning::tauri build failed (attempt $attempt of 3)"
+            if [[ "$RUNNER_OS" == "macOS" ]]; then
+              # Detach any image a failed bundle_dmg.sh left mounted, and drop its scratch image.
+              hdiutil info | awk '/^\/dev\/disk/ && /Apple_HFS/ {print $1}' \
+                | xargs -n1 hdiutil detach -force 2>/dev/null || true
+              rm -f ../target/${{ matrix.app-target }}/release/bundle/macos/rw.*.dmg
+            fi
+            sleep 30
+          done
+          exit 1
         # To sign and notarize, uncomment this block and add the repository secrets.
         # env:
         #   # macOS signing and notarization
@@ -152,17 +173,45 @@ jobs:
         #   # Windows: set bundle.windows.certificateThumbprint (or signCommand) in
         #   # tauri.conf.json and import the certificate in a step before this one.
 
-      - name: Check the app carries ffmpeg and ffprobe
+      # Tauri copies the sidecars straight into the bundles. They are not left next to the
+      # app binary in target/<triple>/release, so check the bundles themselves.
+      - name: Check the macOS app carries ffmpeg and ffprobe
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            dir=target/universal-apple-darwin/release/bundle/macos/FootageFix.app/Contents
-            for b in ffmpeg ffprobe; do test -x "$dir/MacOS/$b"; done
-            test -f "$dir/Resources/THIRD_PARTY_NOTICES.md"
-          else
-            for b in ffmpeg ffprobe; do test -f "target/x86_64-pc-windows-msvc/release/$b.exe"; done
-          fi
+          dir=target/universal-apple-darwin/release/bundle/macos/FootageFix.app/Contents
+          for b in ffmpeg ffprobe; do
+            test -x "$dir/MacOS/$b"
+            lipo "$dir/MacOS/$b" -verify_arch arm64 x86_64
+          done
+          test -f "$dir/Resources/THIRD_PARTY_NOTICES.md"
+          ls -l "$dir/MacOS"
+
+      # NSIS: 7-Zip lists the files inside the setup .exe.
+      # MSI: an administrative install unpacks the files without installing anything.
+      - name: Check the Windows installers carry ffmpeg and ffprobe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'target/x86_64-pc-windows-msvc/release/bundle'
+          $setup = Get-ChildItem "$bundle/nsis/FootageFix_*_x64-setup.exe" | Select-Object -First 1
+          $listing = 7z l -ba $setup.FullName
+          if ($LASTEXITCODE -ne 0) { throw "7z could not read $($setup.Name)" }
+          foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
+            if (-not ($listing | Select-String -SimpleMatch -Quiet $b)) { throw "$b is missing from $($setup.Name)" }
+          }
+          $listing | Select-String -SimpleMatch '.exe'
+          $msi = Get-ChildItem "$bundle/msi/FootageFix_*_x64_en-US.msi" | Select-Object -First 1
+          $unpack = Join-Path $env:RUNNER_TEMP 'msi-unpack'
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpack`"")
+          if ($p.ExitCode -ne 0) { throw "msiexec /a failed with exit code $($p.ExitCode)" }
+          foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
+            $f = Get-ChildItem -Recurse -File -Path $unpack -Filter $b | Select-Object -First 1
+            if (-not $f -or $f.Length -lt 1MB) { throw "$b is missing from $($msi.Name)" }
+            "$($msi.Name): $($f.FullName) $($f.Length) bytes"
+          }
 
       - name: Build command-line tool
         shell: bash
@@ -241,10 +290,11 @@ jobs:
           for f in \
             "FootageFix_${VERSION}_macos_universal.dmg" \
             "FootageFix_${VERSION}_windows_x64-setup.exe" \
+            "FootageFix_${VERSION}_windows_x64_en-US.msi" \
             "footagefix-cli-${VERSION}-aarch64-apple-darwin.tar.gz" \
             "footagefix-cli-${VERSION}-x86_64-apple-darwin.tar.gz" \
             "footagefix-cli-${VERSION}-x86_64-pc-windows-msvc.zip" \
-            build-ffmpeg.sh; do
+            ffmpeg-*.tar.xz dav1d-*.tar.xz build-ffmpeg.sh; do
             [[ -s "$f" ]] || { echo "::error::missing asset $f"; exit 1; }
           done
           sha256sum -- * | LC_ALL=C sort -k2 > SHA256SUMS.txt
@@ -265,15 +315,18 @@ jobs:
           import re, sys
           version, tag = sys.argv[1], sys.argv[2]
           readme = open("README.md", encoding="utf-8").read()
-          # The camera table from the README's "Supported cameras" section.
-          section = readme.split("## Supported cameras", 1)[1].split("\n## ", 1)[0]
+          # The table from the README's "Supported formats" section.
+          parts = readme.split("## Supported formats", 1)
+          if len(parts) != 2:
+              sys.exit("README.md has no '## Supported formats' section")
+          section = parts[1].split("\n## ", 1)[0]
           table = "\n".join(l for l in section.splitlines() if l.startswith("|"))
           if not table:
-              sys.exit("README.md has no Supported cameras table")
+              sys.exit("README.md has no Supported formats table")
           notes = open(".github/workflows/release-notes.md", encoding="utf-8").read()
           notes = (notes.replace("{{VERSION}}", version)
                         .replace("{{TAG}}", tag)
-                        .replace("{{CAMERAS}}", "## Supported cameras\n\n" + table))
+                        .replace("{{FORMATS}}", "## Supported formats\n\n" + table))
           open("release-notes.md", "w", encoding="utf-8").write(notes)
           PY
           cat release-notes.md

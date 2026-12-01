@@ -1,5 +1,6 @@
-FootageFix {{VERSION}} repairs the `.DAT` file a Canon camera leaves on the card when a recording is
-cut off, and turns it into a playable MP4. Free and open source (MIT).
+FootageFix {{VERSION}} repairs broken camera video: MP4 and MOV files with a missing index, and the
+`.DAT` file a Canon camera leaves on the card when a recording is cut off. Free and open source
+(MIT). Nothing is uploaded.
 
 ## Download
 
@@ -7,6 +8,7 @@ cut off, and turns it into a playable MP4. Free and open source (MIT).
 |---|---|
 | Mac (Apple silicon or Intel) | `FootageFix_{{VERSION}}_macos_universal.dmg` |
 | Windows 10 or 11 (64-bit) | `FootageFix_{{VERSION}}_windows_x64-setup.exe` |
+| Windows, for managed installs | `FootageFix_{{VERSION}}_windows_x64_en-US.msi` |
 | Command line, Mac (Apple silicon) | `footagefix-cli-{{VERSION}}-aarch64-apple-darwin.tar.gz` |
 | Command line, Mac (Intel) | `footagefix-cli-{{VERSION}}-x86_64-apple-darwin.tar.gz` |
 | Command line, Windows | `footagefix-cli-{{VERSION}}-x86_64-pc-windows-msvc.zip` |
@@ -23,7 +25,7 @@ The Mac app is signed with an Apple Developer ID and notarized by Apple, so it o
 The Windows installers are not code-signed yet: SmartScreen may warn about an unknown publisher.
 Choose **More info**, then **Run anyway**.
 
-{{CAMERAS}}
+{{FORMATS}}
 
 See the [README](https://github.com/lelanddutcher/video-file-repair/blob/{{TAG}}/README.md#supported-formats)
 for what each status means, and the
