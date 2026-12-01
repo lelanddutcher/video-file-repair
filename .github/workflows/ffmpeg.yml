@@ -1,3 +1,9 @@
+# NOT USED FOR BUILDS. FootageFix builds and checks run on local machines, not on
+# GitHub-hosted runners (maintainer decision, 2026-11-30): scripts/release-local.sh builds a
+# release and scripts/check-local.sh runs the pull-request checks. See docs/dev/releasing.md.
+# This workflow is disabled on GitHub and kept only as a reference for what those scripts do.
+# Its only trigger is a manual workflow_dispatch; do not add push, pull_request or tag triggers.
+#
 # Builds the LGPL ffmpeg and ffprobe sidecars that ship inside the desktop app.
 #
 #   ffmpeg-universal-apple-darwin     ffmpeg + ffprobe, arm64 + x86_64 (one fat file each)
@@ -10,13 +16,9 @@
 name: ffmpeg
 
 on:
+  # workflow_call stays so release.yml can still call this file; it is not an event trigger.
   workflow_call:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - scripts/build-ffmpeg.sh
-      - THIRD_PARTY_NOTICES.md
-      - .github/workflows/ffmpeg.yml
 
 permissions:
   contents: read

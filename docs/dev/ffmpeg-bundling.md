@@ -27,7 +27,7 @@ users are expected to install ffmpeg themselves.
   build step fails when a listed sidecar is missing, and plain `cargo build`/`cargo test` must
   work without one. Pass it to every bundle build:
   `cargo tauri build --config src-tauri/tauri.ffmpeg.conf.json` (run from `app/`).
-  `release.yml` and `scripts/release-macos.sh` do this.
+  `scripts/release-local.sh` and `scripts/release-macos.sh` do this.
 - `THIRD_PARTY_NOTICES.md` ships in the app's resources. Its text is also built into the app and
   shown under **About and licenses** at the bottom of the window.
 
@@ -64,9 +64,10 @@ users are expected to install ffmpeg themselves.
   script fails if the work folder's path appears in a binary.
 - The script fails unless `THIRD_PARTY_NOTICES.md` names the FFmpeg version it builds.
 
-In CI, `.github/workflows/ffmpeg.yml` runs the script on `macos-latest` (universal) and
-`ubuntu-latest` (Windows cross build). It caches the result by the script's hash, so a release
-rebuilds ffmpeg only after the script changes. A cold build takes a few minutes per target.
+`scripts/release-local.sh` runs the script on the build Mac for both targets (the Windows one
+with Homebrew's `mingw-w64`). It caches the result by the script's hash in
+`~/Library/Caches/footagefix/ffmpeg/<hash>/`, so a release rebuilds ffmpeg only after the script
+changes (`docs/dev/releasing.md`). A cold build takes a few minutes per target.
 
 Sizes (FFmpeg 9.1, dav1d 1.5.4, stripped):
 
@@ -93,7 +94,7 @@ about 26 MB to about 61 MB, and its `.dmg` is about 22 MB.
 Add it to `COMPONENTS` in the script and to the configure line in `THIRD_PARTY_NOTICES.md`.
 Never add a video or audio encoder beyond the preview's JPEG encoder, a GPL component
 (`libx264`, `libx265`, …) or a non-free one (`libfdk_aac`).
-`--enable-gpl` or `--enable-nonfree` would change the license of the whole build. The CI check
+`--enable-gpl` or `--enable-nonfree` would change the license of the whole build. The release script
 fails if either appears in `ffmpeg -buildconf`.
 
 ## How FootageFix finds ffmpeg
@@ -124,11 +125,11 @@ points. Most are automatic; check them before you publish a release.
 
 | Duty | How FootageFix meets it | Automatic? |
 |---|---|---|
-| No GPL or non-free code in the build | The configure line has neither flag; CI checks `-buildconf` | Yes |
+| No GPL or non-free code in the build | The configure line has neither flag; `release-local.sh` checks `-buildconf` | Yes |
 | Ship ffmpeg as a separate program, so users can swap it | Sidecar executables; `FOOTAGEFIX_FFMPEG` overrides them | Yes |
 | Tell users the program is FFmpeg under the LGPL, with the license text | `THIRD_PARTY_NOTICES.md` in the app's resources and in **About and licenses** | Yes |
 | Give the version and how it was built | Version and configure line in the notices; `ffmpeg -buildconf` | Yes |
-| Make the matching source available | `release.yml` attaches `ffmpeg-<v>.tar.xz`, `dav1d-<v>.tar.xz` and `build-ffmpeg.sh` to every release (`build-ffmpeg.sh sources`) | Yes |
+| Make the matching source available | `release-local.sh` adds `ffmpeg-<v>.tar.xz`, `dav1d-<v>.tar.xz` and `build-ffmpeg.sh` to every release (`build-ffmpeg.sh sources`) | Yes |
 | Do not forbid reverse engineering of the combination | The MIT license does not forbid it | — |
 | dav1d (BSD 2-Clause): keep its copyright notice | In `THIRD_PARTY_NOTICES.md` | Yes |
 

@@ -61,8 +61,8 @@ section.
   (`/S`), installed app repaired the R5 II sample on the console desktop (run via an interactive
   scheduled task `/it`; session 0 over SSH has no desktop).
 - Fixed: `footagefix repair clip.DAT` with a bare file name failed ("cannot list") on all platforms.
-1. **Move mac sign+notarize into CI** once a CI-held credential is acceptable. `release.yml` keeps
-   building unsigned Windows/Linux artifacts.
+1. ~~**Move mac sign+notarize into CI**~~ Dropped: builds run locally (`docs/dev/releasing.md`);
+   `scripts/release-local.sh --sign` signs and notarizes with the maintainer's keychain.
 2. **Windows code signing** (OV/EV cert or Azure Trusted Signing) costs money: maintainer decision.
 3. **Reference search picks FootageFix's own repaired outputs** as "clips" (seen on Windows: it chose an
    earlier `*_repaired.mp4`). Harmless (same settings), but prefer camera originals and skip files
