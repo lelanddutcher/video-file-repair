@@ -4,7 +4,7 @@ Status (2026-11-28): **bootstrap; Phase 1 round 2 done** (corpus numbers in `doc
 The engine and CLI repair MP4/MOV files with no index or a
 cut-short index, and Canon `.DAT` files. The desktop app's main screen takes any video
 (`feat/app-general-repair`); the Canon `.DAT` and memory-card flows stay reachable from it.
-Branding is a placeholder (DATfix's icons).
+Branding: "Stitched tear" icon set (2026-11-30).
 
 ## Goal
 
@@ -77,8 +77,7 @@ every check in `AGENTS.md` moves a format to "Works".
    - After a zeroed block, the AV1 walk finds frames again only at the next keyframe; the
      audio in between is lost (`zeroed_mid_no_moov` copies score 501–786).
 6. **Sony `.RSV`, Panasonic `.MDT`, Blackmagic `.BRAW`**: need real broken samples first.
-7. **Branding.** Name chosen; icon, banner and site are TODO. The app icons are DATfix's
-   placeholders.
+7. **Branding.** Done: icon, banners and social preview (`assets/README.md`). A Pages site is TODO.
 8. Carried over from DATfix: real-Windows run, Windows code signing, Premiere Pro test
    (`docs/backlog/next.md`).
 
