@@ -315,15 +315,18 @@ jobs:
           import re, sys
           version, tag = sys.argv[1], sys.argv[2]
           readme = open("README.md", encoding="utf-8").read()
-          # The camera table from the README's "Supported cameras" section.
-          section = readme.split("## Supported cameras", 1)[1].split("\n## ", 1)[0]
+          # The table from the README's "Supported formats" section.
+          parts = readme.split("## Supported formats", 1)
+          if len(parts) != 2:
+              sys.exit("README.md has no '## Supported formats' section")
+          section = parts[1].split("\n## ", 1)[0]
           table = "\n".join(l for l in section.splitlines() if l.startswith("|"))
           if not table:
-              sys.exit("README.md has no Supported cameras table")
+              sys.exit("README.md has no Supported formats table")
           notes = open(".github/workflows/release-notes.md", encoding="utf-8").read()
           notes = (notes.replace("{{VERSION}}", version)
                         .replace("{{TAG}}", tag)
-                        .replace("{{CAMERAS}}", "## Supported cameras\n\n" + table))
+                        .replace("{{FORMATS}}", "## Supported formats\n\n" + table))
           open("release-notes.md", "w", encoding="utf-8").write(notes)
           PY
           cat release-notes.md
