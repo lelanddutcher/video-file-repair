@@ -39,7 +39,8 @@ cargo build --release -p footagefix
 cd app && npm ci && cargo tauri build
 ```
 
-CI runs the first three on macOS, Windows and Linux.
+`scripts/check-local.sh` runs the first three and the front-end build; maintainers run it
+(with `--windows`) before a merge. There are no GitHub-hosted CI runs (`docs/dev/releasing.md`).
 
 Tests on real recordings are skipped unless you set `FOOTAGEFIX_CORPUS` to a folder of `.DAT` files
 and their reference clips. See the comment at the top of `crates/footagefix-core/tests/corpus.rs`.

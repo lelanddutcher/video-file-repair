@@ -53,6 +53,10 @@ A repair counts only when all of these pass:
 
 ## Dev loop
 
+Builds and checks run on local machines, never on GitHub-hosted runners. `scripts/check-local.sh`
+runs the pull-request checks (the first four lines below; `--windows` adds `cargo test` on the
+Windows build host). `scripts/release-local.sh` builds a release. See `docs/dev/releasing.md`.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

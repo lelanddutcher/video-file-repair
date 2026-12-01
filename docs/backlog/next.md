@@ -5,8 +5,9 @@ section.
 
 ## Open
 
-1. **Windows build on a real machine.** The installer and CLI archive build in CI but have not
-   been run on Windows. The app's card flow lists no cards on Windows (`list_cards` is macOS only);
+1. **Windows build on a real machine.** Done for the installer: `scripts/release-local.sh`
+   builds it on a Windows host, and on 2026-11-30 a silent install's bundled ffmpeg repaired a
+   Canon sample with the CLI (`docs/dev/releasing.md`). The app's card flow lists no cards on Windows (`list_cards` is macOS only);
    card images still work.
 2. **Signing and notarization** (macOS Developer ID, Windows code-signing certificate). Needs an
    account and money; see `docs/dev/rust-learnings.md`, "Signing and notarization".
@@ -61,8 +62,8 @@ section.
   (`/S`), installed app repaired the R5 II sample on the console desktop (run via an interactive
   scheduled task `/it`; session 0 over SSH has no desktop).
 - Fixed: `footagefix repair clip.DAT` with a bare file name failed ("cannot list") on all platforms.
-1. **Move mac sign+notarize into CI** once a CI-held credential is acceptable. `release.yml` keeps
-   building unsigned Windows/Linux artifacts.
+1. ~~**Move mac sign+notarize into CI**~~ Dropped: builds run locally (`docs/dev/releasing.md`);
+   `scripts/release-local.sh --sign` signs and notarizes with the maintainer's keychain.
 2. **Windows code signing** (OV/EV cert or Azure Trusted Signing) costs money: maintainer decision.
 3. **Reference search picks FootageFix's own repaired outputs** as "clips" (seen on Windows: it chose an
    earlier `*_repaired.mp4`). Harmless (same settings), but prefer camera originals and skip files

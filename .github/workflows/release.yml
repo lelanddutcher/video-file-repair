@@ -1,3 +1,9 @@
+# NOT USED FOR BUILDS. FootageFix builds and checks run on local machines, not on
+# GitHub-hosted runners (maintainer decision, 2026-11-30): scripts/release-local.sh builds a
+# release and scripts/check-local.sh runs the pull-request checks. See docs/dev/releasing.md.
+# This workflow is disabled on GitHub and kept only as a reference for what those scripts do.
+# Its only trigger is a manual workflow_dispatch; do not add push, pull_request or tag triggers.
+#
 # Builds every FootageFix release asset that the README promises.
 #
 #   FootageFix_<v>_macos_universal.dmg               desktop app, Apple silicon + Intel
@@ -13,21 +19,14 @@
 # The desktop apps carry ffmpeg and ffprobe as Tauri sidecars, built by ffmpeg.yml
 # (docs/dev/ffmpeg-bundling.md). The source assets above are how the release meets the LGPL.
 #
-# Triggers:
-#   - Tag `v*` (for example v0.2.0): <v> = tag without the "v". The job fails fast unless the
-#     app and crate versions equal <v>. The assets go to a DRAFT GitHub Release; a human
-#     reviews the notes and presses Publish.
-#   - workflow_dispatch (dry run): <v> = 0.0.0-dev+<short sha>. Only the file names carry <v>;
-#     the binaries keep the version in Cargo.toml. Assets are uploaded as the run artifact
-#     `footagefix-release-<v>`. No release is created.
+# Triggers (historical): a `v*` tag built a draft GitHub Release; a manual run built a dry run
+# named 0.0.0-dev+<short sha>. scripts/release-local.sh now does both (`--draft-release`, `--dev`).
 #
 # Signing is off until certificates exist. The commented `env` block in the "Build desktop app"
 # step lists the secrets to add (see docs/dev/rust-learnings.md, "Signing and notarization").
 name: release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
