@@ -1,9 +1,13 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme_banner_1280x320_dark.png">
+  <img alt="FootageFix: free, open-source repair for broken camera video" src="assets/brand/readme_banner_1280x320_light.png">
+</picture>
+
 # FootageFix
 
 **Free, open-source repair for broken camera video: MP4 and MOV with a missing index, Canon
 .DAT, GoPro, DJI, iPhone. Nothing uploaded.**
 
-> Branding is TODO: the app icons are placeholders carried over from DATfix.
 
 ## What breaks, and what FootageFix does
 
