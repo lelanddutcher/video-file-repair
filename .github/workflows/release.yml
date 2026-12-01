@@ -139,7 +139,7 @@ jobs:
       # tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars (`bundle.externalBin`).
       - name: Build desktop app
         working-directory: app
-        run: npx tauri build --target ${{ matrix.app-target }} --config src-tauri/tauri.ffmpeg.conf.json
+        run: npx tauri build --verbose --target ${{ matrix.app-target }} --config src-tauri/tauri.ffmpeg.conf.json
         # To sign and notarize, uncomment this block and add the repository secrets.
         # env:
         #   # macOS signing and notarization
@@ -152,17 +152,45 @@ jobs:
         #   # Windows: set bundle.windows.certificateThumbprint (or signCommand) in
         #   # tauri.conf.json and import the certificate in a step before this one.
 
-      - name: Check the app carries ffmpeg and ffprobe
+      # Tauri copies the sidecars straight into the bundles. They are not left next to the
+      # app binary in target/<triple>/release, so check the bundles themselves.
+      - name: Check the macOS app carries ffmpeg and ffprobe
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            dir=target/universal-apple-darwin/release/bundle/macos/FootageFix.app/Contents
-            for b in ffmpeg ffprobe; do test -x "$dir/MacOS/$b"; done
-            test -f "$dir/Resources/THIRD_PARTY_NOTICES.md"
-          else
-            for b in ffmpeg ffprobe; do test -f "target/x86_64-pc-windows-msvc/release/$b.exe"; done
-          fi
+          dir=target/universal-apple-darwin/release/bundle/macos/FootageFix.app/Contents
+          for b in ffmpeg ffprobe; do
+            test -x "$dir/MacOS/$b"
+            lipo "$dir/MacOS/$b" -verify_arch arm64 x86_64
+          done
+          test -f "$dir/Resources/THIRD_PARTY_NOTICES.md"
+          ls -l "$dir/MacOS"
+
+      # NSIS: 7-Zip lists the files inside the setup .exe.
+      # MSI: an administrative install unpacks the files without installing anything.
+      - name: Check the Windows installers carry ffmpeg and ffprobe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'target/x86_64-pc-windows-msvc/release/bundle'
+          $setup = Get-ChildItem "$bundle/nsis/FootageFix_*_x64-setup.exe" | Select-Object -First 1
+          $listing = 7z l -ba $setup.FullName
+          if ($LASTEXITCODE -ne 0) { throw "7z could not read $($setup.Name)" }
+          foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
+            if (-not ($listing | Select-String -SimpleMatch -Quiet $b)) { throw "$b is missing from $($setup.Name)" }
+          }
+          $listing | Select-String -SimpleMatch '.exe'
+          $msi = Get-ChildItem "$bundle/msi/FootageFix_*_x64_en-US.msi" | Select-Object -First 1
+          $unpack = Join-Path $env:RUNNER_TEMP 'msi-unpack'
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpack`"")
+          if ($p.ExitCode -ne 0) { throw "msiexec /a failed with exit code $($p.ExitCode)" }
+          foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
+            $f = Get-ChildItem -Recurse -File -Path $unpack -Filter $b | Select-Object -First 1
+            if (-not $f -or $f.Length -lt 1MB) { throw "$b is missing from $($msi.Name)" }
+            "$($msi.Name): $($f.FullName) $($f.Length) bytes"
+          }
 
       - name: Build command-line tool
         shell: bash
@@ -241,10 +269,11 @@ jobs:
           for f in \
             "FootageFix_${VERSION}_macos_universal.dmg" \
             "FootageFix_${VERSION}_windows_x64-setup.exe" \
+            "FootageFix_${VERSION}_windows_x64_en-US.msi" \
             "footagefix-cli-${VERSION}-aarch64-apple-darwin.tar.gz" \
             "footagefix-cli-${VERSION}-x86_64-apple-darwin.tar.gz" \
             "footagefix-cli-${VERSION}-x86_64-pc-windows-msvc.zip" \
-            build-ffmpeg.sh; do
+            ffmpeg-*.tar.xz dav1d-*.tar.xz build-ffmpeg.sh; do
             [[ -s "$f" ]] || { echo "::error::missing asset $f"; exit 1; }
           done
           sha256sum -- * | LC_ALL=C sort -k2 > SHA256SUMS.txt
