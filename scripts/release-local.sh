@@ -234,6 +234,9 @@ step "macOS CLI (log: $LOGS/macos-cli.log)"
 timed "macOS CLI (2 targets)" "$LOGS/macos-cli.log" mac_cli
 
 # ---- 5. Contents checks ---------------------------------------------------------------------
+# `lipo -verify_arch` with two architectures fails on recent macOS ("requires exactly one input
+# file"), so compare the list instead.
+is_universal() { local a; a=" $(lipo -archs "$1") "; [[ "$a" == *" arm64 "* && "$a" == *" x86_64 "* ]]; }
 check_dmg() {
   local dmg="$OUT/FootageFix_${VERSION}_macos_universal.dmg" mnt b
   mnt="$(mktemp -d -t footagefix-dmg)"
@@ -242,10 +245,10 @@ check_dmg() {
   (
     for b in ffmpeg ffprobe; do
       test -x "$app/MacOS/$b" || { echo "$b is missing from the .dmg"; exit 1; }
-      lipo "$app/MacOS/$b" -verify_arch arm64 x86_64 || { echo "$b in the .dmg is not universal"; exit 1; }
+      is_universal "$app/MacOS/$b" || { echo "$b in the .dmg is not universal"; exit 1; }
       echo "  dmg: MacOS/$b $(lipo -archs "$app/MacOS/$b")"
     done
-    lipo "$app/MacOS/footagefix-app" -verify_arch arm64 x86_64 || { echo "the app binary is not universal"; exit 1; }
+    is_universal "$app/MacOS/footagefix-app" || { echo "the app binary is not universal"; exit 1; }
     test -f "$app/Resources/THIRD_PARTY_NOTICES.md" || { echo "THIRD_PARTY_NOTICES.md is missing from the .dmg"; exit 1; }
     if "$app/MacOS/ffmpeg" -hide_banner -buildconf | grep -E -- '--enable-(gpl|nonfree)'; then exit 1; fi
     echo "  dmg: Resources/THIRD_PARTY_NOTICES.md present; app binary universal"
