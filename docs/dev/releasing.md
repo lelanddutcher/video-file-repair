@@ -171,9 +171,10 @@ At the end it prints a time for each part.
 
 5. Check the files (next section). Open the draft release on GitHub, edit "Changes", publish.
 
-A dry run is `scripts/release-local.sh --dev`. A run from a clean cache takes about 30–40
-minutes; most of it is the first Rust build on each machine. Later runs reuse the compiled
-code and the ffmpeg cache.
+A dry run is `scripts/release-local.sh --dev`. The first run (2026-11-30) took about 10
+minutes: the Windows ffmpeg cross-build 4.7 minutes, then the Windows build (5.4 minutes,
+including a cold Rust build on the host) at the same time as the macOS app (1.7 minutes, with
+warm Rust and macOS ffmpeg caches). A cold macOS ffmpeg build adds about 3 minutes.
 
 ### Checking a build by hand
 

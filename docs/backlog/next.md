@@ -5,8 +5,9 @@ section.
 
 ## Open
 
-1. **Windows build on a real machine.** The installer and CLI archive build in CI but have not
-   been run on Windows. The app's card flow lists no cards on Windows (`list_cards` is macOS only);
+1. **Windows build on a real machine.** Done for the installer: `scripts/release-local.sh`
+   builds it on a Windows host, and on 2026-11-30 a silent install's bundled ffmpeg repaired a
+   Canon sample with the CLI (`docs/dev/releasing.md`). The app's card flow lists no cards on Windows (`list_cards` is macOS only);
    card images still work.
 2. **Signing and notarization** (macOS Developer ID, Windows code-signing certificate). Needs an
    account and money; see `docs/dev/rust-learnings.md`, "Signing and notarization".

@@ -178,6 +178,7 @@ windows_build() {
   for f in "FootageFix_${VERSION}_windows_x64-setup.exe" "FootageFix_${VERSION}_windows_x64_en-US.msi" \
     "footagefix-cli-${VERSION}-$WIN_TARGET.zip"; do
     win_put "$(win_host):$WIN_WORK/out/$f" "$OUT/$f"
+    chmod 644 "$OUT/$f"  # scp from Windows gives 0600 or 0700
   done
   echo "download: $(( $(date +%s) - t0 ))s"
 }
