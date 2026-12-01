@@ -137,9 +137,30 @@ jobs:
       # GitHub sets CI=true, which makes Tauri skip the Finder layout script in the .dmg step
       # (it needs Finder automation rights). The .dmg is plain but valid.
       # tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars (`bundle.externalBin`).
+      #
+      # The bundling step fails now and then on the hosted runners for reasons outside the
+      # repo: bundle_dmg.sh (hdiutil) on macOS, and a bad download of the WiX or NSIS tools on
+      # Windows ("hash mismatch of downloaded file"). The same commit builds on the next try,
+      # so retry. Compiled code is reused, so a retry costs only the bundling. --verbose
+      # keeps bundle_dmg.sh's own output in the log.
       - name: Build desktop app
         working-directory: app
-        run: npx tauri build --verbose --target ${{ matrix.app-target }} --config src-tauri/tauri.ffmpeg.conf.json
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            npx tauri build --verbose --target ${{ matrix.app-target }} \
+              --config src-tauri/tauri.ffmpeg.conf.json && exit 0
+            echo "::warning::tauri build failed (attempt $attempt of 3)"
+            if [[ "$RUNNER_OS" == "macOS" ]]; then
+              # Detach any image a failed bundle_dmg.sh left mounted, and drop its scratch image.
+              hdiutil info | awk '/^\/dev\/disk/ && /Apple_HFS/ {print $1}' \
+                | xargs -n1 hdiutil detach -force 2>/dev/null || true
+              rm -f ../target/${{ matrix.app-target }}/release/bundle/macos/rw.*.dmg
+            fi
+            sleep 30
+          done
+          exit 1
         # To sign and notarize, uncomment this block and add the repository secrets.
         # env:
         #   # macOS signing and notarization
