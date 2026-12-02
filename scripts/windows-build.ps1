@@ -108,6 +108,11 @@ Run npm.cmd ci --no-audit --no-fund
 
 # The bundle step can fail on a bad download of the NSIS or WiX tools. Compiled code is kept,
 # so a retry costs only the bundling.
+# Installers of an earlier version would make the checks below find two files.
+foreach ($d in 'nsis', 'msi') {
+  $old = Join-Path $env:CARGO_TARGET_DIR "$triple\release\bundle\$d"
+  if (Test-Path $old) { Remove-Item -Recurse -Force $old }
+}
 Step "tauri build --target $triple"
 $built = $false
 for ($attempt = 1; $attempt -le 3 -and -not $built; $attempt++) {

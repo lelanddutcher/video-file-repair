@@ -180,6 +180,8 @@ At the end it prints a time for each part.
    ```
 
 5. Check the files (next section). Open the draft release on GitHub, edit "Changes", publish.
+6. Commit `docs/appcast.xml` and `docs/appcast-windows.xml` (written in step 4) to `main`, so
+   installed copies see the new version ("Updates", below).
 
 A dry run is `scripts/release-local.sh --dev`. The first run (2026-11-30) took about 10
 minutes: the Windows ffmpeg cross-build 4.7 minutes, then the Windows build (5.4 minutes,
@@ -206,6 +208,93 @@ The script checks file contents. Before you publish, also check that the app run
   ```
 
   Then run the checks in `AGENTS.md`, "Verifying a repair", on the output.
+
+## Updates
+
+### What the updater is
+
+- The installed app checks for new versions with an **updater**: a small program from another
+  project that ships inside the app.
+  - macOS: **Sparkle 2** (`Sparkle.framework`, in the app's `Contents/Frameworks`).
+  - Windows: **WinSparkle** (`WinSparkle.dll`, next to `FootageFix.exe`).
+- `app/src-tauri/src/updater.rs` starts it when the app starts. A development build
+  (`npx tauri dev`, `cargo test`) has no updater; Settings then says "Updates work in the
+  installed app".
+- Both read an **appcast**: an RSS file that lists each version, the download link of its
+  installer, its size and its signature. There is one appcast per system, in `docs/` and served
+  by GitHub Pages:
+  - macOS: `https://lelanddutcher.github.io/video-file-repair/appcast.xml`
+  - Windows: `https://lelanddutcher.github.io/video-file-repair/appcast-windows.xml`
+- The download links point at the GitHub Release assets: the `.dmg` on macOS, the NSIS setup
+  `.exe` on Windows. WinSparkle runs the setup with `/P /R /UPDATE` (passive install, restart
+  the app afterwards).
+- The appcast request is the app's only network request. The app sends no data about the user
+  or the files. Sparkle's system profile is off (`SUEnableSystemProfiling` is false).
+
+### When it runs
+
+- Automatically once a day, while the setting **Check for updates once a day** is on (the
+  default). Sparkle and WinSparkle keep the time of the last check.
+- By hand: **Check for Updates…** in the macOS app menu, or **Check for updates…** in
+  Settings (both systems).
+- The user always chooses to install. Sparkle and WinSparkle show the version and its notes.
+
+### Signatures
+
+- Every installer in an appcast carries an **ed25519 signature** (`sparkle:edSignature`). The
+  updater refuses a file whose signature does not match the public key built into the app
+  (`SUPublicEDKey` in `app/src-tauri/Info.plist`, `PUBLIC_KEY` in `updater.rs`; the two must
+  agree).
+- The private key is in the maintainer's login keychain (Sparkle's `generate_keys`, account
+  `footagefix.sparkle`). It never enters the repository. Where it is kept and how it is backed
+  up is in the maintainer's private notes. If the key is lost, installed copies cannot verify
+  another update, and users must download a new version by hand.
+
+### How a release uses it
+
+- `scripts/fetch-updater.sh` downloads Sparkle 2.10.1 and WinSparkle 0.9.4, checks their
+  SHA-256 and caches them in `~/Library/Caches/footagefix/updater`. It also stages them for a
+  build: `mac <dir> [identity]` copies `Sparkle.framework` into `app/src-tauri/vendor/` (ignored
+  by git) and, with a signing identity, re-signs Sparkle's helpers (`Autoupdate`,
+  `Updater.app`, the two XPC services) with the Developer ID and the hardened runtime.
+  Notarization fails without that.
+- `tauri.sparkle.conf.json` adds the framework to the macOS bundle; `tauri.winsparkle.conf.json`
+  adds the DLL to both Windows installers. `release-local.sh`, `release-macos.sh` and
+  `windows-build.ps1` pass them, and check that the `.dmg`, the setup `.exe` and the `.msi`
+  carry the updater.
+- After the build (not with `--dev`), `release-local.sh` signs the `.dmg` and the setup `.exe`
+  with Sparkle's `sign_update` and adds the version to `docs/appcast.xml` and
+  `docs/appcast-windows.xml` (`scripts/appcast.py`; a re-run replaces the entry). macOS may ask
+  once to let `sign_update` read the key.
+- **Commit the two appcast files only after the release is published.** Before that, their
+  download links return 404.
+
+### Testing an update
+
+Build an older and a newer version, serve an appcast on this Mac, and let the older app update
+itself. A Tauri config file such as `{"version": "0.0.9"}`, passed with one more `--config`,
+sets the version of a test build.
+
+1. macOS: build both with `APPLE_SIGNING_IDENTITY=… CI=true npx tauri build --target
+   aarch64-apple-darwin --bundles app,dmg --config src-tauri/tauri.prebuilt.conf.json --config
+   src-tauri/tauri.sparkle.conf.json --config <version file>` after
+   `scripts/fetch-updater.sh mac app/src-tauri/vendor "$APPLE_SIGNING_IDENTITY"`.
+2. Sign the newer `.dmg` with `sign_update --account footagefix.sparkle`, write an appcast with
+   `scripts/appcast.py` whose link is `http://127.0.0.1:8765/<dmg>`, and serve the folder with
+   `python3 -m http.server 8765 --bind 127.0.0.1`.
+3. Copy the older app to a scratch folder and open it with
+   `open -n FootageFix.app --args -SUFeedURL http://127.0.0.1:8765/appcast.xml`. The argument
+   replaces the feed for that run only. Sparkle offers the update; choose **Install Update**,
+   then **Install and Relaunch**.
+4. Windows: `windows-build.ps1 -ExtraConfig <version file>` builds a test installer. The
+   environment variable `FOOTAGEFIX_UPDATE_FEED` replaces the Windows feed, and
+   `FOOTAGEFIX_DEV_UPDATE=install` makes the app check at start and install without asking.
+   Start the app from an interactive scheduled task: an ssh session has no desktop.
+5. Remove the scratch copies. Sparkle keeps its state in the app's user defaults
+   (`io.github.lelanddutcher.footagefix`), WinSparkle in
+   `HKCU\Software\FootageFix\FootageFix\WinSparkle`; clear them after a test.
+
+Results of the first test: `docs/testing/updater.md`.
 
 ## Gotchas
 
