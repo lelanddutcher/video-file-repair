@@ -181,8 +181,10 @@ FootageFix grew out of **DATfix**
 ([github.com/lelanddutcher/dat-file-repair](https://github.com/lelanddutcher/dat-file-repair)),
 a free tool that repairs Canon `.DAT` files. DATfix's engine, Canon format research, card
 scanner and desktop app are the base of this project, and its Canon support lives on here as
-the `canon_repi` strategy. [untrunc](https://github.com/anthwlock/untrunc) showed that an index
-can be rebuilt from a healthy clip.
+the `canon_repi` strategy. [untrunc](https://github.com/anthwlock/untrunc) (GPL-2.0) showed
+that an index can be rebuilt from a healthy clip, and first documented Canon's `repi` layout.
+FootageFix learned the format from that work; it contains no untrunc code. Its implementation
+is independent and verified on real files.
 
 ## License and trademarks
 

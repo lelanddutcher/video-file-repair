@@ -1,5 +1,6 @@
 """Walk Canon 'repi' recovery-index headers in a .DAT and summarize track types.
-Layout (little-endian, per anthwlock/untrunc src/canon.cpp):
+Layout (little-endian). Layout first documented by untrunc (anthwlock/untrunc, GPL-2.0); this is
+an independent implementation, verified on real files:
   'repi' | u24 header_len | 0x83 | type[4] | u32 fixed_size | u32 n | [u32 size]*n (if fixed_size==0)
 Samples follow back to back; padding between groups is found by scanning for the next 'repi'."""
 import sys, struct, collections
