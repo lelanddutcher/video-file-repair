@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FootageFix</title>
+  <!-- Trunk reads the data-trunk links: it builds the Rust crate to WebAssembly, adds the
+       JavaScript that loads it, and copies the styles, fonts and icon into app/dist. -->
+  <script src="/boot-errors.js"></script>
+  <link data-trunk rel="copy-file" href="assets/boot-errors.js">
+  <link data-trunk rel="css" href="styles/fonts.css">
+  <link data-trunk rel="css" href="shell/styles/design.css">
+  <link data-trunk rel="css" href="shell/styles/app.css">
+  <link data-trunk rel="copy-dir" href="assets/fonts">
+  <link data-trunk rel="copy-file" href="assets/icon.svg">
+  <link data-trunk rel="rust" data-bin="footagefix-ui" data-wasm-opt="s">
+</head>
+<body></body>
+</html>

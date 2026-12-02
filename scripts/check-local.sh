@@ -4,9 +4,10 @@
 #
 # Usage: scripts/check-local.sh [--windows]
 #
-#   (no option)  On this machine: the front-end typecheck and bundle (`npm ci && npm run
-#                build`), `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
-#                -- -D warnings` and `cargo test --workspace`.
+#   (no option)  On this machine: the Rust interface (app/ui: fmt, clippy for WebAssembly,
+#                its tests, `trunk build --release` into app/dist), then `cargo fmt --all
+#                --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
+#                `cargo test --workspace`.
 #   --windows    Also run `cargo test --workspace` on the Windows build host, from a
 #                `git archive` of HEAD (so commit first). Needs FOOTAGEFIX_WIN_HOST; see
 #                scripts/lib-local.sh.
@@ -29,10 +30,14 @@ for a in "$@"; do
   esac
 done
 cd "$ROOT"
-need cargo npm
+need cargo trunk
 trap 'stop_gate_watcher; print_timings' EXIT
 
 if [ $WINDOWS = 1 ]; then
+  # The Windows host gets the built page with the source.
+  gate_wait
+  step "trunk build (for the Windows archive)"
+  timed "web page (trunk build)" - build_web
   [ -z "$(git status --porcelain)" ] || echo "note: the Windows tests use HEAD; uncommitted changes are not in them"
   step "Windows: cargo test on $(win_host) (in the background)"
   WIN_LOG="$(mktemp -t footagefix-wintest)"
@@ -44,9 +49,13 @@ fi
 gate_wait
 start_gate_watcher
 
-web() { (cd app && npm ci --no-audit --no-fund && npm run build); }
-step "npm ci && npm run build"
-timed "front end (npm ci, build)" - web
+UI=app/ui/Cargo.toml
+step "interface (app/ui): fmt, clippy (wasm32), tests"
+timed "ui cargo fmt" - cargo fmt --manifest-path $UI --all --check
+timed "ui cargo clippy (wasm32)" - cargo clippy --manifest-path $UI --target wasm32-unknown-unknown --all-targets -- -D warnings
+timed "ui cargo test" - cargo test --manifest-path $UI --workspace
+step "trunk build --release (app/ui -> app/dist)"
+timed "web page (trunk build)" - build_web
 step "cargo fmt --all --check"
 timed "cargo fmt" - cargo fmt --all --check
 step "cargo clippy --workspace --all-targets -- -D warnings"

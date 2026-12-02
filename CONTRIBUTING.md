@@ -22,24 +22,27 @@ We use samples only to test FootageFix. We never commit media to the repository.
 
 - `crates/footagefix-core`: the repair engine (Rust library).
 - `crates/footagefix`: the `footagefix` command-line tool.
-- `app/`: the desktop app (Tauri: Rust backend, TypeScript front end).
+- `app/`: the desktop app (Tauri). `app/src-tauri` is the Rust back-end, `app/ui` the Rust
+  interface (Leptos, compiled to WebAssembly by Trunk), `app/protocol` the types both share.
 - `docs/design/`: the repair pipeline and the frame scanner. `docs/format/`: the Canon `.DAT`
   format and card scanning. Read these before you change the engine.
 - `tools/`: research scripts.
 
 ### Build and test
 
-You need stable Rust and Node.js.
+You need stable Rust, the `wasm32-unknown-unknown` target, Trunk and Node.js (Node only runs
+the Tauri command-line tool).
 
 ```sh
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release -p footagefix
-cd app && npm ci && cargo tauri build
+cd app/ui && trunk build --release       # the interface, into app/dist
+cd app && npm ci && npx tauri build
 ```
 
-`scripts/check-local.sh` runs the first three and the front-end build; maintainers run it
+`scripts/check-local.sh` runs the first three and the interface checks and build; maintainers run it
 (with `--windows`) before a merge. There are no GitHub-hosted CI runs (`docs/dev/releasing.md`).
 
 Tests on real recordings are skipped unless you set `FOOTAGEFIX_CORPUS` to a folder of `.DAT` files

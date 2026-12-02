@@ -1,0 +1,186 @@
+//! The title bar and the job header: totals, view and group toggles, the text filter, the
+//! status chips and the outcome bar.
+
+use job_protocol::{ExportFormat, Phase};
+use leptos::prelude::*;
+
+use crate::config::AppConfig;
+use crate::icons::{self, icon};
+use crate::model::{self, GroupBy, chip_order, thousands};
+use crate::store::{Store, Theme, View};
+use crate::{Derived, save_theme, tauri};
+
+#[component]
+pub fn TitleBar(mac: bool) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let cfg = expect_context::<AppConfig>();
+    let set_theme = move |t: Theme| {
+        store.theme.set(t);
+        save_theme(t);
+    };
+    view! {
+        <div class="tb" class:mac=mac data-tauri-drag-region="">
+            <div class="brand" data-tauri-drag-region=""><img src=cfg.icon alt=""/>{cfg.name}</div>
+            <Show when=move || store.phase() != Phase::Empty>
+                <div class="ctx" data-tauri-drag-region="">{move || store.job.with(|j| j.title.clone())}</div>
+            </Show>
+            <div class="sp" data-tauri-drag-region=""></div>
+            <div class="theme">
+                <button title="Light" class:on=move || store.theme.get() == Theme::Light
+                    on:click=move |_| set_theme(Theme::Light)>{icon(icons::SUN, "")}</button>
+                <button title="Dark" class:on=move || store.theme.get() == Theme::Dark
+                    on:click=move |_| set_theme(Theme::Dark)>{icon(icons::MOON, "")}</button>
+            </div>
+        </div>
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Fmt {
+    format: ExportFormat,
+}
+
+pub fn export(format: ExportFormat) {
+    tauri::fire("job_export", Fmt { format });
+}
+
+#[component]
+pub fn Header() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let cfg = expect_context::<AppConfig>();
+    let d = expect_context::<Derived>();
+    let noun = cfg.noun;
+    let cameras = cfg.cameras;
+
+    let totals = move || {
+        let c = d.counts.get();
+        let j = store.job.get();
+        if j.phase == Phase::Scanning && !j.scan.walked {
+            view! {
+                <div class="tot"><span class="dim">"Found"</span><b>{thousands(c.all)}</b>
+                    <span class="u">{format!("{noun} in")}</span><b>{thousands(c.folders)}</b>
+                    <span class="u">"folders"</span></div>
+            }
+            .into_any()
+        } else {
+            let mut meta = format!("{} folders", thousands(c.folders));
+            if cameras {
+                meta.push_str(&format!(" · {} cameras", c.cameras.len()));
+            }
+            meta.push_str(&format!(" · {}", model::size_text(c.bytes)));
+            if c.seconds > 0.0 {
+                meta.push_str(&format!(" · {}", model::clock(c.seconds)));
+            }
+            view! {
+                <div class="tot"><b>{thousands(c.all)}</b><span class="u">{noun}</span>
+                    <span class="mt">{meta}</span></div>
+            }
+            .into_any()
+        }
+    };
+
+    let seg_view = move |v: View, label: &'static str, ic: &'static str| {
+        view! {
+            <button class:on=move || store.view.get() == v on:click=move |_| store.view.set(v)>
+                {icon(ic, "")}{label}
+            </button>
+        }
+    };
+    let seg_group = move |g: GroupBy, label: &'static str| {
+        view! {
+            <button class:on=move || store.group.get() == g on:click=move |_| store.group.set(g)>{label}</button>
+        }
+    };
+
+    let chips = move || {
+        let c = d.counts.get();
+        let phase = store.phase();
+        let on = store.status_filter.get();
+        let mut out = vec![view! {
+            <button class="chip all" class:on=on.is_none() on:click=move |_| store.status_filter.set(None)>
+                {icon(icons::ALL, "")}"All"<em>{thousands(c.filtered)}</em>
+            </button>
+        }
+        .into_any()];
+        for &s in chip_order(phase) {
+            let n = c.by_status.get(&s).copied().unwrap_or(0);
+            if n == 0 && on != Some(s) {
+                continue;
+            }
+            let spin = if icons::spins(s) { "spin" } else { "" };
+            out.push(
+                view! {
+                    <button class="chip" class:on=on == Some(s) style=format!("--oc:{}", icons::status_color(s))
+                        on:click=move |_| store.status_filter.update(|f| *f = if *f == Some(s) { None } else { Some(s) })>
+                        {icon(icons::status_icon(s), spin)}{s.label()}<em>{thousands(n)}</em>
+                    </button>
+                }
+                .into_any(),
+            );
+        }
+        out
+    };
+
+    let bar = move || {
+        let c = d.counts.get();
+        let phase = store.phase();
+        let on = store.status_filter.get();
+        chip_order(phase)
+            .iter()
+            .filter_map(|&s| {
+                let n = c.by_status.get(&s).copied().unwrap_or(0);
+                (n > 0).then(|| {
+                    view! {
+                        <i class:on=on == Some(s) title=format!("{} {}", s.label(), n)
+                            style=format!("flex:{n};background:{}", icons::status_color(s))
+                            on:click=move |_| store.status_filter.set(Some(s))></i>
+                    }
+                })
+            })
+            .collect_view()
+    };
+
+    let notice = move || {
+        let n = store.job.with(|j| j.notice.clone());
+        let paused = store.job.with(|j| j.repair.paused);
+        n.filter(|_| !store.notice_hidden.get()).map(|text| {
+            let tip = text.clone();
+            view! {
+                <div class="notice">{icon(icons::INFO, "")}<span title=tip>{text}</span>
+                    <Show when=move || paused>
+                        <button class="btn" on:click=move |_| tauri::fire("job_resume", tauri::NoArgs {})>
+                            {icon(icons::PLAY, "")}"Resume"</button>
+                    </Show>
+                    <div class="x" title="Hide" on:click=move |_| store.notice_hidden.set(true)>{icon(icons::X, "")}</div>
+                </div>
+            }
+        })
+    };
+
+    view! {
+        <div class="h1">
+            {totals}
+            <div class="sp"></div>
+            <div class="tools">
+                <div class="seg">{seg_view(View::Strips, "Strips", icons::FILM)}{seg_view(View::List, "List", icons::LIST)}</div>
+                <div class="search">{icon(icons::SEARCH, "")}
+                    <input placeholder="Filter" node_ref=store.filter_input
+                        prop:value=move || store.query.get()
+                        on:input=move |ev| store.query.set(event_target_value(&ev))/>
+                </div>
+                <div class="seg">
+                    {cameras.then(|| seg_group(GroupBy::Camera, "Camera"))}
+                    {seg_group(GroupBy::Folder, "Folder")}
+                    {seg_group(GroupBy::Flat, "Flat")}
+                </div>
+                <button class="tgl" title="Save a report of every file (CSV)" on:click=move |_| export(ExportFormat::Csv)>
+                    {icon(icons::DOWN, "")}"CSV"</button>
+                <button class="tgl" title="Save a report of every file (JSON)" on:click=move |_| export(ExportFormat::Json)>
+                    {icon(icons::DOWN, "")}"JSON"</button>
+            </div>
+        </div>
+        {notice}
+        <div class="chips">{chips}</div>
+        <div class="ovw"><div class="ov" class:dim=move || store.status_filter.get().is_some()>{bar}</div></div>
+    }
+}

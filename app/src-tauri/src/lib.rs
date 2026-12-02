@@ -71,6 +71,13 @@ pub fn run() {
             // Test hook: keep a script-driven window in front, so the web view keeps drawing
             // (macOS stops painting hidden windows) and screenshots show the current screen.
             if std::env::var_os("FOOTAGEFIX_DEV_AUTORUN").is_some() {
+                // Test hook: FOOTAGEFIX_DEV_WINDOW=1024x700 sets the window size (screenshots).
+                if let Some((w, h)) = std::env::var("FOOTAGEFIX_DEV_WINDOW").ok().and_then(|v| {
+                    let (w, h) = v.split_once('x')?;
+                    Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))
+                }) {
+                    window.set_size(tauri::LogicalSize::new(w, h))?;
+                }
                 window.set_always_on_top(true)?;
                 let _ = window.set_focus();
             }

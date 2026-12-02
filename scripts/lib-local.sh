@@ -117,6 +117,15 @@ stop_gate_watcher() {
   GATE_WATCHER=""
 }
 
+# ---- The web page --------------------------------------------------------------------------
+# Builds the Rust interface (app/ui) to WebAssembly with Trunk, into app/dist.
+build_web() {
+  need trunk
+  rustup target list --installed | grep -q '^wasm32-unknown-unknown$' ||
+    die "the wasm32-unknown-unknown target is missing: rustup target add wasm32-unknown-unknown"
+  (cd "$ROOT/app/ui" && trunk build --release)
+}
+
 # ---- Windows host --------------------------------------------------------------------------
 win_host() { echo "${FOOTAGEFIX_WIN_HOST:?set FOOTAGEFIX_WIN_HOST to the ssh destination of the Windows build host}"; }
 win_ssh() { ssh "${SSH_OPTS[@]}" "$(win_host)" "$@"; }
@@ -127,6 +136,9 @@ win_put() { scp -q "${SSH_OPTS[@]}" "$@"; }
 win_upload_source() {
   local tmp; tmp="$(mktemp -d -t footagefix-win)"
   git -C "$ROOT" archive --format=tar -o "$tmp/src.tar" HEAD
+  # The built page (Trunk, WebAssembly) goes along: the Windows host has no Trunk.
+  [ -f "$ROOT/app/dist/index.html" ] || die "app/dist is not built; run build_web first"
+  tar -rf "$tmp/src.tar" -C "$ROOT" app/dist
   win_ps "New-Item -ItemType Directory -Force -Path '$WIN_WORK\\in' | Out-Null; Remove-Item -Force '$WIN_WORK\\in\\*' -ErrorAction SilentlyContinue" >/dev/null
   win_put "$tmp/src.tar" "$ROOT/scripts/windows-build.ps1" "$(win_host):$WIN_WORK/in/"
   rm -rf "$tmp"

@@ -1,0 +1,13 @@
+# Trunk builds the WebAssembly interface into app/dist, where Tauri looks for the page
+# (`frontendDist` in app/src-tauri/tauri.conf.json).
+[build]
+target = "index.html"
+dist = "../dist"
+
+[serve]
+# `cargo tauri dev` loads http://localhost:1420 (`devUrl`).
+port = 1420
+open = false
+
+[watch]
+watch = ["index.html", "src", "shell", "styles", "assets", "../protocol"]

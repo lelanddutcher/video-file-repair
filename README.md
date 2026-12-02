@@ -159,11 +159,12 @@ every track, tries several methods, scores each result with ffmpeg, and reports 
 
 ## Build from source
 
-You need stable Rust, Node.js and, for the checks, ffmpeg.
+You need stable Rust (with `rustup target add wasm32-unknown-unknown`), Trunk, Node.js and,
+for the checks, ffmpeg.
 
 ```sh
 cargo build --release -p footagefix         # CLI: target/release/footagefix
-cd app && npm ci && cargo tauri build        # desktop app (needs tauri-cli)
+cd app && npm ci && npx tauri build          # desktop app (builds app/ui with Trunk first)
 ```
 
 ## Contributing

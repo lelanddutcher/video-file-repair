@@ -1,0 +1,44 @@
+# The app shell: the job list, its header, rail, inspector and footer, written with Leptos.
+# App-neutral: an `AppConfig` gives the name, the nouns and the features. DATfix copies this
+# crate and `app/protocol` (docs/design/job-model.md).
+[package]
+name = "job-shell"
+description = "Leptos job list shell shared by FootageFix and DATfix"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+job-protocol = { path = "../../protocol" }
+leptos = { version = "0.8", features = ["csr"] }
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+  "CanvasRenderingContext2d",
+  "Clipboard",
+  "CssStyleDeclaration",
+  "Document",
+  "DomRect",
+  "Element",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "HtmlInputElement",
+  "KeyboardEvent",
+  "MediaQueryList",
+  "MouseEvent",
+  "Navigator",
+  "NodeList",
+  "Performance",
+  "Storage",
+  "Window",
+]

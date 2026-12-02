@@ -63,11 +63,9 @@ Run node --version
 
 if ($Mode -eq 'test') {
   Step 'cargo test --workspace'
-  # The app crate's build step needs the front end's output folder.
-  Push-Location app
-  Run npm.cmd ci --no-audit --no-fund
-  Run npm.cmd run build
-  Pop-Location
+  # The app crate's build step needs the built page (app/dist). It is built on the Mac with
+  # Trunk (WebAssembly is the same on every system) and comes inside the archive.
+  if (-not (Test-Path 'app\dist\index.html')) { throw 'app\dist is missing from the archive' }
   Run cargo test --workspace --locked
   Write-Output 'windows tests passed'
   exit 0
@@ -89,7 +87,8 @@ foreach ($b in 'ffmpeg', 'ffprobe') {
 }
 Get-ChildItem $bin | Format-Table Name, Length -AutoSize | Out-String | Write-Output
 
-Step 'npm ci'
+Step 'npm ci (the Tauri command-line tool)'
+if (-not (Test-Path 'app\dist\index.html')) { throw 'app\dist is missing from the archive' }
 Push-Location app
 Run npm.cmd ci --no-audit --no-fund
 
@@ -98,7 +97,8 @@ Run npm.cmd ci --no-audit --no-fund
 Step "tauri build --target $triple"
 $built = $false
 for ($attempt = 1; $attempt -le 3 -and -not $built; $attempt++) {
-  & npx.cmd tauri build --target $triple --config src-tauri/tauri.ffmpeg.conf.json
+  # tauri.prebuilt.conf.json skips beforeBuildCommand: app\dist came built from the Mac.
+  & npx.cmd tauri build --target $triple --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json
   if ($LASTEXITCODE -eq 0) { $built = $true } else { Write-Output "tauri build failed (attempt $attempt of 3)"; Start-Sleep 20 }
 }
 if (-not $built) { throw 'tauri build failed 3 times' }

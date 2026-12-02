@@ -5,6 +5,10 @@ The engine and CLI repair MP4/MOV files with no index or a
 cut-short index, and Canon `.DAT` files. The desktop app's main screen takes any video
 (`feat/app-general-repair`); the Canon `.DAT` and memory-card flows stay reachable from it.
 Branding: "Stitched tear" icon set (2026-11-30).
+Interface (2026-12-02): M1 of concept E is built: a Rust (Leptos) List view over a Rust job model
+with recursive ingest, a repair queue, crash resume and reports (`docs/design/job-model.md`,
+`docs/testing/ui-m1.md`). The Canon `.DAT` and memory-card screens of the old TypeScript page are
+gone from the interface until M2/M4; `.DAT` files repair through the list.
 
 ## Goal
 
