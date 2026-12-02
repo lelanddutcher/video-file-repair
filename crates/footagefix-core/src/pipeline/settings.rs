@@ -226,7 +226,13 @@ pub fn resolve(
         return Err(no_settings());
     }
     let end = src.size();
-    let probe_end = |n: u64| start.saturating_add(n).min(end);
+    // Big frames (ProRes at 4K and above) need a longer probe to hold a few of them.
+    let frame = src
+        .read_vec(start, 4 << 20)
+        .ok()
+        .and_then(|b| prores_frame(&b).map(|at| be32(&b[at..]) as u64));
+    let floor = frame.map_or(0, |f| (f * 4).min(128 << 20));
+    let probe_end = |n: u64| start.saturating_add(n.max(floor)).min(end);
     // First round on a short prefix when there are many candidates. Every candidate that
     // ties with the best on video stays in: settings that differ only in picture size read
     // the same, and only a decode tells them apart.
@@ -534,6 +540,9 @@ fn family_of(codec: crate::FourCC) -> &'static str {
 /// The codec family of the payload's first frames, when the diagnosis walk recognizes it.
 fn payload_family(src: &FileSource, start: u64) -> Option<&'static str> {
     let buf = src.read_vec(start, 4 << 20).ok()?;
+    if prores_frame(&buf).is_some() && crate::diagnose::find_frames(&buf).is_none() {
+        return Some("ProRes");
+    }
     let (_, name) = crate::diagnose::find_frames(&buf)?;
     Some(match name {
         "HEVC" => "HEVC",
@@ -1042,6 +1051,30 @@ fn pcm_trak(p: PcmCand) -> Atom {
     }
 }
 
+/// The first ProRes frame in `buf`: a size, `icpf`, and a frame header with a legal size,
+/// version and a picture size. One frame is enough: a 4K or 8K frame can fill megabytes.
+fn prores_frame(buf: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while let Some(k) = buf
+        .get(i + 4..)
+        .and_then(|b| b.windows(4).position(|w| w == b"icpf"))
+    {
+        let at = i + k;
+        if let Some(h) = buf.get(at..at + 22) {
+            let size = be32(h) as usize;
+            let hdr = u16::from_be_bytes([h[8], h[9]]) as usize;
+            let version = u16::from_be_bytes([h[10], h[11]]);
+            let w = u16::from_be_bytes([h[16], h[17]]);
+            let ht = u16::from_be_bytes([h[18], h[19]]);
+            if size > 1024 && (20..=1024).contains(&hdr) && version <= 1 && w > 0 && ht > 0 {
+                return Some(at);
+            }
+        }
+        i = at + 1;
+    }
+    None
+}
+
 /// ProRes frame rate codes (Apple ProRes bitstream syntax, `frame_rate_code`).
 fn prores_rate(code: u8) -> Option<f64> {
     Some(match code {
@@ -1064,7 +1097,12 @@ fn prores_rate(code: u8) -> Option<f64> {
 fn inband_video_trak(src: &FileSource, start: u64) -> Option<(Atom, f64, String)> {
     let buf = src.read_vec(start, 4 << 20).ok()?;
     // ProRes: every frame says its size, chroma format and rate.
-    if let Some((at, "ProRes")) = crate::diagnose::find_frames(&buf) {
+    let prores = match crate::diagnose::find_frames(&buf) {
+        Some((at, "ProRes")) => Some(at),
+        Some(_) => None,
+        None => prores_frame(&buf),
+    };
+    if let Some(at) = prores {
         let h = buf.get(at..at + 22)?;
         let w = u16::from_be_bytes([h[16], h[17]]) as u32;
         let ht = u16::from_be_bytes([h[18], h[19]]) as u32;
@@ -1196,6 +1234,22 @@ mod tests {
         let c = synth::avcc(&v.sps, &v.pps).unwrap();
         let cfg = avc::AvcConfig::from_avcc(c.payload().unwrap()).unwrap();
         assert_eq!(cfg.sps.len(), 1);
+    }
+
+    #[test]
+    fn one_large_prores_frame_is_enough_to_know_the_codec() {
+        let mut buf = vec![0x55u8; 100];
+        let at = buf.len();
+        buf.extend_from_slice(&(6_000_000u32).to_be_bytes());
+        buf.extend_from_slice(b"icpf");
+        buf.extend_from_slice(&[0, 148, 0, 0, b'a', b'p', b'l', b'0']);
+        buf.extend_from_slice(&5472u16.to_be_bytes());
+        buf.extend_from_slice(&3078u16.to_be_bytes());
+        buf.extend_from_slice(&[0x80, 0x04]);
+        buf.extend_from_slice(&[0x11; 200]);
+        assert_eq!(prores_frame(&buf), Some(at));
+        assert_eq!(prores_rate(buf[at + 21] & 0x0f), Some(30000.0 / 1001.0));
+        assert_eq!(prores_frame(&buf[at + 1..]), None);
     }
 
     #[test]
