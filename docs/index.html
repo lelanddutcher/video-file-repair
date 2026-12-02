@@ -102,7 +102,7 @@
       "name": "Does FootageFix upload my video or change the original file?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. FootageFix runs on your computer, never uploads files and works offline. It only reads the broken file and always writes a new one."
+        "text": "No. FootageFix runs on your computer and never uploads your files. The app's only network request is a check for a new version, and repairs work offline. It only reads the broken file and always writes a new one."
       }
     },
     {
@@ -138,7 +138,8 @@
   <p class="lead">A camera, phone or drone leaves a corrupted video file when a recording is cut off: the battery died, the card was pulled, the app crashed or a copy stopped early. The video is still in the file, but its index is missing, so no player or editor can open it. FootageFix is a free, open-source video repair tool for Mac and Windows. It rebuilds the index and writes a new file you can play and edit, with no re-encoding and nothing uploaded.</p>
   <div class="cta">
     <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
-    <p id="dl-note" class="note">Free. For Mac and Windows. <a href="https://github.com/lelanddutcher/video-file-repair/releases/latest">All downloads</a>, including the <code>footagefix</code> command-line tool.</p>
+    <p id="dl-note" class="note">Free. For macOS (signed and notarized) and Windows. <a href="https://github.com/lelanddutcher/video-file-repair/releases/latest">All downloads</a>, including the <code>footagefix</code> command-line tool.</p>
+    <p class="note">The Windows installer is not code-signed yet. If SmartScreen warns about an unknown publisher, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
   </div>
   <p class="facts">Verified on real broken files: Canon <code>.DAT</code>, MP4 and MOV files cut short, and ProRes. GoPro, iPhone and Sony clips repair in lab tests and still need real samples. <a href="#formats">See every format</a>.</p>
 </section>
@@ -216,7 +217,7 @@ footagefix fix broken.MP4 --reference healthy.MP4</code></pre>
     <h3>Does repairing a video re-encode it or lower the quality?</h3>
     <p>No. FootageFix copies the video and audio bytes as they are. It only rebuilds the index.</p>
     <h3>Does FootageFix upload my video or change the original file?</h3>
-    <p>No. FootageFix runs on your computer, never uploads files and works offline. It only reads the broken file and always writes a new one.</p>
+    <p>No. FootageFix runs on your computer and never uploads your files. The app's only network request is a check for a new version, and repairs work offline. It only reads the broken file and always writes a new one.</p>
     <h3>Why does FootageFix ask for a healthy clip from the same camera?</h3>
     <p>A file without an index has lost the codec settings a decoder needs to start and the layout of its tracks. A healthy clip from the same camera, recorded with the same resolution, frame rate, codec and audio settings, has both. FootageFix uses only its settings. None of its video goes into the result.</p>
     <h3>Can I repair a corrupted video from a GoPro, a DJI drone or an iPhone?</h3>
