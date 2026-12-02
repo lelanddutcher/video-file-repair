@@ -25,8 +25,10 @@ use crate::scan::layout::track_runs;
 /// What [`fit_audio`] changed, in plain words.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioFit {
-    /// Sound that was lost or left out: `(seconds, sentence)`.
-    pub losses: Vec<(f64, String)>,
+    /// Sound that was lost or left out: `(from, to, sentence)`, in seconds of the rebuilt
+    /// file. `from == 0` is sound lost at the start; otherwise it is the end that was never
+    /// written.
+    pub losses: Vec<(f64, f64, String)>,
     pub notes: Vec<String>,
 }
 
@@ -207,6 +209,7 @@ pub fn fit_audio(
             if (MIN_SHIFT..=MAX_SHIFT).contains(&shift) && can_pad {
                 add_silence(p, (shift / adur).round() as u64, true, aac);
                 fit.losses.push((
+                    0.0,
                     shift,
                     format!(
                         "The first {shift:.2} s of sound were lost with the start of the file; \
@@ -232,7 +235,8 @@ pub fn fit_audio(
             if short > video_dur / 2.0 && can_pad {
                 add_silence(p, want - have, false, aac);
                 fit.losses.push((
-                    short,
+                    (video_seconds - short).max(0.0),
+                    video_seconds,
                     format!(
                         "The last {short:.2} s have no sound: it had not been written when the \
                          recording stopped. Silence fills it."

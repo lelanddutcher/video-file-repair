@@ -32,9 +32,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use footagefix_core::pipeline::LossKind;
 use job_protocol::{
     Attempt, ClipSlot, FileDetail, FileId, FileRow, JobEvent, JobView, Lost, MethodPlan, Outcome,
-    OutputMode, Phase, RepairView, ScanView, Settings, Status, Track,
+    OutputMode, Phase, RepairView, ScanView, Settings, Span, Status, Track,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -79,6 +80,13 @@ pub struct FileRec {
     /// The healthy clip the diagnosis or repair uses.
     #[serde(default)]
     pub clip: Option<PathBuf>,
+    /// The camera group from the file's own signals, before healthy files beside it were
+    /// asked ([`fingerprint::adopt_from_siblings`]).
+    #[serde(default)]
+    pub own_camera: Option<String>,
+    /// The recording mode ("H.264 1920 × 1080 25p").
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 /// The repair queue's current run: from "Repair" until the queue is empty.
@@ -152,6 +160,40 @@ impl Job {
             f.row.progress = 0.0;
         }
         self.touch(id);
+    }
+
+    /// Gives the files of `folder` with no camera of their own the camera of the healthy files
+    /// beside them ([`fingerprint::adopt_from_siblings`]).
+    fn adopt_cameras(&mut self, folder: &str) {
+        let ids: Vec<FileId> = self
+            .files
+            .iter()
+            .filter(|(_, f)| f.row.folder == folder && f.own_camera.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        let members: Vec<fingerprint::Member<'_>> = ids
+            .iter()
+            .map(|id| {
+                let f = &self.files[id];
+                fingerprint::Member {
+                    folder: &f.row.folder,
+                    mode: f.mode.as_deref(),
+                    own: f.own_camera.as_deref().unwrap_or(""),
+                }
+            })
+            .collect();
+        let got = fingerprint::adopt_from_siblings(&members);
+        for (id, cam) in ids.into_iter().zip(got) {
+            let f = self.files.get_mut(&id).expect("listed");
+            let want = fingerprint::shown(
+                &cam.unwrap_or_else(|| f.own_camera.clone().unwrap_or_default()),
+                f.mode.as_deref(),
+            );
+            if f.row.camera != want {
+                f.row.camera = want;
+                self.touch(id);
+            }
+        }
     }
 
     fn count(&self, s: Status) -> usize {
@@ -275,7 +317,7 @@ impl Job {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        let camera = fingerprint::camera_group(None, &path);
+        let camera = fingerprint::camera_group(None, &path, None);
         self.files.insert(
             id,
             FileRec {
@@ -290,6 +332,8 @@ impl Job {
                     progress: 0.0,
                     note: None,
                     line: "Reading the file".into(),
+                    recording: None,
+                    spans: Vec::new(),
                 },
                 path,
                 dropped,
@@ -298,6 +342,8 @@ impl Job {
                 output: None,
                 output_notice: None,
                 clip: None,
+                own_camera: None,
+                mode: None,
             },
         );
         self.diag_q.push_back(id);
@@ -594,9 +640,9 @@ impl JobHandle {
             // The camera is known only now. If its group has a clip and the file needs one,
             // diagnose again with the clip.
             let cam = match &result {
-                Ok(d) if clip.is_none() && d.view.clip_need != ClipNeed::No => {
-                    Some(fingerprint::camera_group(d.camera.as_deref(), &path))
-                }
+                Ok(d) if clip.is_none() && d.view.clip_need != ClipNeed::No => Some(
+                    fingerprint::camera_group(d.camera.as_deref(), &path, d.mode.as_deref()),
+                ),
                 _ => None,
             };
             if let Some(cam) = cam {
@@ -613,7 +659,9 @@ impl JobHandle {
                 continue;
             };
             let detail = apply_diagnosis(f, result);
+            let folder = f.row.folder.clone();
             j.touch(id);
+            j.adopt_cameras(&folder);
             j.view_dirty = true;
             drop(j);
             persist::save_detail(&self.0.dir, &detail);
@@ -935,6 +983,8 @@ impl JobHandle {
                     video_frames: None,
                     lost: Vec::new(),
                     left_out: Vec::new(),
+                    ends_early: None,
+                    explain: Vec::new(),
                     attempts: Vec::new(),
                     summary: Vec::new(),
                     error: Some(format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
@@ -1214,6 +1264,8 @@ impl JobHandle {
                         progress: 0.0,
                         note: None,
                         line: "Waiting to repair".into(),
+                        recording: None,
+                        spans: Vec::new(),
                     },
                     path: PathBuf::from(format!("/synthetic/{i}.MP4")),
                     dropped: false,
@@ -1222,6 +1274,8 @@ impl JobHandle {
                     output: None,
                     output_notice: None,
                     clip: None,
+                    own_camera: None,
+                    mode: None,
                 };
                 j.files.insert(i, rec);
             }
@@ -1422,7 +1476,9 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
         }
     };
     let v = &d.view;
-    f.row.camera = fingerprint::camera_group(d.camera.as_deref(), &f.path);
+    f.row.camera = fingerprint::camera_group(d.camera.as_deref(), &f.path, d.mode.as_deref());
+    f.own_camera = Some(f.row.camera.clone());
+    f.mode = d.mode.clone();
     f.row.seconds = v.expected_seconds;
     f.row.size = v.size_bytes;
     f.row.note = None;
@@ -1481,14 +1537,19 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
 }
 
 /// Sets a file's row from a finished repair, and the outcome part of its detail.
+///
+/// The row's status follows one rule: **Partly** only when recorded data inside the file is
+/// lost (a damaged stretch, a track left out). A recording that stopped before it was saved, with
+/// everything the file holds recovered, is **Recovered** with a note ("ends early · last 3.3 s
+/// never saved"). So the label agrees with the score, which measures what is in the file.
 fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
     f.row.progress = 0.0;
     f.row.note = None;
-    let score = o
-        .attempts
-        .iter()
-        .find(|a| a.state == "won")
-        .and_then(|a| a.score);
+    f.row.recording = None;
+    f.row.spans = Vec::new();
+    let winner = o.attempts.iter().find(|a| a.state == "won");
+    let score = winner.and_then(|a| a.score);
+    let mut ends_early = None;
     match o.result {
         "repaired" => {
             let q = o.quality.as_ref();
@@ -1499,12 +1560,27 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
             } else {
                 Status::Recovered
             };
-            if level == "mostly" {
-                f.row.note = Some(label.clone());
-            }
+            f.row.note = q.and_then(|q| q.note.clone());
             f.row.line = label;
             if o.recovered_seconds.is_some() {
                 f.row.seconds = o.recovered_seconds;
+            }
+            f.row.spans = spans(o);
+            let cut: f64 = o
+                .lost
+                .iter()
+                .filter(|l| l.kind == LossKind::Cutoff && !l.audio_only)
+                .filter_map(|l| l.seconds)
+                .sum();
+            ends_early = (cut > 0.0).then_some(cut);
+            let end = f
+                .row
+                .spans
+                .iter()
+                .map(|s| s.to)
+                .fold(o.expected_seconds.unwrap_or(0.0), f64::max);
+            if !f.row.spans.is_empty() && end > f.row.seconds.unwrap_or(0.0) + 1e-3 {
+                f.row.recording = Some(end);
             }
             f.output = o.output.clone().or(f.output.take());
         }
@@ -1529,11 +1605,35 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
         Status::Failed => "lost",
         _ => "",
     };
+    let video_damaged = o
+        .lost
+        .iter()
+        .any(|l| l.kind == LossKind::Damaged && !l.audio_only);
+    let audio_damaged = o
+        .lost
+        .iter()
+        .any(|l| l.kind == LossKind::Damaged && l.audio_only);
     for t in &mut detail.tracks {
         t.state = state.to_string();
-        if t.kind == "audio" && !o.left_out.is_empty() && state == "ok" {
-            t.state = "partly".into();
+        if state == "partly" {
+            // Only the track that lost something is "partly".
+            let hit = if t.kind == "video" {
+                video_damaged
+            } else {
+                audio_damaged || video_damaged
+            };
+            if !hit {
+                t.state = "ok".into();
+            }
         }
+    }
+    detail.tracks.retain(|t| t.kind != "left");
+    for l in &o.left_out {
+        detail.tracks.push(Track {
+            kind: "left".into(),
+            text: l.clone(),
+            state: "lost".into(),
+        });
     }
     detail.outcome = Some(Outcome {
         label: if f.row.status == Status::Failed {
@@ -1554,9 +1654,13 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
                 from: l.from,
                 to: l.to,
                 held: l.held,
+                kind: protocol_kind(l.kind),
+                audio_only: l.audio_only,
             })
             .collect(),
         left_out: o.left_out.clone(),
+        ends_early,
+        explain: winner.map(|a| a.explain.clone()).unwrap_or_default(),
         attempts: o
             .attempts
             .iter()
@@ -1576,6 +1680,35 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
     detail.technical = o.details.clone();
 }
 
+fn protocol_kind(k: LossKind) -> job_protocol::LossKind {
+    match k {
+        LossKind::Cutoff => job_protocol::LossKind::Cutoff,
+        LossKind::Damaged => job_protocol::LossKind::Damaged,
+        LossKind::Track => job_protocol::LossKind::Track,
+        LossKind::Other => job_protocol::LossKind::Other,
+    }
+}
+
+/// The placed losses of a repair, in recording order, for the strips.
+fn spans(o: &FixOutcome) -> Vec<Span> {
+    let mut v: Vec<Span> = o
+        .lost
+        .iter()
+        .filter_map(|l| {
+            let (from, to) = (l.from?, l.to?);
+            (to > from).then_some(Span {
+                from,
+                to,
+                kind: protocol_kind(l.kind),
+                audio_only: l.audio_only,
+                held: l.held,
+            })
+        })
+        .collect();
+    v.sort_by(|a, b| a.from.total_cmp(&b.from));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1593,6 +1726,8 @@ mod tests {
                 progress: 0.5,
                 note: None,
                 line: String::new(),
+                recording: None,
+                spans: Vec::new(),
             },
             path: PathBuf::from(format!("/nowhere/F{id}.MP4")),
             dropped: false,
@@ -1601,6 +1736,8 @@ mod tests {
             output: None,
             output_notice: None,
             clip: None,
+            own_camera: None,
+            mode: None,
         }
     }
 

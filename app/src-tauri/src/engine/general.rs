@@ -31,8 +31,8 @@ use footagefix_core::Error as CoreError;
 use footagefix_core::diagnose::{Container, Diagnosis, VerdictKind};
 use footagefix_core::ffmpeg;
 use footagefix_core::pipeline::{
-    self, Applicability, AttemptState, FixOptions, FixReport, FixResult, Loss, PipelineEvent,
-    Score, StrategyId,
+    self, Applicability, AttemptState, FixOptions, FixReport, FixResult, Loss, LossKind,
+    PipelineEvent, Score, StrategyId,
 };
 use footagefix_core::repair::ReferenceSource;
 use footagefix_core::volume;
@@ -193,13 +193,17 @@ pub struct LostView {
     pub to: Option<f64>,
     /// The picture holds still over it (the time is still in the file).
     pub held: bool,
+    /// What kind of loss it is: a cut-off end, damage inside the file, a track left out.
+    pub kind: LossKind,
+    /// Only the sound is missing there.
+    pub audio_only: bool,
 }
 
 /// One preview frame.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
-    /// "Middle" or "End".
+    /// "Middle" or "Last GOP".
     pub label: &'static str,
     pub at_seconds: f64,
     /// A `data:image/jpeg;base64,...` URL, or `None` when the frame could not be extracted.
@@ -224,10 +228,13 @@ pub struct AttemptView {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Quality {
-    /// "full", "mostly" or "partly".
+    /// "full", "ends_early" or "partly". "ends_early" is a recording that stopped before it was
+    /// saved: everything the file holds came back, and the end was never there.
     pub level: &'static str,
-    /// "Fully recovered", "Mostly recovered (the last 2.0 s were never saved)", ...
+    /// "Fully recovered", "Recovered (ends 3.3 s early: never saved)", "Partly recovered (…)".
     pub label: String,
+    /// A short note for the row: "ends early · last 3.3 s never saved".
+    pub note: Option<String>,
 }
 
 /// What a repair produced.
@@ -291,6 +298,8 @@ pub struct JobDiagnosis {
     pub camera: Option<String>,
     /// "HEVC 3840 × 2160, 59.94 fps".
     pub video: Option<String>,
+    /// The recording mode, for grouping files no camera is known for: "H.264 1920 × 1080 25p".
+    pub mode: Option<String>,
 }
 
 /// [`diagnose_file`] for the job queue. Reads only.
@@ -347,11 +356,20 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
         }
         s
     });
+    let mode = d.video.as_ref().filter(|v| v.width >= 64).map(|v| {
+        let mut s = format!("{} {} × {}", v.codec, v.width, v.height);
+        if let Some(f) = v.fps {
+            s.push_str(&format!(" {}p", fps_text(f)));
+        }
+        s
+    });
     Ok(JobDiagnosis {
-        camera: d.camera.clone(),
+        // A file exported by an app names the app ("Exported with FFmpeg").
+        camera: d.camera.clone().or_else(|| d.device.name()),
         view,
         tags,
         video,
+        mode,
     })
 }
 
@@ -369,6 +387,33 @@ pub fn method_label(s: StrategyId) -> &'static str {
 
 /// The plain name of a format FootageFix cannot repair yet, if the file is one.
 fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
+    // A file whose header is gone says nothing about its format but its name. An MXF or AVCHD
+    // file with a blank header is still an MXF or AVCHD file: FootageFix cannot rebuild those,
+    // and scanning them as MP4 data fails. Say Unsupported, not Failed.
+    if matches!(d.container, Container::Headerless | Container::Unknown) {
+        let by_ext = match d
+            .extension
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("mxf") => Some(("MXF", "Sony, Canon and broadcast cameras")),
+            Some("mts" | "m2ts") => Some(("AVCHD (.MTS / .M2TS)", "camcorders")),
+            Some("mpg" | "mpeg" | "vob") => Some((
+                "MPEG program stream (.MPG / .VOB)",
+                "DVD and older camcorders",
+            )),
+            Some("r3d") => Some(("RED R3D", "RED cameras")),
+            Some("avi") => Some(("AVI", "older cameras")),
+            Some("mkv") => Some(("MKV", "screen recorders and other apps")),
+            Some("webm") => Some(("WebM", "web browsers and screen recorders")),
+            Some("braw") => Some(("Blackmagic RAW", "Blackmagic cameras")),
+            _ => None,
+        };
+        if let Some((name, used_by)) = by_ext {
+            return Some((name.to_string(), used_by));
+        }
+    }
     let (name, used_by) = match d.container {
         Container::Mxf => ("MXF", "Sony, Canon and broadcast cameras"),
         Container::MpegTs => ("AVCHD (.MTS / .M2TS)", "camcorders"),
@@ -851,7 +896,10 @@ fn winner_score(r: &FixReport) -> Option<&Score> {
 /// A left-out track, in plain words, when the loss is one.
 fn left_out_track(l: &Loss) -> Option<String> {
     let m = &l.message;
-    if !m.contains("audio track could not be rebuilt") && !m.contains("video tracks") {
+    if l.kind != LossKind::Track
+        && !m.contains("audio track could not be rebuilt")
+        && !m.contains("video tracks")
+    {
         return None;
     }
     Some(if m.contains("APAC") {
@@ -998,6 +1046,8 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
             from: l.span.map(|s| s[0]),
             to: l.span.map(|s| s[1]),
             held: l.held,
+            kind: l.kind,
+            audio_only: l.audio_only,
         });
     }
     let missing: f64 = r
@@ -1039,7 +1089,14 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
     }
 }
 
-/// The plain quality label: "Fully recovered", "Mostly recovered (…)" or "Partly recovered".
+/// The plain quality label.
+///
+/// - **Fully recovered**: nothing is missing.
+/// - **Recovered, ends early**: the recording stopped before the camera (or the copy) saved its
+///   end. Everything the file holds came back; the end was never in it. The row shows a note
+///   ("ends early · last 3.3 s never saved").
+/// - **Partly recovered**: recorded data inside the file is lost: a damaged stretch, a track
+///   left out, data no track claimed, frames that do not decode, or a low score.
 pub fn quality(
     recovered: f64,
     expected: Option<f64>,
@@ -1049,40 +1106,57 @@ pub fn quality(
     score: Option<&Score>,
 ) -> Quality {
     let expected = expected.unwrap_or(recovered).max(recovered).max(1e-6);
-    let held: f64 = lost
-        .iter()
-        .filter(|l| l.held)
-        .filter_map(|l| l.seconds)
-        .sum();
-    let good = ((recovered - held) / expected).clamp(0.0, 1.0);
-    // The engine's own tolerance for an estimate (`FixReport::from_run`): a gap under 2 % or 1 s
-    // is not reported as a loss, so it does not count against "Fully recovered".
-    let whole = recovered - held >= expected - (expected * 0.02).max(1.0);
     let total = score.map_or(0, |s| s.total);
     let errors = decode_errors.unwrap_or(0);
-    if lost.is_empty() && left_out.is_empty() && errors == 0 && whole && total >= 900 {
+    let cutoff: f64 = lost
+        .iter()
+        .filter(|l| l.kind == LossKind::Cutoff && !l.audio_only)
+        .filter_map(|l| l.seconds)
+        .sum();
+    let audio_cut: f64 = lost
+        .iter()
+        .filter(|l| l.kind == LossKind::Cutoff && l.audio_only)
+        .filter_map(|l| Some(l.to? - l.from?))
+        .sum();
+    // Data that was in the file and did not come back.
+    let inside: Vec<&LostView> = lost.iter().filter(|l| l.kind != LossKind::Cutoff).collect();
+    // The engine's own tolerance for an estimate (`FixReport::from_run`): a gap under 2 % or 1 s
+    // is not reported as a loss, so it does not count against "Fully recovered".
+    let whole = recovered + cutoff >= expected - (expected * 0.02).max(1.0);
+    if inside.is_empty() && left_out.is_empty() && errors == 0 && whole && total >= 800 {
+        if cutoff > 0.0 || audio_cut > 0.0 {
+            let (s, what) = if cutoff > 0.0 {
+                (cutoff, "never saved")
+            } else {
+                (audio_cut, "had no sound saved")
+            };
+            return Quality {
+                level: "ends_early",
+                label: format!("Recovered (ends {} early: {what})", short_clock(s)),
+                note: Some(format!("ends early · last {} {what}", short_clock(s))),
+            };
+        }
         return Quality {
             level: "full",
             label: "Fully recovered".into(),
+            // A score under 900 with nothing missing: say what kept it down.
+            note: (total < 900)
+                .then(|| score.and_then(weakest_part).map(str::to_string))
+                .flatten(),
         };
     }
     // The main thing missing, for the label.
-    let tail = lost.iter().find(|l| !l.held && l.seconds.is_some());
-    let held_loss = lost.iter().find(|l| l.held);
-    let reason = if let Some(t) = tail {
+    let damaged: f64 = inside
+        .iter()
+        .filter(|l| !l.audio_only)
+        .filter_map(|l| l.seconds)
+        .sum();
+    let held = inside.iter().any(|l| l.held);
+    let reason = if damaged > 0.0 {
         format!(
-            "the last {} {} never saved",
-            short_clock(t.seconds.unwrap_or(0.0)),
-            if t.seconds.unwrap_or(0.0) == 1.0 {
-                "was"
-            } else {
-                "were"
-            }
-        )
-    } else if let Some(h) = held_loss {
-        format!(
-            "{} of damaged video skipped",
-            short_clock(h.seconds.unwrap_or(0.0))
+            "{} of damaged video {}",
+            short_clock(damaged),
+            if held { "skipped" } else { "left out" }
         )
     } else if let Some(l) = left_out.first() {
         if l.starts_with("Spatial") {
@@ -1090,10 +1164,12 @@ pub fn quality(
         } else {
             "one track left out".into()
         }
+    } else if inside.iter().any(|l| l.audio_only) {
+        "sound lost at the start".into()
     } else if errors > 0 {
         "a few frames may show glitches".into()
-    } else if !lost.is_empty() {
-        "a few short gaps in the sound".into()
+    } else if !inside.is_empty() {
+        "some data could not be placed".into()
     } else if let Some(r) = score.and_then(weakest_part) {
         r.into()
     } else {
@@ -1103,16 +1179,11 @@ pub fn quality(
             short_clock(expected)
         )
     };
-    if good >= 0.9 && total >= 800 {
-        Quality {
-            level: "mostly",
-            label: format!("Mostly recovered ({reason})"),
-        }
-    } else {
-        Quality {
-            level: "partly",
-            label: format!("Partly recovered ({reason})"),
-        }
+    let note = (cutoff > 0.0).then(|| format!("also ends {} early", short_clock(cutoff)));
+    Quality {
+        level: "partly",
+        label: format!("Partly recovered ({reason})"),
+        note,
     }
 }
 
@@ -1153,39 +1224,107 @@ fn short_clock(s: f64) -> String {
 // Preview frames
 // ---------------------------------------------------------------------------------------------
 
-/// Frames from the middle and the end of the repaired file, as JPEG data URLs. Uses the
+/// Frames from the middle and the last GOP of the repaired file, as JPEG data URLs. Uses the
 /// bundled ffmpeg; a frame that cannot be extracted is `None`.
+///
+/// A black or empty frame (a fade, a lens cap, the first frames after power-on) tells the
+/// person nothing, so a frame that [`looks_blank`] is passed over for the next keyframe (about
+/// a second later; earlier for the end). When every try is blank, the first frame is kept.
 pub fn previews(output: &Path, seconds: f64, frames: Option<u64>) -> Vec<Preview> {
     let frame = match frames {
         Some(f) if f > 0 && seconds > 0.0 => seconds / f as f64,
         _ => 1.0 / 30.0,
     };
-    let middle = (seconds / 2.0).max(0.0);
-    // The last frame's start, then a little earlier if that frame does not come out.
-    let end_tries = [
-        (seconds - frame * 1.5).max(0.0),
-        (seconds - 0.5).max(0.0),
-        (seconds - 2.0).max(0.0),
-    ];
-    let end = end_tries
+    let clamp = |t: f64| t.clamp(0.0, (seconds - frame * 1.5).max(0.0));
+    let middle = seconds / 2.0;
+    let middle_tries: Vec<f64> = [0.0, 1.0, 2.0, -1.0, 3.0, -2.0]
         .iter()
-        .find_map(|&t| extract_frame(output, t).map(|img| (t, img)));
+        .map(|d| clamp(middle + d))
+        .collect();
+    // The last frame's start, then a little earlier if that frame does not come out.
+    let end_tries: Vec<f64> = [frame * 1.5, 0.5, 1.5, 2.5, 4.0]
+        .iter()
+        .map(|d| clamp(seconds - d))
+        .collect();
+    let (mt, mi) = first_good_frame(output, &middle_tries);
+    let (et, ei) = first_good_frame(output, &end_tries);
     vec![
         Preview {
             label: "Middle",
-            at_seconds: middle,
-            image: extract_frame(output, middle),
+            at_seconds: mt,
+            image: mi,
         },
         Preview {
-            label: "End",
-            at_seconds: end.as_ref().map_or(end_tries[0], |e| e.0),
-            image: end.map(|e| e.1),
+            label: "Last GOP",
+            at_seconds: et,
+            image: ei,
         },
     ]
 }
 
-/// One frame at `at` seconds, scaled to [`PREVIEW_WIDTH`], as a `data:image/jpeg` URL.
-fn extract_frame(path: &Path, at: f64) -> Option<String> {
+/// The first of `tries` (seconds) whose frame is not blank; else the first that came out.
+fn first_good_frame(path: &Path, tries: &[f64]) -> (f64, Option<String>) {
+    let mut fallback: Option<(f64, String)> = None;
+    let mut seen = Vec::new();
+    for &t in tries {
+        if seen.iter().any(|s: &f64| (s - t).abs() < 0.2) {
+            continue;
+        }
+        seen.push(t);
+        let Some(jpeg) = extract_jpeg(path, t) else {
+            continue;
+        };
+        if !looks_blank(&jpeg) {
+            return (t, Some(data_url(&jpeg)));
+        }
+        if fallback.is_none() {
+            fallback = Some((t, data_url(&jpeg)));
+        }
+    }
+    match fallback {
+        Some((t, img)) => (t, Some(img)),
+        None => (tries.first().copied().unwrap_or(0.0), None),
+    }
+}
+
+/// True for a JPEG that holds (almost) nothing: a black, white or flat frame compresses to a
+/// few bytes per 8×8 block. The bundled ffmpeg can only write JPEG, so the size is the signal:
+/// under 0.02 bytes a pixel (about 4.6 KB at 640×360), where a real picture, even a dark one,
+/// takes 10 KB or more.
+pub fn looks_blank(jpeg: &[u8]) -> bool {
+    let Some((w, h)) = jpeg_size(jpeg) else {
+        return false;
+    };
+    let pixels = (w as f64 * h as f64).max(1.0);
+    (jpeg.len() as f64) / pixels < 0.02
+}
+
+/// Width and height from a JPEG's start-of-frame marker.
+fn jpeg_size(j: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2;
+    while i + 9 < j.len() {
+        if j[i] != 0xff {
+            i += 1;
+            continue;
+        }
+        let m = j[i + 1];
+        let len = u16::from_be_bytes([j[i + 2], j[i + 3]]) as usize;
+        if (0xc0..=0xc3).contains(&m) {
+            let h = u16::from_be_bytes([j[i + 5], j[i + 6]]) as u32;
+            let w = u16::from_be_bytes([j[i + 7], j[i + 8]]) as u32;
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+fn data_url(jpeg: &[u8]) -> String {
+    format!("data:image/jpeg;base64,{}", base64(jpeg))
+}
+
+/// One frame at `at` seconds, scaled to [`PREVIEW_WIDTH`], as JPEG bytes.
+fn extract_jpeg(path: &Path, at: f64) -> Option<Vec<u8>> {
     let ffmpeg = ffmpeg::ffmpeg_path()?;
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-v", "error", "-nostdin", "-ss", &format!("{at:.3}"), "-i"])
@@ -1210,7 +1349,7 @@ fn extract_frame(path: &Path, at: f64) -> Option<String> {
     if !out.status.success() || out.stdout.len() < 100 || out.stdout[..2] != [0xff, 0xd8] {
         return None;
     }
-    Some(format!("data:image/jpeg;base64,{}", base64(&out.stdout)))
+    Some(out.stdout)
 }
 
 /// Standard base64 with padding.
@@ -1329,6 +1468,12 @@ mod tests {
             from: None,
             to: None,
             held,
+            kind: if held {
+                LossKind::Damaged
+            } else {
+                LossKind::Cutoff
+            },
+            audio_only: false,
         }
     }
 
@@ -1391,15 +1536,9 @@ mod tests {
         assert_eq!(full.level, "partly");
         let held = [lost(1.0, true)];
         let q = quality(20.0, Some(20.0), &held, &[], Some(0), None);
+        assert_eq!(q.level, "partly");
         assert!(
             q.label.contains("1.0 s of damaged video skipped"),
-            "{}",
-            q.label
-        );
-        let tail = [lost(2.0, false)];
-        let q = quality(18.0, Some(20.0), &tail, &[], Some(0), None);
-        assert!(
-            q.label.contains("the last 2.0 s were never saved"),
             "{}",
             q.label
         );
@@ -1412,6 +1551,83 @@ mod tests {
             None,
         );
         assert!(q.label.contains("spatial audio left out"), "{}", q.label);
+    }
+
+    fn score(total: u32) -> Score {
+        Score {
+            total,
+            passed_gates: true,
+            gate_failures: Vec::new(),
+            parts: Vec::new(),
+            complete: true,
+            video_seconds: 0.0,
+            video_frames: 0,
+            tracks: 2,
+            decode: None,
+            expected_seconds: None,
+            expected_basis: None,
+            explain: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_recording_cut_off_before_saving_is_recovered_with_a_note() {
+        // M1 review: a cut-off file showed "Partly recovered" next to 1000 / 1000.
+        let mut tail = lost(3.3, false);
+        tail.from = Some(18.0);
+        tail.to = Some(21.3);
+        let s = score(1000);
+        let q = quality(18.0, Some(21.3), &[tail.clone()], &[], Some(0), Some(&s));
+        assert_eq!(q.level, "ends_early", "{}", q.label);
+        assert_eq!(
+            q.note.as_deref(),
+            Some("ends early · last 3.3 s never saved")
+        );
+        // Damage inside the file as well: Partly, and the note still says it ends early.
+        let mut gap = lost(1.0, false);
+        gap.kind = LossKind::Damaged;
+        let q = quality(17.0, Some(21.3), &[gap, tail], &[], Some(0), Some(&s));
+        assert_eq!(q.level, "partly");
+        assert!(
+            q.label.contains("1.0 s of damaged video left out"),
+            "{}",
+            q.label
+        );
+        assert_eq!(q.note.as_deref(), Some("also ends 3.3 s early"));
+        // Nothing missing, a full score: fully recovered.
+        let q = quality(18.0, Some(18.0), &[], &[], Some(0), Some(&s));
+        assert_eq!((q.level, q.note), ("full", None));
+    }
+
+    #[test]
+    fn a_header_less_mxf_is_unsupported_not_repairable() {
+        // M1 review: an MXF whose header was zeroed was scanned as MP4 data and ended Failed.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("zero_header.MXF");
+        let mut data = vec![0u8; 1 << 20];
+        // H.264 start codes after the blank header, so the payload looks like video data.
+        for i in (600_000..data.len() - 8).step_by(4096) {
+            data[i..i + 5].copy_from_slice(&[0, 0, 0, 1, 0x65]);
+        }
+        std::fs::write(&p, &data).unwrap();
+        let d = footagefix_core::diagnose::diagnose(&p).unwrap();
+        let v = describe(&d, None);
+        assert_eq!(v.status, "unsupported", "{:?} {:?}", d.container, d.verdict);
+        assert!(!v.can_repair);
+        assert!(v.unsupported.unwrap().message.contains("MXF"));
+    }
+
+    #[test]
+    fn blank_frames_are_told_by_their_size() {
+        // A minimal JPEG header: SOI, SOF0 with 640 × 360.
+        let mut j = vec![
+            0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0x68, 0x02, 0x80,
+        ];
+        j.resize(3_000, 0);
+        assert!(looks_blank(&j));
+        j.resize(20_000, 0);
+        assert!(!looks_blank(&j));
+        assert!(!looks_blank(b"not a jpeg"));
     }
 
     #[test]

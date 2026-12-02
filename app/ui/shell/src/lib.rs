@@ -146,8 +146,8 @@ fn Shell(config: AppConfig) -> impl IntoView {
             }
             let mut cams: Vec<(String, usize)> = cams.into_iter().collect();
             cams.sort_by(|a, b| {
-                (a.0 == job_shell_unknown())
-                    .cmp(&(b.0 == job_shell_unknown()))
+                is_unknown(&a.0)
+                    .cmp(&is_unknown(&b.0))
                     .then(b.1.cmp(&a.1))
                     .then(a.0.cmp(&b.0))
             });
@@ -226,8 +226,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
     }
 }
 
-fn job_shell_unknown() -> &'static str {
-    "Unknown camera"
+/// "Unknown camera" and "Unknown · H.264 1920 × 1080 25p" go last in camera lists.
+pub fn is_unknown(camera: &str) -> bool {
+    camera.starts_with("Unknown")
 }
 
 /// ↑/↓ move the selection, Home/End jump, Esc closes the inspector, ⌘F / Ctrl+F filters.

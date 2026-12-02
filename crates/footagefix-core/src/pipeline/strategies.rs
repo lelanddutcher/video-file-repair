@@ -13,8 +13,8 @@ use crate::repi::DatIndex;
 
 use super::score::clock;
 use super::{
-    Applicability, Candidate, Context, ExpandedItem, Expectation, Loss, Outcome, PipelineEvent,
-    Strategy, StrategyId, engine_event,
+    Applicability, Candidate, Context, ExpandedItem, Expectation, Loss, LossKind, Outcome,
+    PipelineEvent, Strategy, StrategyId, engine_event,
 };
 
 fn applicable(why: impl Into<String>) -> Applicability {
@@ -144,6 +144,7 @@ impl Strategy for Remux {
                         plan.video_frames_indexed - plan.video_frames_in_file
                     ),
                 )
+                .kind(LossKind::Cutoff)
                 .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
             );
         } else if tail_frames > 0 && missing > 0.0 {
@@ -155,6 +156,7 @@ impl Strategy for Remux {
                         clock(missing),
                     ),
                 )
+                .kind(LossKind::Damaged)
                 .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
             );
         }
@@ -189,7 +191,8 @@ impl Strategy for Remux {
                     "{audio_left_out} damaged audio packet(s) were left out (a short silence at \
                      each)."
                 ),
-            ));
+            )
+            .kind(LossKind::Damaged));
         }
         let mut notes = Vec::new();
         if plan.unwrapped {
@@ -317,7 +320,8 @@ fn trim_fragments(
         let lost_s = plan.video_seconds_lost.unwrap_or(0.0);
         seconds = Some(ticks as f64 / ts.max(1) as f64 - lost_s);
         if plan.video_lost > 0 {
-            losses.push(Loss::new(
+            let kept_s = seconds.unwrap_or(0.0).max(0.0);
+            let mut l = Loss::new(
                 Some(lost_s),
                 format!(
                     "The last {} ({} frames) of the last fragment are not in the file: the file \
@@ -325,7 +329,12 @@ fn trim_fragments(
                     clock(lost_s),
                     plan.video_lost
                 ),
-            ));
+            )
+            .kind(LossKind::Cutoff);
+            if lost_s > 0.0 {
+                l = l.with_span(kept_s, kept_s + lost_s);
+            }
+            losses.push(l);
         }
     }
     let mut notes = vec![format!(
@@ -498,39 +507,77 @@ fn canon_losses(d: &Diagnosis, r: &RepairReport, fps: f64) -> (Vec<Loss>, Vec<St
         let video = t.kind.is_some_and(|k| k.0 == *b"vide");
         if video && fps > 0.0 && t.dropped_samples > 0 {
             let s = t.dropped_samples as f64 / fps;
-            losses.push(Loss::new(
-                Some(s),
-                format!(
-                    "The last {} ({} frames) were never completely written: the camera \
-                     stopped in the middle of them.",
-                    clock(s),
-                    t.dropped_samples
-                ),
-            ));
+            let end = r.duration_seconds.max(0.0);
+            losses.push(
+                Loss::new(
+                    Some(s),
+                    format!(
+                        "The last {} ({} frames) were never completely written: the camera \
+                         stopped in the middle of them.",
+                        clock(s),
+                        t.dropped_samples
+                    ),
+                )
+                .kind(LossKind::Cutoff)
+                .with_span(end, end + s),
+            );
         } else {
-            losses.push(Loss::new(
-                None,
-                format!(
-                    "The last {} bytes hold an incomplete piece of {} that the camera never \
-                     finished writing; it was left out (less than one group of samples).",
-                    t.missing_bytes.min(r.bytes_written),
-                    t.kind.map_or("data".to_string(), |k| k.to_string())
-                ),
-            ));
+            losses.push(
+                Loss::new(
+                    None,
+                    format!(
+                        "The last {} bytes hold an incomplete piece of {} that the camera never \
+                         finished writing; it was left out (less than one group of samples).",
+                        t.missing_bytes.min(r.bytes_written),
+                        t.kind.map_or("data".to_string(), |k| k.to_string())
+                    ),
+                )
+                .kind(LossKind::Cutoff),
+            );
         }
     }
-    if r.lost_seconds > 0.0 {
+    let why = if r.unreadable_bytes > 0 {
+        format!(
+            "{:.1} MB could not be read from the card",
+            r.unreadable_bytes as f64 / 1e6
+        )
+    } else {
+        "the data there is damaged".into()
+    };
+    // Each gap at its place on the timeline, when the engine measured where it is.
+    let placed: Vec<(f64, f64)> = if fps > 0.0 {
+        r.gaps
+            .iter()
+            .filter(|g| g.lost_frames > 0)
+            .map(|g| {
+                let to = g.resumes_at_frame.max(0) as f64 / fps;
+                ((to - g.lost_frames as f64 / fps).max(0.0), to)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let placed_s: f64 = placed.iter().map(|(a, b)| b - a).sum();
+    if !placed.is_empty() && (placed_s - r.lost_seconds).abs() <= 1.0 / fps.max(1.0) + 1e-6 {
+        for (from, to) in placed {
+            losses.push(
+                Loss::held(
+                    to - from,
+                    format!(
+                        "{} lost from {} to {}: {why}. The picture holds and the sound is \
+                         silent there.",
+                        clock(to - from),
+                        clock(from),
+                        clock(to)
+                    ),
+                )
+                .with_span(from, to),
+            );
+        }
+    } else if r.lost_seconds > 0.0 {
         let places = r.gaps.len().max(r.unreadable.len());
-        let why = if r.unreadable_bytes > 0 {
-            format!(
-                "{:.1} MB could not be read from the card",
-                r.unreadable_bytes as f64 / 1e6
-            )
-        } else {
-            "the data there is damaged".into()
-        };
-        losses.push(Loss::new(
-            Some(r.lost_seconds),
+        losses.push(Loss::held(
+            r.lost_seconds,
             format!(
                 "{} lost in {places} place(s): {why}. The picture holds and the sound is silent \
                  there.",

@@ -16,9 +16,11 @@
 4. Press **Repair**. Each repair method shows its own progress line. **Cancel** stops the
    repair and deletes what it wrote.
 5. The result shows:
-   - a label: **Fully recovered**, **Mostly recovered** or **Partly recovered**, with the
-     reason;
-   - two pictures from the repaired video, from the middle and from the end;
+   - a label: **Fully recovered**, **Recovered** with a note such as "ends early · last 3.3 s
+     never saved" (the recording stopped before it was saved; everything in the file came back),
+     or **Partly recovered**, with the reason (part of the recording inside the file is lost);
+   - two pictures from the repaired video, from the middle and from the last group of frames
+     (a black frame is passed over for the next keyframe);
    - how much was recovered, and a bar that marks any lost or damaged part;
    - **Show in Finder** (or **Show in Explorer**), **Play** and **Save as…**;
    - under **Details**, the score of every method FootageFix tried.

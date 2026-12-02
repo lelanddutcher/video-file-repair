@@ -11,9 +11,27 @@ use crate::repair::RepairReport;
 use super::score::{Score, clock};
 use super::{Candidate, ExpandedItem, StrategyId};
 
+/// What kind of loss a [`Loss`] is. The app labels and draws each kind differently.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LossKind {
+    /// The recording ends early: the time at the end was never saved in this file (the camera
+    /// or the copy stopped). Everything the file holds can still be recovered.
+    Cutoff,
+    /// Recorded data inside the file is damaged or unreadable and was left out.
+    Damaged,
+    /// A whole track (a sound track, a second angle) was left out.
+    Track,
+    /// Anything else: data no track claimed, a shortfall no other loss explains.
+    #[default]
+    Other,
+}
+
 /// Something that is not in the output, and why.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Loss {
+    /// What kind of loss this is.
+    pub kind: LossKind,
     /// Seconds of video, when the loss has a length.
     pub seconds: Option<f64>,
     /// One plain sentence: what is missing and why.
@@ -26,16 +44,33 @@ pub struct Loss {
     /// draws it on a timeline.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub span: Option<[f64; 2]>,
+    /// Only the sound is missing over [`Loss::span`]; the picture is there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub audio_only: bool,
 }
 
 impl Loss {
     pub fn new(seconds: Option<f64>, message: impl Into<String>) -> Self {
         Loss {
+            kind: LossKind::Other,
             seconds,
             message: message.into(),
             held: false,
             span: None,
+            audio_only: false,
         }
+    }
+
+    /// The same loss, of kind `kind`.
+    pub fn kind(mut self, kind: LossKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// The same loss, for the sound only.
+    pub fn audio_only(mut self) -> Self {
+        self.audio_only = true;
+        self
     }
 
     /// The same loss, placed at `from..to` seconds in the recording.
@@ -48,6 +83,7 @@ impl Loss {
     pub fn held(seconds: f64, message: impl Into<String>) -> Self {
         Loss {
             held: true,
+            kind: LossKind::Damaged,
             ..Loss::new(Some(seconds), message)
         }
     }
