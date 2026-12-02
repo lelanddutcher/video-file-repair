@@ -15,8 +15,7 @@ An MP4 or MOV file has two parts:
 Most cameras, phones, drones, dashcams and screen recorders write `moov` when recording stops.
 When the battery dies, the card is pulled or the app crashes, `moov` is never written. The
 `mdat` is usually complete up to the moment of failure, but nothing says where one sample ends
-and the next begins. This is the most common kind of broken video by far (see
-`docs/research/video-repair-market.md`).
+and the next begins. This is the most common kind of broken video by far.
 
 The scanner reads such an `mdat` and finds every sample again. It runs automatically as one
 strategy of the repair pipeline; the user only supplies the broken file. The track templates

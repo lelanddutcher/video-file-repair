@@ -1387,7 +1387,7 @@ fn damaged_data_message(what: &str, c: &datacheck::DataCheck) -> String {
     )
 }
 
-/// In-camera and vendor-tool advice, worded from `docs/research/video-repair-market.md`.
+/// In-camera and vendor-tool advice for the diagnosed camera.
 fn advice(d: &Diagnosis) -> Vec<Advice> {
     if d.is_healthy() || matches!(d.verdict.kind, VerdictKind::NotAVideo) {
         return Vec::new();

@@ -1,6 +1,6 @@
 # Repair pipeline (Phase 2.1)
 
-Status: built in P2.1 (branch `feat/strategy-pipeline`), 2026-11-27. Spec: `docs/research/video-repair-market.md` §7.
+Status: built in P2.1 (branch `feat/strategy-pipeline`), 2026-11-27. Spec: the maintainers' notes (private), §7.
 
 ## 1. What this is
 

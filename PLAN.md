@@ -1,6 +1,6 @@
 # FootageFix — plan
 
-Status (2026-11-28): **bootstrap; Phase 1 round 2 done** (corpus numbers in `docs/roadmap.md`).
+Status (2026-11-28): **bootstrap; Phase 1 round 2 done** (corpus numbers in `docs/testing/`).
 The engine and CLI repair MP4/MOV files with no index or a
 cut-short index, and Canon `.DAT` files. The desktop app's main screen takes any video
 (`feat/app-general-repair`); the Canon `.DAT` and memory-card flows stay reachable from it.
@@ -83,7 +83,7 @@ every check in `AGENTS.md` moves a format to "Works".
 6. **Sony `.RSV`, Panasonic `.MDT`, Blackmagic `.BRAW`**: need real broken samples first.
 7. **Branding.** Done: icon, banners and social preview (`assets/README.md`). A Pages site is TODO.
 8. Carried over from DATfix: real-Windows run, Windows code signing, Premiere Pro test
-   (`docs/backlog/next.md`).
+   (maintainer notes, private).
 
 ## Workspace
 
