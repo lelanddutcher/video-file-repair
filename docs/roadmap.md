@@ -16,6 +16,8 @@ this file orders that work into phases and records the baseline numbers each pha
 - **Merged:** `fix/engine-round2` (Phase 1 round 2).
 - **This branch:** `feat/prores-av1-audio`, Phase 2 items 1–3: ProRes and AV1 scanning; AC-3,
   E-AC-3 and Opus audio; APAC and variable-bit-rate Opus are left out and reported.
+- **Cut-off recordings:** 61 % of a 193-case sample are usable without a healthy clip, up
+  from 12 %; 74 % with one (`docs/testing/cutoff-results.md`, 2026-12-02).
 - **Sibling project:** DATfix (`lelanddutcher/dat-file-repair`) went public on 2026-11-27 as
   v0.1.0, with a notarized Mac installer. FootageFix's `canon_repi` strategy is DATfix's engine.
 
@@ -84,6 +86,24 @@ Notes on the comparison:
   10-minute limit from CPU starvation. Run alone (2 jobs, same priority), all 8 finished in
   16–175 s; those results are in the table. r27 (2.9 GB HEVC, no index) took 51 s and scores 899.
 - Wall times are not comparable with the baseline (18 jobs at normal priority).
+
+## Cut-off recordings (measured 2026-12-02)
+
+Recordings that stopped before the file was finished are the founder's first priority.
+`docs/testing/cutoff-results.md` holds the full tables: a stratified sample of 193 of the 705
+cut-off cases, main on 2026-12-01 (`c4f0106`) against main after the M3-review fixes.
+
+| Measure | Before, no clip | After, no clip | After, with a clip | Target for a public beta |
+|---|---:|---:|---:|---:|
+| Every frame (synthetic) | 13 % | 77 % | 84 % | — |
+| Clean decode | 14 % | 63 % | 78 % | — |
+| Audio within 50 ms | 9 % | 79 % | 84 % | — |
+| Usable (every frame and clean) | 12 % | 61 % | 74 % | 70 % |
+| Usable only with a clip | — | — | 26 of 193 | — |
+
+Next for cut-off files: clean decode without a clip (Apple: 84 % every frame, 49 % clean),
+Sony and Canon recording modes without a built-in profile, and `zero_header` (44 % usable
+without a clip).
 
 ## Baseline (commit a3e9dda, before `fix/scan-accuracy`)
 
