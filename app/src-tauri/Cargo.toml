@@ -30,6 +30,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 # "Show in Finder/Explorer" and "Play" (open with the default app).
 tauri-plugin-opener = "2"
+# A notification when a long job finishes (os.rs).
+tauri-plugin-notification = "2"
 # Free disk space check before a long write.
 fs4 = "1"
 # The job's types, shared with the Leptos front-end (app/ui).
@@ -42,7 +44,7 @@ ignore = "0.4"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_System_Threading"] }
+windows-sys = { version = "0.59", features = ["Win32_System_Threading", "Win32_System_Power"] }
 
 [dev-dependencies]
 tempfile.workspace = true

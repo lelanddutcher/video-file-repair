@@ -95,7 +95,7 @@ struct Entry {
 /// The cache folder's files, by name, with their sizes and last use.
 pub struct Cache {
     dir: PathBuf,
-    cap: u64,
+    cap: std::sync::atomic::AtomicU64,
     files: Mutex<(HashMap<String, Entry>, u64)>,
 }
 
@@ -129,7 +129,7 @@ impl Cache {
         }
         let c = Cache {
             dir,
-            cap,
+            cap: std::sync::atomic::AtomicU64::new(cap),
             files: Mutex::new((files, total)),
         };
         c.evict();
@@ -192,10 +192,33 @@ impl Cache {
         Ok(())
     }
 
+    /// The size limit in bytes.
+    pub fn cap(&self) -> u64 {
+        self.cap.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Sets the size limit (bytes; at least 16 MB) and trims the cache to it.
+    pub fn set_cap(&self, cap: u64) {
+        self.cap
+            .store(cap.max(16 << 20), std::sync::atomic::Ordering::Relaxed);
+        self.evict();
+    }
+
+    /// Deletes every cached file. Returns the bytes freed.
+    pub fn clear(&self) -> u64 {
+        let mut g = self.lock();
+        for name in g.0.keys() {
+            let _ = std::fs::remove_file(self.dir.join(name));
+        }
+        g.0.clear();
+        std::mem::take(&mut g.1)
+    }
+
     /// Deletes the least recently used files until the cache is under 90 % of its cap.
     fn evict(&self) {
+        let cap = self.cap();
         let mut g = self.lock();
-        if g.1 <= self.cap {
+        if g.1 <= cap {
             return;
         }
         let mut by_age: Vec<(SystemTime, String, u64)> =
@@ -203,7 +226,7 @@ impl Cache {
                 .map(|(n, e)| (e.used, n.clone(), e.size))
                 .collect();
         by_age.sort();
-        let goal = self.cap / 10 * 9;
+        let goal = cap / 10 * 9;
         for (_, name, size) in by_age {
             if g.1 <= goal {
                 break;
@@ -787,6 +810,21 @@ mod tests {
         // A reopened cache reads its files back.
         let again = Cache::open(t.path().to_path_buf(), 1000);
         assert_eq!(again.total(), c.total());
+    }
+
+    #[test]
+    fn clear_empties_the_cache_and_a_smaller_cap_trims_it() {
+        let t = tempfile::tempdir().unwrap();
+        let c = Cache::open(t.path().to_path_buf(), 64 << 20);
+        for i in 0..4 {
+            c.put(&format!("{i}.thm"), &vec![0u8; 6 << 20]).unwrap();
+        }
+        assert_eq!(c.total(), 24 << 20);
+        c.set_cap(16 << 20);
+        assert!(c.total() <= 16 << 20, "{}", c.total());
+        assert!(c.clear() > 0);
+        assert_eq!((c.total(), c.count()), (0, 0));
+        assert_eq!(std::fs::read_dir(t.path()).unwrap().count(), 0);
     }
 
     #[test]

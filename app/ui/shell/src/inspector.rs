@@ -79,7 +79,7 @@ pub fn Inspector() -> impl IntoView {
             let folder = r.folder.clone();
             view! {
                 <div class="ih"><div><div class="in">{r.name.clone()}</div><div class="ip">{folder}</div></div>
-                    <button class="xb" title="Close (Esc)" on:click=move |_| store.selected.set(None)>{icon(icons::X, "")}</button>
+                    <button class="xb" title="Close (Esc)" aria-label="Close the details" on:click=move |_| store.selected.set(None)>{icon(icons::X, "")}</button>
                 </div>
             }
         })
@@ -160,7 +160,8 @@ pub fn Inspector() -> impl IntoView {
     let tabs = move || {
         [(Tab::Overview, "Overview"), (Tab::Strategies, "Strategies"), (Tab::Log, "Log")]
             .into_iter()
-            .map(|(t, l)| view! { <button class:on=move || tab.get() == t on:click=move |_| tab.set(t)>{l}</button> })
+            .map(|(t, l)| view! { <button class:on=move || tab.get() == t role="tab"
+                aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{l}</button> })
             .collect_view()
     };
 
@@ -310,7 +311,7 @@ pub fn Inspector() -> impl IntoView {
     view! {
         {head}
         {card}
-        <div class="tabs">{tabs}</div>
+        <div class="tabs" role="tablist" aria-label="Details">{tabs}</div>
         <div class="pane">
             {move || match tab.get() {
                 Tab::Overview => overview().into_any(),

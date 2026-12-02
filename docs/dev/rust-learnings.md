@@ -844,3 +844,33 @@ it taught.
   about 10 canvases. Clicks map `offset_x/offset_y` back to a file.
 - **Tauri drag events carry a position** in physical pixels; divide by `devicePixelRatio`, then
   `document.elementFromPoint` and `closest("[data-camera]")` find the clip slot under the drop.
+
+## Accessibility, settings and OS integration (M5, 2026-12-02)
+
+### Leptos
+
+- `class:r=a > 0.82` does not parse: the `view!` macro reads `>` as the end of the tag. Bind the
+  comparison to a `let` first (`let near_end = a > 0.82;`), then `class:r=near_end`.
+- `if c > 1 && usable / c as f64 < min_col` does not parse either: `f64 <` starts generic
+  arguments. Write `(usable / c as f64) < min_col`.
+- Rows of a virtual list cannot each take focus (most of them do not exist). The list takes
+  focus once (`tabindex="0"`, `role="listbox"`) and names the selected row with
+  `aria-activedescendant="f<id>"`; each row is `role="option"` with an `aria-label` from
+  `model::spoken`. The wall has no row elements at all, so a polite `aria-live` region
+  (`Store::live`) reads the selected file aloud.
+- The wall's size now depends on the number of files shown (`model::wall_fit`). `Store::metrics`
+  therefore counts the filtered rows per group; it tracks `epoch` and the filters, so the layout
+  memo still reruns only when rows move.
+
+### Back-end
+
+- Dock and taskbar progress need no plugin: `WebviewWindow::set_progress_bar` with
+  `ProgressBarStatus::{Normal, Paused, None}` (macOS Dock badge bar, Windows taskbar button).
+- Keeping the computer awake: on macOS a `caffeinate -i -w <our pid>` child (it ends by itself if
+  the app is killed); on Windows `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on a
+  thread that lives as long as the hold, because the request belongs to the calling thread.
+- `tauri-plugin-notification` works from Rust (`app.notification().builder()`), with no
+  capability entry: capabilities only gate calls from the page.
+- The job tells `os.rs` its state through a hook called from the event thread (`OsTick`), so the
+  OS work stays out of the job model; `os::plan` decides what to do and is tested without a
+  window.

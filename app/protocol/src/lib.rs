@@ -299,6 +299,12 @@ pub struct Settings {
     pub folder: Option<String>,
     /// Repairs that run at once (1 to 4).
     pub repairs_at_once: u8,
+    /// Keep the computer awake (no idle sleep) while repairs run.
+    pub keep_awake: bool,
+    /// A system notification when a job that ran for a while finishes.
+    pub notify: bool,
+    /// The preview cache's size limit in megabytes (frames and waveforms of repaired files).
+    pub preview_cache_mb: u32,
 }
 
 impl Default for Settings {
@@ -307,8 +313,19 @@ impl Default for Settings {
             output: OutputMode::NextToOriginal,
             folder: None,
             repairs_at_once: 2,
+            keep_awake: true,
+            notify: true,
+            preview_cache_mb: 500,
         }
     }
+}
+
+/// What the preview cache holds, for the Settings sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheInfo {
+    pub bytes: u64,
+    pub files: u32,
 }
 
 /// Everything about the job except the file rows.
@@ -560,5 +577,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"output":"folder"}"#).unwrap();
         assert_eq!(s.output, OutputMode::Folder);
         assert_eq!(s.repairs_at_once, 2);
+        assert!(s.keep_awake && s.notify);
+        assert_eq!(s.preview_cache_mb, 500);
     }
 }

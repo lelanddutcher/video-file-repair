@@ -15,8 +15,11 @@ pub const GROUP_H: f64 = 36.0;
 pub const WELL_H: f64 = 50.0;
 /// The detail band under the selected strip.
 pub const BAND_H: f64 = 228.0;
-/// The barcode wall: one line of bars every `WALL_PITCH` px, columns `WALL_COL` px wide.
+/// The barcode wall: one line of bars every `WALL_PITCH` px (at the densest), columns at least
+/// `WALL_COL` px wide. With few files the lines grow up to `WALL_PITCH_MAX` px
+/// ([`wall_fit`]).
 pub const WALL_PITCH: f64 = 5.0;
+pub const WALL_PITCH_MAX: f64 = 28.0;
 pub const WALL_COL: f64 = 48.0;
 /// Lines of the wall drawn on one canvas (one virtual item).
 pub const WALL_BLOCK: usize = 12;
@@ -72,6 +75,34 @@ impl Zoom {
         let n = ((width - 24.0) / WALL_COL).floor();
         if n < 2.0 { 1 } else { n as usize }
     }
+}
+
+/// The barcode wall's line pitch and columns for groups of `groups` files in an area `width` ×
+/// `height` px, where the group headers take `header` px.
+///
+/// The wall fills the area: with few files its bars grow (up to [`WALL_PITCH_MAX`] tall, in
+/// fewer, wider columns: a column is at least 4 pitches wide); with many it is the dense
+/// barcode of [`WALL_PITCH`] lines in [`WALL_COL`] columns and scrolls. When the headers alone
+/// take most of the height, the bars get at least 60 % of it.
+pub fn wall_fit(groups: &[usize], header: f64, width: f64, height: f64) -> (f64, usize) {
+    let max_cols = Zoom::wall_cols(width);
+    let usable = (width - 24.0).max(1.0);
+    let room = (height - header - groups.len() as f64 * WALL_PAD).max(height * 0.6);
+    let mut p = WALL_PITCH_MAX;
+    while p >= WALL_PITCH {
+        let min_col = (p * 4.0).max(WALL_COL);
+        for c in 1..=max_cols {
+            if c > 1 && (usable / c as f64) < min_col {
+                break;
+            }
+            let lines: usize = groups.iter().map(|&n| n.div_ceil(c)).sum();
+            if lines as f64 * p <= room {
+                return (p, c);
+            }
+        }
+        p -= 1.0;
+    }
+    (WALL_PITCH, max_cols)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -210,6 +241,45 @@ pub fn loss_text(r: &FileRow) -> Option<(String, bool)> {
     } else {
         None
     }
+}
+
+/// A strip's length: "0.6 s" under ten seconds (a clock would say "0:01"), else "0:17",
+/// "15:05", "1:02:03".
+pub fn length_text(s: f64) -> String {
+    if s < 10.0 {
+        format!("{s:.1} s")
+    } else {
+        clock(s)
+    }
+}
+
+/// What a screen reader says for a row: "GX011995.MP4, Partly recovered, 0.6 s, 0.1 s lost,
+/// GoPro HERO6 Black, folder DCIM/100GOPRO".
+pub fn spoken(r: &FileRow) -> String {
+    let state = match r.status {
+        Status::Partly => "Partly recovered",
+        Status::NeedsClip => "Needs a healthy clip",
+        Status::Failed => "Could not repair",
+        s => s.label(),
+    };
+    let mut parts = vec![r.name.clone(), state.to_string()];
+    if r.status == Status::Repairing {
+        parts.push(format!("{} percent", (r.progress * 100.0).round() as u32));
+    }
+    if let Some(s) = r.seconds {
+        parts.push(length_text(s));
+    }
+    if let Some((t, cut)) = loss_text(r) {
+        let t = t.replace('\u{2212}', "");
+        parts.push(if cut {
+            t.replace("ends ", "ends early by ")
+        } else {
+            format!("{t} lost")
+        });
+    }
+    parts.push(r.camera.clone());
+    parts.push(format!("folder {}", folder_tail(&r.folder)));
+    parts.join(", ")
 }
 
 /// "6.3 s", "1:04".
@@ -479,10 +549,12 @@ pub enum Item {
     Row(FileId),
     /// The detail band under a selected strip.
     Band(FileId),
-    /// A block of the barcode wall: up to [`WALL_BLOCK`] lines of `cols` bars, left to right.
+    /// A block of the barcode wall: up to [`WALL_BLOCK`] lines of `cols` bars, left to right,
+    /// one line every `pitch` px.
     Wall {
         ids: Vec<FileId>,
         cols: usize,
+        pitch: f64,
     },
 }
 
@@ -493,10 +565,11 @@ impl Item {
             Item::Row(id) => *id as i64,
             Item::Group(g) => -(g.count as i64) - 1,
             Item::Band(id) => -(*id as i64) - 1_000_000,
-            Item::Wall { ids, cols } => {
+            Item::Wall { ids, cols, pitch } => {
                 -((ids.first().copied().unwrap_or(0) as i64) << 20)
                     - ((ids.len() as i64) << 8)
                     - *cols as i64
+                    - ((*pitch as i64) << 40)
                     - 2_000_000_000
             }
         }
@@ -654,6 +727,7 @@ pub fn build_layout_with<'a>(
                 out.items.push(Item::Wall {
                     ids: block.iter().map(|r| r.id).collect(),
                     cols: m.cols,
+                    pitch: m.row_h,
                 });
                 out.offsets.push(y);
                 out.heights.push(h);
@@ -684,6 +758,32 @@ pub fn build_layout_with<'a>(
     }
     out.total = y;
     out
+}
+
+/// The sizes of the groups the layout will show (one group when flat; collapsed groups left
+/// out), for [`wall_fit`].
+pub fn group_sizes<'a>(
+    rows: impl Iterator<Item = &'a FileRow>,
+    filter: &Filter,
+    group: GroupBy,
+    collapsed: &HashSet<String>,
+) -> Vec<usize> {
+    let mut map: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut flat = 0;
+    for r in rows.filter(|r| filter.matches(r)) {
+        match group {
+            GroupBy::Flat => flat += 1,
+            GroupBy::Camera => *map.entry(r.camera.as_str()).or_default() += 1,
+            GroupBy::Folder => *map.entry(r.folder.as_str()).or_default() += 1,
+        }
+    }
+    if group == GroupBy::Flat {
+        return vec![flat];
+    }
+    map.into_iter()
+        .filter(|(k, _)| !collapsed.contains(*k))
+        .map(|(_, n)| n)
+        .collect()
 }
 
 /// The items that intersect the viewport, plus `overscan` rows of margin on each side.
@@ -971,6 +1071,48 @@ mod tests {
         assert_eq!(l.total, 8.0 * WALL_PITCH + WALL_PAD);
         assert_eq!(Zoom::wall_cols(800.0), 16);
         assert_eq!(Zoom::wall_cols(80.0), 1, "too narrow: one dense column");
+    }
+
+    #[test]
+    fn short_lengths_keep_their_tenths_and_rows_read_aloud() {
+        assert_eq!(length_text(0.634), "0.6 s");
+        assert_eq!(length_text(905.4), "15:05");
+        let mut r = row(1, "GX011995.MP4", "Card A/DCIM/100GOPRO", Status::Partly);
+        r.camera = "GoPro HERO6 Black".into();
+        r.seconds = Some(0.634);
+        r.spans = vec![Span {
+            from: 0.334,
+            to: 0.451,
+            kind: LossKind::Damaged,
+            audio_only: false,
+            held: false,
+        }];
+        assert_eq!(
+            spoken(&r),
+            "GX011995.MP4, Partly recovered, 0.6 s, 0.1 s lost, GoPro HERO6 Black, folder \
+             DCIM/100GOPRO"
+        );
+    }
+
+    #[test]
+    fn the_wall_fills_the_area_with_few_files_and_stays_dense_with_many() {
+        // 99 files, flat, in the M3 window's wall (650 × 590): five columns of 28 px lines.
+        let (p, c) = wall_fit(&[99], 0.0, 650.0, 590.0);
+        assert_eq!((p, c), (28.0, 5));
+        assert!((99usize.div_ceil(c)) as f64 * p <= 590.0);
+        // Five files: one full-width column of tall bars.
+        assert_eq!(wall_fit(&[5], 0.0, 650.0, 590.0), (28.0, 1));
+        // 2,000 files: the dense barcode, which scrolls.
+        assert_eq!(
+            wall_fit(&[2000], 0.0, 650.0, 590.0),
+            (WALL_PITCH, Zoom::wall_cols(650.0))
+        );
+        // 27 camera groups of 99 files: the headers take the height; the bars still grow.
+        let groups = [
+            7, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 3,
+        ];
+        let (p, c) = wall_fit(&groups, 27.0 * GROUP_H, 650.0, 590.0);
+        assert!(p > WALL_PITCH && c >= 1, "{p} {c}");
     }
 
     fn row(id: FileId, name: &str, folder: &str, status: Status) -> FileRow {

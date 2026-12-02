@@ -24,6 +24,8 @@ use crate::thumbs::{self, Thumb};
 
 /// A span narrower than this share of the lane puts its label above the lane.
 const NARROW: f64 = 0.16;
+/// A damaged span narrower than this share gets one marker for both ends ("0.33 s–0.46 s").
+const MERGE: f64 = 0.14;
 
 #[derive(serde::Serialize)]
 struct Id {
@@ -228,8 +230,10 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
                 .into_iter()
                 .map(|(t, major)| {
                     let left = pct(t / total);
+                    // A label near the right edge ends at its tick, so it stays in the lane.
+                    let end = t / total > 0.92;
                     view! {
-                        <i class:M=major style=format!("left:{left}")>
+                        <i class:M=major class:end=end style=format!("left:{left}")>
                             {major.then(|| view! { <span>{model::tick_label(t)}</span> })}
                         </i>
                     }
@@ -237,19 +241,35 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
                 .collect_view();
             let spans: Vec<Span> = r.spans.clone();
             let (cut_word, _) = cut_words(r);
-            // Markers: the start and end of each lost span (up to 3 spans).
+            // Markers: the start and end of each lost span (up to 3 spans). Each stays inside the
+            // lane: one near the right edge ends at its place, one near the left edge starts
+            // there, and a narrow span gets one marker for both ends.
             let markers = spans
                 .iter()
                 .filter(|s| !s.audio_only)
                 .take(3)
                 .flat_map(|s| {
                     let cut = s.kind == LossKind::Cutoff;
+                    let (a, b) = (s.from / total, s.to / total);
+                    if !cut && b - a < MERGE {
+                        let right = a > 0.75;
+                        let style = if right {
+                            format!("left:{}", pct(b))
+                        } else {
+                            format!("left:{}", pct(a))
+                        };
+                        let both = view! {
+                            <div class="mk" class:r=right style=style>{format!("{}–{}", mark(s.from), mark(s.to))}</div>
+                        };
+                        return [both.into_any(), ().into_any()];
+                    }
+                    let (near_end, near_start) = (a > 0.82, b < 0.18);
                     let start = view! {
-                        <div class="mk" class:cut=cut style=format!("left:{}", pct(s.from / total))>{mark(s.from)}</div>
+                        <div class="mk" class:cut=cut class:r=near_end style=format!("left:{}", pct(a))>{mark(s.from)}</div>
                     };
                     // A cut-off runs to the end: one marker.
                     let end = (!cut).then(|| view! {
-                        <div class="mk r" style=format!("left:{}", pct(s.to / total))>{mark(s.to)}</div>
+                        <div class="mk" class:r=!near_start class:l=near_start style=format!("left:{}", pct(b))>{mark(s.to)}</div>
                     });
                     [start.into_any(), end.into_any()]
                 })

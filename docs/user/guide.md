@@ -29,6 +29,42 @@ The repaired video is a new file named `<name>_repaired.MP4`, next to the broken
 somewhere else, click **Change…** before you press **Repair**. If the folder is read-only (for
 example a locked card), FootageFix asks where to save before it starts.
 
+### Settings
+
+Click the gear in the title bar, or **Save to** in the footer, or press ⌘, (Ctrl+, on
+Windows). Changes are saved at once.
+
+- **Save repaired files**: next to each original (the default), or all in one folder.
+- **Repairs at once**: 1 to 4. More is faster on fast drives.
+- **While repairs run**: keep the computer awake (on by default), and a notification when a job
+  of 30 seconds or more finishes (on by default). The Dock icon (macOS) or the taskbar button
+  (Windows) shows the progress.
+- **Preview cache**: how much space the preview frames and sound may use (500 MB by default),
+  what they use now, and **Clear cache**.
+
+### Keyboard
+
+| Key | Does |
+|---|---|
+| ↑ ↓ | Select the next or previous file (on the barcode wall, ← → too) |
+| Page Up, Page Down, Home, End | Jump |
+| Space | Play the selected repaired file |
+| Esc | Close the settings, the picked files, then the details |
+| ⌘F | Filter |
+| ⌘1, ⌘2 | Strips, List |
+| ⌘R | Repair every ready file |
+| ⌘. | Stop |
+| ⌘A | Pick every file shown |
+| ⌘+, ⌘− | Zoom the Strips |
+| ⌘, | Settings |
+
+On Windows, use Ctrl instead of ⌘. Screen readers hear each file's name, outcome, length, loss
+and camera, and when a job starts, pauses and ends. The outcome icons differ in shape as well as
+colour, and the app follows the system's "reduce motion" setting.
+
+In the Strips, each bar fills the row at its own length; the length is printed beside it.
+**To scale** draws every bar on one time scale instead.
+
 FootageFix cannot repair some formats yet: MXF, AVCHD (`.MTS`), ProRes RAW and others. It says
 so, and it links to a form where you can offer a sample file.
 

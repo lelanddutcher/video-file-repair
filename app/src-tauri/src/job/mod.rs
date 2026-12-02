@@ -142,6 +142,10 @@ impl Run {
     }
 }
 
+/// The job notice when ffmpeg cannot be found.
+pub const TOOLS_MISSING: &str = "The video checker (ffmpeg) is missing, so repaired files are not \
+     checked and no preview frames are made. Repairs still work. Reinstall FootageFix to fix this.";
+
 /// The job. Every field is guarded by [`Shared::job`].
 #[derive(Default)]
 pub struct Job {
@@ -164,6 +168,8 @@ pub struct Job {
     /// A repair has run in this job.
     ran: bool,
     notice: Option<String>,
+    /// ffmpeg is not there: repairs are not decode-checked and no previews are made.
+    tools_missing: bool,
     /// Rows to send in the next event.
     dirty: BTreeSet<FileId>,
     /// The job view changed.
@@ -382,7 +388,10 @@ impl Job {
                 paused: self.paused,
             },
             clips,
-            notice: self.notice.clone(),
+            notice: self
+                .notice
+                .clone()
+                .or_else(|| self.tools_missing.then(|| TOOLS_MISSING.to_string())),
             settings: self.settings.clone(),
             reveal,
         }
@@ -541,6 +550,24 @@ struct Shared {
     shutdown: AtomicBool,
     /// Repairs in work.
     busy: AtomicUsize,
+    /// Told the job's state with every event: the Dock or taskbar progress, keeping the
+    /// computer awake, the notification at the end (`os.rs`).
+    os_hook: Mutex<Option<OsHook>>,
+}
+
+/// Receives [`OsTick`]s ([`JobHandle::set_os_hook`]).
+pub type OsHook = Box<dyn Fn(&OsTick) + Send + Sync>;
+
+/// What the operating system integration needs to know about the job.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OsTick {
+    pub phase: Phase,
+    pub repair: RepairView,
+    pub settings: Settings,
+    /// Recovered, partly recovered and failed files (counted when the phase is Done).
+    pub recovered: usize,
+    pub partly: usize,
+    pub failed: usize,
 }
 
 /// The job and its threads. Cheap to clone; Tauri keeps one in its state.
@@ -553,6 +580,7 @@ impl JobHandle {
         let settings = persist::load_settings(&settings_file);
         let mut job = Job {
             settings,
+            tools_missing: !crate::engine::checker().found,
             walked: true,
             ..Job::default()
         };
@@ -570,6 +598,7 @@ impl JobHandle {
             promised: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
+            os_hook: Mutex::new(None),
         }));
         let diag = std::thread::available_parallelism()
             .map(|n| (n.get() / 2).clamp(1, 4))
@@ -1459,8 +1488,10 @@ impl JobHandle {
         j.scan_cancel.store(true, Ordering::Relaxed);
         let settings = j.settings.clone();
         let generation = j.generation + 1;
+        let tools_missing = j.tools_missing;
         *j = Job {
             settings,
+            tools_missing,
             generation,
             walked: true,
             snapshot: true,
@@ -1545,7 +1576,7 @@ impl JobHandle {
         let mut last_save = Instant::now() - SAVE_INTERVAL;
         loop {
             std::thread::sleep(EVENT_INTERVAL);
-            let (event, save) = {
+            let (event, save, tick) = {
                 let mut j = self.lock();
                 let event = if j.snapshot {
                     j.snapshot = false;
@@ -1575,8 +1606,33 @@ impl JobHandle {
                 } else {
                     None
                 };
-                (event, save)
+                let tick = event.as_ref().map(|ev| {
+                    let job = match ev {
+                        JobEvent::Snapshot { job, .. } | JobEvent::Changed { job, .. } => job,
+                    };
+                    let done = job.phase == Phase::Done;
+                    OsTick {
+                        phase: job.phase,
+                        repair: job.repair.clone(),
+                        settings: job.settings.clone(),
+                        recovered: if done { j.count(Status::Recovered) } else { 0 },
+                        partly: if done { j.count(Status::Partly) } else { 0 },
+                        failed: if done { j.count(Status::Failed) } else { 0 },
+                    }
+                });
+                (event, save, tick)
             };
+            if let Some(t) = tick {
+                if let Some(h) = self
+                    .0
+                    .os_hook
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                {
+                    h(&t);
+                }
+            }
             if let Some(ev) = event {
                 let ch = self.0.channel.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(ch) = ch.as_ref() {
@@ -1593,6 +1649,11 @@ impl JobHandle {
                 return;
             }
         }
+    }
+
+    /// Sets the receiver of the job's state for the operating system integration.
+    pub fn set_os_hook(&self, hook: OsHook) {
+        *self.0.os_hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     /// Writes the job file now.
@@ -2418,6 +2479,7 @@ mod tests {
             promised: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
+            os_hook: Mutex::new(None),
         }));
         h.stop();
         let j = h.lock();

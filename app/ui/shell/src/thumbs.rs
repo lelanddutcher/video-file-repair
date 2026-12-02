@@ -84,6 +84,19 @@ pub fn forget(store: &Store, id: FileId) {
     PENDING.with(|p| p.borrow_mut().asked.remove(&id));
 }
 
+/// Forgets every file's frames (the cache was cleared); rows on screen ask again.
+pub fn forget_all(store: &Store) {
+    let ids: Vec<FileId> = store.thumbs.with_value(|m| m.keys().copied().collect());
+    for id in ids {
+        forget(store, id);
+    }
+    IMAGES.with(|i| {
+        let mut i = i.borrow_mut();
+        i.0.clear();
+        i.1.clear();
+    });
+}
+
 #[derive(Default)]
 struct Pending {
     want: BTreeSet<FileId>,

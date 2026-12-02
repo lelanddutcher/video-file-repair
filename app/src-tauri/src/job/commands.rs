@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 
 use job_protocol::{
-    ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, Settings, ThumbEvent, Waveform,
+    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, Settings,
+    ThumbEvent, Waveform,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
@@ -362,8 +363,36 @@ pub fn settings_get(job: State<'_, JobHandle>) -> Settings {
 }
 
 #[tauri::command]
-pub fn settings_set(job: State<'_, JobHandle>, settings: Settings) -> Result<(), String> {
+pub fn settings_set(
+    job: State<'_, JobHandle>,
+    media: State<'_, Media>,
+    settings: Settings,
+) -> Result<(), String> {
+    if std::env::var_os("FOOTAGEFIX_PREVIEW_CAP_MB").is_none() {
+        media
+            .cache()
+            .set_cap((settings.preview_cache_mb as u64).clamp(50, 20_000) << 20);
+    }
     job.set_settings(settings).map_err(err)
+}
+
+/// What the preview cache holds.
+#[tauri::command]
+pub fn previews_cache_info(media: State<'_, Media>) -> CacheInfo {
+    CacheInfo {
+        bytes: media.cache().total(),
+        files: media.cache().count() as u32,
+    }
+}
+
+/// Deletes every cached preview frame and waveform. The page asks again for the rows on screen.
+#[tauri::command]
+pub fn previews_clear(media: State<'_, Media>) -> CacheInfo {
+    media.cache().clear();
+    CacheInfo {
+        bytes: media.cache().total(),
+        files: media.cache().count() as u32,
+    }
 }
 
 /// Opens "Choose a folder for repaired files" and returns the choice.

@@ -1,7 +1,7 @@
-//! The footer: what the person can do in each state, and the Settings pop-over behind
-//! "Save to".
+//! The footer: what the person can do in each state. "Save to" opens the Settings sheet
+//! (`settings.rs`).
 
-use job_protocol::{ExportFormat, OutputMode, Phase, Settings, Status};
+use job_protocol::{ExportFormat, OutputMode, Phase, Status};
 use leptos::prelude::*;
 
 use crate::config::AppConfig;
@@ -10,15 +10,6 @@ use crate::icons::{self, icon};
 use crate::model::{self, thousands};
 use crate::store::Store;
 use crate::{Derived, tauri};
-
-#[derive(serde::Serialize)]
-struct SettingsArg {
-    settings: Settings,
-}
-
-fn save_settings(s: Settings) {
-    tauri::fire("settings_set", SettingsArg { settings: s });
-}
 
 #[component]
 pub fn Footer() -> impl IntoView {
@@ -55,7 +46,8 @@ pub fn Footer() -> impl IntoView {
                     <div class="prog">
                         <span class="pn">{if j.scan.walked { "Reading" } else { "Scanning" }}</span>
                         <span class="pn" style="color:var(--tx3);min-width:170px;max-width:320px;overflow:hidden;text-overflow:ellipsis">{j.scan.current.clone()}</span>
-                        <div class="pb"><i style=format!("width:{}%", frac * 100.0)></i></div>
+                        <div class="pb" role="progressbar" aria-label="Reading files" aria-valuemin="0" aria-valuemax="100"
+                            aria-valuenow=((frac * 100.0).floor()).to_string()><i style=format!("width:{}%", frac * 100.0)></i></div>
                         <span class="pn">{thousands(j.scan.read as usize)}" "<span>{format!("/ {}", thousands(j.scan.found as usize))}</span></span>
                     </div>
                     <button class="btn" on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>"Cancel"</button>
@@ -94,7 +86,8 @@ pub fn Footer() -> impl IntoView {
                 view! {
                     <div class="pc">{format!("{pct}%")}</div>
                     <div class="prog">
-                        <div class="pb"><i style=format!("width:{}%", r.fraction * 100.0)></i></div>
+                        <div class="pb" role="progressbar" aria-label="Repair progress" aria-valuemin="0" aria-valuemax="100"
+                            aria-valuenow=pct.to_string()><i style=format!("width:{}%", r.fraction * 100.0)></i></div>
                         <span class="pn">{thousands(r.done as usize)}" "<span>{format!("/ {}", thousands(r.total as usize))}</span></span>
                         <span class="pn"><span>{eta}</span></span>
                     </div>
@@ -134,65 +127,5 @@ pub fn Footer() -> impl IntoView {
         }
     };
 
-    view! {
-        {body}
-        <Show when=move || store.settings_open.get()>
-            <SettingsPop/>
-        </Show>
-    }
-}
-
-#[component]
-fn SettingsPop() -> impl IntoView {
-    let store = expect_context::<Store>();
-    let cfg = expect_context::<AppConfig>();
-    let settings = move || store.job.with(|j| j.settings.clone());
-    let set_mode = move |m: OutputMode| {
-        let mut s = settings();
-        s.output = m;
-        save_settings(s);
-    };
-    let choose = move |_| {
-        leptos::task::spawn_local(async move {
-            let picked: Option<String> = tauri::invoke("settings_choose_folder", &tauri::NoArgs {})
-                .await
-                .unwrap_or(None);
-            if let Some(f) = picked {
-                let mut s = store.job.with_untracked(|j| j.settings.clone());
-                s.folder = Some(f);
-                save_settings(s);
-            }
-        });
-    };
-    let fallback = cfg.fallback_label;
-    let folder = move || settings().folder.unwrap_or_else(|| fallback.to_string());
-    let at_once = move |n: u8| {
-        view! {
-            <button class:on=move || settings().repairs_at_once == n on:click=move |_| {
-                let mut s = settings();
-                s.repairs_at_once = n;
-                save_settings(s);
-            }>{n}</button>
-        }
-    };
-    view! {
-        <div class="pop">
-            <h3>"Save repaired files"</h3>
-            <div class="opt" class:on=move || settings().output == OutputMode::NextToOriginal
-                on:click=move |_| set_mode(OutputMode::NextToOriginal)>
-                <i></i><div>"Next to each original"
-                    <small>"As name_repaired.mp4. If that folder is read-only, on a memory card, FAT32 for a file of 4 GB or more, or full, the file goes to the folder below instead."</small></div>
-            </div>
-            <div class="opt" class:on=move || settings().output == OutputMode::Folder
-                on:click=move |_| set_mode(OutputMode::Folder)>
-                <i></i><div>"All in one folder"<small><code>{folder}</code></small></div>
-            </div>
-            <div class="row2"><button class="btn" on:click=choose>"Choose folder…"</button></div>
-            <div class="sec">
-                <h3>"Repairs at once"</h3>
-                <div class="row2"><div class="seg">{at_once(1)}{at_once(2)}{at_once(3)}{at_once(4)}</div>
-                    <small style="color:var(--tx3)">"More is faster on fast drives."</small></div>
-            </div>
-        </div>
-    }
+    view! { {body} }
 }

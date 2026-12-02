@@ -29,6 +29,7 @@ mod inspector;
 mod list;
 pub mod model;
 mod rail;
+mod settings;
 pub mod store;
 mod strips;
 pub mod tauri;
@@ -251,6 +252,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
     });
 
     keyboard(store, layout);
+    announce(store);
 
     let mac = config::is_mac();
     // Rebuild the main view only when the job becomes empty, or holds one file, or more.
@@ -280,7 +282,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
                                 <bulk::Bulk/>
                             </div>
                             <Show when=move || store.selected.get().is_some()>
-                                <aside class="insp"><inspector::Inspector/></aside>
+                                <aside class="insp" aria-label="File details"><inspector::Inspector/></aside>
                             </Show>
                         </div>
                         <footer class="foot"><footer::Footer/></footer>
@@ -290,6 +292,11 @@ fn Shell(config: AppConfig) -> impl IntoView {
             {move || store.flash.get().map(|(text, ok)| view! {
                 <div class="toast" class:bad=!ok role="status">{text}</div>
             })}
+            <Show when=move || store.settings_open.get()>
+                <settings::Sheet/>
+            </Show>
+            // What screen readers hear: the selected file, and the job's milestones.
+            <div class="sr-only" aria-live="polite" aria-atomic="true">{move || store.live.get()}</div>
         </div>
     }
 }
@@ -353,7 +360,10 @@ pub fn is_unknown(camera: &str) -> bool {
     camera.starts_with("Unknown")
 }
 
-/// ↑/↓ move the selection, Home/End jump, Esc closes the inspector, ⌘F / Ctrl+F filters.
+/// The keyboard: ↑/↓ move the selection (on the wall ←/→ too), Page Up/Down and Home/End
+/// jump, Esc closes the settings, then the picks, then the inspector, Space plays the selected
+/// file. With ⌘ (Ctrl on Windows): F filter, 1 Strips, 2 List, R repair, . stop, A pick all,
+/// + and − zoom, , settings.
 fn keyboard(store: Store, layout: Memo<Layout>) {
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
         let key = ev.key();
@@ -361,11 +371,55 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
             .is_some();
-        if (ev.meta_key() || ev.ctrl_key()) && key == "f" {
+        let cmd = ev.meta_key() || ev.ctrl_key();
+        if cmd && key == "f" {
             ev.prevent_default();
             if let Some(i) = store.filter_input.get_untracked() {
                 let _ = i.focus();
                 i.select();
+            }
+            return;
+        }
+        if cmd && !ev.alt_key() {
+            let phase = store.job.with_untracked(|j| j.phase);
+            let done = match key.as_str() {
+                "1" => {
+                    store.view.set(View::Strips);
+                    true
+                }
+                "2" => {
+                    store.view.set(View::List);
+                    true
+                }
+                "," => {
+                    store.settings_open.update(|o| *o = !*o);
+                    true
+                }
+                "r" if phase == Phase::Ready => {
+                    tauri::fire("job_start", tauri::NoArgs {});
+                    true
+                }
+                "." if phase == Phase::Repairing => {
+                    tauri::fire("job_stop", tauri::NoArgs {});
+                    true
+                }
+                "a" if !typing => {
+                    let rows = layout.with_untracked(|l| l.rows.clone());
+                    store.picked.set(rows.into_iter().collect());
+                    true
+                }
+                "=" | "+" if store.view.get_untracked() == View::Strips => {
+                    store.zoom.update(|z| *z = (*z + 1).min(model::Zoom::MAX));
+                    true
+                }
+                "-" if store.view.get_untracked() == View::Strips => {
+                    store.zoom.update(|z| *z = z.saturating_sub(1));
+                    true
+                }
+                _ => false,
+            };
+            if done {
+                ev.prevent_default();
             }
             return;
         }
@@ -394,12 +448,31 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             .selected
             .get_untracked()
             .and_then(|s| rows.iter().position(|&r| r == s));
-        let page = (store.viewport.get_untracked() / store.metrics_untracked().row_h)
-            .floor()
-            .max(1.0) as usize;
+        let m = store.metrics_untracked();
+        let page = (store.viewport.get_untracked() / m.row_h).floor().max(1.0) as usize;
+        // On the wall ←/→ move one file and ↑/↓ one line of the wall.
+        let step = if m.cols > 1 { m.cols } else { 1 };
+        if key == " " {
+            // Space: play the selected file (a repaired or healthy one) in the system player.
+            if let Some(id) = store.selected.get_untracked()
+                && store
+                    .row(id)
+                    .is_some_and(|r| r.with_untracked(|r| thumbs::eligible(r.status)))
+            {
+                ev.prevent_default();
+                #[derive(serde::Serialize)]
+                struct Id {
+                    id: FileId,
+                }
+                tauri::fire("open_file", Id { id });
+            }
+            return;
+        }
         let next = match key.as_str() {
-            "ArrowDown" => cur.map_or(0, |i| (i + 1).min(rows.len() - 1)),
-            "ArrowUp" => cur.map_or(0, |i| i.saturating_sub(1)),
+            "ArrowDown" => cur.map_or(0, |i| (i + step).min(rows.len() - 1)),
+            "ArrowUp" => cur.map_or(0, |i| i.saturating_sub(step)),
+            "ArrowRight" if m.cols > 1 => cur.map_or(0, |i| (i + 1).min(rows.len() - 1)),
+            "ArrowLeft" if m.cols > 1 => cur.map_or(0, |i| i.saturating_sub(1)),
             "PageDown" => cur.map_or(0, |i| (i + page).min(rows.len() - 1)),
             "PageUp" => cur.map_or(0, |i| i.saturating_sub(page)),
             "Home" => 0,
@@ -411,6 +484,40 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
     });
     // The listener lives as long as the page.
     std::mem::forget(handle);
+}
+
+/// Tells screen readers what changed: the selected file, and the job when it starts, pauses
+/// and ends.
+fn announce(store: Store) {
+    Effect::new(move |_| {
+        let Some(id) = store.selected.get() else {
+            return;
+        };
+        if let Some(r) = store.row(id) {
+            store.live.set(r.with_untracked(model::spoken));
+        }
+    });
+    Effect::new(move |prev: Option<(Phase, bool)>| {
+        let now = store.job.with(|j| (j.phase, j.repair.paused));
+        if prev.is_some_and(|p| p != now) {
+            let text = match now {
+                (Phase::Repairing, true) => "Repairs paused".to_string(),
+                (Phase::Repairing, false) => "Repairing".to_string(),
+                (Phase::Done, _) => store.job.with_untracked(|j| {
+                    format!(
+                        "Repairs finished: {} of {} files",
+                        j.repair.done, j.repair.total
+                    )
+                }),
+                (Phase::Ready, _) => "Ready to repair".to_string(),
+                _ => String::new(),
+            };
+            if !text.is_empty() {
+                store.live.set(text);
+            }
+        }
+        now
+    });
 }
 
 /// Selects a row and scrolls it into view.
