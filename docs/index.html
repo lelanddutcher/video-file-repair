@@ -78,7 +78,7 @@
       "name": "Is FootageFix a free video repair tool?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. FootageFix is free and open source under the MIT license."
+        "text": "Yes. FootageFix is free and open source under the MIT license, with no trial, watermark or file-size limit."
       }
     },
     {
@@ -211,7 +211,7 @@ footagefix fix broken.MP4 --reference healthy.MP4</code></pre>
     <h3>What does "moov atom not found" mean?</h3>
     <p>The moov atom is the index of an MP4 or MOV file: where every frame starts, how long it is and which frames are keyframes. A camera writes it when recording stops. If the recording was cut off, the index was never written, and ffmpeg reports "moov atom not found". The video is still in the file. FootageFix rebuilds the index and writes a new file.</p>
     <h3>Is FootageFix a free video repair tool?</h3>
-    <p>Yes. FootageFix is free and open source under the MIT license.</p>
+    <p>Yes. FootageFix is free and open source under the MIT license, with no trial, watermark or file-size limit.</p>
     <h3>How is FootageFix different from untrunc?</h3>
     <p>Both rebuild the index from a healthy clip's settings, and untrunc pioneered it. FootageFix checks each frame strictly instead of guessing sample sizes, reads Canon's recovery index for every track, tries several methods, scores each result with ffmpeg, and reports what was lost.</p>
     <h3>Does repairing a video re-encode it or lower the quality?</h3>
