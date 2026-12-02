@@ -97,13 +97,21 @@ pub fn adopt_from_siblings(members: &[Member<'_>]) -> Vec<Option<String>> {
             if pick.is_empty() {
                 pick = named(false);
             }
-            // A file with no camera at all takes even a maker-only name from beside it.
-            if pick.is_empty() && is_unknown(me.own) {
+            // A file with no camera at all takes even a maker-only name from beside it, and a
+            // maker-only file whose mode is unknown (its index is gone) takes the same maker's
+            // group with the mode, so one camera's files stay in one group.
+            let maker = me
+                .own
+                .trim_end_matches(" camera")
+                .trim_end_matches(" device");
+            if pick.is_empty() && (is_unknown(me.own) || me.mode.is_none()) {
                 // With the sibling's mode, as its own group shows it.
                 let shown_names: BTreeSet<String> = ids
                     .iter()
+                    .filter(|&&j| j != i)
                     .map(|&j| &members[j])
                     .filter(|o| !is_unknown(o.own))
+                    .filter(|o| is_unknown(me.own) || o.own.starts_with(maker))
                     .map(|o| shown(o.own, o.mode))
                     .collect();
                 if shown_names.len() == 1 {
@@ -230,6 +238,23 @@ pub(crate) fn from_names(path: &Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_maker_only_file_with_no_mode_joins_its_makers_group_beside_it() {
+        let m = |own, mode| Member {
+            folder: "F",
+            mode,
+            own,
+        };
+        let got = adopt_from_siblings(&[
+            m("Insta360 camera", Some("H.264 2880 × 2880 29.97p")),
+            m("Insta360 camera", None),
+        ]);
+        assert_eq!(
+            got[1].as_deref(),
+            Some("Insta360 camera · H.264 2880 × 2880 29.97p")
+        );
+    }
+
     #[test]
     fn one_model_with_the_signature_names_the_maker_only_files() {
         let got = adopt_by_signature(&["Canon EOS 70D", "Canon camera", "Unknown camera"]);

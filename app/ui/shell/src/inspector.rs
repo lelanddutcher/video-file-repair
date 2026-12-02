@@ -234,7 +234,7 @@ pub fn Inspector() -> impl IntoView {
                 <dt>"Camera"</dt><dd>{r.camera.clone()}</dd>
                 <dt>"Format"</dt><dd>{if d.format.is_empty() { "—".to_string() } else { d.format.clone() }}</dd>
                 <dt>"Size"</dt><dd>{model::size_text(r.size)}</dd>
-                <dt>"Length"</dt><dd>{r.seconds.map(model::clock).unwrap_or_else(|| "—".into())}</dd>
+                <dt>"Length"</dt><dd>{r.seconds.map(model::length_text).unwrap_or_else(|| "—".into())}</dd>
                 <dt>"Original"</dt><dd>{d.path.clone()}</dd>
                 {d.clip.clone().map(|c| view! { <dt>"Healthy clip"</dt><dd>{c}</dd> })}
                 {d.output.clone().map(|o| view! { <dt>"Output"</dt><dd>{o}</dd> })}

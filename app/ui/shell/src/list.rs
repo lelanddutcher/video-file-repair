@@ -152,7 +152,7 @@ fn Row(id: FileId) -> impl IntoView {
                     st.label().to_string()
                 };
                 let spin = if icons::spins(st) { "spin" } else { "" };
-                let len = r.seconds.map(model::clock).unwrap_or_else(|| "—".into());
+                let len = r.seconds.map(model::length_text).unwrap_or_else(|| "—".into());
                 let note = r.note.clone();
                 view! {
                     <span class="c-name"><b>{stem.to_string()}</b><i>{ext.to_string()}</i></span>

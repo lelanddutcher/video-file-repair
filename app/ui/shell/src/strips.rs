@@ -685,8 +685,8 @@ fn draw_wall(
         row.with(|r| {
             let st = r.status;
             let g = model::strip_geom(r, longest, 1.5 / full);
-            // On the wall a bar's length follows the square root of the recording's: one very
-            // long file must not shrink every other bar to a dot.
+            // On the wall a bar's length follows the log of the recording's: one very long file
+            // must not shrink every other bar to a dot.
             let bw = (model::wall_share(g.len) * full).max(3.0);
             let pending = matches!(
                 st,

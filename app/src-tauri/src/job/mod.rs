@@ -234,7 +234,13 @@ impl Job {
                 fingerprint::Member {
                     folder: &f.row.folder,
                     mode: f.mode.as_deref(),
-                    own: f.own_camera.as_deref().unwrap_or(""),
+                    // A model the job-wide signature gave counts as the file's own, so files
+                    // beside it with no signature (a zeroed header) can take it.
+                    own: f
+                        .job_camera
+                        .as_deref()
+                        .or(f.own_camera.as_deref())
+                        .unwrap_or(""),
                 }
             })
             .collect();

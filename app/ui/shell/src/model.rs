@@ -160,9 +160,12 @@ pub fn strip_geom(r: &FileRow, longest: f64, min_frac: f64) -> StripGeom {
     StripGeom { len, spans }
 }
 
-/// A wall bar's length (share of its column) for a strip of `len` (share of the longest).
+/// A wall bar's length (share of its column) for a strip of `len` (share of the longest), on a
+/// log scale over three decades: a one-second clip beside a fifteen-minute one still draws a
+/// third of the column, and ten times longer is always visibly longer.
 pub fn wall_share(len: f64) -> f64 {
-    0.2 + 0.8 * len.clamp(0.0, 1.0).sqrt()
+    let l = len.clamp(1e-6, 1.0);
+    0.3 + 0.7 * (1.0 + l.log10() / 3.0).clamp(0.0, 1.0)
 }
 
 /// Where a moment of the recording (`t`, seconds) is in the repaired file: lost time that is
