@@ -370,6 +370,10 @@ impl Job {
             self.set_status(id, Status::Waiting);
             if let Some(f) = self.files.get_mut(&id) {
                 f.row.line = "Waiting to repair".into();
+                // A retried file loses its old result's spans until the new one is in.
+                f.row.spans.clear();
+                f.row.recording = None;
+                f.row.note = None;
             }
             self.repair_q.push_back(id);
             self.run.total += 1;
@@ -1320,6 +1324,33 @@ impl JobHandle {
                     f.row.status = status;
                     f.row.progress = 0.0;
                     f.row.line = status.label().into();
+                    // Lost spans to draw: damage inside Partly files, a cut-off end on some
+                    // Recovered ones.
+                    let len = f.row.seconds.unwrap_or(10.0);
+                    let at = 0.15 + (i % 11) as f64 * 0.06;
+                    if status == Status::Partly {
+                        let lost = len * (0.03 + (i % 7) as f64 * 0.02);
+                        f.row.spans = vec![Span {
+                            from: len * at,
+                            to: len * at + lost,
+                            kind: job_protocol::LossKind::Damaged,
+                            audio_only: false,
+                            held: false,
+                        }];
+                        f.row.seconds = Some(len - lost);
+                        f.row.recording = Some(len);
+                    } else if status == Status::Recovered && i % 5 == 0 {
+                        let cut = 1.0 + (i % 4) as f64;
+                        f.row.spans = vec![Span {
+                            from: len,
+                            to: len + cut,
+                            kind: job_protocol::LossKind::Cutoff,
+                            audio_only: false,
+                            held: false,
+                        }];
+                        f.row.recording = Some(len + cut);
+                        f.row.note = Some(format!("ends early · last {cut:.1} s never saved"));
+                    }
                 }
                 j.dirty.insert(i);
                 j.finish_in_run(i, true);

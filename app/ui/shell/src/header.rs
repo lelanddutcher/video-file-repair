@@ -163,6 +163,19 @@ pub fn Header() -> impl IntoView {
             <div class="sp"></div>
             <div class="tools">
                 <div class="seg">{seg_view(View::Strips, "Strips", icons::FILM)}{seg_view(View::List, "List", icons::LIST)}</div>
+                <Show when=move || store.view.get() == View::Strips>
+                    <div class="zoom" title="Zoom: full rows to a dense barcode">
+                        {icon(icons::BARCODE, "")}
+                        <input type="range" min="0" max=crate::model::Zoom::MAX step="1" aria-label="Zoom"
+                            prop:value=move || store.zoom.get().to_string()
+                            on:input=move |ev| {
+                                if let Ok(z) = event_target_value(&ev).parse::<u8>() {
+                                    store.zoom.set(z.min(crate::model::Zoom::MAX));
+                                }
+                            }/>
+                        {icon(icons::ROWS, "")}
+                    </div>
+                </Show>
                 <div class="search">{icon(icons::SEARCH, "")}
                     <input placeholder="Filter" node_ref=store.filter_input
                         prop:value=move || store.query.get()

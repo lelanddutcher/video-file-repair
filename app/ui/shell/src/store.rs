@@ -17,7 +17,7 @@ use job_protocol::{FileId, FileRow, JobEvent, JobView, Phase, Status};
 use leptos::html;
 use leptos::prelude::*;
 
-use crate::model::{Filter, GroupBy, Sort};
+use crate::model::{self, Filter, GroupBy, Metrics, Sort, Zoom};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -55,6 +55,10 @@ pub struct Store {
     pub loaded: RwSignal<bool>,
 
     pub view: RwSignal<View>,
+    /// The Strips view's zoom stop (0 = densest barcode, [`Zoom::MAX`] = full rows).
+    pub zoom: RwSignal<u8>,
+    /// The scrolling area's width, for redrawing strips on resize.
+    pub wall_width: RwSignal<f64>,
     pub group: RwSignal<GroupBy>,
     pub sort: RwSignal<Option<Sort>>,
     pub status_filter: RwSignal<Option<Status>>,
@@ -86,7 +90,9 @@ impl Store {
             ids: RwSignal::new(Vec::new()),
             epoch: RwSignal::new(0),
             loaded: RwSignal::new(false),
-            view: RwSignal::new(View::List),
+            view: RwSignal::new(View::Strips),
+            zoom: RwSignal::new(Zoom::MAX),
+            wall_width: RwSignal::new(800.0),
             group: RwSignal::new(GroupBy::Camera),
             sort: RwSignal::new(None),
             status_filter: RwSignal::new(None),
@@ -209,5 +215,43 @@ impl Store {
 
     pub fn phase(&self) -> Phase {
         self.phase.get()
+    }
+
+    /// Item heights of the current view: List rows, or Strips rows at the zoom with the detail
+    /// band under the selected row.
+    pub fn metrics(&self) -> Metrics {
+        match self.view.get() {
+            View::List => Metrics::LIST,
+            View::Strips => Metrics {
+                row_h: Zoom(self.zoom.get()).row_h(),
+                band: self.selected.get(),
+            },
+        }
+    }
+
+    /// Like [`Store::metrics`], without subscribing.
+    pub fn metrics_untracked(&self) -> Metrics {
+        match self.view.get_untracked() {
+            View::List => Metrics::LIST,
+            View::Strips => Metrics {
+                row_h: Zoom(self.zoom.get_untracked()).row_h(),
+                band: self.selected.get_untracked(),
+            },
+        }
+    }
+
+    /// The sticky header above the items: the List's column header; the Strips have none.
+    pub fn head_h(&self) -> f64 {
+        match self.view.get() {
+            View::List => model::HEAD_H,
+            View::Strips => 0.0,
+        }
+    }
+
+    pub fn head_h_untracked(&self) -> f64 {
+        match self.view.get_untracked() {
+            View::List => model::HEAD_H,
+            View::Strips => 0.0,
+        }
     }
 }

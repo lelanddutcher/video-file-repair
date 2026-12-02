@@ -745,9 +745,49 @@ The app's interface is Rust too. It replaced the TypeScript page. Notes from bui
 
 - `FOOTAGEFIX_DEV_AUTORUN='{"job": {…}}'` drives a job (`app/ui/shell/src/dev.rs`): `roots`,
   `start`, `resume`, `pauseMs`, `themes` (`["light","dark"]`: every screen in both),
-  `group`, `exportCsv`, `exportJson`, and `synthetic: {"n": 2000, "rate": 150}` (a made-up job,
-  then the scroll test). Each screen prints `FOOTAGEFIX_DEV_REPORT {"screen": …, "theme": …}`.
+  `group`, `exportCsv`, `exportJson`, `synthetic: {"n": 2000, "rate": 150}` (a made-up job,
+  then the scroll test in the Strips at full rows, as a barcode, and in the List), and `m2`
+  (after the job: Strips full, compact and barcode, the detail band on a damaged and on a
+  cut-off file, the List with the inspector; a one-file job shows the hero). Each screen prints
+  `FOOTAGEFIX_DEV_REPORT {"screen": …, "theme": …}`.
 - `FOOTAGEFIX_DEV_JOB_DIR` keeps a scripted run's saved job apart from the real one.
 - `FOOTAGEFIX_DEV_WINDOW=1024x700` sets the window size.
 - A run without a bundle: `cd app && npx tauri build --no-bundle`, then copy the ffmpeg
   sidecars next to `target/release/footagefix-app` as `ffmpeg` and `ffprobe`.
+
+## Strips view, detail band and hero (M2, 2026-12-02)
+
+What the M2 interface added in Rust and WebAssembly, and what it taught.
+
+### How the Strips draw
+
+- **One small `<canvas>` per visible row.** The Strips view is virtual like the List (only the
+  rows on screen exist). Each row's bar is a canvas that redraws when that row's signal, the
+  theme, the zoom or the width changes. Text (name, camera, length, loss) stays HTML. One
+  full-screen canvas for all bars was the other choice; per-row canvases keep each row
+  independent, so a progress tick redraws one bar and nothing else.
+- **Variable item heights.** `model::build_layout` takes `Metrics { row_h, band }`: the List's
+  28 px rows, or a Strips zoom stop (52, 26, 20, 10 or 7 px), plus the detail band as its own
+  item under the selected row. The binary search over `offsets` did not change.
+- **Geometry is plain Rust.** `model::strip_geom` turns a row's spans into shares of the bar and
+  widens a span narrower than 2 px so a one-frame loss stays visible. `cargo test` checks that a
+  span lands within one frame of its time.
+
+### Gotchas met
+
+- **web-sys types are behind features.** `CanvasPattern` (and the `create_pattern_*` and
+  `set_fill_style_canvas_pattern` methods that use it) do not exist until the `CanvasPattern`
+  feature is listed in `Cargo.toml`. The compiler only says "no method named …".
+- **`Memo<T>` needs `T: PartialEq`.** A memo compares the new value with the old one to decide
+  whether to notify. A struct of colours needs `#[derive(PartialEq)]`.
+- **Read CSS tokens once per theme, not per row.** `getComputedStyle` forces a style pass. The
+  Strips read every colour once into a `Palette` memo that depends on the theme.
+- **Effect order.** The palette memo and the effect that sets `data-theme` both depend on the
+  theme, and nothing orders them. Reading the tokens before the attribute changed gave the old
+  theme's colours. The memo now sets the attribute itself before it reads.
+- **Device pixel ratio.** A canvas is sharp only when its pixel size is its CSS size times
+  `devicePixelRatio`. Setting `width` clears the canvas and resets its transform, so each draw
+  calls `set_transform(dpr, …)` first.
+- **JavaScript values in Rust statics.** Hatch patterns are cached in a `thread_local!` map.
+  WebAssembly here is single-threaded, and a `thread_local` needs no `Send`, which a
+  `CanvasPattern` (a JavaScript object) is not.

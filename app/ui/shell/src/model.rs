@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
-use job_protocol::{FileId, FileRow, Phase, Status};
+use job_protocol::{FileId, FileRow, LossKind, Phase, Status};
 
 /// Row height of the list, in CSS pixels. Matches `.lr { height: 28px }`.
 pub const ROW_H: f64 = 28.0;
@@ -13,6 +13,180 @@ pub const HEAD_H: f64 = 30.0;
 /// A group header, and the extra height of its healthy-clip well.
 pub const GROUP_H: f64 = 36.0;
 pub const WELL_H: f64 = 50.0;
+/// The detail band under the selected strip.
+pub const BAND_H: f64 = 206.0;
+
+/// The Strips view's zoom stops, from full rows to a dense barcode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Zoom(pub u8);
+
+impl Zoom {
+    pub const MAX: u8 = 4;
+
+    /// Row height in CSS pixels: two-line rows, compact rows, then barcodes of 10 and 7 px.
+    pub fn row_h(self) -> f64 {
+        match self.0 {
+            4 => 52.0,
+            3 => 26.0,
+            2 => 20.0,
+            1 => 10.0,
+            _ => 7.0,
+        }
+    }
+
+    /// "full", "compact" or "barcode": the CSS class of the view.
+    pub fn class(self) -> &'static str {
+        match self.0 {
+            4 => "z3",
+            2 | 3 => "z2",
+            _ => "z1",
+        }
+    }
+
+    pub fn barcode(self) -> bool {
+        self.0 <= 1
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Strip geometry
+// ---------------------------------------------------------------------------------------------
+
+/// What one strip draws, in fractions of the bar's own width.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StripGeom {
+    /// The bar's length as a share of the longest bar in the view (0..=1). Files with no
+    /// known length draw at full width.
+    pub len: f64,
+    /// Lost spans as `(from, to)` shares of the bar, with their kind.
+    pub spans: Vec<GeomSpan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GeomSpan {
+    pub from: f64,
+    pub to: f64,
+    pub cutoff: bool,
+    pub audio_only: bool,
+}
+
+/// The geometry of a row's strip. `longest` is the longest recording in the view, seconds.
+/// A span narrower than `min_frac` of the bar is widened to it, so a one-frame loss stays
+/// visible (it is centred on its place).
+pub fn strip_geom(r: &FileRow, longest: f64, min_frac: f64) -> StripGeom {
+    let total = r.bar_seconds().filter(|&s| s > 0.0);
+    let len = match total {
+        Some(t) if longest > 0.0 => (t / longest).clamp(0.02, 1.0),
+        _ => 1.0,
+    };
+    let spans = match total {
+        Some(t) => r
+            .spans
+            .iter()
+            .map(|s| {
+                let (mut a, mut b) = ((s.from / t).clamp(0.0, 1.0), (s.to / t).clamp(0.0, 1.0));
+                if b - a < min_frac {
+                    let mid = (a + b) / 2.0;
+                    a = (mid - min_frac / 2.0).clamp(0.0, 1.0 - min_frac);
+                    b = a + min_frac;
+                }
+                GeomSpan {
+                    from: a,
+                    to: b,
+                    cutoff: s.kind == LossKind::Cutoff,
+                    audio_only: s.audio_only,
+                }
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    StripGeom { len, spans }
+}
+
+/// The text beside a strip: "−6.3 s" for lost time inside the file, "ends −3.3 s" for a
+/// recording that stopped early, nothing when nothing is lost.
+pub fn loss_text(r: &FileRow) -> Option<(String, bool)> {
+    let damaged: f64 = r
+        .spans
+        .iter()
+        .filter(|s| !s.audio_only && s.kind != LossKind::Cutoff)
+        .map(|s| s.to - s.from)
+        .sum();
+    let cut: f64 = r
+        .spans
+        .iter()
+        .filter(|s| !s.audio_only && s.kind == LossKind::Cutoff)
+        .map(|s| s.to - s.from)
+        .sum();
+    if damaged > 0.05 {
+        Some((format!("\u{2212}{}", secs(damaged)), false))
+    } else if cut > 0.05 {
+        Some((format!("ends \u{2212}{}", secs(cut)), true))
+    } else {
+        None
+    }
+}
+
+/// "6.3 s", "1:04".
+pub fn secs(s: f64) -> String {
+    if s < 60.0 {
+        format!("{s:.1} s")
+    } else {
+        clock(s)
+    }
+}
+
+/// Ruler ticks for a timeline `total` seconds long: `(seconds, major)`. About 5 labelled
+/// ticks, at a round step (1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10 min …), with 4 minor ticks between.
+pub fn ruler_ticks(total: f64) -> Vec<(f64, bool)> {
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    const STEPS: [f64; 14] = [
+        0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0,
+    ];
+    let step = STEPS
+        .iter()
+        .copied()
+        .find(|s| total / s <= 6.0)
+        .unwrap_or(3600.0);
+    let minor = step / 5.0;
+    let mut out = Vec::new();
+    let mut k = 0u32;
+    loop {
+        let t = k as f64 * minor;
+        if t > total + 1e-9 {
+            break;
+        }
+        out.push((t, k.is_multiple_of(5)));
+        k += 1;
+    }
+    out
+}
+
+/// A ruler label: "0:05", "1:02:00"; tenths below 10 s steps are not needed.
+pub fn tick_label(t: f64) -> String {
+    if (t - t.round()).abs() > 1e-6 {
+        format!("{t:.1} s")
+    } else {
+        clock(t)
+    }
+}
+
+/// The recording's timecode at its end, "00:00:24:00" (frames at 25 when unknown).
+pub fn timecode(seconds: f64, fps: f64) -> String {
+    let fps = if fps > 0.0 { fps } else { 25.0 };
+    let total = seconds.max(0.0);
+    let s = total.floor() as u64;
+    let f = ((total - s as f64) * fps).floor() as u64;
+    format!(
+        "{:02}:{:02}:{:02}:{:02}",
+        s / 3600,
+        (s % 3600) / 60,
+        s % 60,
+        f
+    )
+}
 
 // ---------------------------------------------------------------------------------------------
 // Filter, sort, group
@@ -218,6 +392,24 @@ pub struct GroupHead {
 pub enum Item {
     Group(GroupHead),
     Row(FileId),
+    /// The detail band under a selected strip.
+    Band(FileId),
+}
+
+/// How tall the items are: the List's rows, or the Strips' rows at a zoom, with or without the
+/// detail band under one row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub row_h: f64,
+    /// The band under this row, when one is open.
+    pub band: Option<FileId>,
+}
+
+impl Metrics {
+    pub const LIST: Metrics = Metrics {
+        row_h: ROW_H,
+        band: None,
+    };
 }
 
 /// The list as positioned items. `offsets[i]` is the top of `items[i]` below the column header.
@@ -235,6 +427,7 @@ pub struct Layout {
 
 /// Builds the list: filter, sort, group. `well` says whether a camera group with files that
 /// need a clip shows the clip well.
+#[allow(clippy::too_many_arguments)]
 pub fn build_layout<'a>(
     rows: impl Iterator<Item = &'a FileRow>,
     filter: &Filter,
@@ -243,6 +436,7 @@ pub fn build_layout<'a>(
     collapsed: &HashSet<String>,
     phase: Phase,
     show_wells: bool,
+    m: Metrics,
 ) -> Layout {
     let mut rows: Vec<&FileRow> = rows.filter(|r| filter.matches(r)).collect();
     sort_rows(&mut rows, sort, phase);
@@ -308,12 +502,18 @@ pub fn build_layout<'a>(
         for r in members {
             out.items.push(Item::Row(r.id));
             out.offsets.push(y);
-            out.heights.push(ROW_H);
+            out.heights.push(m.row_h);
             out.rows.push(r.id);
             if r.status.is_problem() {
                 out.marks.push((y, r.status));
             }
-            y += ROW_H;
+            y += m.row_h;
+            if m.band == Some(r.id) {
+                out.items.push(Item::Band(r.id));
+                out.offsets.push(y);
+                out.heights.push(BAND_H);
+                y += BAND_H;
+            }
         }
     }
     out.total = y;
@@ -579,6 +779,7 @@ mod tests {
             &HashSet::new(),
             Phase::Ready,
             true,
+            Metrics::LIST,
         );
         // GoPro group (2 files, with a clip well) first, then Unknown.
         assert!(matches!(&l.items[0], Item::Group(g) if g.key == "GoPro camera" && g.well));
@@ -601,6 +802,7 @@ mod tests {
             &HashSet::new(),
             Phase::Ready,
             true,
+            Metrics::LIST,
         );
         assert_eq!(flat.rows, [1, 0]);
         let f = Filter {
@@ -615,6 +817,7 @@ mod tests {
             &HashSet::new(),
             Phase::Ready,
             true,
+            Metrics::LIST,
         );
         assert_eq!(flat.rows, [2]);
     }
@@ -633,6 +836,7 @@ mod tests {
             &HashSet::new(),
             Phase::Done,
             false,
+            Metrics::LIST,
         );
         assert_eq!(l.rows, [1, 0]);
         let s = cycle_sort(None, SortKey::Size);
@@ -657,8 +861,105 @@ mod tests {
             &HashSet::new(),
             Phase::Done,
             false,
+            Metrics::LIST,
         );
         assert_eq!(l.rows, [1, 0]);
+    }
+
+    fn span(from: f64, to: f64, kind: LossKind) -> job_protocol::Span {
+        job_protocol::Span {
+            from,
+            to,
+            kind,
+            audio_only: false,
+            held: false,
+        }
+    }
+
+    #[test]
+    fn strips_place_lost_spans_at_their_time() {
+        // 17 s recovered of a 24 s recording; 7 s lost at 9.01–15.98 s (a damaged stretch).
+        let mut r = row(1, "IMG_1473.MOV", "S", Status::Partly);
+        r.seconds = Some(17.0);
+        r.recording = Some(24.0);
+        r.spans = vec![span(9.01, 15.98, LossKind::Damaged)];
+        let g = strip_geom(&r, 48.0, 0.0);
+        assert_eq!(g.len, 0.5);
+        let s = g.spans[0];
+        // One frame at 60 fps of a 24 s bar is 1/1440 of it.
+        assert!((s.from - 9.01 / 24.0).abs() < 1.0 / 1440.0);
+        assert!((s.to - 15.98 / 24.0).abs() < 1.0 / 1440.0);
+        assert!(!s.cutoff);
+        assert_eq!(loss_text(&r), Some(("\u{2212}7.0 s".into(), false)));
+
+        // A cut-off tail: recovered 18 s, the last 3.3 s never saved.
+        let mut c = row(2, "A.MP4", "S", Status::Recovered);
+        c.seconds = Some(18.0);
+        c.recording = Some(21.3);
+        c.spans = vec![span(18.0, 21.3, LossKind::Cutoff)];
+        let g = strip_geom(&c, 21.3, 0.004);
+        assert_eq!(g.len, 1.0);
+        assert!(g.spans[0].cutoff);
+        assert!((g.spans[0].to - 1.0).abs() < 1e-9);
+        assert_eq!(loss_text(&c), Some(("ends \u{2212}3.3 s".into(), true)));
+
+        // A one-frame loss is widened to stay visible, inside the bar.
+        let mut t = row(3, "B.MP4", "S", Status::Partly);
+        t.seconds = Some(100.0);
+        t.spans = vec![span(99.99, 100.0, LossKind::Damaged)];
+        let g = strip_geom(&t, 100.0, 0.01);
+        assert!((g.spans[0].to - g.spans[0].from - 0.01).abs() < 1e-9);
+        assert!(g.spans[0].to <= 1.0);
+        // No length: full width, nothing placed.
+        let mut u = row(4, "C.MXF", "S", Status::Unsupported);
+        u.seconds = None;
+        assert_eq!(strip_geom(&u, 100.0, 0.0).len, 1.0);
+    }
+
+    #[test]
+    fn the_band_opens_under_its_row() {
+        let rows = [
+            row(0, "A.MP4", "S", Status::Ready),
+            row(1, "B.MP4", "S", Status::Ready),
+        ];
+        let m = Metrics {
+            row_h: Zoom(4).row_h(),
+            band: Some(0),
+        };
+        let l = build_layout(
+            rows.iter(),
+            &Filter::default(),
+            None,
+            GroupBy::Flat,
+            &HashSet::new(),
+            Phase::Ready,
+            false,
+            m,
+        );
+        assert_eq!(l.items, [Item::Row(0), Item::Band(0), Item::Row(1)]);
+        assert_eq!(l.offsets, [0.0, 52.0, 52.0 + BAND_H]);
+        assert_eq!(l.rows, [0, 1]);
+        assert_eq!(l.total, 2.0 * 52.0 + BAND_H);
+    }
+
+    #[test]
+    fn rulers_tick_at_round_steps() {
+        let t = ruler_ticks(24.0);
+        let majors: Vec<f64> = t.iter().filter(|x| x.1).map(|x| x.0).collect();
+        assert_eq!(majors, [0.0, 5.0, 10.0, 15.0, 20.0]);
+        assert_eq!(t.len(), 25);
+        let majors: Vec<f64> = ruler_ticks(600.0)
+            .iter()
+            .filter(|x| x.1)
+            .map(|x| x.0)
+            .collect();
+        assert_eq!(majors, [0.0, 120.0, 240.0, 360.0, 480.0, 600.0]);
+        assert_eq!(timecode(24.0, 25.0), "00:00:24:00");
+        assert_eq!(tick_label(1.5), "1.5 s");
+        assert_eq!(tick_label(65.0), "1:05");
+        assert_eq!(timecode(61.5, 30.0), "00:01:01:15");
+        assert_eq!(Zoom(0).row_h(), 7.0);
+        assert!(Zoom(1).barcode() && !Zoom(2).barcode());
     }
 
     #[test]
@@ -674,6 +975,7 @@ mod tests {
             &HashSet::new(),
             Phase::Ready,
             false,
+            Metrics::LIST,
         );
         let r = visible(&l, 0.0, 560.0, 0.0);
         assert_eq!(r, 0..20);

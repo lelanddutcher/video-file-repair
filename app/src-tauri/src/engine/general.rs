@@ -1062,14 +1062,18 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         .or(Some(recovered + missing))
         .filter(|&e| e > 0.0);
     let decode_errors = score.and_then(|s| s.decode.as_ref()).map(|d| d.errors);
-    let quality = Some(quality(
-        recovered,
-        expected,
-        &lost,
-        &left_out,
-        decode_errors,
-        score,
-    ));
+    let mut q = quality(recovered, expected, &lost, &left_out, decode_errors, score);
+    // A copy or download that stopped early: the camera did save the end, just not into this
+    // file. Say so instead of "never saved".
+    let copy_cut = r
+        .diagnosis
+        .as_ref()
+        .is_some_and(|d| d.verdict.kind == VerdictKind::Truncated);
+    if copy_cut {
+        q.label = q.label.replace("never saved", "not in this file");
+        q.note = q.note.map(|n| n.replace("never saved", "not in this file"));
+    }
+    let quality = Some(q);
     FixOutcome {
         result: "repaired",
         output: r.output.clone(),
