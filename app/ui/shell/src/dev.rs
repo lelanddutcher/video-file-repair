@@ -12,15 +12,19 @@
 //! - `group`: `"camera"`, `"folder"` or `"flat"`;
 //! - `exportCsv`, `exportJson`: paths for the reports at the end;
 //! - `synthetic`: `{"n": 2000, "rate": 200}`: a made-up job of `n` files that finish at `rate`
-//!   a second, then a scroll test that reports frame times.
+//!   a second, then a scroll test that reports frame times, in the Strips view (full rows and
+//!   barcode) and in the List;
+//! - `m2`: after the job, show the M2 screens: Strips at full and barcode zoom, the detail band
+//!   (a damaged file, then a cut-off one), and the List with the inspector. A job of one file
+//!   shows the one-file hero instead.
 
 use job_protocol::{ExportFormat, Phase, Status};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 
-use crate::model::{GroupBy, Layout};
-use crate::store::{Store, Theme};
+use crate::model::{GroupBy, Layout, Zoom};
+use crate::store::{Store, Theme, View};
 use crate::tauri;
 
 #[derive(Deserialize, Default)]
@@ -35,6 +39,7 @@ struct JobRun {
     export_csv: Option<String>,
     export_json: Option<String>,
     synthetic: Option<Synthetic>,
+    m2: bool,
 }
 
 #[derive(Deserialize, Serialize, Default, Clone, Copy)]
@@ -111,7 +116,7 @@ async fn show(store: Store, run: &JobRun, screen: &str) {
             "light" => store.theme.set(Theme::Light),
             _ => {}
         }
-        sleep(500).await;
+        sleep(1200).await;
         report(
             serde_json::json!({ "screen": screen, "theme": store.theme.get_untracked().name() }),
         );
@@ -175,11 +180,13 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
                 paths: run.roots.clone(),
             },
         );
-        until(|| phase() == Phase::Scanning).await;
+        // A small drop can be walked and read between two polls: wait for any phase but Empty.
+        until(|| phase() != Phase::Empty).await;
         until(|| {
             store
                 .job
                 .with_untracked(|j| j.scan.walked && j.scan.found > 0)
+                || phase() != Phase::Scanning
         })
         .await;
         report(
@@ -215,7 +222,11 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             store.selected.set(None);
         }
         sleep(2000).await;
-        show(store, &run, "current").await;
+        if run.m2 {
+            m2_screens(store, layout, &run).await;
+        } else {
+            show(store, &run, "current").await;
+        }
     }
     if run.start || run.resume {
         until(|| phase() == Phase::Repairing).await;
@@ -237,10 +248,14 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             "seconds": j.repair.elapsed_seconds, "total": j.repair.total })) }),
         );
         store.group.set(GroupBy::Flat);
-        show(store, &run, "done").await;
-        if select_first(store, layout, &[Status::Partly, Status::Recovered]) {
-            sleep(2500).await; // preview frames
-            show(store, &run, "done-inspector").await;
+        if run.m2 {
+            m2_screens(store, layout, &run).await;
+        } else {
+            show(store, &run, "done").await;
+            if select_first(store, layout, &[Status::Partly, Status::Recovered]) {
+                sleep(2500).await; // preview frames
+                show(store, &run, "done-inspector").await;
+            }
         }
     }
     for (path, format) in [
@@ -274,16 +289,99 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
     report(serde_json::json!({ "final": counts }));
 }
 
-/// A made-up job of `n` files, then a scroll test while events stream.
+/// The first row (in display order) whose spans match `want`.
+fn select_spans(
+    store: Store,
+    layout: Memo<Layout>,
+    want: impl Fn(&job_protocol::FileRow) -> bool,
+) -> bool {
+    let id = layout.with_untracked(|l| {
+        l.rows
+            .iter()
+            .copied()
+            .find(|&id| store.row(id).is_some_and(|r| r.with_untracked(&want)))
+    });
+    if let Some(id) = id {
+        crate::select_and_show(store, layout, id);
+        true
+    } else {
+        false
+    }
+}
+
+/// The M2 screens: Strips (full rows, barcode), the detail band, the List; or the hero.
+async fn m2_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {
+    let one = store.ids.with_untracked(|i| i.len() == 1);
+    if one {
+        sleep(3000).await; // preview frames
+        show(store, run, "hero").await;
+        return;
+    }
+    store.selected.set(None);
+    store.view.set(View::Strips);
+    store.zoom.set(Zoom::MAX);
+    sleep(800).await;
+    show(store, run, "strips-full").await;
+    store.zoom.set(2);
+    sleep(500).await;
+    show(store, run, "strips-compact").await;
+    store.zoom.set(0);
+    sleep(500).await;
+    show(store, run, "strips-barcode").await;
+    store.zoom.set(Zoom::MAX);
+    sleep(500).await;
+    use job_protocol::LossKind;
+    if select_spans(store, layout, |r| {
+        r.spans
+            .iter()
+            .any(|s| s.kind == LossKind::Damaged && !s.audio_only)
+    }) {
+        sleep(1500).await;
+        show(store, run, "strips-band").await;
+    }
+    if select_spans(store, layout, |r| {
+        r.status == Status::Recovered && r.spans.iter().any(|s| s.kind == LossKind::Cutoff)
+    }) {
+        sleep(1500).await;
+        show(store, run, "strips-band-cutoff").await;
+    }
+    store.view.set(View::List);
+    sleep(600).await;
+    if select_spans(store, layout, |r| {
+        r.status == Status::Recovered && r.spans.iter().any(|s| s.kind == LossKind::Cutoff)
+    }) || select_first(store, layout, &[Status::Partly])
+    {
+        sleep(2500).await;
+    }
+    show(store, run, "list-inspector").await;
+    store.view.set(View::Strips);
+}
+
+/// A made-up job of `n` files, then a scroll test while events stream: the Strips at full
+/// rows, the Strips as a barcode, then the List.
 async fn synthetic(store: Store, s: Synthetic) {
     tauri::fire("dev_synthetic", s);
     until(|| store.ids.with_untracked(|i| i.len() as u32 >= s.n)).await;
     sleep(800).await;
+    let idle = idle_fps().await;
+    for (label, view, zoom) in [
+        ("strips-full", View::Strips, Zoom::MAX),
+        ("strips-barcode", View::Strips, 0),
+        ("list", View::List, Zoom::MAX),
+    ] {
+        store.view.set(view);
+        store.zoom.set(zoom);
+        sleep(900).await;
+        scroll_test(store, label, idle).await;
+    }
+}
+
+/// Scrolls the current view top to bottom and back, timing each step.
+async fn scroll_test(store: Store, label: &str, idle: f64) {
     let Some(wall) = store.wall.get_untracked() else {
-        report(serde_json::json!({ "scroll": "no list" }));
+        report(serde_json::json!({ "scroll": "no list", "view": label }));
         return;
     };
-    let idle = idle_fps().await;
     // Scroll through the whole list in 240 steps (down, then up). For each step, time the
     // page's own work: the scroll signal, the visible-range memo, the row updates and the
     // browser's style and layout (forced by reading the list's size). The web view's frame
@@ -315,12 +413,14 @@ async fn synthetic(store: Store, s: Synthetic) {
     let over = costs.iter().filter(|&&c| c > 16.7).count();
     report(serde_json::json!({
         "scroll": {
+            "view": label,
             "rows": store.ids.with_untracked(|i| i.len()),
             "idle_fps": idle,
             "steps": costs.len(),
             "step_p50_ms": pct(0.5), "step_p95_ms": pct(0.95), "step_max_ms": pct(1.0),
             "steps_over_16ms": over,
-            "dom_rows": web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector_all(".lr").ok()).map_or(0, |l| l.length()),
+            "dom_rows": web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector_all(".lr, .sr").ok()).map_or(0, |l| l.length()),
+            "canvases": web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector_all("canvas.bar").ok()).map_or(0, |l| l.length()),
             "done_during_test": store.job.with_untracked(|j| j.repair.done),
         }
     }));

@@ -24,11 +24,93 @@ html,body{background:var(--bg)}
 .gh.v .well .go{border:0}
 .nores{padding:60px 20px;text-align:center;color:var(--tx3);font:500 12.5px var(--font)}
 
-/* Strips placeholder (Strips arrive in M2) */
-.strips-ph{position:absolute;inset:0;display:grid;place-items:center;background:var(--well)}
-.strips-ph div{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--tx3);font:500 13px var(--font);text-align:center}
-.strips-ph svg{width:28px;height:28px;color:var(--tx3)}
-.strips-ph b{font:600 15px var(--font);color:var(--tx2)}
+/* ===== Strips view (M2) =====
+   One row per file. The bar is a <canvas> (strips.rs draws it); text is HTML. The zoom class on
+   .sv sets the row's shape: z3 two lines, z2 one line, z1 a barcode with no text. Row heights
+   match model::Zoom::row_h. */
+.wall.sv{position:relative;outline:0;padding:6px 22px 18px 14px;background:var(--well)}
+.wall.sv .vs{margin-top:0}
+.sr{position:absolute;inset:0 0 2px;display:grid;align-items:center;column-gap:10px;padding:0 8px;border-radius:7px;cursor:default;--oc:var(--c-ready)}
+.sr:hover{background:color-mix(in srgb,var(--tx) 5%,transparent)}
+.sr.sel{background:var(--ac-soft);box-shadow:inset 0 0 0 1px var(--ac)}
+.sr .st{grid-area:st;color:var(--oc);display:flex}
+.sr .st svg{width:15px;height:15px}
+.sr .nm{grid-area:nm;display:flex;align-items:baseline;gap:9px;min-width:0;white-space:nowrap}
+.sr .nm b{font:500 12px var(--mono);letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;flex:none;max-width:60%}
+.sr .nm span{font:400 11.5px var(--font);color:var(--tx3);overflow:hidden;text-overflow:ellipsis}
+.sr .bar{grid-area:strip;display:block;width:100%;height:100%;min-width:0}
+.sr .mt{grid-area:mt;display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:88px}
+.sr .mt .d{font:400 11.5px var(--mono);color:var(--tx2);font-variant-numeric:tabular-nums}
+.sr .tg{font:500 11px var(--mono);color:var(--oc);white-space:nowrap}
+.sr .tg.cut{color:var(--tx3)}
+.z3 .sr{grid-template-columns:18px minmax(0,1fr) auto;grid-template-rows:18px 22px;grid-template-areas:"st nm mt" "st strip mt";row-gap:4px;padding:3px 8px 4px}
+.z3 .sr .st{align-self:start;margin-top:2px}
+.z3 .sr .bar{height:22px}
+.z2 .sr{grid-template-columns:18px 210px minmax(0,1fr) 118px;grid-template-areas:"st nm strip mt";padding:0 8px;inset:0 0 1px}
+.z2 .sr .nm span{display:none}
+.z2 .sr .nm b{max-width:100%}
+.z2 .sr .bar{height:calc(100% - 6px)}
+.z2 .sr .mt{flex-direction:row;gap:8px;justify-content:flex-end;align-items:center;min-width:0}
+.z2 .sr .mt .d{display:none}
+.z1 .sr{display:block;padding:0;border-radius:2px;inset:0 0 1px}
+.z1 .sr .st,.z1 .sr .nm,.z1 .sr .mt{display:none}
+.z1 .sr:hover{background:none;outline:1px solid var(--line2)}
+.z1 .sr.sel{background:none;box-shadow:none;outline:2px solid var(--ac);outline-offset:0}
+.z1 .sr .bar{height:100%}
+.z1 .gh.v{padding-top:4px}
+.vi.bandi{padding:2px 0 6px}
+.vi.bandi .band{margin:0;height:calc(100% - 4px);box-sizing:border-box;overflow:hidden}
+
+/* the detail band */
+.band .bh .note{font:500 11.5px var(--font);color:var(--tx2);background:var(--well);padding:2px 8px;border-radius:10px;white-space:nowrap}
+.band .bh .tc{font:400 11px var(--mono);color:var(--tx3)}
+.band .bh .xb{border:0;background:none}
+.band .bh .tg svg{width:15px;height:15px}
+.band .ruler{height:38px}
+.band .mk.cut{background:var(--tx3);color:var(--panel)}
+.band .tracks{background:var(--well-deep)}
+.band .tracks.pend::after{content:"";position:absolute;inset:0;background:var(--well);opacity:.42}
+.band .tk{height:58px}
+.band .tk.a{height:24px;border-top:1px solid var(--line);background:none}
+.band .tk .fill{position:absolute;inset:0;background:color-mix(in srgb,var(--oc) 22%,var(--well-deep));
+  background-image:repeating-linear-gradient(90deg,transparent 0 49px,rgba(0,0,0,.08) 49px 50px)}
+.band .tk.a .fill{background:color-mix(in srgb,var(--oc) 14%,var(--well-deep));background-image:none}
+.band .tk .sp.cut{--lc:var(--tx3);background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--lc) 88%,#000) 0 2px,#16120c 2px 6px)}
+.band .tk.a .sp{background:var(--well-deep)}
+.band .tk.x{height:22px;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 10px;
+  background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c-partly) 40%,transparent) 0 1.5px,transparent 1.5px 6px)}
+.band .tk.x span{display:flex;align-items:center;gap:6px;font:500 11px var(--font);color:var(--tx);background:var(--raised);padding:1px 8px;border-radius:4px}
+.band .tk.x svg{width:12px;height:12px}
+.band .tk.none{height:44px}
+.band .tk .sp.all{left:0;right:0;--lc:var(--oc)}
+.band .tk .sp.all em{white-space:normal;text-align:center;max-width:80%}
+.band .po{position:absolute;top:0;bottom:0;right:0;background:var(--well);opacity:.6;z-index:2}
+.band .po::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--cobalt)}
+.band .legend .c{background:repeating-linear-gradient(135deg,var(--tx3) 0 1.5px,#16120c 1.5px 4px)}
+.band.big .tk{height:96px}
+.band.big .tk.a{height:40px}
+.band.big .ruler{height:44px}
+
+/* one-file hero */
+.oh .op{border:0}
+.onote{display:flex;align-items:center;gap:7px;margin:-10px 0 18px;font:500 12.5px var(--font);color:var(--tx2)}
+.onote svg{width:15px;height:15px;color:var(--tx3)}
+.ot.cut b{color:var(--tx2)}
+.ot.cut em{color:var(--tx3)}
+.ot em.ok{color:var(--c-full)}
+.ot em.dx{color:var(--tx2);font:500 12px var(--font)}
+.ot.pvf{margin:0;min-height:96px}
+.ot.pvf img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+.ot.pvf.empty{display:grid;place-items:center;background:var(--well-deep);box-shadow:none}
+.ot.pvf.empty span{font:500 11px var(--font);text-transform:none;letter-spacing:0;color:var(--tx3)}
+.ot.pvf .nof{aspect-ratio:16/9;display:grid;place-items:center;font:600 10px var(--mono);color:var(--tx3)}
+
+/* inspector: what the score means */
+.res details.why{margin-top:8px;font:400 11.5px/1.45 var(--font);color:var(--tx2)}
+.res details.why summary{cursor:pointer;color:var(--tx3);font-weight:500}
+.res details.why p{margin:6px 0 0}
+.res details.why p.ex{font:400 11px var(--mono);color:var(--tx3);margin-top:3px}
+
 
 /* drag-and-drop highlight */
 .dropzone-on .main,.dropzone-on .empty{box-shadow:inset 0 0 0 3px var(--ac)}
@@ -69,3 +151,8 @@ html,body{background:var(--bg)}
 @media (max-width:1100px){
   .pop{width:320px}
 }
+.res .rl em.cut{color:var(--tx3)}
+/* a label near the right edge grows to the left instead of off the band */
+.band .tk .sp{overflow:visible}
+.band .tk .sp.cut{justify-items:end}
+.band .tk .sp.cut em{margin-right:6px}

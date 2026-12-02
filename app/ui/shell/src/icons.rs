@@ -6,6 +6,8 @@ use leptos::prelude::*;
 
 pub const FULL: &str = r##"<circle cx="8" cy="8" r="6.6" fill="currentColor" stroke="none"/><path d="M5.1 8.2l2 2 3.8-4.2" stroke="#fff" stroke-width="1.8"/>"##;
 pub const INFO: &str = r#"<circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6"/><circle cx="8" cy="5.1" r=".5" fill="currentColor"/>"#;
+pub const BARCODE: &str = r#"<path d="M3 3v10M5.5 3v10M7.5 3v10M10.5 3v10M13 3v10"/>"#;
+pub const ROWS: &str = r#"<rect x="2" y="3" width="12" height="4" rx="1"/><rect x="2" y="9" width="12" height="4" rx="1"/>"#;
 pub const LIST: &str = r#"<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>"#;
 pub const PARTLY: &str = r#"<circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 0 0 12.4z" fill="currentColor"/>"#;
 pub const UNSUP: &str = r#"<circle cx="8" cy="8" r="6.2"/><circle cx="5.2" cy="8" r=".6" fill="currentColor"/><circle cx="8" cy="8" r=".6" fill="currentColor"/><circle cx="10.8" cy="8" r=".6" fill="currentColor"/>"#;

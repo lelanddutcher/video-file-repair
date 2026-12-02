@@ -91,7 +91,7 @@ pub fn Inspector() -> impl IntoView {
         let o = d.as_ref().and_then(|d| d.outcome.clone());
         let st = r.status;
         let title = match st {
-            Status::Recovered if r.note.is_some() => "Mostly recovered".to_string(),
+            Status::Recovered if r.note.is_some() => "Recovered".to_string(),
             Status::Recovered => "Fully recovered".to_string(),
             Status::Partly => "Partly recovered".to_string(),
             Status::Repairing => format!("Repairing {}%", (r.progress * 100.0).round() as u32),
@@ -99,24 +99,57 @@ pub fn Inspector() -> impl IntoView {
         };
         let spin = if icons::spins(st) { "spin" } else { "" };
         let score = o.as_ref().and_then(|o| o.score).filter(|_| st.is_outcome());
+        let ends_early = o.as_ref().and_then(|o| o.ends_early);
+        // What the score measures, so it agrees with the label.
+        let score_why = score.map(|_| {
+            let mut s =
+                "The score rates what is in the repaired file: frames that decode, sound in \
+                         step, keyframes in place."
+                    .to_string();
+            if ends_early.is_some() {
+                s.push_str(" Time that was never saved does not lower it.");
+            }
+            if st == Status::Partly {
+                s.push_str(" The label says Partly because recorded data inside the file is lost.");
+            }
+            s
+        });
+        let explain = o.as_ref().map(|o| o.explain.clone()).unwrap_or_default();
         let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
         let range = o.as_ref().and_then(|o| {
             let rec = o.recovered_seconds?;
-            let skipped: f64 = o.lost.iter().filter_map(|l| l.seconds).sum();
+            // Time lost inside the file; a cut-off end is shown on its own line.
+            let skipped: f64 = o
+                .lost
+                .iter()
+                .filter(|l| l.kind != job_protocol::LossKind::Cutoff && !l.audio_only)
+                .filter_map(|l| l.seconds)
+                .sum();
             Some((rec, skipped))
         });
         Some(view! {
             <div class="res" style=format!("--oc:{}", icons::status_color(st))>
                 <div class="rt">{icon(icons::status_icon(st), spin)}{title}</div>
                 {score.map(|s| view! { <div class="rs"><b>{s}</b><span>"/ 1000"</span></div> })}
+                {score_why.map(|w| view! {
+                    <details class="why">
+                        <summary>"About the score"</summary>
+                        <p>{w}</p>
+                        {explain.into_iter().map(|l| view! { <p class="ex">{l}</p> }).collect_view()}
+                    </details>
+                })}
                 {range.filter(|_| st.is_outcome()).map(|(rec, skipped)| view! {
                     <div class="rl">{format!("{rec:.2} s recovered")}
                         {(skipped > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{format!("{skipped:.1} s skipped")}</em> })}
                     </div>
                 })}
-                {lost.into_iter().filter(|l| l.from.is_some()).take(3).map(|l| view! {
-                    <div class="rl">{format!("{:.2} – {:.2} s", l.from.unwrap_or(0.0), l.to.unwrap_or(0.0))}
-                        "\u{a0}\u{a0}"<em>{l.seconds.map(|s| format!("{s:.1} s lost")).unwrap_or_default()}</em></div>
+                {lost.into_iter().filter(|l| l.from.is_some() && !l.audio_only).take(3).map(|l| {
+                    let cut = l.kind == job_protocol::LossKind::Cutoff;
+                    let what = if cut { "not saved" } else { "lost" };
+                    view! {
+                        <div class="rl">{format!("{:.2} – {:.2} s", l.from.unwrap_or(0.0), l.to.unwrap_or(0.0))}
+                            "\u{a0}\u{a0}"<em class:cut=cut>{l.seconds.map(|s| format!("{s:.1} s {what}")).unwrap_or_default()}</em></div>
+                    }
                 }).collect_view()}
                 {r.note.clone().map(|n| view! { <div class="rn">{icon(icons::INFO, "")}{n}</div> })}
                 <div class="lead">{r.line.clone()}</div>
@@ -145,7 +178,11 @@ pub fn Inspector() -> impl IntoView {
             .tracks
             .iter()
             .map(|t| {
-                let (ic, name) = if t.kind == "video" { (icons::VIDEO, "Video") } else { (icons::AUDIO, "Audio") };
+                let (ic, name) = match t.kind.as_str() {
+                    "video" => (icons::VIDEO, "Video"),
+                    "left" => (icons::AUDIO, "Left out"),
+                    _ => (icons::AUDIO, "Audio"),
+                };
                 let state = match t.state.as_str() {
                     "ok" => Some((icons::FULL, "var(--c-full)")),
                     "partly" => Some((icons::PARTLY, "var(--c-partly)")),

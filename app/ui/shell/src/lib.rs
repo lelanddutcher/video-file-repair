@@ -15,17 +15,20 @@
 //! [`model`] holds the logic with no web code (filter, sort, layout, formats); [`store`] holds
 //! the signals; [`tauri`] is the bridge to Rust commands.
 
+mod band;
 pub mod config;
 mod dev;
 mod empty;
 mod footer;
 mod header;
+mod hero;
 pub mod icons;
 mod inspector;
 mod list;
 pub mod model;
 mod rail;
 pub mod store;
+mod strips;
 pub mod tauri;
 
 use std::collections::BTreeMap;
@@ -37,6 +40,8 @@ use wasm_bindgen::JsCast;
 pub use config::AppConfig;
 use model::{Layout, build_layout};
 use store::{Store, Theme, View};
+
+pub use model::Metrics;
 
 /// Totals over all files, recomputed when rows move.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -121,9 +126,10 @@ fn Shell(config: AppConfig) -> impl IntoView {
         let collapsed = store.collapsed.get();
         let phase = store.phase();
         let wells = matches!(phase, Phase::Ready | Phase::Scanning);
+        let m = store.metrics();
         store.with_rows(|rows| {
             let v: Vec<_> = rows.collect();
-            build_layout(v.iter(), &filter, sort, group, &collapsed, phase, wells)
+            build_layout(v.iter(), &filter, sort, group, &collapsed, phase, wells, m)
         })
     });
     let counts = Memo::new(move |_| {
@@ -187,14 +193,18 @@ fn Shell(config: AppConfig) -> impl IntoView {
     keyboard(store, layout);
 
     let mac = config::is_mac();
-    // Rebuild the main view only when the job becomes empty or stops being empty.
+    // Rebuild the main view only when the job becomes empty, or holds one file, or more.
     let empty = Memo::new(move |_| store.phase() == Phase::Empty);
+    let single =
+        Memo::new(move |_| store.ids.with(|i| i.len() == 1) && store.phase() != Phase::Scanning);
     view! {
         <div class="app" class:dropzone-on=move || store.dragging.get()>
             <header::TitleBar mac=mac/>
             {move || {
                 if empty.get() {
                     view! { <empty::Empty/> }.into_any()
+                } else if single.get() {
+                    view! { <hero::Hero/> }.into_any()
                 } else {
                     view! {
                         <section class="hdr"><header::Header/></section>
@@ -203,13 +213,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
                             <div class="wallwrap">
                                 <Show
                                     when=move || store.view.get() == View::List
-                                    fallback=|| view! {
-                                        <div class="strips-ph"><div>
-                                            {icons::icon(icons::FILM, "")}
-                                            <b>"Strips coming in M2"</b>
-                                            <span>"Use List for now. Both views share the filters and the selection."</span>
-                                        </div></div>
-                                    }
+                                    fallback=|| view! { <strips::Strips/> }
                                 >
                                     <list::List/>
                                 </Show>
@@ -270,7 +274,7 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             .selected
             .get_untracked()
             .and_then(|s| rows.iter().position(|&r| r == s));
-        let page = (store.viewport.get_untracked() / model::ROW_H)
+        let page = (store.viewport.get_untracked() / store.metrics_untracked().row_h)
             .floor()
             .max(1.0) as usize;
         let next = match key.as_str() {
@@ -301,12 +305,22 @@ pub fn select_and_show(store: Store, layout: Memo<Layout>, id: FileId) {
     let (Some(y), Some(wall)) = (pos, store.wall.get_untracked()) else {
         return;
     };
+    let head = store.head_h_untracked();
+    let m = store.metrics_untracked();
+    // The row, and in the Strips its detail band.
+    let below = if m.band == Some(id) {
+        model::BAND_H
+    } else {
+        0.0
+    };
     let top = wall.scroll_top() as f64;
     let h = store.viewport.get_untracked();
-    let row_top = y + model::HEAD_H;
-    if row_top < top + model::HEAD_H {
-        wall.set_scroll_top((row_top - model::HEAD_H) as i32);
-    } else if row_top + model::ROW_H > top + h {
-        wall.set_scroll_top((row_top + model::ROW_H - h) as i32);
+    let row_top = y + head;
+    if row_top < top + head {
+        wall.set_scroll_top((row_top - head) as i32);
+    } else if row_top + m.row_h + below > top + h {
+        let want = row_top + m.row_h + below - h;
+        // Never push the row itself above the top.
+        wall.set_scroll_top(want.min(row_top - head) as i32);
     }
 }

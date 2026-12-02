@@ -26,6 +26,7 @@ pub fn List() -> impl IntoView {
     let measure = move || {
         if let Some(w) = store.wall.get_untracked() {
             store.viewport.set(w.client_height() as f64);
+            store.wall_width.set(w.client_width() as f64);
             store.scroll_top.set(w.scroll_top() as f64);
         }
     };
@@ -94,12 +95,13 @@ pub fn List() -> impl IntoView {
             <div class="vs" style=move || format!("height:{}px", d.layout.with(|l| l.total))>
                 <For
                     each=move || visible.get()
-                    key=|(i, top, _, item)| (*i, *top as i64, match item { Item::Row(id) => *id as i64, Item::Group(g) => -(g.count as i64) - 1 })
+                    key=|(i, top, _, item)| (*i, *top as i64, match item { Item::Row(id) => *id as i64, Item::Group(g) => -(g.count as i64) - 1, Item::Band(id) => -(*id as i64) - 1_000_000 })
                     children=move |(_, top, h, item)| {
                         let style = format!("top:{top}px;height:{h}px");
                         match item {
                             Item::Row(id) => view! { <div class="vi" style=style><Row id=id/></div> }.into_any(),
                             Item::Group(g) => view! { <div class="vi" style=style><Group head=g/></div> }.into_any(),
+                            Item::Band(_) => ().into_any(),
                         }
                     }
                 />
@@ -168,7 +170,7 @@ struct CameraArg {
 }
 
 #[component]
-fn Group(head: GroupHead) -> impl IntoView {
+pub(crate) fn Group(head: GroupHead) -> impl IntoView {
     let store = expect_context::<Store>();
     let key = head.key.clone();
     let mix = head
@@ -237,7 +239,7 @@ fn Group(head: GroupHead) -> impl IntoView {
 
 /// The problem-marker strip beside the scrollbar.
 #[component]
-fn Minimap() -> impl IntoView {
+pub(crate) fn Minimap() -> impl IntoView {
     let store = expect_context::<Store>();
     let d = expect_context::<Derived>();
     let canvas: NodeRef<html::Canvas> = NodeRef::new();
@@ -245,11 +247,13 @@ fn Minimap() -> impl IntoView {
     Effect::new(move |_| {
         let _ = store.theme.get();
         let _ = store.viewport.get();
+        let head = store.head_h();
+        let row_h = store.metrics().row_h;
         let Some(c) = canvas.get() else { return };
-        d.layout.with(|l| draw(&c, l));
+        d.layout.with(|l| draw(&c, l, head, row_h));
     });
 
-    let total = move || d.layout.with(|l| l.total) + HEAD_H;
+    let total = move || d.layout.with(|l| l.total) + store.head_h();
     let shown = move || total() > store.viewport.get() + 2.0;
     let vp_style = move || {
         let t = total().max(1.0);
@@ -279,7 +283,7 @@ fn Minimap() -> impl IntoView {
     }
 }
 
-fn css_var(name: &str) -> String {
+pub(crate) fn css_var(name: &str) -> String {
     web_sys::window()
         .and_then(|w| {
             let el = w.document()?.document_element()?;
@@ -290,7 +294,7 @@ fn css_var(name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn draw(c: &web_sys::HtmlCanvasElement, l: &model::Layout) {
+fn draw(c: &web_sys::HtmlCanvasElement, l: &model::Layout, head: f64, row_h: f64) {
     let (w, h) = (
         c.client_width().max(1) as f64,
         c.client_height().max(1) as f64,
@@ -308,14 +312,14 @@ fn draw(c: &web_sys::HtmlCanvasElement, l: &model::Layout) {
     let _ = ctx.scale(2.0, 2.0);
     ctx.set_fill_style_str(&css_var("--well-deep"));
     ctx.fill_rect(0.0, 0.0, w, h);
-    let total = l.total + HEAD_H;
-    let mark = (model::ROW_H / total * h).max(1.6);
+    let total = l.total + head;
+    let mark = (row_h / total * h).max(1.6);
     let mut last: Option<Status> = None;
     for &(y, s) in &l.marks {
         if last != Some(s) {
             ctx.set_fill_style_str(&css_var(icons::status_color_var(s)));
             last = Some(s);
         }
-        ctx.fill_rect(0.0, (y + HEAD_H) / total * h, w, mark);
+        ctx.fill_rect(0.0, (y + head) / total * h, w, mark);
     }
 }
