@@ -21,6 +21,7 @@
 pub mod commands;
 pub mod engine;
 pub mod job;
+pub mod os;
 
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
         // Preview frames from the disk cache: `thumb://localhost/<key>/<i>` (macOS, Linux),
         // `http://thumb.localhost/<key>/<i>` (Windows). See `job/media.rs`.
@@ -87,7 +89,14 @@ pub fn run() {
                         .join("previews")
                 });
             let busy_job = job.clone();
-            app.manage(Media::start(cache, Box::new(move || busy_job.busy() > 0)));
+            let media = Media::start(cache, Box::new(move || busy_job.busy() > 0));
+            if std::env::var_os("FOOTAGEFIX_PREVIEW_CAP_MB").is_none() {
+                let mb = job.settings().preview_cache_mb as u64;
+                media.cache().set_cap(mb.clamp(50, 20_000) << 20);
+            }
+            app.manage(media);
+            // Dock or taskbar progress, keep awake, the notification at the end.
+            job.set_os_hook(os::hook(app.handle().clone()));
             app.manage(job);
             let window = app
                 .get_webview_window("main")
@@ -185,6 +194,8 @@ pub fn run() {
             job::commands::file_waveform,
             job::commands::reveal_many,
             job::commands::dev_preview_stats,
+            job::commands::previews_cache_info,
+            job::commands::previews_clear,
             job::commands::job_clear,
             job::commands::job_export,
             job::commands::job_export_to,

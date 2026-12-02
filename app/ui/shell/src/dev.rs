@@ -21,6 +21,8 @@
 //!   preview frames, the barcode wall, the band with frames and the waveform, several files
 //!   picked with the bulk bar, a scroll test with previews on, and the preview cost
 //!   (`dev_preview_stats`);
+//! - `m5`: the M5 screens (`m5_screens`); every run also reports the camera groups and their
+//!   file counts at the end (`{"cameras": {…}}`);
 //! - `useFound`: press "Use" on every clip the search found, before the repair.
 
 use job_protocol::{ExportFormat, Phase, Status};
@@ -46,6 +48,9 @@ struct JobRun {
     synthetic: Option<Synthetic>,
     m2: bool,
     m3: bool,
+    /// The M5 screens: strips at their own scale and to scale, the band, the wall (flat and by
+    /// camera), the List with the inspector, the Settings sheet, keyboard focus.
+    m5: bool,
     use_found: bool,
     /// Clips to give camera groups, in order, as a drop on the slot does (`job_use_clip`);
     /// each answer is reported and shown.
@@ -270,7 +275,9 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             }
             store.camera_filter.set(None);
         }
-        if run.m3 {
+        if run.m5 {
+            m5_screens(store, layout, &run).await;
+        } else if run.m3 {
             m3_screens(store, layout, &run).await;
         } else if run.m2 {
             m2_screens(store, layout, &run).await;
@@ -298,7 +305,9 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             "seconds": j.repair.elapsed_seconds, "total": j.repair.total })) }),
         );
         store.group.set(GroupBy::Flat);
-        if run.m3 {
+        if run.m5 {
+            m5_screens(store, layout, &run).await;
+        } else if run.m3 {
             m3_screens(store, layout, &run).await;
         } else if run.m2 {
             m2_screens(store, layout, &run).await;
@@ -338,7 +347,87 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
         }
         m
     });
+    let cameras = store.with_rows(|rows| {
+        let mut m = std::collections::BTreeMap::<String, usize>::new();
+        for r in rows {
+            *m.entry(r.camera).or_default() += 1;
+        }
+        m
+    });
+    report(serde_json::json!({ "cameras": cameras }));
     report(serde_json::json!({ "final": counts }));
+}
+
+/// The M5 screens (see the module notes).
+async fn m5_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {
+    use job_protocol::LossKind;
+    let one = store.ids.with_untracked(|i| i.len() == 1);
+    if one {
+        sleep(3000).await;
+        show(store, run, "hero").await;
+        store.settings_open.set(true);
+        sleep(600).await;
+        show(store, run, "settings").await;
+        store.settings_open.set(false);
+        return;
+    }
+    store.group.set(GroupBy::Flat);
+    store.selected.set(None);
+    store.view.set(View::Strips);
+    store.zoom.set(Zoom::MAX);
+    store.to_scale.set(false);
+    sleep(2500).await; // preview frames
+    show(store, run, "strips-own").await;
+    store.to_scale.set(true);
+    sleep(800).await;
+    show(store, run, "strips-to-scale").await;
+    store.to_scale.set(false);
+    if select_spans(store, layout, |r| {
+        r.spans
+            .iter()
+            .any(|s| s.kind == LossKind::Damaged && !s.audio_only)
+    }) {
+        sleep(2000).await;
+        show(store, run, "band").await;
+    }
+    if select_spans(store, layout, |r| {
+        r.spans.iter().any(|s| s.kind == LossKind::Cutoff)
+    }) {
+        sleep(2000).await;
+        show(store, run, "band-cutoff").await;
+    }
+    store.selected.set(None);
+    store.zoom.set(0);
+    sleep(900).await;
+    show(store, run, "wall").await;
+    select_first(store, layout, &[Status::Partly, Status::Failed]);
+    if let Some(w) = store.wall.get_untracked() {
+        let _ = w.focus();
+    }
+    sleep(900).await;
+    show(store, run, "wall-picked").await;
+    store.group.set(GroupBy::Camera);
+    sleep(900).await;
+    show(store, run, "wall-camera").await;
+    store.group.set(GroupBy::Flat);
+    store.zoom.set(2);
+    store.selected.set(None);
+    sleep(900).await;
+    show(store, run, "strips-compact").await;
+    store.zoom.set(Zoom::MAX);
+    store.view.set(View::List);
+    sleep(600).await;
+    select_first(store, layout, &[Status::Partly, Status::Recovered]);
+    if let Some(w) = store.wall.get_untracked() {
+        let _ = w.focus();
+    }
+    sleep(2500).await;
+    show(store, run, "list-inspector").await;
+    store.view.set(View::Strips);
+    store.settings_open.set(true);
+    sleep(900).await;
+    show(store, run, "settings").await;
+    store.settings_open.set(false);
 }
 
 /// The first row (in display order) whose spans match `want`.
@@ -671,7 +760,7 @@ async fn synthetic(store: Store, s: Synthetic) {
     if let Some(w) = store.wall.get_untracked() {
         report(serde_json::json!({ "wall": {
             "files": store.ids.with_untracked(|i| i.len()),
-            "columns": store.metrics_untracked().cols,
+            "columns": store.metrics_untracked().cols, "pitch": store.metrics_untracked().row_h,
             "height": w.scroll_height(), "screen": w.client_height(),
             "screens": w.scroll_height() as f64 / w.client_height().max(1) as f64 } }));
     }

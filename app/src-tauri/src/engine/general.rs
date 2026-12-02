@@ -300,6 +300,9 @@ pub struct JobDiagnosis {
     pub video: Option<String>,
     /// The recording mode, for grouping files no camera is known for: "H.264 1920 × 1080 25p".
     pub mode: Option<String>,
+    /// The file type signature ([`footagefix_core::diagnose::device::ftyp_signature`]): files
+    /// of one camera model share it.
+    pub signature: Option<String>,
 }
 
 /// [`diagnose_file`] for the job queue. Reads only.
@@ -363,7 +366,12 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
         }
         s
     });
+    let signature = d
+        .ftyp
+        .as_deref()
+        .and_then(footagefix_core::diagnose::device::ftyp_signature);
     Ok(JobDiagnosis {
+        signature,
         // A file exported by an app names the app ("Exported with FFmpeg").
         camera: d.camera.clone().or_else(|| d.device.name()),
         view,

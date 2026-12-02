@@ -79,7 +79,7 @@ pub fn Inspector() -> impl IntoView {
             let folder = r.folder.clone();
             view! {
                 <div class="ih"><div><div class="in">{r.name.clone()}</div><div class="ip">{folder}</div></div>
-                    <button class="xb" title="Close (Esc)" on:click=move |_| store.selected.set(None)>{icon(icons::X, "")}</button>
+                    <button class="xb" title="Close (Esc)" aria-label="Close the details" on:click=move |_| store.selected.set(None)>{icon(icons::X, "")}</button>
                 </div>
             }
         })
@@ -160,7 +160,8 @@ pub fn Inspector() -> impl IntoView {
     let tabs = move || {
         [(Tab::Overview, "Overview"), (Tab::Strategies, "Strategies"), (Tab::Log, "Log")]
             .into_iter()
-            .map(|(t, l)| view! { <button class:on=move || tab.get() == t on:click=move |_| tab.set(t)>{l}</button> })
+            .map(|(t, l)| view! { <button class:on=move || tab.get() == t role="tab"
+                aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{l}</button> })
             .collect_view()
     };
 
@@ -233,7 +234,7 @@ pub fn Inspector() -> impl IntoView {
                 <dt>"Camera"</dt><dd>{r.camera.clone()}</dd>
                 <dt>"Format"</dt><dd>{if d.format.is_empty() { "—".to_string() } else { d.format.clone() }}</dd>
                 <dt>"Size"</dt><dd>{model::size_text(r.size)}</dd>
-                <dt>"Length"</dt><dd>{r.seconds.map(model::clock).unwrap_or_else(|| "—".into())}</dd>
+                <dt>"Length"</dt><dd>{r.seconds.map(model::length_text).unwrap_or_else(|| "—".into())}</dd>
                 <dt>"Original"</dt><dd>{d.path.clone()}</dd>
                 {d.clip.clone().map(|c| view! { <dt>"Healthy clip"</dt><dd>{c}</dd> })}
                 {d.output.clone().map(|o| view! { <dt>"Output"</dt><dd>{o}</dd> })}
@@ -310,7 +311,7 @@ pub fn Inspector() -> impl IntoView {
     view! {
         {head}
         {card}
-        <div class="tabs">{tabs}</div>
+        <div class="tabs" role="tablist" aria-label="Details">{tabs}</div>
         <div class="pane">
             {move || match tab.get() {
                 Tab::Overview => overview().into_any(),

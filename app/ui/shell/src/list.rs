@@ -88,6 +88,8 @@ pub fn List() -> impl IntoView {
 
     view! {
         <div class="wall lv" tabindex="0" node_ref=store.wall
+            role="listbox" aria-label="Files" aria-multiselectable="true"
+            aria-activedescendant=move || store.selected.get().map(|id| format!("f{id}"))
             on:scroll=move |ev| {
                 let el = event_target::<web_sys::HtmlElement>(&ev);
                 store.scroll_top.set(el.scroll_top() as f64);
@@ -124,7 +126,9 @@ fn Row(id: FileId) -> impl IntoView {
     let d = expect_context::<Derived>();
     let sel = move || crate::is_chosen(store, id);
     view! {
-        <div class="lr" class:sel=sel
+        <div class="lr" class:sel=sel id=format!("f{id}") role="option"
+            aria-selected=move || sel().to_string()
+            aria-label=move || row.with(model::spoken)
             style=move || format!("--oc:{}", icons::status_color(row.with(|r| r.status)))
             on:click=move |ev| {
                 // In the List a plain click always selects (the inspector stays open).
@@ -148,7 +152,7 @@ fn Row(id: FileId) -> impl IntoView {
                     st.label().to_string()
                 };
                 let spin = if icons::spins(st) { "spin" } else { "" };
-                let len = r.seconds.map(model::clock).unwrap_or_else(|| "—".into());
+                let len = r.seconds.map(model::length_text).unwrap_or_else(|| "—".into());
                 let note = r.note.clone();
                 view! {
                     <span class="c-name"><b>{stem.to_string()}</b><i>{ext.to_string()}</i></span>

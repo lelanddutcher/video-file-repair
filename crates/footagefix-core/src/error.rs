@@ -283,7 +283,28 @@ impl Error {
             reasons: Vec::new(),
         };
         match self {
-            Error::Io { source, .. } => io_message(source),
+            Error::Io { context, source } => {
+                let reading = context.starts_with("cannot open")
+                    || context.starts_with("cannot read")
+                    || context.contains("the recording");
+                if reading
+                    && matches!(
+                        source.kind(),
+                        std::io::ErrorKind::PermissionDenied
+                            | std::io::ErrorKind::ReadOnlyFilesystem
+                    )
+                {
+                    msg(
+                        "input_unreadable",
+                        "FootageFix can't open this file",
+                        "The system did not let FootageFix read it.".into(),
+                        "Check that the file opens in Finder or Explorer. On a Mac, allow \
+                         FootageFix in System Settings > Privacy & Security > Files and Folders.",
+                    )
+                } else {
+                    io_message(source)
+                }
+            }
             Error::NotADat(_) => msg(
                 "not_a_dat",
                 "This file can't be repaired",
@@ -589,7 +610,7 @@ pub fn io_message(source: &std::io::Error) -> UserMessage {
             "read_error",
             "The card or disk reported a read error",
             "Part of the file could not be read from the card or disk.",
-            "Copy the .DAT to your computer's internal drive first (a card recovery tool can \
+            "Copy the file to your computer's internal drive first (a card recovery tool can \
              help), then repair the copy.",
         ),
         _ => (
@@ -611,6 +632,42 @@ pub fn io_message(source: &std::io::Error) -> UserMessage {
 #[cfg(test)]
 mod format_tests {
     use super::*;
+
+    #[test]
+    fn every_disk_failure_has_a_short_plain_message() {
+        use std::io::{Error as E, ErrorKind as K};
+        let cases = [
+            (
+                Error::io("cannot write the output", E::from(K::StorageFull)),
+                "disk_full",
+            ),
+            (
+                Error::io("cannot create the output", E::from(K::ReadOnlyFilesystem)),
+                "permission_denied",
+            ),
+            (
+                Error::io("cannot open a.mp4", E::from(K::PermissionDenied)),
+                "input_unreadable",
+            ),
+            (
+                Error::io("cannot open a.mp4", E::from(K::NotFound)),
+                "not_found",
+            ),
+        ];
+        for (e, kind) in cases {
+            let m = e.user_message();
+            assert_eq!(m.kind, kind, "{e}");
+            assert!(m.title.len() <= 48, "{}", m.title);
+            assert!(m.message.split(". ").count() <= 2, "{}", m.message);
+            assert!(!m.next_step.is_empty());
+        }
+        let full = Error::NotEnoughSpace {
+            dir: "/Volumes/CARD".into(),
+            need: 3_000_000_000,
+            free: 1_000_000_000,
+        };
+        assert_eq!(full.user_message().kind, "disk_full");
+    }
 
     #[test]
     fn messages_name_the_format_the_user_gave() {

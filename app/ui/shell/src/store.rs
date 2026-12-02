@@ -74,6 +74,11 @@ pub struct Store {
     pub picked: RwSignal<BTreeSet<FileId>>,
     /// Preview frames and waveforms are on.
     pub previews: RwSignal<bool>,
+    /// Strips are drawn to one time scale across files (the longest fills the row). Off: each
+    /// strip fills the row, scaled to its own length.
+    pub to_scale: RwSignal<bool>,
+    /// The text screen readers hear (an `aria-live` region).
+    pub live: RwSignal<String>,
     /// Preview frames by file (made lazily for rows on screen).
     pub thumbs: StoredValue<HashMap<FileId, ThumbSlot>>,
     /// Files whose frames are ready, for the "Previews 19 / 1,284" counter.
@@ -99,13 +104,22 @@ pub struct Store {
 }
 
 /// The Strips' item heights: the wall at the smallest zoom (no band: the inspector shows the
-/// file), else rows with the band under the selected one.
-fn strips_metrics(z: Zoom, selected: Option<FileId>, width: f64) -> Metrics {
+/// file), sized to fill the area ([`model::wall_fit`]), else rows with the band under the
+/// selected one.
+fn strips_metrics(
+    z: Zoom,
+    selected: Option<FileId>,
+    width: f64,
+    height: f64,
+    groups: impl FnOnce() -> (Vec<usize>, f64),
+) -> Metrics {
     if z.wall() {
+        let (sizes, header) = groups();
+        let (pitch, cols) = model::wall_fit(&sizes, header, width, height);
         Metrics {
-            row_h: z.row_h(),
+            row_h: pitch,
             band: None,
-            cols: Zoom::wall_cols(width),
+            cols,
         }
     } else {
         Metrics {
@@ -113,6 +127,21 @@ fn strips_metrics(z: Zoom, selected: Option<FileId>, width: f64) -> Metrics {
             band: selected,
             cols: 1,
         }
+    }
+}
+
+/// A remembered on/off choice of this computer.
+pub fn stored_flag(key: &str, default: bool) -> bool {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(key).ok().flatten())
+        .map_or(default, |v| v == "on")
+}
+
+/// Remembers an on/off choice on this computer.
+pub fn save_flag(key: &str, on: bool) {
+    if let Some(Ok(Some(s))) = web_sys::window().map(|w| w.local_storage()) {
+        let _ = s.set_item(key, if on { "on" } else { "off" });
     }
 }
 
@@ -147,6 +176,8 @@ impl Store {
             selected: RwSignal::new(None),
             picked: RwSignal::new(BTreeSet::new()),
             previews: RwSignal::new(stored_previews()),
+            to_scale: RwSignal::new(stored_flag("toScale", false)),
+            live: RwSignal::new(String::new()),
             thumbs: StoredValue::new(HashMap::new()),
             thumbs_ready: RwSignal::new(0),
             flash: RwSignal::new(None),
@@ -280,8 +311,33 @@ impl Store {
                 Zoom(self.zoom.get()),
                 self.selected.get(),
                 self.wall_width.get(),
+                self.viewport.get(),
+                || {
+                    self.epoch.track();
+                    let (f, g, c) = (self.filter(), self.group.get(), self.collapsed.get());
+                    self.wall_groups(&f, g, &c)
+                },
             ),
         }
+    }
+
+    /// The group sizes and the height of their headers, for the wall.
+    fn wall_groups(
+        &self,
+        f: &Filter,
+        g: GroupBy,
+        collapsed: &HashSet<String>,
+    ) -> (Vec<usize>, f64) {
+        let sizes = self.with_rows(|rows| {
+            let v: Vec<FileRow> = rows.collect();
+            model::group_sizes(v.iter(), f, g, collapsed)
+        });
+        let header = if g == GroupBy::Flat {
+            0.0
+        } else {
+            sizes.len() as f64 * model::GROUP_H
+        };
+        (sizes, header)
     }
 
     /// Like [`Store::metrics`], without subscribing.
@@ -292,6 +348,17 @@ impl Store {
                 Zoom(self.zoom.get_untracked()),
                 self.selected.get_untracked(),
                 self.wall_width.get_untracked(),
+                self.viewport.get_untracked(),
+                || {
+                    let f = Filter {
+                        status: self.status_filter.get_untracked(),
+                        query: self.query.get_untracked().trim().to_lowercase(),
+                        camera: self.camera_filter.get_untracked(),
+                        folder: self.folder_filter.get_untracked(),
+                    };
+                    let (g, c) = (self.group.get_untracked(), self.collapsed.get_untracked());
+                    self.wall_groups(&f, g, &c)
+                },
             ),
         }
     }

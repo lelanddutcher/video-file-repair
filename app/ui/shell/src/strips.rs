@@ -7,8 +7,18 @@
 //! ([`Palette`]), and the hatching is a cached `CanvasPattern`.
 //!
 //! The zoom slider runs from two-line rows (name, camera and folder, then the bar) through
-//! compact one-line rows down to a barcode of 7 px bars with no text. Clicking a row selects it
-//! (the List and the inspector share the selection) and opens the detail band under it.
+//! compact one-line rows down to a barcode of 7 px bars with no text, then the wall. Clicking a
+//! row selects it (the List and the inspector share the selection) and opens the detail band
+//! under it.
+//!
+//! By default each strip fills the row, scaled to its own length (concept E): a one-second
+//! clip and a fifteen-minute one are both readable, and the length is printed beside them.
+//! "To scale" draws every strip to one time scale instead, the longest filling the row.
+//!
+//! The wall ([`WallBlock`]) sizes its bars to fill the area ([`model::wall_fit`]). Outcomes
+//! differ in shape as well as colour there: Recovered is a solid bar, Partly a bar filled to
+//! half its height, Healthy an outline with a light fill, Failed an outline crossed by a
+//! diagonal, Unsupported a dashed outline.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -403,9 +413,19 @@ pub fn Strips() -> impl IntoView {
         })
     });
     let zoom_class = move || Zoom(store.zoom.get()).class();
+    let active = move || {
+        let wall = Zoom(store.zoom.get()).wall();
+        store
+            .selected
+            .get()
+            .filter(|_| !wall)
+            .map(|id| format!("f{id}"))
+    };
 
     view! {
         <div class=move || format!("wall sv {}", zoom_class()) tabindex="0" node_ref=store.wall
+            role="listbox" aria-label="Files" aria-multiselectable="true"
+            aria-activedescendant=active
             on:scroll=move |ev| {
                 let el = event_target::<web_sys::HtmlElement>(&ev);
                 store.scroll_top.set(el.scroll_top() as f64);
@@ -420,7 +440,7 @@ pub fn Strips() -> impl IntoView {
                             Item::Row(id) => view! { <div class="vi" style=style><StripRow id=id/></div> }.into_any(),
                             Item::Group(g) => view! { <div class="vi" style=style><Group head=g/></div> }.into_any(),
                             Item::Band(id) => view! { <div class="vi bandi" style=style><band::Band id=id big=false/></div> }.into_any(),
-                            Item::Wall { ids, cols } => view! { <div class="vi" style=style><WallBlock ids=ids cols=cols/></div> }.into_any(),
+                            Item::Wall { ids, cols, pitch } => view! { <div class="vi" style=style><WallBlock ids=ids cols=cols pitch=pitch/></div> }.into_any(),
                         }
                     }
                 />
@@ -459,7 +479,12 @@ fn StripRow(id: FileId) -> impl IntoView {
         let z = Zoom(store.zoom.get());
         let _ = store.wall_width.get();
         let _ = slot.loaded.get();
-        let longest = sc.longest.get();
+        // 0: the strip fills the row at its own scale.
+        let longest = if store.to_scale.get() {
+            sc.longest.get()
+        } else {
+            0.0
+        };
         let Some(c) = canvas.get() else { return };
         let (w, h) = (c.client_width() as f64, c.client_height() as f64);
         if w < 2.0 || h < 1.0 {
@@ -489,13 +514,15 @@ fn StripRow(id: FileId) -> impl IntoView {
         })
     };
     view! {
-        <div class="sr" class:sel=sel title=title
+        <div class="sr" class:sel=sel title=title id=format!("f{id}") role="option"
+            aria-selected=move || sel().to_string()
+            aria-label=move || row.with(model::spoken)
             style=move || format!("--oc:{}", icons::status_color(row.with(|r| r.status)))
             on:click=move |ev| crate::click_row(store, d.layout, id, &ev)>
             {move || row.with(|r| {
                 let st = r.status;
                 let spin = if icons::spins(st) { "spin" } else { "" };
-                let len = r.seconds.map(model::clock).unwrap_or_else(|| "—".into());
+                let len = r.seconds.map(model::length_text).unwrap_or_else(|| "—".into());
                 let loss = model::loss_text(r);
                 let tag = match (st, &loss) {
                     (Status::Repairing, _) => Some((format!("{}%", (r.progress * 100.0).round() as u32), false)),
@@ -565,7 +592,7 @@ impl<T: 'static> WithLocal<T> for StoredValue<Option<T>, LocalStorage> {
 /// Each bar is a file: its length is the recording's, its colour the outcome, its gaps the lost
 /// spans. Click picks (with ⌘ or ⇧ as in the rows); hovering names the file.
 #[component]
-fn WallBlock(ids: Vec<FileId>, cols: usize) -> impl IntoView {
+fn WallBlock(ids: Vec<FileId>, cols: usize, pitch: f64) -> impl IntoView {
     let store = expect_context::<Store>();
     let sc = expect_context::<StripCtx>();
     let d = expect_context::<Derived>();
@@ -587,7 +614,7 @@ fn WallBlock(ids: Vec<FileId>, cols: usize) -> impl IntoView {
         }
         sc.palette.with(|pal| {
             rows.with_value(|rows| {
-                draw_wall(&c, rows, cols, longest, pal, w, h, |id| {
+                draw_wall(&c, rows, cols, pitch, longest, pal, w, h, |id| {
                     sel == Some(id) || picked.contains(&id)
                 })
             })
@@ -597,13 +624,14 @@ fn WallBlock(ids: Vec<FileId>, cols: usize) -> impl IntoView {
         let c = canvas.get_untracked()?;
         let colw = c.client_width() as f64 / cols as f64;
         let col = (ev.offset_x() as f64 / colw).floor() as usize;
-        let line = (ev.offset_y() as f64 / model::WALL_PITCH).floor() as usize;
+        let line = (ev.offset_y() as f64 / pitch).floor() as usize;
         let i = line * cols + col.min(cols - 1);
         rows.with_value(|r| r.get(i).map(|x| x.0))
     };
+    let label = format!("{} files as bars; use the arrow keys to move", ids.len());
     view! {
-        <canvas class="wallc" node_ref=canvas
-            style=format!("height:{}px", ids.len().div_ceil(cols) as f64 * model::WALL_PITCH)
+        <canvas class="wallc" node_ref=canvas role="img" aria-label=label
+            style=format!("height:{}px", ids.len().div_ceil(cols) as f64 * pitch)
             on:click=move |ev| {
                 if let Some(id) = at(&ev) {
                     crate::click_row(store, d.layout, id, &ev);
@@ -627,6 +655,7 @@ fn draw_wall(
     c: &HtmlCanvasElement,
     rows: &[(FileId, RwSignal<FileRow>)],
     cols: usize,
+    pitch: f64,
     longest: f64,
     pal: &Palette,
     w: f64,
@@ -645,30 +674,82 @@ fn draw_wall(
     let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
     ctx.clear_rect(0.0, 0.0, w, h);
     let colw = w / cols as f64;
-    let full = (colw - 6.0).max(4.0);
-    let bh = model::WALL_PITCH - 1.0;
+    // Room between columns and lines grows with the bars.
+    let gap_x = (pitch * 0.5).clamp(6.0, 14.0);
+    let full = (colw - gap_x).max(4.0);
+    let bh = (pitch - (pitch * 0.22).round().max(1.0)).max(1.0);
+    let radius = if pitch >= 10.0 { 3.0 } else { 0.0 };
+    let line = if pitch >= 10.0 { 1.5 } else { 1.0 };
     for (i, (id, row)) in rows.iter().enumerate() {
-        let (x, y) = (
-            (i % cols) as f64 * colw,
-            (i / cols) as f64 * model::WALL_PITCH,
-        );
+        let (x, y) = ((i % cols) as f64 * colw, (i / cols) as f64 * pitch);
         row.with(|r| {
             let st = r.status;
             let g = model::strip_geom(r, longest, 1.5 / full);
-            // On the wall a bar's length follows the square root of the recording's: one very
-            // long file must not shrink every other bar to a dot.
+            // On the wall a bar's length follows the log of the recording's: one very long file
+            // must not shrink every other bar to a dot.
             let bw = (model::wall_share(g.len) * full).max(3.0);
             let pending = matches!(
                 st,
                 Status::Ready | Status::Reading | Status::Waiting | Status::NeedsClip
             );
-            ctx.set_global_alpha(if pending { 0.45 } else { 1.0 });
-            ctx.set_fill_style_str(if st == Status::Unsupported {
-                &pal.well_deep
+            let oc = if st == Status::Unsupported {
+                pal.tx3.as_str()
             } else {
                 pal.oc(st)
-            });
-            ctx.fill_rect(x, y, bw, bh);
+            };
+            ctx.set_global_alpha(if pending { 0.45 } else { 1.0 });
+            ctx.save();
+            rounded(&ctx, x, y, bw, bh, radius);
+            ctx.clip();
+            match st {
+                // Outlines: the shape says the outcome, not only the colour.
+                Status::Failed | Status::Unsupported | Status::Healthy => {
+                    ctx.set_global_alpha(if st == Status::Healthy { 0.3 } else { 0.12 });
+                    ctx.set_fill_style_str(oc);
+                    ctx.fill_rect(x, y, bw, bh);
+                    ctx.set_global_alpha(1.0);
+                    if st == Status::Failed {
+                        ctx.set_stroke_style_str(oc);
+                        ctx.set_line_width(line);
+                        ctx.begin_path();
+                        ctx.move_to(x, y + bh);
+                        ctx.line_to(x + bw, y);
+                        ctx.stroke();
+                    }
+                }
+                // Partly: filled to half its height, like its half-disc icon.
+                Status::Partly => {
+                    ctx.set_global_alpha(0.35);
+                    ctx.set_fill_style_str(oc);
+                    ctx.fill_rect(x, y, bw, bh);
+                    ctx.set_global_alpha(1.0);
+                    let half = (bh / 2.0).max(1.0);
+                    ctx.fill_rect(x, y + bh - half, bw, half);
+                }
+                _ => {
+                    ctx.set_fill_style_str(oc);
+                    ctx.fill_rect(x, y, bw, bh);
+                }
+            }
+            ctx.restore();
+            if matches!(st, Status::Failed | Status::Unsupported | Status::Healthy) {
+                ctx.set_stroke_style_str(oc);
+                ctx.set_line_width(line);
+                if st == Status::Unsupported {
+                    let dash = js_sys::Array::of2(&2.0.into(), &2.0.into());
+                    let _ = ctx.set_line_dash(&dash);
+                }
+                rounded(
+                    &ctx,
+                    x + line / 2.0,
+                    y + line / 2.0,
+                    bw - line,
+                    bh - line,
+                    radius,
+                );
+                ctx.stroke();
+                let _ = ctx.set_line_dash(&js_sys::Array::new());
+            }
             ctx.set_global_alpha(1.0);
             for s in g.spans.iter().filter(|s| !s.audio_only) {
                 ctx.set_fill_style_str(if s.cutoff { &pal.well } else { &pal.well_deep });
@@ -681,8 +762,8 @@ fn draw_wall(
             }
             if chosen(*id) {
                 ctx.set_stroke_style_str(&pal.ac);
-                ctx.set_line_width(1.5);
-                ctx.stroke_rect(x - 1.0, y - 0.5, bw + 2.0, bh + 1.0);
+                ctx.set_line_width(2.0);
+                ctx.stroke_rect(x - 1.5, y - 1.0, bw + 3.0, bh + 2.0);
             }
         });
     }

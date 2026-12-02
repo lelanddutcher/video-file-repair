@@ -100,6 +100,13 @@ pub struct FileRec {
     /// name ([`fingerprint::adopt_from_siblings`]).
     #[serde(default)]
     pub sibling_camera: Option<String>,
+    /// The file type signature (`ftyp` brands and minor version) of a camera model.
+    #[serde(default)]
+    pub signature: Option<String>,
+    /// The camera that named files elsewhere in the job with the same signature agree on
+    /// ([`fingerprint::adopt_by_signature`]).
+    #[serde(default)]
+    pub job_camera: Option<String>,
 }
 
 impl FileRec {
@@ -135,6 +142,10 @@ impl Run {
     }
 }
 
+/// The job notice when ffmpeg cannot be found.
+pub const TOOLS_MISSING: &str = "The video checker (ffmpeg) is missing, so repaired files are not \
+     checked and no preview frames are made. Repairs still work. Reinstall FootageFix to fix this.";
+
 /// The job. Every field is guarded by [`Shared::job`].
 #[derive(Default)]
 pub struct Job {
@@ -157,6 +168,8 @@ pub struct Job {
     /// A repair has run in this job.
     ran: bool,
     notice: Option<String>,
+    /// ffmpeg is not there: repairs are not decode-checked and no previews are made.
+    tools_missing: bool,
     /// Rows to send in the next event.
     dirty: BTreeSet<FileId>,
     /// The job view changed.
@@ -221,7 +234,13 @@ impl Job {
                 fingerprint::Member {
                     folder: &f.row.folder,
                     mode: f.mode.as_deref(),
-                    own: f.own_camera.as_deref().unwrap_or(""),
+                    // A model the job-wide signature gave counts as the file's own, so files
+                    // beside it with no signature (a zeroed header) can take it.
+                    own: f
+                        .job_camera
+                        .as_deref()
+                        .or(f.own_camera.as_deref())
+                        .unwrap_or(""),
                 }
             })
             .collect();
@@ -230,6 +249,7 @@ impl Job {
             let f = self.files.get_mut(&id).expect("listed");
             let want = fingerprint::shown(
                 &cam.or_else(|| f.sibling_camera.clone())
+                    .or_else(|| f.job_camera.clone())
                     .unwrap_or_else(|| f.own_camera.clone().unwrap_or_default()),
                 f.mode.as_deref(),
             );
@@ -237,6 +257,33 @@ impl Job {
                 f.row.camera = want;
                 self.touch(id);
             }
+        }
+    }
+
+    /// Gives files with only a maker (or no camera) the camera model that named files with the
+    /// same file type signature elsewhere in the job agree on ([`fingerprint::adopt_by_signature`]).
+    fn adopt_by_signature(&mut self, signature: &str) {
+        let ids: Vec<FileId> = self
+            .files
+            .iter()
+            .filter(|(_, f)| f.signature.as_deref() == Some(signature) && f.own_camera.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        let owns: Vec<&str> = ids
+            .iter()
+            .map(|id| self.files[id].own_camera.as_deref().unwrap_or(""))
+            .collect();
+        let got = fingerprint::adopt_by_signature(&owns);
+        let mut folders = BTreeSet::new();
+        for (id, cam) in ids.into_iter().zip(got) {
+            let f = self.files.get_mut(&id).expect("listed");
+            if f.job_camera != cam {
+                f.job_camera = cam;
+                folders.insert(f.row.folder.clone());
+            }
+        }
+        for folder in folders {
+            self.adopt_cameras(&folder);
         }
     }
 
@@ -347,7 +394,10 @@ impl Job {
                 paused: self.paused,
             },
             clips,
-            notice: self.notice.clone(),
+            notice: self
+                .notice
+                .clone()
+                .or_else(|| self.tools_missing.then(|| TOOLS_MISSING.to_string())),
             settings: self.settings.clone(),
             reveal,
         }
@@ -399,6 +449,8 @@ impl Job {
                 mode: None,
                 sound: None,
                 sibling_camera: None,
+                signature: None,
+                job_camera: None,
             },
         );
         self.diag_q.push_back(id);
@@ -504,6 +556,24 @@ struct Shared {
     shutdown: AtomicBool,
     /// Repairs in work.
     busy: AtomicUsize,
+    /// Told the job's state with every event: the Dock or taskbar progress, keeping the
+    /// computer awake, the notification at the end (`os.rs`).
+    os_hook: Mutex<Option<OsHook>>,
+}
+
+/// Receives [`OsTick`]s ([`JobHandle::set_os_hook`]).
+pub type OsHook = Box<dyn Fn(&OsTick) + Send + Sync>;
+
+/// What the operating system integration needs to know about the job.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OsTick {
+    pub phase: Phase,
+    pub repair: RepairView,
+    pub settings: Settings,
+    /// Recovered, partly recovered and failed files (counted when the phase is Done).
+    pub recovered: usize,
+    pub partly: usize,
+    pub failed: usize,
 }
 
 /// The job and its threads. Cheap to clone; Tauri keeps one in its state.
@@ -516,6 +586,7 @@ impl JobHandle {
         let settings = persist::load_settings(&settings_file);
         let mut job = Job {
             settings,
+            tools_missing: !crate::engine::checker().found,
             walked: true,
             ..Job::default()
         };
@@ -533,6 +604,7 @@ impl JobHandle {
             promised: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
+            os_hook: Mutex::new(None),
         }));
         let diag = std::thread::available_parallelism()
             .map(|n| (n.get() / 2).clamp(1, 4))
@@ -740,9 +812,13 @@ impl JobHandle {
                 f.sibling_camera = Some(cam);
             }
             let folder = f.row.folder.clone();
+            let signature = f.signature.clone();
             let ready = f.row.status == Status::Ready;
             j.touch(id);
             j.adopt_cameras(&folder);
+            if let Some(sig) = signature {
+                j.adopt_by_signature(&sig);
+            }
             // "Retry with a clip": a file read again with its group's new clip repairs now.
             let mut queued = false;
             if j.queue_when_read.remove(&id) && ready {
@@ -1418,8 +1494,10 @@ impl JobHandle {
         j.scan_cancel.store(true, Ordering::Relaxed);
         let settings = j.settings.clone();
         let generation = j.generation + 1;
+        let tools_missing = j.tools_missing;
         *j = Job {
             settings,
+            tools_missing,
             generation,
             walked: true,
             snapshot: true,
@@ -1504,7 +1582,7 @@ impl JobHandle {
         let mut last_save = Instant::now() - SAVE_INTERVAL;
         loop {
             std::thread::sleep(EVENT_INTERVAL);
-            let (event, save) = {
+            let (event, save, tick) = {
                 let mut j = self.lock();
                 let event = if j.snapshot {
                     j.snapshot = false;
@@ -1534,8 +1612,33 @@ impl JobHandle {
                 } else {
                     None
                 };
-                (event, save)
+                let tick = event.as_ref().map(|ev| {
+                    let job = match ev {
+                        JobEvent::Snapshot { job, .. } | JobEvent::Changed { job, .. } => job,
+                    };
+                    let done = job.phase == Phase::Done;
+                    OsTick {
+                        phase: job.phase,
+                        repair: job.repair.clone(),
+                        settings: job.settings.clone(),
+                        recovered: if done { j.count(Status::Recovered) } else { 0 },
+                        partly: if done { j.count(Status::Partly) } else { 0 },
+                        failed: if done { j.count(Status::Failed) } else { 0 },
+                    }
+                });
+                (event, save, tick)
             };
+            if let Some(t) = tick {
+                if let Some(h) = self
+                    .0
+                    .os_hook
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                {
+                    h(&t);
+                }
+            }
             if let Some(ev) = event {
                 let ch = self.0.channel.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(ch) = ch.as_ref() {
@@ -1552,6 +1655,11 @@ impl JobHandle {
                 return;
             }
         }
+    }
+
+    /// Sets the receiver of the job's state for the operating system integration.
+    pub fn set_os_hook(&self, hook: OsHook) {
+        *self.0.os_hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     /// Writes the job file now.
@@ -1649,6 +1757,8 @@ impl JobHandle {
                     mode: None,
                     sound: None,
                     sibling_camera: None,
+                    signature: None,
+                    job_camera: None,
                 };
                 j.files.insert(i, rec);
             }
@@ -1879,6 +1989,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
     f.row.camera = fingerprint::camera_group(d.camera.as_deref(), &f.path, d.mode.as_deref());
     f.own_camera = Some(f.row.camera.clone());
     f.mode = d.mode.clone();
+    f.signature = d.signature.clone();
     f.sound = v.sound.clone();
     f.row.seconds = v.expected_seconds;
     f.row.size = v.size_bytes;
@@ -2284,6 +2395,8 @@ mod tests {
             mode: None,
             sound: None,
             sibling_camera: None,
+            signature: None,
+            job_camera: None,
         }
     }
 
@@ -2372,6 +2485,7 @@ mod tests {
             promised: Mutex::new(HashSet::new()),
             shutdown: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
+            os_hook: Mutex::new(None),
         }));
         h.stop();
         let j = h.lock();

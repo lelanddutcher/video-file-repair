@@ -6,7 +6,7 @@ use leptos::prelude::*;
 
 use crate::config::AppConfig;
 use crate::icons::{self, icon};
-use crate::model::{self, GroupBy, chip_order, thousands};
+use crate::model::{self, GroupBy, Zoom, chip_order, thousands};
 use crate::store::{Store, Theme, View};
 use crate::{Derived, save_theme, tauri};
 
@@ -25,10 +25,14 @@ pub fn TitleBar(mac: bool) -> impl IntoView {
                 <div class="ctx" data-tauri-drag-region="">{move || store.job.with(|j| j.title.clone())}</div>
             </Show>
             <div class="sp" data-tauri-drag-region=""></div>
-            <div class="theme">
-                <button title="Light" class:on=move || store.theme.get() == Theme::Light
+            <button class="gear" title=if mac { "Settings (⌘,)" } else { "Settings (Ctrl+,)" } aria-label="Settings"
+                on:click=move |_| store.settings_open.update(|o| *o = !*o)>{icon(icons::GEAR, "")}</button>
+            <div class="theme" role="group" aria-label="Theme">
+                <button title="Light" aria-label="Light theme" aria-pressed=move || (store.theme.get() == Theme::Light).to_string()
+                    class:on=move || store.theme.get() == Theme::Light
                     on:click=move |_| set_theme(Theme::Light)>{icon(icons::SUN, "")}</button>
-                <button title="Dark" class:on=move || store.theme.get() == Theme::Dark
+                <button title="Dark" aria-label="Dark theme" aria-pressed=move || (store.theme.get() == Theme::Dark).to_string()
+                    class:on=move || store.theme.get() == Theme::Dark
                     on:click=move |_| set_theme(Theme::Dark)>{icon(icons::MOON, "")}</button>
             </div>
         </div>
@@ -88,15 +92,19 @@ pub fn Header() -> impl IntoView {
     };
 
     let seg_view = move |v: View, label: &'static str, ic: &'static str| {
+        let key = if v == View::Strips { "1" } else { "2" };
         view! {
-            <button class:on=move || store.view.get() == v on:click=move |_| store.view.set(v)>
+            <button class:on=move || store.view.get() == v on:click=move |_| store.view.set(v)
+                aria-pressed=move || (store.view.get() == v).to_string()
+                title=format!("{label} ({}{key})", if crate::config::is_mac() { "⌘" } else { "Ctrl+" })>
                 {icon(ic, "")}{label}
             </button>
         }
     };
     let seg_group = move |g: GroupBy, label: &'static str| {
         view! {
-            <button class:on=move || store.group.get() == g on:click=move |_| store.group.set(g)>{label}</button>
+            <button class:on=move || store.group.get() == g on:click=move |_| store.group.set(g)
+                aria-pressed=move || (store.group.get() == g).to_string()>{label}</button>
         }
     };
 
@@ -105,7 +113,8 @@ pub fn Header() -> impl IntoView {
         let phase = store.phase();
         let on = store.status_filter.get();
         let mut out = vec![view! {
-            <button class="chip all" class:on=on.is_none() on:click=move |_| store.status_filter.set(None)>
+            <button class="chip all" class:on=on.is_none() aria-pressed=on.is_none().to_string()
+                aria-label=format!("All files, {}", c.filtered) on:click=move |_| store.status_filter.set(None)>
                 {icon(icons::ALL, "")}"All"<em>{thousands(c.filtered)}</em>
             </button>
         }
@@ -119,6 +128,7 @@ pub fn Header() -> impl IntoView {
             out.push(
                 view! {
                     <button class="chip" class:on=on == Some(s) style=format!("--oc:{}", icons::status_color(s))
+                        aria-pressed=(on == Some(s)).to_string() aria-label=format!("{}, {n} files", s.label())
                         on:click=move |_| store.status_filter.update(|f| *f = if *f == Some(s) { None } else { Some(s) })>
                         {icon(icons::status_icon(s), spin)}{s.label()}<em>{thousands(n)}</em>
                     </button>
@@ -154,12 +164,12 @@ pub fn Header() -> impl IntoView {
         n.filter(|_| !store.notice_hidden.get()).map(|text| {
             let tip = text.clone();
             view! {
-                <div class="notice">{icon(icons::INFO, "")}<span title=tip>{text}</span>
+                <div class="notice" role="status">{icon(icons::INFO, "")}<span title=tip>{text}</span>
                     <Show when=move || paused>
                         <button class="btn" on:click=move |_| tauri::fire("job_resume", tauri::NoArgs {})>
                             {icon(icons::PLAY, "")}"Resume"</button>
                     </Show>
-                    <div class="x" title="Hide" on:click=move |_| store.notice_hidden.set(true)>{icon(icons::X, "")}</div>
+                    <button class="x" title="Hide" aria-label="Hide this notice" on:click=move |_| store.notice_hidden.set(true)>{icon(icons::X, "")}</button>
                 </div>
             }
         })
@@ -183,7 +193,18 @@ pub fn Header() -> impl IntoView {
                             }/>
                         {icon(icons::ROWS, "")}
                     </div>
+                    <Show when=move || !Zoom(store.zoom.get()).wall()>
+                        <button class="tgl" class:on=move || store.to_scale.get()
+                            aria-pressed=move || store.to_scale.get().to_string()
+                            title="Draw every strip on one time scale (the longest file fills the row). Off: each strip fills the row at its own length."
+                            on:click=move |_| {
+                                let on = !store.to_scale.get_untracked();
+                                store.to_scale.set(on);
+                                crate::store::save_flag("toScale", on);
+                            }>{icon(icons::SCALE, "")}"To scale"</button>
+                    </Show>
                     <button class="tgl pvt" class:on=move || store.previews.get()
+                        aria-pressed=move || store.previews.get().to_string()
                         title="Preview frames and sound of repaired and healthy files (made for the rows on screen)"
                         on:click=move |_| set_previews(store, !store.previews.get_untracked())>
                         {icon(icons::FILM, "")}"Previews"
@@ -198,7 +219,7 @@ pub fn Header() -> impl IntoView {
                     </button>
                 </Show>
                 <div class="search">{icon(icons::SEARCH, "")}
-                    <input placeholder="Filter" node_ref=store.filter_input
+                    <input placeholder="Filter" aria-label="Filter by name, folder or camera" node_ref=store.filter_input
                         prop:value=move || store.query.get()
                         on:input=move |ev| store.query.set(event_target_value(&ev))/>
                 </div>
@@ -215,6 +236,6 @@ pub fn Header() -> impl IntoView {
         </div>
         {notice}
         <div class="chips">{chips}</div>
-        <div class="ovw"><div class="ov" class:dim=move || store.status_filter.get().is_some()>{bar}</div></div>
+        <div class="ovw" aria-hidden="true"><div class="ov" class:dim=move || store.status_filter.get().is_some()>{bar}</div></div>
     }
 }
