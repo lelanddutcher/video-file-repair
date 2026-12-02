@@ -21,6 +21,9 @@ The desktop apps include FFmpeg (LGPL 2.1) to check repairs. Its source and buil
 attached below (`ffmpeg-*.tar.xz`, `dav1d-*.tar.xz`, `build-ffmpeg.sh`); the app's **About and
 licenses** section has the details.
 
+The apps check for a new version once a day (Settings → Updates; you can turn it off) and
+install it only when you agree. That check is their only network request.
+
 The Mac app is signed with an Apple Developer ID and notarized by Apple, so it opens normally.
 The Windows installers are not code-signed yet: SmartScreen may warn about an unknown publisher.
 Choose **More info**, then **Run anyway**.
