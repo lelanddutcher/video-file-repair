@@ -31,9 +31,22 @@ impl AppConfig {
             drop_title: "Drop videos or folders",
             drop_line: "Any camera. Folders are scanned inside out.",
             cameras: true,
-            fallback_label: "Movies/FootageFix",
+            fallback_label: fallback_label(),
             reveal_label: reveal_label(),
         }
+    }
+}
+
+/// The system's video folder as people know it: "Movies/FootageFix" on macOS,
+/// "Videos\\FootageFix" on Windows (the back-end uses the same folder, `video_dir`).
+pub fn fallback_label() -> &'static str {
+    let ua = web_sys::window()
+        .and_then(|w| w.navigator().user_agent().ok())
+        .unwrap_or_default();
+    if ua.contains("Windows") {
+        "Videos\\FootageFix"
+    } else {
+        "Movies/FootageFix"
     }
 }
 
