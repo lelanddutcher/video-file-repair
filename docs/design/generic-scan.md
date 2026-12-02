@@ -286,6 +286,13 @@ R5 Mark II: four mono chunks of 72 072 bytes in a row). Without one:
   eight timecode counters, or a run of at least 64 bytes of `mebx` items also ends the chunk
   (small screen-recording frames and Canon timecode hide in audio-like blocks).
 
+The scan asks for a chunk end from many nearby starts while it looks ahead, and every walk
+crosses the same blocks. The answer for one block (audio-like or not, and where the chunk ends
+inside it) and for one byte-by-byte window depends only on the bytes, the block's place and the
+samples kept so far. Both are remembered until the next sample is kept. Without this, a 2 MiB
+settings probe with four PCM tracks on 4K H.264 took up to 85 s, and 50 built-in profiles made
+one Sony file run for over an hour; with it the whole file takes 81 s, with the same output.
+
 Without a layout, a recording with several PCM tracks cannot be split (chunks of two mono
 tracks look the same), so no PCM is claimed rather than claiming it wrongly.
 

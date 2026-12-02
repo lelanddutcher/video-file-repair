@@ -41,6 +41,9 @@ const DJI_READ: usize = 256 << 10;
 /// Most protobuf record fields in one run.
 const DJI_MAX_FIELDS: usize = 64;
 
+/// Where a PCM chunk ends and why, when it ends here.
+type PcmEnd = Option<(u64, Ending)>;
+
 /// How an audio chunk ended.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ending {
@@ -102,6 +105,15 @@ pub struct Engine<'a, 'p> {
     verify_nesting: u32,
     /// Set when a look-ahead ran out of budget; such a result is not remembered.
     verify_exhausted: bool,
+    /// Proposals tried by every look-ahead of this scan (`FOOTAGEFIX_SCAN_DEBUG`).
+    lookahead_spent: u64,
+    started: std::time::Instant,
+    /// [`Engine::pcm_window`] results by (track, from, to, alignment); cleared when a
+    /// sample is kept.
+    pcm_window_memo: std::collections::HashMap<(usize, u64, u64, u64), PcmEnd>,
+    /// [`Engine::pcm_block`] results by (track, position, length, first block); cleared when
+    /// a sample is kept.
+    pcm_block_memo: std::collections::HashMap<(usize, u64, u64, bool), (bool, PcmEnd)>,
     /// Per track: bytes and chunks recognized but left unassigned (samples that cannot be
     /// split: APAC, variable-rate Opus).
     opaque: Vec<(u64, u32)>,
@@ -157,6 +169,10 @@ impl<'a, 'p> Engine<'a, 'p> {
             verify_budget: VERIFY_BUDGET,
             verify_nesting: 0,
             verify_exhausted: false,
+            lookahead_spent: 0,
+            started: std::time::Instant::now(),
+            pcm_window_memo: std::collections::HashMap::new(),
+            pcm_block_memo: std::collections::HashMap::new(),
             opaque: vec![(0, 0); n],
             zero_run: None,
             pcm_heard: vec![false; n],
@@ -191,6 +207,8 @@ impl<'a, 'p> Engine<'a, 'p> {
     }
 
     fn push_sample(&mut self, s: ScannedSample) -> Result<()> {
+        self.pcm_window_memo.clear();
+        self.pcm_block_memo.clear();
         if self.out.samples.len() >= MAX_SAMPLES {
             return Err(Error::LayoutNotSupported {
                 detail: "the recording holds implausibly many samples".into(),
@@ -459,6 +477,8 @@ impl<'a, 'p> Engine<'a, 'p> {
     }
 
     fn push_au(&mut self, vi: usize, au: Au) -> Result<()> {
+        self.pcm_window_memo.clear();
+        self.pcm_block_memo.clear();
         self.orders.push(au.order);
         self.vtypes.push(au.nal_type);
         self.push_sample(ScannedSample {
@@ -728,6 +748,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                 continue;
             }
             self.verify_budget -= 1;
+            self.lookahead_spent += 1;
             for prop in self.propose(t2, s)? {
                 if prop.verified || self.verify(prop.end, t2, depth - 1)? {
                     return Ok(true);
@@ -1520,108 +1541,168 @@ impl<'a, 'p> Engine<'a, 'p> {
                 continue;
             }
             let n = block.min(self.limit - pos);
-            let data = self.w.get(pos, n as usize)?;
-            let like = n == block && meta::pcm_like(data, fb as u32);
-            if like
-                && self
-                    .kinds
-                    .iter()
-                    .any(|k| matches!(k, ScanKind::Mebx { .. }))
-            {
-                // A run of metadata items inside audio-like bytes ends the chunk.
-                let mut i = if pos == s { fb } else { 0 };
-                while i < n {
-                    let e = pos + i;
-                    if let Some(r) = self.mebx_run(e)? {
-                        if r - e >= 64 {
-                            return Ok(Some((e, Ending::Other)));
-                        }
+            let key = (t, pos, n, pos == s);
+            let (like, found) = match self.pcm_block_memo.get(&key) {
+                Some(&r) => r,
+                None => {
+                    let r = self.pcm_block(pos, n, block, fb, pos == s)?;
+                    if self.pcm_block_memo.len() >= VERIFY_MEMO_MAX {
+                        self.pcm_block_memo.clear();
                     }
-                    i += fb;
+                    self.pcm_block_memo.insert(key, r);
+                    r
                 }
-            }
-            if like && self.kinds.iter().any(|k| matches!(k, ScanKind::Tmcd)) {
-                // Timecode counters inside audio-like bytes end the chunk.
-                let buf = self.w.get(pos, (n + 32) as usize)?.to_vec();
-                let from = if pos == s { fb } else { 0 };
-                let mut i = from as usize;
-                while i < n as usize {
-                    if meta::counters_at(&buf[i..]) {
-                        return Ok(Some((pos + i as u64, Ending::Other)));
-                    }
-                    i += fb as usize;
-                }
-            }
-            if let (true, Some((_, v))) = (like, &self.video) {
-                // A few small frames can hide in a block that still looks like audio: any
-                // frame start that passes the blind test ends the chunk.
-                let buf = self.w.get(pos, (n + 16) as usize)?.to_vec();
-                let from = if pos == s { fb } else { 0 };
-                for i in from as usize..n as usize {
-                    if !v.prefilter(&buf[i..]) {
-                        continue;
-                    }
-                    // Only small frames can hide there: a long one would have made the
-                    // block stop looking like audio.
-                    let q = pos + i as u64;
-                    // ProRes frames carry `icpf` and their size: a frame of any size counts
-                    // (smooth pictures can make ProRes blocks look like quiet audio).
-                    let framed = matches!(v, VideoWalker::Framed(_));
-                    let hit = v.probe_here(&mut self.w, q, self.limit)?.is_some_and(|p| {
-                        VideoScanner::accepts(&p, false) && (framed || p.vcl_end - q <= 1 << 16)
-                    });
-                    if hit {
-                        return Ok(Some((q, Ending::Video)));
-                    }
-                }
+            };
+            if found.is_some() {
+                return Ok(found);
             }
             if !like {
                 let from = pos.saturating_sub(block).max(s + fb).max(searched_to);
                 let to = (pos + 2 * block).min(self.limit);
-                let mut e = from;
-                // A frame start whose chain continues wins at once; a weaker one only if
-                // nothing better follows in the window (a chance match inside the audio
-                // must not end the chunk early).
-                let mut weak: Option<u64> = None;
-                while e <= to {
-                    if e == self.limit {
-                        return Ok(Some((
-                            weak.unwrap_or(e),
-                            weak.map_or(Ending::Limit, |_| Ending::Video),
-                        )));
-                    }
-                    let head = self.w.get(e, 16)?.to_vec();
-                    let aligned = (e - s) % fb == 0;
-                    if let Some((_, v)) = &self.video {
-                        if v.prefilter(&head) {
-                            if let Some(p) = v.probe_here(&mut self.w, e, self.limit)? {
-                                if p.score >= 4 {
-                                    return Ok(Some((e, Ending::Video)));
-                                }
-                                if weak.is_none() && self.video_ok(e, true)? {
-                                    weak = Some(e);
-                                }
-                            }
+                let key = (t, from, to, s % fb);
+                let found = match self.pcm_window_memo.get(&key) {
+                    Some(&r) => r,
+                    None => {
+                        let r = self.pcm_window(t, s, fb, from, to)?;
+                        if self.pcm_window_memo.len() >= VERIFY_MEMO_MAX {
+                            self.pcm_window_memo.clear();
                         }
+                        self.pcm_window_memo.insert(key, r);
+                        r
                     }
-                    if aligned && self.other_start(t, &head) {
-                        return Ok(Some((e, Ending::Other)));
-                    }
-                    if aligned
-                        && self.kinds.iter().any(|k| matches!(k, ScanKind::Tmcd))
-                        && meta::counters_at(self.w.get(e, 32)?)
-                    {
-                        return Ok(Some((e, Ending::Other)));
-                    }
-                    e += 1;
-                }
-                if let Some(w) = weak {
-                    return Ok(Some((w, Ending::Video)));
+                };
+                if found.is_some() {
+                    return Ok(found);
                 }
                 searched_to = to + 1;
             }
             pos += block;
         }
+    }
+
+    /// One block of a PCM chunk: whether it looks like audio, and where the chunk ends inside
+    /// it (a run of metadata items, timecode counters or a small frame start). It depends
+    /// only on the bytes and the block's place, so [`Engine::pcm_edge`] remembers it until
+    /// the next sample is kept.
+    fn pcm_block(
+        &mut self,
+        pos: u64,
+        n: u64,
+        block: u64,
+        fb: u64,
+        first: bool,
+    ) -> io::Result<(bool, Option<(u64, Ending)>)> {
+        let data = self.w.get(pos, n as usize)?;
+        let like = n == block && meta::pcm_like(data, fb as u32);
+        if like
+            && self
+                .kinds
+                .iter()
+                .any(|k| matches!(k, ScanKind::Mebx { .. }))
+        {
+            // A run of metadata items inside audio-like bytes ends the chunk.
+            let mut i = if first { fb } else { 0 };
+            while i < n {
+                let e = pos + i;
+                if let Some(r) = self.mebx_run(e)? {
+                    if r - e >= 64 {
+                        return Ok((like, Some((e, Ending::Other))));
+                    }
+                }
+                i += fb;
+            }
+        }
+        if like && self.kinds.iter().any(|k| matches!(k, ScanKind::Tmcd)) {
+            // Timecode counters inside audio-like bytes end the chunk.
+            let buf = self.w.get(pos, (n + 32) as usize)?.to_vec();
+            let from = if first { fb } else { 0 };
+            let mut i = from as usize;
+            while i < n as usize {
+                if meta::counters_at(&buf[i..]) {
+                    return Ok((like, Some((pos + i as u64, Ending::Other))));
+                }
+                i += fb as usize;
+            }
+        }
+        if let (true, Some((_, v))) = (like, &self.video) {
+            // A few small frames can hide in a block that still looks like audio: any
+            // frame start that passes the blind test ends the chunk.
+            let buf = self.w.get(pos, (n + 16) as usize)?.to_vec();
+            let from = if first { fb } else { 0 };
+            for i in from as usize..n as usize {
+                if !v.prefilter(&buf[i..]) {
+                    continue;
+                }
+                // Only small frames can hide there: a long one would have made the
+                // block stop looking like audio.
+                let q = pos + i as u64;
+                // ProRes frames carry `icpf` and their size: a frame of any size counts
+                // (smooth pictures can make ProRes blocks look like quiet audio).
+                let framed = matches!(v, VideoWalker::Framed(_));
+                let hit = v.probe_here(&mut self.w, q, self.limit)?.is_some_and(|p| {
+                    VideoScanner::accepts(&p, false) && (framed || p.vcl_end - q <= 1 << 16)
+                });
+                if hit {
+                    return Ok((like, Some((q, Ending::Video))));
+                }
+            }
+        }
+        Ok((like, None))
+    }
+
+    /// Where a PCM chunk that stopped looking like audio ends: the first frame start, other
+    /// track's sample or timecode in `[from, to]`. `None`: nothing there. The answer depends
+    /// only on the bytes, the chunk's alignment (`s % fb`) and what the scan has kept so far,
+    /// so [`Engine::pcm_edge`] remembers it until the next sample is kept.
+    fn pcm_window(
+        &mut self,
+        t: usize,
+        s: u64,
+        fb: u64,
+        from: u64,
+        to: u64,
+    ) -> io::Result<Option<(u64, Ending)>> {
+        let mut e = from;
+        // A frame start whose chain continues wins at once; a weaker one only if
+        // nothing better follows in the window (a chance match inside the audio
+        // must not end the chunk early).
+        let mut weak: Option<u64> = None;
+        while e <= to {
+            if e == self.limit {
+                return Ok(Some((
+                    weak.unwrap_or(e),
+                    weak.map_or(Ending::Limit, |_| Ending::Video),
+                )));
+            }
+            let head = self.w.get(e, 16)?.to_vec();
+            let aligned = (e - s) % fb == 0;
+            if let Some((_, v)) = &self.video {
+                if v.prefilter(&head) {
+                    if let Some(p) = v.probe_here(&mut self.w, e, self.limit)? {
+                        if p.score >= 4 {
+                            return Ok(Some((e, Ending::Video)));
+                        }
+                        if weak.is_none() && self.video_ok(e, true)? {
+                            weak = Some(e);
+                        }
+                    }
+                }
+            }
+            if aligned && self.other_start(t, &head) {
+                return Ok(Some((e, Ending::Other)));
+            }
+            if aligned
+                && self.kinds.iter().any(|k| matches!(k, ScanKind::Tmcd))
+                && meta::counters_at(self.w.get(e, 32)?)
+            {
+                return Ok(Some((e, Ending::Other)));
+            }
+            e += 1;
+        }
+        if let Some(w) = weak {
+            return Ok(Some((w, Ending::Video)));
+        }
+        Ok(None)
     }
 
     // ----- AC-3, Opus, APAC --------------------------------------------------------------
@@ -2255,6 +2336,15 @@ impl<'a, 'p> Engine<'a, 'p> {
     }
 
     fn finish(mut self) -> Result<ScanOutput> {
+        if std::env::var_os("FOOTAGEFIX_SCAN_DEBUG").is_some() {
+            eprintln!(
+                "scan: {} bytes, {} look-ahead proposals, {} samples, {:.2} s",
+                self.limit - self.start,
+                self.lookahead_spent,
+                self.out.samples.len(),
+                self.started.elapsed().as_secs_f64()
+            );
+        }
         // Display order for video: rank of each frame's (sequence, POC).
         if let Some((vi, v)) = &self.video {
             let idx: Vec<usize> = self
