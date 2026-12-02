@@ -131,6 +131,58 @@ pub struct FileRow {
     pub note: Option<String>,
     /// One line about the file: the diagnosis before a repair, the result after it.
     pub line: String,
+    /// The whole recording's length, lost time included, when a repair found time missing.
+    /// The strips draw the bar this long and the lost spans inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<f64>,
+    /// Where time is missing, in seconds of the recording. Small: a few per file at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<Span>,
+}
+
+/// What kind of loss a [`Span`] or a [`Lost`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LossKind {
+    /// The recording ends early: the end was never saved in the file.
+    Cutoff,
+    /// Recorded data inside the file is damaged and did not come back.
+    Damaged,
+    /// A whole track was left out.
+    Track,
+    #[default]
+    Other,
+}
+
+/// A stretch of the recording that is not in the repaired file.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Span {
+    pub from: f64,
+    pub to: f64,
+    pub kind: LossKind,
+    /// Only the sound is missing; the picture is there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_only: bool,
+    /// The picture holds still over it (the time is still in the repaired file).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+}
+
+impl FileRow {
+    /// Seconds of picture lost: the spans that are not sound-only.
+    pub fn lost_seconds(&self) -> f64 {
+        self.spans
+            .iter()
+            .filter(|s| !s.audio_only)
+            .map(|s| (s.to - s.from).max(0.0))
+            .sum()
+    }
+
+    /// The length the strips draw: the whole recording when time is missing.
+    pub fn bar_seconds(&self) -> Option<f64> {
+        self.recording.or(self.seconds)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -293,6 +345,10 @@ pub struct Lost {
     pub to: Option<f64>,
     /// The picture holds still over it.
     pub held: bool,
+    #[serde(default)]
+    pub kind: LossKind,
+    #[serde(default)]
+    pub audio_only: bool,
 }
 
 /// A track of the recording and what happened to it.
@@ -321,6 +377,12 @@ pub struct Outcome {
     pub video_frames: Option<u64>,
     pub lost: Vec<Lost>,
     pub left_out: Vec<String>,
+    /// The recording stopped early: seconds at the end that were never saved.
+    #[serde(default)]
+    pub ends_early: Option<f64>,
+    /// What the score measured, one line each ("frames 524 of 524", "sound in step").
+    #[serde(default)]
+    pub explain: Vec<String>,
     pub attempts: Vec<Attempt>,
     pub summary: Vec<String>,
     /// For a failure: title, message and next step, one per line.
@@ -392,6 +454,8 @@ mod tests {
                 progress: 0.0,
                 note: None,
                 line: String::new(),
+                recording: None,
+                spans: Vec::new(),
             }],
         };
         let s = serde_json::to_string(&ev).unwrap();
@@ -401,6 +465,7 @@ mod tests {
         );
         assert!(s.contains(r#""status":"needsClip""#), "{s}");
         assert!(s.contains(r#""repairsAtOnce":2"#), "{s}");
+        assert!(!s.contains("spans"), "empty spans stay off the wire: {s}");
         let back: JobEvent = serde_json::from_str(&s).unwrap();
         assert_eq!(back, ev);
     }

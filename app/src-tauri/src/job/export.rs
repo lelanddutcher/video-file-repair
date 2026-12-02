@@ -131,6 +131,8 @@ mod tests {
                 progress: 0.0,
                 note: note.map(String::from),
                 line: "Mostly recovered".into(),
+                recording: None,
+                spans: Vec::new(),
             },
             path: PathBuf::from("/x").join(name),
             dropped: false,
@@ -139,6 +141,8 @@ mod tests {
             output: Some(PathBuf::from("/x/out.mp4")),
             output_notice: None,
             clip: None,
+            own_camera: None,
+            mode: None,
         }
     }
 

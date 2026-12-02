@@ -31,11 +31,21 @@ dropped / found ─▶ Reading ─▶ Ready ─────────▶ Waiti
 | Healthy | Nothing to repair | the diagnosis, or a repair that found nothing to do |
 | Waiting | In the repair queue | Repair, Retry, a restart |
 | Repairing | Being repaired; the row shows a percentage | a repair worker |
-| Recovered | Fully or mostly recovered. "Mostly" adds a note to the row | the repair |
-| Partly | Part of the recording came back | the repair |
+| Recovered | Everything the file holds came back. A recording that stopped before it was saved adds a note to the row ("ends early · last 3.3 s never saved") | the repair |
+| Partly | Recorded data inside the file is lost: a damaged stretch, a track left out, frames that do not decode | the repair |
 | Failed | The repair produced nothing | the repair |
 
-The score out of 1000 is shown only in the inspector, never in the list.
+The score out of 1000 is shown only in the inspector, never in the list. It rates what is in the
+repaired file (frames that decode, sound in step, keyframes), so time that was never saved does
+not lower it: a cut-off recording can be Recovered with 1000 / 1000. The inspector says so.
+
+### Lost spans
+
+Each finished row carries `spans`: where time is missing, in seconds of the recording, with a
+kind (`cutoff`: the end was never saved; `damaged`: recorded data inside the file is lost) and
+flags (`audioOnly`, `held`). `recording` is the whole recording's length when it is longer than
+what came back. The Strips view draws the bar `recording` long and hatches each span at its
+place. The engine's `Loss.kind` and `Loss.span` are the source (`docs/design/pipeline.md`).
 
 ## Threads
 
@@ -124,7 +134,22 @@ name are always added. A 10,000-file tree walks in well under a second on a loca
 
 ## Camera groups
 
-A file's camera group comes from the diagnosis when the file names its camera, and from file and
-folder name patterns otherwise (`GX010042.MP4`, `DCIM/100GOPRO`, `MVI_1234.MP4`, …). Files that
-nothing identifies go to "Unknown camera". Each group has one healthy-clip slot. The slot
-suggests a healthy file of the same group; auto-find comes later (M3).
+A file's camera group comes from, strongest first:
+
+1. The diagnosis (`diagnose::device`): make and model tags (`©mak`, `©mod`), Apple's
+   `com.apple.quicktime.*` keys, Sony's XML (`modelName`), GoPro firmware (`FIRM` names the HERO
+   model), Fujifilm, Nikon and Panasonic model strings, the MXF Identification set, Canon's
+   recovery index; then maker signals (handler and compressor names such as "GoPro AVC",
+   "DJI.AVC", "Core Media", `ftyp` brands, `gpmd`/`djmd` tracks) and DJI encoder strings. A file
+   an editing app wrote is grouped as "Exported with FFmpeg", "Exported with DaVinci Resolve", ….
+2. File and folder name patterns (`GX010042.MP4`, `DJI_0042.MP4`, `C0001.MP4`, `…_CANON.MXF`,
+   `DCIM/100GOPRO`).
+3. Healthy files beside it. A damaged file often has no tags left. It takes the camera of the
+   files in its folder, those in the same recording mode first, when they agree.
+4. The recording mode. A maker-only name gets the mode ("Sony camera · H.264 3840 × 2160
+   25p"), and files nothing identifies go to "Unknown · H.264 1920 × 1080 25p" (or "Unknown
+   camera" with no mode), so one unknown camera still forms one group.
+
+On the 298-file mixed test folder of M2, "Unknown" fell from 159 files to 16
+(`docs/testing/ui-m2.md`). Each group has one healthy-clip slot. The slot suggests a healthy file
+of the same group; auto-find comes later (M3).

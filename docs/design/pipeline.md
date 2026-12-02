@@ -159,7 +159,7 @@ pub struct Candidate {
     pub expected: Expectation,        // { frames, seconds, basis } the strategy's index promised;
                                       // without an index: { media_bytes, covered_bytes,
                                       // bitrate_seconds } for the scorer (§5)
-    pub losses: Vec<Loss>,            // { seconds: Option<f64>, message } in plain words
+    pub losses: Vec<Loss>,            // { kind, seconds, span, held, audio_only, message }
     pub dropped_bytes: u64,           // input bytes not placed in any track
     pub detail: Option<Box<RepairReport>>, // Canon engine's report, when it made the file
     pub notes: Vec<String>,
@@ -342,8 +342,24 @@ pub struct FixReport {
 Losses come from the winning strategy (truncated tail, damaged regions, unreadable sectors,
 samples past the end of the file) and from the estimate (recovered vs expected, only when the
 strategy had no index of its own). Trimmed audio, empty tail space and dropped boxes are notes,
-not losses. A loss whose place in the recording is known carries `span: [from, to]` in seconds
-(`remux`: a damaged stretch left out, or the cut-off tail); the app draws it on a timeline.
+not losses.
+
+Each loss has a `kind`: `cutoff` (the end was never saved in this file), `damaged` (recorded data
+inside the file is lost), `track` (a whole track left out) or `other` (data no track claimed, a
+shortfall no other loss explains). A loss whose place in the recording is known carries
+`span: [from, to]` in seconds of the recording; `audio_only` marks sound lost under a picture
+that is there. The app draws spans on a timeline and labels a file Partly only for a loss
+inside the file. Where each strategy places its losses:
+
+| Strategy | Cut-off end | Inside the file |
+|---|---|---|
+| `remux` | Samples the index lists past the end of the file | Damaged stretches left out (held picture) |
+| `remux` (fragmented) | The cut part of the last fragment | — |
+| `canon_repi` | The group the camera stopped in | Each timeline gap at its frame position (held picture) |
+| `generic_scan` | `mdat` declares more bytes than the file holds (missing bytes at this file's data rate); data after the last frame that holds no whole frame; sound never written at the end | Frames before the first keyframe; stretches of 256 KiB of zeros or 1 MiB of unreadable data between frames (`find_gaps`), placed after the frames before them; sound lost at the start |
+
+More than 12 unreadable stretches that are not zeros are a track the scan does not know (spatial
+audio, a second angle), not damage, and are not drawn.
 
 `--no-decode` turns ffmpeg off everywhere (diagnosis and scoring).
 

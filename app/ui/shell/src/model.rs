@@ -263,8 +263,8 @@ pub fn build_layout<'a>(
             if group == GroupBy::Camera {
                 // Largest camera first; the unknown group last.
                 g.sort_by(|a, b| {
-                    let ua = a.0 == "Unknown camera";
-                    let ub = b.0 == "Unknown camera";
+                    let ua = crate::is_unknown(&a.0);
+                    let ub = crate::is_unknown(&b.0);
                     ua.cmp(&ub)
                         .then(b.1.len().cmp(&a.1.len()))
                         .then(a.0.cmp(&b.0))
@@ -552,6 +552,8 @@ mod tests {
             progress: 0.0,
             note: None,
             line: String::new(),
+            recording: None,
+            spans: Vec::new(),
         }
     }
 

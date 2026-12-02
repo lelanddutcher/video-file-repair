@@ -31,8 +31,8 @@ use crate::timing;
 
 use super::settings::SettingsKind;
 use super::{
-    Applicability, Candidate, Context, Expectation, Loss, Outcome, PipelineEvent, Strategy,
-    StrategyId,
+    Applicability, Candidate, Context, Expectation, Loss, LossKind, Outcome, PipelineEvent,
+    Strategy, StrategyId,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -370,6 +370,7 @@ impl Strategy for GenericScan {
         // Frames before the first keyframe refer to a picture that is gone (a damaged or
         // missing start): they cannot be shown, and decoders report errors on them.
         let lead_lost = drop_before_first_keyframe(&mut scan, &reference);
+        let frame_s = vt.sample_seconds();
         if lead_lost > 0 {
             notes.push(format!(
                 "{lead_lost} frame(s) before the first keyframe were left out: they need the \
@@ -489,13 +490,16 @@ impl Strategy for GenericScan {
             .filter(|t| t.kind == TrackKind::Video)
             .count();
         if ref_videos > 1 {
-            losses.push(Loss::new(
-                None,
-                format!(
-                    "The healthy clip has {ref_videos} video tracks (one per lens or angle). \
-                     Only the first was rebuilt; the frames of the others are left out."
-                ),
-            ));
+            losses.push(
+                Loss::new(
+                    None,
+                    format!(
+                        "The healthy clip has {ref_videos} video tracks (one per lens or angle). \
+                         Only the first was rebuilt; the frames of the others are left out."
+                    ),
+                )
+                .kind(LossKind::Track),
+            );
         }
         for (ti, t) in reference.tracks.iter().enumerate() {
             if t.kind == TrackKind::Video || built.plans.iter().any(|p| p.ref_track == ti) {
@@ -515,25 +519,154 @@ impl Strategy for GenericScan {
                     }
                     _ => "",
                 };
-                losses.push(Loss::new(
-                    None,
-                    format!(
-                        "The {name} audio track could not be rebuilt and was left out; the video \
-                         and the other tracks were rebuilt.{why}"
-                    ),
-                ));
+                losses.push(
+                    Loss::new(
+                        None,
+                        format!(
+                            "The {name} audio track could not be rebuilt and was left out; the \
+                             video and the other tracks were rebuilt.{why}"
+                        ),
+                    )
+                    .kind(LossKind::Track),
+                );
             }
         }
-        for (_, m) in &built.audio.losses {
-            losses.push(Loss::new(None, m.clone()));
+        // Where the lost time lies. The rebuilt file plays its frames one after another, so a
+        // damaged stretch shortens it; its place in the recording is the frames before it plus
+        // the earlier losses. Its length is its bytes at this file's own data rate.
+        let vi = reference
+            .tracks
+            .iter()
+            .position(|t| t.kind == TrackKind::Video);
+        let frames = scan.samples.iter().filter(|s| Some(s.track) == vi).count();
+        let recovered_s = frames as f64 * frame_s;
+        let rate =
+            (recovered_s > 0.0 && covered_bytes > 0).then(|| covered_bytes as f64 / recovered_s);
+        let mut shift = 0.0;
+        if lead_lost > 0 && frame_s > 0.0 {
+            let s = lead_lost as f64 * frame_s;
+            losses.push(
+                Loss::new(
+                    Some(s),
+                    format!(
+                        "The first {} ({lead_lost} frames) could not be shown: the picture they \
+                         build on was lost with the start of the file.",
+                        super::score::clock(s)
+                    ),
+                )
+                .kind(LossKind::Damaged)
+                .with_span(0.0, s),
+            );
+            shift += s;
+        }
+        let gaps = match (vi, rate) {
+            (Some(vi), Some(rate)) if frame_s > 0.0 => find_gaps(&src, &scan, vi)?
+                .into_iter()
+                .map(|g| {
+                    (
+                        g.frames_before as f64 * frame_s,
+                        (g.bytes as f64 / rate).max(frame_s),
+                        g,
+                    )
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut gap_bytes = 0u64;
+        // Sound lost at the end sits right after the last recovered frame.
+        let mut audio_shift = shift;
+        for (at, secs, g) in &gaps {
+            let from = at + shift;
+            // Data after the last frame that holds no whole frame is the end the camera was
+            // still writing when it stopped: a cut-off, not damage.
+            let tail = g.frames_before >= frames;
+            let loss = if tail {
+                Loss::new(
+                    Some(*secs),
+                    format!(
+                        "The recording ends about {} early: the last {:.1} MB were never \
+                         completely written.",
+                        super::score::clock(*secs),
+                        g.bytes as f64 / 1e6,
+                    ),
+                )
+                .kind(LossKind::Cutoff)
+            } else {
+                Loss::new(
+                    Some(*secs),
+                    format!(
+                        "About {} from {} was damaged in the file ({:.1} MB {}) and was left \
+                         out.",
+                        super::score::clock(*secs),
+                        super::score::clock(from),
+                        g.bytes as f64 / 1e6,
+                        if g.zero {
+                            "of zeros"
+                        } else {
+                            "that hold no readable frame"
+                        }
+                    ),
+                )
+                .kind(LossKind::Damaged)
+            };
+            losses.push(loss.with_span(from, from + secs));
+            shift += secs;
+            if !tail {
+                audio_shift = shift;
+            }
+            gap_bytes += g.bytes;
+        }
+        // The cut-off tail: the media data box says how long it should be, and the file ends
+        // before that. The missing bytes were never saved in this file.
+        let cut = d
+            .mp4
+            .as_ref()
+            .and_then(|m| m.mdat.as_ref())
+            .filter(|m| !m.size_field_zero && !m.size_placeholder)
+            .map_or(0, |m| m.declared_payload.saturating_sub(m.payload_in_file));
+        if let Some(rate) = rate.filter(|_| cut > 0) {
+            let secs = cut as f64 / rate;
+            if secs >= frame_s.max(1e-3) {
+                let from = recovered_s + shift;
+                losses.push(
+                    Loss::new(
+                        Some(secs),
+                        format!(
+                            "The recording ends about {} early: the file stops {:.1} MB before \
+                             the end its media data was meant to have, so that part was never \
+                             saved in this file.",
+                            super::score::clock(secs),
+                            cut as f64 / 1e6
+                        ),
+                    )
+                    .kind(LossKind::Cutoff)
+                    .with_span(from, from + secs),
+                );
+            }
+        }
+        for (from, to, m) in &built.audio.losses {
+            // Output time to recording time: sound lost at the start sits at 0; the end that
+            // was never written sits at the end of what was recovered.
+            let (from, to, kind) = if *from <= 0.0 {
+                (0.0, *to, LossKind::Damaged)
+            } else {
+                (from + audio_shift, to + audio_shift, LossKind::Cutoff)
+            };
+            losses.push(
+                Loss::new(None, m.clone())
+                    .kind(kind)
+                    .audio_only()
+                    .with_span(from, to),
+            );
         }
         notes.extend(built.audio.notes.iter().cloned());
-        if unassigned > 1 << 20 {
+        let other = unassigned.saturating_sub(gap_bytes);
+        if other > 1 << 20 {
             losses.push(Loss::new(
                 None,
                 format!(
                     "{:.1} MB of data could not be assigned to any track and were left out.",
-                    unassigned as f64 / 1e6
+                    other as f64 / 1e6
                 ),
             ));
         }
@@ -574,6 +707,66 @@ impl Strategy for GenericScan {
             settings: Some(Box::new(settings.source.clone())),
         }))
     }
+}
+
+/// A stretch of the scanned data that holds no frame and is too large to be padding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScanGap {
+    /// Video frames found before it.
+    pub frames_before: usize,
+    pub bytes: u64,
+    /// Mostly zero bytes (a wiped or never-written stretch).
+    pub zero: bool,
+}
+
+/// Smallest stretch of zeros taken for lost data. Cameras pad chunks by a few kilobytes.
+const GAP_MIN_ZEROS: u64 = 256 << 10;
+/// Smallest stretch of other unreadable data taken for lost data.
+const GAP_MIN_OTHER: u64 = 1 << 20;
+/// More stretches of non-zero data than this are a track the scan does not know (spatial
+/// audio, a second angle), spread through the file, not damage.
+const GAP_MAX_OTHER: usize = 12;
+
+/// The stretches of the scanned data that hold no frame of any track and are large enough to
+/// be lost recording: zero runs of 256 KiB or more, other data of 1 MiB or more. Stretches before
+/// the first frame and after the last are included; zeros at the very end were left out of the
+/// scan already.
+pub fn find_gaps<R: ReadAt + ?Sized>(
+    src: &R,
+    scan: &ScanOutput,
+    video: usize,
+) -> Result<Vec<ScanGap>> {
+    let video_offsets: Vec<u64> = scan
+        .samples
+        .iter()
+        .filter(|s| s.track == video)
+        .map(|s| s.offset)
+        .collect();
+    let mut out: Vec<ScanGap> = Vec::new();
+    for r in &scan.unassigned {
+        let len = r.end.saturating_sub(r.start);
+        if len < GAP_MIN_ZEROS {
+            continue;
+        }
+        let zeros = zero_bytes(src, std::slice::from_ref(r), 8 << 20)?;
+        let zero = zeros * 2 >= len;
+        if !zero && len < GAP_MIN_OTHER {
+            continue;
+        }
+        let frames_before = video_offsets.partition_point(|&o| o < r.start);
+        match out.last_mut() {
+            Some(g) if g.frames_before == frames_before && g.zero == zero => g.bytes += len,
+            _ => out.push(ScanGap {
+                frames_before,
+                bytes: len,
+                zero,
+            }),
+        }
+    }
+    if out.iter().filter(|g| !g.zero).count() > GAP_MAX_OTHER {
+        out.retain(|g| g.zero);
+    }
+    Ok(out)
 }
 
 /// Leaves out the video samples before the first keyframe, when there is one. Returns how
@@ -1020,6 +1213,70 @@ pub fn build_output<R: ReadAt + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn vs(offset: u64) -> ScannedSample {
+        ScannedSample {
+            track: 0,
+            offset,
+            size: 1000,
+            keyframe: false,
+            time_hint: None,
+        }
+    }
+
+    #[test]
+    fn gaps_are_large_zero_or_unreadable_stretches_between_frames() {
+        // 3 frames, a 300 KiB run of zeros, 2 frames, a 2 MiB run of noise, 1 frame, then
+        // a 10 KiB run of padding that is not a gap.
+        let mut data = vec![0u8; 4 << 20];
+        for (i, b) in data.iter_mut().enumerate().skip(1_400_000).take(2 << 20) {
+            *b = (i % 251) as u8 | 1;
+        }
+        let scan = ScanOutput {
+            samples: vec![
+                vs(0),
+                vs(1000),
+                vs(2000),
+                vs(400_000),
+                vs(401_000),
+                vs(3_600_000),
+            ],
+            unassigned: vec![
+                3000..310_200,
+                402_000..1_400_000 - 1,
+                1_400_000..1_400_000 + (2 << 20),
+                3_601_000..3_611_240,
+            ],
+            notes: Vec::new(),
+        };
+        let g = find_gaps(&data, &scan, 0).unwrap();
+        assert_eq!(g.len(), 3, "{g:?}");
+        assert_eq!((g[0].frames_before, g[0].zero), (3, true));
+        assert_eq!(g[0].bytes, 307_200);
+        assert_eq!((g[1].frames_before, g[1].zero), (5, true));
+        assert_eq!((g[2].frames_before, g[2].zero), (5, false));
+        assert_eq!(g[2].bytes, 2 << 20);
+    }
+
+    #[test]
+    fn many_unreadable_stretches_are_a_track_not_damage() {
+        let mut data = vec![0u8; 40 << 20];
+        for (i, b) in data.iter_mut().enumerate() {
+            *b = (i % 251) as u8 | 1;
+        }
+        let mut samples = Vec::new();
+        let mut unassigned = Vec::new();
+        for k in 0..20u64 {
+            samples.push(vs(k * (2 << 20)));
+            unassigned.push(k * (2 << 20) + 1000..(k + 1) * (2 << 20));
+        }
+        let scan = ScanOutput {
+            samples,
+            unassigned,
+            notes: Vec::new(),
+        };
+        assert!(find_gaps(&data, &scan, 0).unwrap().is_empty());
+    }
 
     #[test]
     fn partly_written_last_prores_frame_is_left_out() {

@@ -8,6 +8,7 @@
 //! the index (`moov`) when there is one, and a few small probes. It never walks the whole file.
 
 pub mod datacheck;
+pub mod device;
 mod probe;
 
 use std::path::{Path, PathBuf};
@@ -327,6 +328,8 @@ pub struct Diagnosis {
     pub canon: Option<CanonFacts>,
     pub vendors: Vec<VendorHit>,
     pub camera: Option<String>,
+    /// The device's maker and model, as far as the file says ([`device::identify`]).
+    pub device: device::Device,
     pub video: Option<VideoFacts>,
     pub audio: Option<String>,
     /// What the payload bytes show when there is no index.
@@ -452,6 +455,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         canon: None,
         vendors: Vec::new(),
         camera: None,
+        device: device::Device::default(),
         video: None,
         audio: None,
         payload: None,
@@ -846,6 +850,24 @@ fn vendor_hits(d: &mut Diagnosis, head: &[u8], tail: &[u8]) {
     if d.container == Container::R3d {
         push_vendor(d, "RED", "RED file header".into());
     }
+    // The device's own tags: a model ("Canon EOS R5", "iPhone 15 Pro") beats a maker.
+    let dev = device::identify(&moov_bytes, head, tail);
+    if d.camera.is_none() && dev.model.is_some() {
+        d.camera = dev.name();
+    }
+    // A file an editing app wrote ("Blackmagic Design DaVinci Resolve") was exported, not
+    // recorded by that maker's camera.
+    if d.camera.is_none() && dev.make.is_none() && dev.writer.is_some() {
+        d.camera = dev.name();
+    }
+    if d.camera.is_none() {
+        if let Some(mk) = dev.make.as_deref() {
+            if !d.vendors.iter().any(|v| v.vendor == mk) {
+                push_vendor(d, mk, dev.evidence.join("; "));
+            }
+        }
+    }
+    d.device = dev;
     if d.camera.is_none() {
         // The first vendor with real evidence names the camera maker.
         d.camera = d.vendors.first().map(|v| match v.vendor.as_str() {

@@ -29,7 +29,7 @@ use crate::error::{Error, Result};
 use crate::repair::{RecordingHint, ReferenceSource, RepairOptions, RepairReport};
 
 pub use generic::UnindexedScanner;
-pub use report::{Attempt, AttemptState, FixReport, FixResult, Loss, Recovered};
+pub use report::{Attempt, AttemptState, FixReport, FixResult, Loss, LossKind, Recovered};
 pub use score::{DecodeMode, Measurements, Score, ScoreOptions};
 
 /// The strategies, in the order they run.
