@@ -42,7 +42,7 @@ fuzz_target!(|data: &[u8]| {
         &index,
         &ReferenceSource::Builtin,
         reference.as_ref(),
-        Some(1_734_800_000),
+        Some(981_180_000),
         &opts,
         &mut |_| {},
     ) {

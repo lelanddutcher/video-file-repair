@@ -1509,7 +1509,7 @@ mod tests {
         };
         let (t, src, _) = creation_time(&lay, name, Some(&hint), Some(1), 1.0);
         assert_eq!((t, src), (Some(981_173_106 - 3600), DateSource::FileName));
-        let (t, _, text) = creation_time(&lay, name, None, Some(1_734_806_444), 1.1);
+        let (t, _, text) = creation_time(&lay, name, None, Some(981_191_108), 1.1);
         assert_eq!(t, Some(981_173_106 + 5 * 3600));
         assert!(text.contains("UTC-05:00"));
     }
