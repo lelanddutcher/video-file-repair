@@ -98,7 +98,7 @@ This guide covers:
 
 Where to find the `.DAT`: in the folder where the camera saves its clips, usually under `DCIM`
 (for example `DCIM/100CANON/`), or under `XFVC` for XF-HEVC S recordings. The name looks like the
-camera's normal clips, for example `ABC12345.DAT` or `A_0012C345H250101_120000AB.DAT`.
+camera's normal clips, for example `ABC12345.DAT` or `A_0012C345H010203_040506AB.DAT`.
 
 ## Repair with the app
 
