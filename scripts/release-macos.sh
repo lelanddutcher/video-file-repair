@@ -74,14 +74,16 @@ for bin in ffmpeg ffprobe; do
   ARCHS="$(lipo -archs "$SIDE")"
   [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] || { echo "$bin is not universal" >&2; exit 1; }
 done
-# The updater: present, and every helper signed by the app's team with the hardened runtime.
+# The updater: present, and every part signed by the app's team. Its executables (the helpers)
+# need the hardened runtime; the framework itself is a library and carries no runtime flag.
 FW="$APP/Contents/Frameworks/Sparkle.framework"
 [ -d "$FW" ] || { echo "Sparkle.framework is missing from the app" >&2; exit 1; }
 for part in "$FW" "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" \
   "$FW/Versions/B/XPCServices/Installer.xpc" "$FW/Versions/B/XPCServices/Downloader.xpc"; do
   codesign --verify --strict "$part"
   PARTINFO="$(codesign -dv "$part" 2>&1)"
-  [[ "$PARTINFO" == *"(runtime)"* ]] || { echo "$part: hardened runtime missing" >&2; exit 1; }
+  [ "$part" = "$FW" ] || [[ "$PARTINFO" == *"(runtime)"* ]] ||
+    { echo "$part: hardened runtime missing" >&2; exit 1; }
   [ "$(sed -n 's/^TeamIdentifier=//p' <<<"$PARTINFO")" = "$TEAM" ] ||
     { echo "$part is not signed by the app's team ($TEAM)" >&2; exit 1; }
 done
