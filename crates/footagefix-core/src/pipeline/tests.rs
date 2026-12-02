@@ -147,6 +147,7 @@ impl Strategy for Fake {
             dropped_bytes: 0,
             detail: None,
             notes: Vec::new(),
+            settings: None,
         }))
     }
 }

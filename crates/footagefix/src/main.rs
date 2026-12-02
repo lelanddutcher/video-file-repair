@@ -126,6 +126,16 @@ enum ProfilesAction {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Build the general profile bank (any camera or phone) from healthy originals listed in
+    /// a JSON file: `[{"path": ..., "make": ..., "model": ...}, ...]`. Keeps only codec
+    /// settings and track templates; no media, dates, location or owner data.
+    HarvestGeneral {
+        /// The list of clips.
+        list: PathBuf,
+        /// Where to write the bank JSON.
+        #[arg(short, long)]
+        out: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -148,6 +158,7 @@ fn main() -> ExitCode {
         Command::Profiles { action } => match action.unwrap_or(ProfilesAction::List) {
             ProfilesAction::List => run_profiles_list(json),
             ProfilesAction::Harvest { paths, out } => run_harvest(&paths, &out, json),
+            ProfilesAction::HarvestGeneral { list, out } => run_harvest_general(&list, &out),
         },
         Command::Scan(args) => scan::run(&args, json),
         Command::Clean { dir, yes } => {
@@ -275,6 +286,44 @@ fn run_harvest(paths: &[PathBuf], out: &Path, json: bool) -> footagefix_core::Re
             rejected.len()
         );
     }
+    Ok(())
+}
+
+fn run_harvest_general(list: &Path, out: &Path) -> footagefix_core::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+        path: PathBuf,
+        make: String,
+        model: String,
+    }
+    let io = |what: String| move |e| footagefix_core::Error::io(what, e);
+    let text =
+        std::fs::read_to_string(list).map_err(io(format!("cannot read {}", list.display())))?;
+    let items: Vec<Item> = serde_json::from_str(&text)
+        .map_err(|e| footagefix_core::Error::Unsupported(format!("bad list: {e}")))?;
+    let mut profiles = Vec::new();
+    let mut skipped = 0;
+    for it in items {
+        match footagefix_core::bank::harvest(&it.path, &it.make, &it.model) {
+            Ok(p) => footagefix_core::bank::merge(&mut profiles, p),
+            Err(e) => {
+                skipped += 1;
+                eprintln!("  skipped one clip ({} {}): {e}", it.make, it.model);
+            }
+        }
+    }
+    profiles.sort_by(|a, b| a.id.cmp(&b.id));
+    let bank = footagefix_core::bank::GeneralBank {
+        version: 1,
+        profiles,
+    };
+    let text = serde_json::to_string_pretty(&bank).expect("bank serializes");
+    std::fs::write(out, text + "\n").map_err(io(format!("cannot write {}", out.display())))?;
+    println!(
+        "wrote {} profile(s) to {} ({skipped} clip(s) skipped)",
+        bank.profiles.len(),
+        out.display()
+    );
     Ok(())
 }
 

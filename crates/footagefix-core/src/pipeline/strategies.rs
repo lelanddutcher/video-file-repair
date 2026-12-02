@@ -226,6 +226,11 @@ impl Strategy for Remux {
             dropped_bytes: 0,
             detail: None,
             notes,
+            settings: Some(Box::new(super::settings::SettingsSource {
+                kind: super::settings::SettingsKind::OwnIndex,
+                detail: "the file's index".into(),
+                description: "the file's own index".into(),
+            })),
         }))
     }
 }
@@ -349,6 +354,11 @@ fn trim_fragments(
         dropped_bytes: src.size() - plan.copy_end,
         detail: None,
         notes,
+        settings: Some(Box::new(super::settings::SettingsSource {
+            kind: super::settings::SettingsKind::OwnIndex,
+            detail: "the file's index".into(),
+            description: "the file's own index".into(),
+        })),
     }))
 }
 
@@ -476,6 +486,7 @@ fn run_canon(
         dropped_bytes: report.unreadable_bytes,
         detail: Some(Box::new(report)),
         notes,
+        settings: None,
     }))
 }
 

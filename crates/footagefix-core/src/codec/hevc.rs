@@ -24,6 +24,8 @@ pub struct Sps {
     pub bit_depth: u32,
     pub bit_depth_chroma: u32,
     pub log2_max_poc_lsb: u32,
+    /// Picture size inside the conformance window (what a player shows).
+    pub display: (u32, u32),
     /// The rest of the SPS that a full slice-header parse needs. `None` when the SPS could
     /// not be read that far (the short parse above is still usable).
     pub ext: Option<SpsExt>,
@@ -60,6 +62,8 @@ pub struct SpsExt {
     pub long_term_refs_present: bool,
     pub num_long_term_ref_pics_sps: u32,
     pub temporal_mvp: bool,
+    /// Frame rate from the VUI timing information, when the SPS carries it.
+    pub fps: Option<f64>,
 }
 
 impl Sps {
@@ -245,10 +249,19 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
     if width > 1 << 16 || height > 1 << 16 {
         return Err("picture size out of range".into());
     }
+    let mut display = (width, height);
     if r.flag()? {
-        // conformance window offsets
-        for _ in 0..4 {
-            r.ue()?;
+        // conformance window offsets, in chroma units
+        let (left, right, top, bottom) = (r.ue()?, r.ue()?, r.ue()?, r.ue()?);
+        let (sx, sy) = match chroma_format_idc {
+            1 => (2, 2),
+            2 => (2, 1),
+            _ => (1, 1),
+        };
+        let w = width.saturating_sub(sx * left.saturating_add(right));
+        let h = height.saturating_sub(sy * top.saturating_add(bottom));
+        if w > 0 && h > 0 {
+            display = (w, h);
         }
     }
     let bit_depth = r.ue()? + 8;
@@ -267,6 +280,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
         bit_depth,
         bit_depth_chroma,
         log2_max_poc_lsb,
+        display,
         ext,
     })
 }
@@ -452,6 +466,12 @@ fn parse_sps_ext(
         }
     }
     let temporal_mvp = r.flag()?;
+    let fps = r
+        .flag()
+        .and_then(|_| r.flag())
+        .ok()
+        .filter(|&vui| vui)
+        .and_then(|_| super::avc::vui_timing(r, true).ok().flatten());
     Ok(SpsExt {
         log2_ctb_size,
         sample_adaptive_offset,
@@ -459,6 +479,7 @@ fn parse_sps_ext(
         long_term_refs_present,
         num_long_term_ref_pics_sps,
         temporal_mvp,
+        fps,
     })
 }
 

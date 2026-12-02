@@ -256,6 +256,25 @@ pub fn first_frame(path: &Path) -> Option<DecodeCheck> {
     })
 }
 
+/// Errors while decoding the first `seconds` of a small file, for choosing between codec
+/// settings. Gives up after `timeout` (a wrong setting can make the decoder crawl): then, or
+/// when the file does not open, `Some(u32::MAX)`. `None` without ffmpeg.
+pub fn quick_errors(path: &Path, seconds: f64, timeout: Duration) -> Option<u32> {
+    let ffmpeg = ffmpeg_path()?;
+    let out = run_with_timeout(
+        ffmpeg_cmd(&ffmpeg)
+            .arg("-i")
+            .arg(path)
+            .args(["-t", &format!("{seconds:.2}")])
+            .args(["-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]),
+        timeout,
+    );
+    Some(match out {
+        Ok(o) if o.status.success() => count_errors(&o).0,
+        _ => u32::MAX,
+    })
+}
+
 /// Decodes a candidate: the whole file when it is at most [`FULL_DECODE_LIMIT`] bytes (or
 /// `full` is set), else samples. `duration` is the video duration in seconds (for sampling).
 /// `None` when ffmpeg is not installed.

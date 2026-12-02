@@ -123,6 +123,8 @@ pub struct FixReport {
     pub diagnosis: Option<Box<Diagnosis>>,
     pub output: Option<PathBuf>,
     pub winner: Option<StrategyId>,
+    /// Where the winner's codec settings came from.
+    pub settings_source: Option<super::settings::SettingsSource>,
     pub attempts: Vec<Attempt>,
     pub recovered: Option<Recovered>,
     pub lost: Vec<Loss>,
@@ -150,6 +152,7 @@ impl FixReport {
             diagnosis: None,
             output: None,
             winner: None,
+            settings_source: None,
             attempts: Vec::new(),
             recovered: None,
             lost: Vec::new(),
@@ -284,6 +287,7 @@ impl FixReport {
         r.result = FixResult::Repaired;
         r.output = output;
         r.winner = Some(c.strategy);
+        r.settings_source = c.settings.as_deref().cloned();
         r.repair = c.detail.clone();
         r.explain = s.explain.clone();
         r.recovered = Some(Recovered {

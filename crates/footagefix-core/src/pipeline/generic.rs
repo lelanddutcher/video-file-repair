@@ -29,6 +29,7 @@ use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
 use crate::timing;
 
+use super::settings::SettingsKind;
 use super::{
     Applicability, Candidate, Context, Expectation, Loss, Outcome, PipelineEvent, Strategy,
     StrategyId,
@@ -251,15 +252,34 @@ impl Strategy for GenericScan {
         if ctx.scanner.is_none() {
             return na("the frame scanner for files without an index is not built yet");
         }
-        if template_clip(d, &ctx.reference).is_none() {
-            return Applicability::NeedsReference {
+        match &ctx.reference {
+            ReferenceSource::File(_) => Applicability::Applicable {
+                why: "media data without an index; settings from the healthy clip".into(),
+            },
+            ReferenceSource::Dir(_) if template_clip(d, &ctx.reference).is_some() => {
+                Applicability::Applicable {
+                    why: "media data without an index; settings from a clip in the folder".into(),
+                }
+            }
+            ReferenceSource::Auto
+                if !super::settings::nearby_clips(&d.path, &ctx.out_dir).is_empty() =>
+            {
+                Applicability::Applicable {
+                    why: "media data without an index; settings from a healthy clip nearby, \
+                          the file itself or a built-in profile"
+                        .into(),
+                }
+            }
+            _ if super::settings::clipless_possible(d) => Applicability::Applicable {
+                why: "media data without an index; settings from the file itself or a \
+                      built-in camera profile"
+                    .into(),
+            },
+            _ => Applicability::NeedsReference {
                 why: "the codec settings are not in the file; a healthy clip from the same \
                       camera with the same settings is needed"
                     .into(),
-            };
-        }
-        Applicability::Applicable {
-            why: "media data without an index; settings from a healthy clip".into(),
+            },
         }
     }
 
@@ -274,30 +294,21 @@ impl Strategy for GenericScan {
             .scanner
             .clone()
             .ok_or_else(|| Error::Unsupported("the frame scanner is not built yet".into()))?;
-        let clip = template_clip(d, &ctx.reference)
-            .ok_or_else(|| Error::Unsupported("no healthy clip to take settings from".into()))?;
-        let reference = Reference::open(&clip)?;
-        let templates = templates_from(&reference);
+        events(&PipelineEvent::Phase {
+            strategy: self.id(),
+            message: "looking for the codec settings".into(),
+        });
+        let settings = super::settings::resolve(d, ctx, &scanner, events)?;
+        let mut reference = settings.reference;
+        let mut templates = templates_from(&reference);
         let vt = reference
             .video_track()
-            .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?;
+            .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?
+            .clone();
         let vf = vt.video.as_ref();
         // ProRes and AV1 frames delimit themselves and need no parameter sets; every other
         // codec needs its NAL unit configuration.
-        let codec = if self_delimiting(vt.codec) {
-            None
-        } else {
-            Some(
-                VideoCodec::from_config(
-                    vt.codec,
-                    vf.and_then(|v| v.config_kind),
-                    vf.map_or(&[][..], |v| &v.config),
-                )
-                .map_err(|e| {
-                    unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e)
-                })?,
-            )
-        };
+        let codec = video_codec(&reference)?;
         let src = FileSource::open(&d.path)
             .map_err(|e| Error::io(format!("cannot open {}", d.path.display()), e))?;
         let start = d
@@ -320,9 +331,9 @@ impl Strategy for GenericScan {
         events(&PipelineEvent::Phase {
             strategy: self.id(),
             message: format!(
-                "scanning {:.1} MB for frames with {}'s settings",
+                "scanning {:.1} MB for frames with {}",
                 (end - start) as f64 / 1e6,
-                clip.display()
+                settings.source.description
             ),
         });
         let input = ScanInput {
@@ -330,7 +341,7 @@ impl Strategy for GenericScan {
             range: start..end,
             tracks: &templates,
             nal_length_size: codec.as_ref().map_or(0, VideoCodec::length_size),
-            reference: Some(&reference),
+            reference: settings.learn_layout.then_some(&reference),
         };
         let id = self.id();
         let scan = scanner.scan(
@@ -349,33 +360,67 @@ impl Strategy for GenericScan {
         if codec.is_none() && vt.codec.0 != *b"av01" {
             drop_unfinished_prores_frame(&src, &mut scan);
         }
-        let built = build_output(&reference, &templates, codec.as_ref(), &src, &scan)?;
-        // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
-        // not its most common frame duration.
-        let exact_video = exact_rate(&reference.tracks[built.video_index]);
-        let mtime = std::fs::metadata(&d.path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |t| t.as_secs() + MP4_EPOCH_OFFSET);
-        let outputs: Vec<TrackOutput> = built
-            .plans
-            .iter()
-            .map(|p| TrackOutput {
-                ref_track: match &exact_video {
-                    Some(v) if p.ref_track == built.video_index => v,
-                    _ => &reference.tracks[p.ref_track],
-                },
-                plan: p,
-                video: (p.ref_track == built.video_index).then_some(&built.timing),
-            })
-            .collect();
+        let mut notes = settings.notes.clone();
+        // AAC frames of 44.1 and 48 kHz look alike: when no clip or profile said which, the
+        // rate that makes the sound as long as the picture wins.
+        if let Some(spec) = &settings.inband {
+            if let Some(rate) = spec.aac_rate() {
+                let vi = reference
+                    .tracks
+                    .iter()
+                    .position(|t| t.kind == TrackKind::Video);
+                let count = |t: Option<usize>| {
+                    scan.samples.iter().filter(|s| Some(s.track) == t).count() as f64
+                };
+                let ai = reference
+                    .tracks
+                    .iter()
+                    .position(|t| t.kind == TrackKind::CompressedAudio);
+                let (v, a) = (count(vi), count(ai));
+                if v > 0.0 && a > 0.0 {
+                    let video_s = v / spec.fps();
+                    let best = [48_000u32, 44_100, 32_000, 24_000, 22_050, 16_000]
+                        .into_iter()
+                        .min_by(|x, y| {
+                            let e = |r: u32| (a * 1024.0 / r as f64 - video_s).abs();
+                            e(*x).total_cmp(&e(*y))
+                        })
+                        .unwrap_or(rate);
+                    if best != rate {
+                        if let Some(r) = spec.with_rate(&d.path, best) {
+                            reference = r;
+                            templates = templates_from(&reference);
+                            notes.push(format!(
+                                "the AAC sound is {best} Hz: at that rate it is as long as the \
+                                 picture"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let mtime = settings.creation_time.unwrap_or_else(|| {
+            std::fs::metadata(&d.path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |t| t.as_secs() + MP4_EPOCH_OFFSET)
+        });
         // ProRes frames carry their picture size. A healthy clip recorded in another mode
         // gives the wrong size: the rebuilt file takes the frames' own.
-        let mut opts = MoovOptions::default();
+        let mut opts = MoovOptions {
+            // The provisional header is this recording's own: keep its date, place and
+            // orientation.
+            keep_reference_metadata: settings.own_recording,
+            ..MoovOptions::default()
+        };
         let mut size_note = None;
         if codec.is_none() && vt.codec.0 != *b"av01" {
-            let first = scan.samples.iter().find(|s| s.track == built.video_index);
+            let vi = reference
+                .tracks
+                .iter()
+                .position(|t| t.kind == TrackKind::Video);
+            let first = scan.samples.iter().find(|s| Some(s.track) == vi);
             if let Some(h) = first.and_then(|s| src.read_vec(s.offset, 20).ok()) {
                 if h.len() == 20 && &h[4..8] == b"icpf" {
                     let w = u16::from_be_bytes([h[16], h[17]]);
@@ -392,21 +437,14 @@ impl Strategy for GenericScan {
                 }
             }
         }
-        let (probe, _) = writer::build_moov_with(&reference, &outputs, 0, mtime, &opts)
-            .map_err(Error::Unsupported)?;
-        let payload_at = reference.ftyp.len() as u64 + probe.encoded_len() + 16;
-        let delta = payload_at as i64 - built.copy_start as i64;
-        let (moov, summary) = writer::build_moov_with(&reference, &outputs, delta, mtime, &opts)
-            .map_err(Error::Unsupported)?;
-        src.sequential_hint(true);
-        writer::write_file(
-            out,
-            &reference.ftyp,
-            &moov.to_bytes(),
+        let (built, summary) = write_rebuild(
+            &reference,
+            &templates,
             &src,
-            built.copy_start,
-            built.copy_end,
-            0,
+            &scan,
+            out,
+            &opts,
+            mtime,
             &mut |done, total| {
                 events(&PipelineEvent::Progress {
                     strategy: id,
@@ -416,10 +454,7 @@ impl Strategy for GenericScan {
                 });
                 !ctx.cancelled()
             },
-        )
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(out);
-        })?;
+        )?;
         let unassigned: u64 = scan.unassigned.iter().map(|r| r.end - r.start).sum();
         // What a full recovery holds, for the scorer: the share of the media data placed in a
         // track (zero bytes are padding or never written, not media) and the reference
@@ -451,7 +486,8 @@ impl Strategy for GenericScan {
             if t.kind == TrackKind::Video || built.plans.iter().any(|p| p.ref_track == ti) {
                 continue;
             }
-            if t.handler.0 == *b"soun" {
+            // A guessed audio layout that found nothing is not a loss.
+            if t.handler.0 == *b"soun" && settings.source.kind != SettingsKind::InBand {
                 let name = crate::diagnose::codec_name(t.codec);
                 let why = match &t.codec.0 {
                     b"apac" => {
@@ -482,11 +518,11 @@ impl Strategy for GenericScan {
                 ),
             ));
         }
-        let mut notes = scan.notes.clone();
+        notes.extend(scan.notes.iter().cloned());
         notes.extend(size_note);
         notes.push(format!(
             "codec settings from {} (scanner: {})",
-            clip.display(),
+            settings.source.description,
             scanner.name()
         ));
         if built.damaged > 0 {
@@ -516,8 +552,81 @@ impl Strategy for GenericScan {
             dropped_bytes: unassigned,
             detail: None,
             notes,
+            settings: Some(Box::new(settings.source.clone())),
         }))
     }
+}
+
+/// The NAL unit configuration of the reference's video, `None` for ProRes and AV1.
+fn video_codec(reference: &Reference) -> Result<Option<VideoCodec>> {
+    let vt = reference
+        .video_track()
+        .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?;
+    if self_delimiting(vt.codec) {
+        return Ok(None);
+    }
+    let vf = vt.video.as_ref();
+    VideoCodec::from_config(
+        vt.codec,
+        vf.and_then(|v| v.config_kind),
+        vf.map_or(&[][..], |v| &v.config),
+    )
+    .map(Some)
+    .map_err(|e| unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e))
+}
+
+/// Writes `ftyp + moov + mdat` for a scan: the sample tables, the video timing at the
+/// reference's mean frame rate, and the payload copied from `src`. `progress` returns false
+/// to cancel.
+#[allow(clippy::too_many_arguments)]
+pub fn write_rebuild<R: ReadAt + ?Sized>(
+    reference: &Reference,
+    templates: &[TrackTemplate],
+    src: &R,
+    scan: &ScanOutput,
+    out: &Path,
+    opts: &MoovOptions,
+    mtime: u64,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<(Built, writer::MoovSummary)> {
+    let codec = video_codec(reference)?;
+    let built = build_output(reference, templates, codec.as_ref(), src, scan)?;
+    // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
+    // not its most common frame duration.
+    let exact_video = exact_rate(&reference.tracks[built.video_index]);
+    let outputs: Vec<TrackOutput> = built
+        .plans
+        .iter()
+        .map(|p| TrackOutput {
+            ref_track: match &exact_video {
+                Some(v) if p.ref_track == built.video_index => v,
+                _ => &reference.tracks[p.ref_track],
+            },
+            plan: p,
+            video: (p.ref_track == built.video_index).then_some(&built.timing),
+        })
+        .collect();
+    let (probe, _) =
+        writer::build_moov_with(reference, &outputs, 0, mtime, opts).map_err(Error::Unsupported)?;
+    let payload_at = reference.ftyp.len() as u64 + probe.encoded_len() + 16;
+    let delta = payload_at as i64 - built.copy_start as i64;
+    let (moov, summary) = writer::build_moov_with(reference, &outputs, delta, mtime, opts)
+        .map_err(Error::Unsupported)?;
+    src.sequential_hint(true);
+    writer::write_file(
+        out,
+        &reference.ftyp,
+        &moov.to_bytes(),
+        src,
+        built.copy_start,
+        built.copy_end,
+        0,
+        progress,
+    )
+    .inspect_err(|_| {
+        let _ = std::fs::remove_file(out);
+    })?;
+    Ok((built, summary))
 }
 
 /// A copy of the reference video track whose timescale and frame duration give its mean
