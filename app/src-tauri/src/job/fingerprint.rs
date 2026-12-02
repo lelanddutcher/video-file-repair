@@ -111,7 +111,9 @@ pub fn adopt_from_siblings(members: &[Member<'_>]) -> Vec<Option<String>> {
                     .filter(|&&j| j != i)
                     .map(|&j| &members[j])
                     .filter(|o| !is_unknown(o.own))
-                    .filter(|o| is_unknown(me.own) || o.own.starts_with(maker))
+                    .filter(|o| {
+                        is_unknown(me.own) || (o.own.starts_with(maker) && o.mode.is_some())
+                    })
                     .map(|o| shown(o.own, o.mode))
                     .collect();
                 if shown_names.len() == 1 {
@@ -247,6 +249,7 @@ mod tests {
         };
         let got = adopt_from_siblings(&[
             m("Insta360 camera", Some("H.264 2880 × 2880 29.97p")),
+            m("Insta360 camera", None),
             m("Insta360 camera", None),
         ]);
         assert_eq!(
