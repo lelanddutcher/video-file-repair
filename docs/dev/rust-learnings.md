@@ -244,7 +244,7 @@ Notes from adding the profile bank, hybrid references and damage handling.
   off and the NAL check fails. Sample `i + 1` starts `round_up(size_i, 8)` after sample `i`.
   Family A hid the bug because its data happens to start at 0 mod 8.
 - **`tmcd` is time of day.** The first timecode counter divided by the frame rate is the
-  local time when recording started (it matched the file name `H241221_134042` to the
+  local time when recording started (it matched the file name `H010203_040506` to the
   second). It is a 32-bit frame count, so it measures lost frames exactly.
 - **The record frame counter is 7 bits** (byte `0x54` of each 128-byte record, `& 0x7f`). It
   wraps every 128 frames; combine it with a byte-count estimate to pick the wrap.
@@ -455,7 +455,7 @@ Notes from making the engine survive hostile input and hostile environments.
   small remainder. Rounding to 15 minutes accepts everything (any value is within 7.5 min of
   a quarter hour), so it is not a check at all.
 - Canon timecode in `tmcd` is usually the camera clock (frames / real fps = time of day), but
-  some clips use a preset timecode (LAD18029: 6 h 51 min off). The per-frame records and
+  some clips use a preset timecode (ABC18029: 6 h 51 min off). The per-frame records and
   `tdmt` hold no date.
 - Do not use a carved file's own modification time: it is the time it was extracted.
 
@@ -515,7 +515,7 @@ no clip fits. Nothing new was needed in the repair path.
 ### Things learned
 
 - **A 0-byte entry can still be named.** It has no first cluster, so the scan cannot tie it to a
-  recording. But Canon XF names hold the start time (`…H241214_142223…`), and the recording's first
+  recording. But Canon XF names hold the start time (`…H010203_142223…`), and the recording's first
   `tmcd` counter divided by the frame rate is the same time of day (6202965 / 119.88 = 14:22:23.4).
   A unique match within 2 s names the copy after the original file, which also gives the repaired
   MP4 the right creation time instead of the scan time.
@@ -566,7 +566,7 @@ camera clip from the same body, then delete the `.DAT` (deleted entry) or trunca
   same rule, put it where both already read the result.
 - A match must be unique both ways: one entry for the recording, and one open recording for the
   entry. Checking only one side named two copies of the same recording after one entry.
-- The match also accepts the entry's creation time when the name has no time (`LAD12345.DAT`).
+- The match also accepts the entry's creation time when the name has no time (`ABC12345.DAT`).
 
 ### Passing engine data through the page
 

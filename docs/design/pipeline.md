@@ -521,10 +521,10 @@ that holds it exactly (30000 and 1001 for 29.97); the writer writes that timesca
 
 ## 10. Verification (2026-11-27)
 
-- Canon: `footagefix fix` and `footagefix repair` on 2 `.DAT`s per family (A: LAD37708, LAD39659;
-  B: LAD12203, LAD33743; C: B_0004C544…, A_0037C773…): frames = index, full decode clean,
+- Canon: `footagefix fix` and `footagefix repair` on 2 `.DAT`s per family (A: ABC37708, ABC39659;
+  B: ABC12203, ABC33743; C: B_0004C544…, A_0037C773…): frames = index, full decode clean,
   every audio track within one frame. `fix` picks `canon_repi` and stops (complete). A 32 GB
-  R3 `.DAT` (LAD33835): diagnosis 0.98 s, `fix` 123 s, 16,383 frames = index, sampled decode
+  R3 `.DAT` (ABC33835): diagnosis 0.98 s, `fix` 123 s, 16,383 frames = index, sampled decode
   clean.
 - Card image: a FAT32 image holding a `.DAT` → carved, repaired with `builtin_profile`.
 - General corpus (`corpus-general`, 1,395 files, < 1 s each): all healthy MP4/MOV originals

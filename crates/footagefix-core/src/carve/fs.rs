@@ -501,11 +501,11 @@ pub(crate) mod tests {
 
     #[test]
     fn dos_times() {
-        // 2024-12-21 13:40:42 plus 1.99 s of 10 ms units.
-        let date = (44 << 9) | (12 << 5) | 21;
-        let time = (13 << 11) | (40 << 5) | 21;
-        assert_eq!(dos_time(date, time, 0), Some(1_734_788_442));
-        assert_eq!(dos_time(date, time, 199), Some(1_734_788_443));
+        // 2001-02-03 04:05:06 plus 1.99 s of 10 ms units.
+        let date = (21 << 9) | (2 << 5) | 3;
+        let time = (4 << 11) | (5 << 5) | 3;
+        assert_eq!(dos_time(date, time, 0), Some(981_173_106));
+        assert_eq!(dos_time(date, time, 199), Some(981_173_107));
         assert_eq!(dos_time(0, 0, 0), None);
         assert_eq!(dos_time(date, 24 << 11, 0), None);
         assert_eq!(exfat_offset(0x00), None);
@@ -516,9 +516,9 @@ pub(crate) mod tests {
     #[test]
     fn fat32_entry_times() {
         let mut e = [0u8; 32];
-        e[0..11].copy_from_slice(b"LAD12345DAT");
+        e[0..11].copy_from_slice(b"ABC12345DAT");
         e[11] = 0x20;
-        let date: u16 = (42 << 9) | (4 << 5) | 24;
+        let date: u16 = (21 << 9) | (2 << 5) | 3;
         let time: u16 = (10 << 11) | (22 << 5) | 16;
         e[13] = 100;
         e[14..16].copy_from_slice(&time.to_le_bytes());
@@ -526,7 +526,7 @@ pub(crate) mod tests {
         e[22..24].copy_from_slice(&(time + 4).to_le_bytes());
         e[24..26].copy_from_slice(&date.to_le_bytes());
         let (d, _) = &parse_fat32_dir(&e)[0];
-        let local = crate::layout::days_from_civil(2022, 4, 24) * 86_400 + 37_352;
+        let local = crate::layout::days_from_civil(2001, 2, 3) * 86_400 + 37_352;
         assert_eq!(
             d.created,
             Some(FsTime {
@@ -609,9 +609,9 @@ pub(crate) mod tests {
     #[test]
     fn exfat_lists_live_deleted_and_empty_entries() {
         let entries = vec![
-            exfat_set("A_0001C001_LAD04.MP4", 10, 50_000, false, false),
-            exfat_set("A_0001C002_LAD04.DAT", 0, 0, false, false),
-            exfat_set("LAD12345.DAT", 40, 67_108_864, false, true),
+            exfat_set("A_0001C001_ABC04.MP4", 10, 50_000, false, false),
+            exfat_set("A_0001C002_ABC04.DAT", 0, 0, false, false),
+            exfat_set("ABC12345.DAT", 40, 67_108_864, false, true),
         ];
         let img = exfat_image(&entries, 0, 512 * 1024);
         let vols = find_volumes(img.as_slice());
@@ -625,9 +625,9 @@ pub(crate) mod tests {
             names,
             [
                 "/DCIM",
-                "/DCIM/A_0001C001_LAD04.MP4",
-                "/DCIM/A_0001C002_LAD04.DAT",
-                "/DCIM/LAD12345.DAT"
+                "/DCIM/A_0001C001_ABC04.MP4",
+                "/DCIM/A_0001C002_ABC04.DAT",
+                "/DCIM/ABC12345.DAT"
             ]
         );
         let del = &v.entries[3];
@@ -685,12 +685,12 @@ pub(crate) mod tests {
     fn fat32_parses_long_short_and_deleted_names() {
         let mut d = Vec::new();
         d.extend(fat_short(b"CARD       ", 0x08, 0, 0)); // volume label
-        d.extend(fat_lfn(0x41, "LAD00001.MP4"));
-        d.extend(fat_short(b"LAD00001MP4", 0x20, 0x0001_0005, 1234));
-        let mut l = fat_lfn(0x41, "LAD00002.DAT");
+        d.extend(fat_lfn(0x41, "ABC00001.MP4"));
+        d.extend(fat_short(b"ABC00001MP4", 0x20, 0x0001_0005, 1234));
+        let mut l = fat_lfn(0x41, "ABC00002.DAT");
         l[0] = 0xe5;
         d.extend(l);
-        let mut s = fat_short(b"LAD00002DAT", 0x20, 9, 0);
+        let mut s = fat_short(b"ABC00002DAT", 0x20, 9, 0);
         s[0] = 0xe5;
         d.extend(s);
         let mut s = fat_short(b"OLD     DAT", 0x20, 7, 0);
@@ -699,7 +699,7 @@ pub(crate) mod tests {
         d.extend(vec![0u8; 32]);
         let got = parse_fat32_dir(&d);
         let names: Vec<&str> = got.iter().map(|(e, _)| e.path.as_str()).collect();
-        assert_eq!(names, ["LAD00001.MP4", "LAD00002.DAT", "_LD.DAT"]);
+        assert_eq!(names, ["ABC00001.MP4", "ABC00002.DAT", "_LD.DAT"]);
         assert_eq!(got[0].0.first_cluster, 0x0001_0005);
         assert!(got[1].0.deleted && got[1].0.is_dat());
         assert_eq!(got[2].0.first_cluster, 7);
@@ -724,7 +724,7 @@ pub(crate) mod tests {
         let fat = 32 * 512;
         img[fat + 8..fat + 12].copy_from_slice(&0x0fff_ffffu32.to_le_bytes());
         let heap = (32 + 32) * 512;
-        let e = fat_short(b"LAD00003DAT", 0x20, 4, 0);
+        let e = fat_short(b"ABC00003DAT", 0x20, 4, 0);
         img[heap..heap + 32].copy_from_slice(&e);
         let vols = find_volumes(img.as_slice());
         assert_eq!(vols.len(), 1);
@@ -734,7 +734,7 @@ pub(crate) mod tests {
             (FsKind::Fat32, 4096, heap as u64)
         );
         assert_eq!(v.entries.len(), 1);
-        assert_eq!(v.entries[0].path, "/LAD00003.DAT");
+        assert_eq!(v.entries[0].path, "/ABC00003.DAT");
         assert_eq!(v.entries[0].data_offset, Some(heap as u64 + 2 * 4096));
         assert!(v.is_cluster_boundary(heap as u64 + 4096));
         assert!(!v.is_cluster_boundary(heap as u64 + 512));

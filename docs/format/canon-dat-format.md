@@ -25,7 +25,7 @@ The `.DAT` is byte-for-byte the `mdat` box of the MP4 that the camera would have
 
 - Every healthy Canon MP4 whose body uses `repi` has a `repi` header as the first bytes of its `mdat`
   payload, in the same group pattern as the `.DAT` files from the same body. Example:
-  `100EOSR3/LAD33745.MP4` (R3), mdat payload at 2097168 starts `repi … tmcd`, then `lpcm`, then `vide`,
+  `100EOSR3/ABC33745.MP4` (R3), mdat payload at 2097168 starts `repi … tmcd`, then `lpcm`, then `vide`,
   exactly like `R3-11.DAT` from the same shoot.
 - Every chunk offset in a healthy `moov` points at a sample inside a `repi` group. Bytes between
   chunks are always a `repi` header, padding, or per-frame metadata records (section 5).
@@ -101,7 +101,7 @@ repi vide n=15 (80 B)
 repi vide n=15 …
 ```
 
-Evidence: `LAD39664.MP4` chunk 15 ends at 32750989. 3 pad bytes. Records 32750992–32752911.
+Evidence: `ABC39664.MP4` chunk 15 ends at 32750989. 3 pad bytes. Records 32750992–32752911.
 Next `repi` at 32752912. Next chunk at 32752992 (= 32752912 + 80).
 
 ### Family B — R3 / R5 with LPCM (59.94p)
@@ -115,7 +115,7 @@ repi vide n=30 (140 B)            30 frames, each padded up to a multiple of 8
 
 The MP4 stores the LPCM blob as track `twos`, 2 ch, 16 bit, `stsz` fixed 4, 24024 samples per chunk.
 So one `repi` sample of 96096 bytes becomes 24024 MP4 samples of 4 bytes.
-Evidence: `100EOSR3/LAD33745.MP4`: tmcd chunk at 2097188 (120 B), twos chunk at 2097328 (96096 B),
+Evidence: `100EOSR3/ABC33745.MP4`: tmcd chunk at 2097188 (120 B), twos chunk at 2097328 (96096 B),
 first hvc1 sample at 2193564 = 2097328 + 96096 + 140.
 
 ### Family C — R5 Mark II (119.88p in all 15 corpus DATs)
@@ -132,15 +132,15 @@ repi vide n=60               (260 B)   60 frames back to back, no padding
 ```
 
 The four `lpcm` groups map to the four `ipcm` tracks in order of appearance.
-Evidence: `A_0053C606H260110_114719SP_LAD04.MP4`: chunks at 2097188 (tmcd), 2097448 (cndm),
+Evidence: `A_0053C606H010203_050607SP_ABC04.MP4`: chunks at 2097188 (tmcd), 2097448 (cndm),
 2140488/2212580/2284672/2356764 (ipcm 1–4), 2429096 (hvc1); hvc1 chunk is followed by a 7700-byte gap
-(7680 records + 20-byte `tmcd` header). At 59.94p (`B_0004C468H241109_111632FE_LAD04.MP4`) F = 30
+(7680 records + 20-byte `tmcd` header). At 59.94p (`B_0004C468H010203_040506FE_ABC04.MP4`) F = 30
 and the record block is 3840 B.
 
 ### Padding rule (exact)
 
 - Families A, B, B′: each `vide` sample occupies `round_up(size, 8)` bytes. The rule is on the size,
-  not the absolute offset. Proof: in `LAD33745.MP4` every video sample starts at offset ≡ 4 (mod 8).
+  not the absolute offset. Proof: in `ABC33745.MP4` every video sample starts at offset ≡ 4 (mod 8).
 - Pad bytes are stale buffer data (for example `0004bbd926`), not zeros. Ignore them.
 - Families B″, C, C′: no padding.
 - `tmcd`, `lpcm`, `aac `, `tdmt` samples are never padded. The next `repi` follows the last sample directly.
@@ -190,7 +190,7 @@ only when the assertion fails.
 - **No 4 GB splitting.** Bodies write one file (largest `.DAT` 35.2 GiB; healthy MP4s use `co64`).
 - **Header reservation** varies: mdat payload starts at 2097168 (2 MiB) in R3/R5 II, 2621456
   (2.5 MiB) for long R5 II/R6 II clips, and 262160–1572880 for R5/R6/C70/C80. The space is filled by
-  `moov` itself or by a `free` box (`LAD39664.MP4`: `free` 2012954 B). It does not affect the payload.
+  `moov` itself or by a `free` box (`ABC39664.MP4`: `free` 2012954 B). It does not affect the payload.
   A repair tool can use any `mdat` offset, because padding is relative to sample size.
 - R3 ALL-I video has no `stss`/`ctts` (every frame is a sync frame). R5, R6 II and R5 II use Long GOP
   and need `stss` and `ctts`.
@@ -275,8 +275,8 @@ They carry no Canon `hvcC` and cannot be used.
 | DATs | Usable reference |
 |---|---|
 | Family A (all 10) | `100EOSR3/*.MP4` in the same folder (R3, 4096×2160 29.97p, video only) |
-| `R3-11.DAT` (R3 + LPCM) | an R3 59.94p + LPCM original from the same shoot (`100EOSR3/LAD33745.MP4`) |
+| `R3-11.DAT` (R3 + LPCM) | an R3 59.94p + LPCM original from the same shoot (`100EOSR3/ABC33745.MP4`) |
 | Family B R5 (all 10) | **none in folder** (AV1/hev1 re-encodes). Need an original R5 HEVC 59.94p + LPCM clip. The re-encodes say 4096×2160; the DAT's first 8 frames of each group checked are all IDR (NAL type 19), so probably ALL-I. No such original was found in the corpus (the 49 R5 HEVC 59.94p originals all use AAC and Long GOP) |
-| Family C (13) | neighbouring `*_LAD04.MP4` (R5 II), but check F: some neighbours are 59.94p while the DAT is 119.88p |
+| Family C (13) | neighbouring `*_ABC04.MP4` (R5 II), but check F: some neighbours are 59.94p while the DAT is 119.88p |
 | `R5II-01`, `R5II-02` | neighbours are AV1 re-encodes; use any original R5 II 4K 119.88p clip |
 | `R5II-03`, `R5II-07` | no MP4 in folder; same as above |

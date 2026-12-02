@@ -29,9 +29,9 @@ fn no_decode() -> ScoreOptions {
 #[test]
 fn canon_dat_goes_through_canon_repi() {
     let dir = tempfile::tempdir().unwrap();
-    let dat = dir.path().join("LAD00001.DAT");
+    let dat = dir.path().join("ABC00001.DAT");
     std::fs::write(&dat, common::dat(3, 2)).unwrap();
-    let reference = dir.path().join("LAD00002.MP4");
+    let reference = dir.path().join("ABC00002.MP4");
     std::fs::write(&reference, common::reference(2, &common::dat(2, 2)[16..])).unwrap();
     let before = std::fs::read(&dat).unwrap();
 
@@ -55,7 +55,7 @@ fn canon_dat_goes_through_canon_repi() {
     assert_eq!(r.winner, Some(StrategyId::CanonRepi));
     let rec = r.recovered.as_ref().unwrap();
     assert_eq!(rec.video_frames, 18);
-    assert!(out.join("LAD00001_repaired.MP4").is_file());
+    assert!(out.join("ABC00001_repaired.MP4").is_file());
     assert_eq!(std::fs::read(&dat).unwrap(), before);
     // The early stop skipped the built-in profile.
     assert!(r.repair.is_some());

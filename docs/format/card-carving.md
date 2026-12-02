@@ -86,7 +86,7 @@ scanner reads its boot sector, FAT and directories. It never needs them, but the
 - **Names**: a recording whose start is where a `.DAT` entry's first cluster points gets that
   entry's name, live or deleted (`file_match: first_cluster`). A 0-byte entry has no first
   cluster, so it is matched by time instead (`file_match: start_time`): the time in its Canon
-  name (`…H241221_134042…`), or else its creation time, must equal the time of day of the
+  name (`…H010203_040506…`), or else its creation time, must equal the time of day of the
   recording's first timecode counter within 2 s. Only a match that is unique both ways counts;
   two candidates on either side leave the recording unnamed.
 - **Times**: the entry's creation and modification times (exFAT adds a time zone).

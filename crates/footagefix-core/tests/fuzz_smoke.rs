@@ -85,7 +85,7 @@ fn walker_and_layout_survive_mutated_dats() {
         let Ok(index) = repi::walk(&d, &mut |_| true) else {
             continue;
         };
-        let lay = layout::analyze(&d, &index, "A_0002D054H241221_134042C0_LAD04.DAT");
+        let lay = layout::analyze(&d, &index, "A_0002D054H010203_040506C0_ABC04.DAT");
         let _ = timeline::build(&d, &index, &lay);
         let _ = inspect::inspect_index(Path::new("x.DAT"), &d, &index);
     }
@@ -140,7 +140,7 @@ fn repair_plan_survives_mutated_dats_and_references() {
     let reference = common::reference(2, &common::dat(2, 2)[16..]);
     let seed = common::dat(3, 2);
     let mut rng = Rng(0x0123_4567_89ab_cdef);
-    let path = Path::new("A_0002D054H241221_134042C0_LAD04.DAT");
+    let path = Path::new("A_0002D054H010203_040506C0_ABC04.DAT");
     let opts = RepairOptions::default();
     for i in 0..iters() {
         let d = mutate(&mut rng, &seed);

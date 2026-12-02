@@ -1225,8 +1225,8 @@ mod tests {
     #[test]
     fn names_are_safe_and_unique() {
         assert_eq!(
-            safe_stem("/XFVC/A_0001C809H241214_1422235Q_LAD04.DAT").as_deref(),
-            Some("A_0001C809H241214_1422235Q_LAD04")
+            safe_stem("/XFVC/A_0001C809H010203_1422235Q_ABC04.DAT").as_deref(),
+            Some("A_0001C809H010203_1422235Q_ABC04")
         );
         assert_eq!(safe_stem("/DCIM/_AD1234.DAT").as_deref(), Some("_AD1234"));
         assert_eq!(safe_stem("/a/.DAT").as_deref(), None);
@@ -1278,8 +1278,8 @@ mod tests {
             is_device: false,
             volumes: Vec::new(),
             recordings: vec![
-                recovered(100, Some("/DCIM/A_0001C002H220424_102233C0.DAT")),
-                recovered(200, Some("/DCIM2/A_0001C002H220424_102233C0.DAT")),
+                recovered(100, Some("/DCIM/A_0001C002H010203_102233C0.DAT")),
+                recovered(200, Some("/DCIM2/A_0001C002H010203_102233C0.DAT")),
                 recovered(300, None),
             ],
             clips: Vec::new(),
@@ -1291,16 +1291,16 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let p = |i: usize| recording_path(dir.path(), &report, &report.recordings[i]);
-        assert_eq!(p(0), dir.path().join("A_0001C002H220424_102233C0.DAT"));
+        assert_eq!(p(0), dir.path().join("A_0001C002H010203_102233C0.DAT"));
         assert_eq!(p(1), dir.path().join("recovered_200.DAT"));
         assert_eq!(p(2), dir.path().join("recovered_300.DAT"));
         // The hint keeps the original name, so the repair can read the time from it.
         assert_eq!(
             carve::hint_for(&report.recordings[0]).name.as_deref(),
-            Some("A_0001C002H220424_102233C0.DAT")
+            Some("A_0001C002H010203_102233C0.DAT")
         );
         std::fs::write(p(0), b"x").unwrap();
-        assert_eq!(p(0), dir.path().join("A_0001C002H220424_102233C0 (2).DAT"));
+        assert_eq!(p(0), dir.path().join("A_0001C002H010203_102233C0 (2).DAT"));
     }
 
     #[cfg(unix)]

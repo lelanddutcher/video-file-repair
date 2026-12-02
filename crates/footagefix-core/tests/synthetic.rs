@@ -309,20 +309,20 @@ fn explains_inputs_that_are_not_repairable() {
 #[test]
 fn creation_time_comes_from_the_canon_file_name() {
     let dir = tempfile::tempdir().unwrap();
-    let dat_path = dir.path().join("A_0002D054H241221_134042C0_LAD04.DAT");
+    let dat_path = dir.path().join("A_0002D054H010203_040506C0_ABC04.DAT");
     write(&dat_path, &common::dat(2, 2));
     let ref_path = dir.path().join("ref.MP4");
     write(&ref_path, &common::reference(2, &common::dat(2, 2)[16..]));
     let out = dir.path().join("out.MP4");
     let report = repair(&dat_path, &ref_path, &out).unwrap();
-    // 2024-12-21 13:40:42 local. The file's mtime is "now", so no time zone can be inferred
+    // 2001-02-03 04:05:06 local. The file's mtime is "now", so no time zone can be inferred
     // and the local time is written as is.
-    assert_eq!(report.creation_time, Some(1_734_788_442));
+    assert_eq!(report.creation_time, Some(981_173_106));
     assert!(report.creation_time_source.contains("file name"));
     let parsed = Reference::open(&out).unwrap();
     let mvhd = parsed.moov.child(b"mvhd").unwrap().payload().unwrap();
     let h = tables::TimedHeader::parse(mvhd, 4).unwrap();
-    assert_eq!(h.creation_time, 1_734_788_442 + tables::MP4_EPOCH_OFFSET);
+    assert_eq!(h.creation_time, 981_173_106 + tables::MP4_EPOCH_OFFSET);
 }
 
 #[test]

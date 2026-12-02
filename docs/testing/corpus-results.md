@@ -170,7 +170,7 @@ output's streams. Repair time includes the index walk, the frame analysis and th
   only in the finished file's track header (`tkhd` matrix). A `.DAT` has no track header.
 - **Seen in:** the frame checks of `R3-01` (both modes, no clip in its folder) and
   `R3-03` (builtin mode). Any vertical recording repaired with the built-in settings is
-  affected. In auto mode with a vertical neighbour clip (`LAD37394.MP4`, rotation 90), the output
+  affected. In auto mode with a vertical neighbour clip (`ABC37394.MP4`, rotation 90), the output
   plays upright, because the clip's matrix is copied.
 - **Tried:** compared the first per-frame record of 6 upright and 13 rotated R3 clips
   (a research script, not in git). No byte is constant within each group and
