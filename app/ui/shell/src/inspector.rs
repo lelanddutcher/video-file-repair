@@ -1,0 +1,285 @@
+//! The inspector: the selected file's outcome card, then Overview, Strategies and Log. The
+//! score out of 1000 appears here only.
+
+use job_protocol::{FileDetail, FileId, Preview, Status};
+use leptos::prelude::*;
+
+use crate::config::AppConfig;
+use crate::icons::{self, icon};
+use crate::model;
+use crate::store::Store;
+use crate::tauri;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Overview,
+    Strategies,
+    Log,
+}
+
+#[derive(serde::Serialize)]
+struct Id {
+    id: FileId,
+}
+
+#[derive(serde::Serialize)]
+struct Ids {
+    ids: Vec<FileId>,
+}
+
+#[component]
+pub fn Inspector() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let cfg = expect_context::<AppConfig>();
+    let tab = RwSignal::new(Tab::Overview);
+    let detail: RwSignal<Option<FileDetail>> = RwSignal::new(None);
+    let previews: RwSignal<Vec<Preview>> = RwSignal::new(Vec::new());
+
+    // The selected row's status: a new status reloads the detail.
+    let key = Memo::new(move |_| {
+        let id = store.selected.get()?;
+        let row = store.row(id)?;
+        Some((id, row.with(|r| r.status)))
+    });
+    Effect::new(move |_| {
+        let Some((id, status)) = key.get() else {
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            let d: Option<FileDetail> = tauri::invoke("file_detail", &Id { id })
+                .await
+                .unwrap_or(None);
+            if store.selected.get_untracked() == Some(id) {
+                detail.set(d);
+            }
+        });
+        previews.set(Vec::new());
+        if status.is_outcome() && status != Status::Failed {
+            leptos::task::spawn_local(async move {
+                let p: Vec<Preview> = tauri::invoke("file_previews", &Id { id })
+                    .await
+                    .unwrap_or_default();
+                if store.selected.get_untracked() == Some(id) {
+                    previews.set(p);
+                }
+            });
+        }
+    });
+
+    let row = move || {
+        store
+            .selected
+            .get()
+            .and_then(|id| store.row(id))
+            .map(|r| r.get())
+    };
+
+    let head = move || {
+        row().map(|r| {
+            let folder = r.folder.clone();
+            view! {
+                <div class="ih"><div><div class="in">{r.name.clone()}</div><div class="ip">{folder}</div></div>
+                    <button class="xb" title="Close (Esc)" on:click=move |_| store.selected.set(None)>{icon(icons::X, "")}</button>
+                </div>
+            }
+        })
+    };
+
+    let card = move || {
+        let r = row()?;
+        let d = detail.get();
+        let o = d.as_ref().and_then(|d| d.outcome.clone());
+        let st = r.status;
+        let title = match st {
+            Status::Recovered if r.note.is_some() => "Mostly recovered".to_string(),
+            Status::Recovered => "Fully recovered".to_string(),
+            Status::Partly => "Partly recovered".to_string(),
+            Status::Repairing => format!("Repairing {}%", (r.progress * 100.0).round() as u32),
+            s => s.label().to_string(),
+        };
+        let spin = if icons::spins(st) { "spin" } else { "" };
+        let score = o.as_ref().and_then(|o| o.score).filter(|_| st.is_outcome());
+        let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
+        let range = o.as_ref().and_then(|o| {
+            let rec = o.recovered_seconds?;
+            let skipped: f64 = o.lost.iter().filter_map(|l| l.seconds).sum();
+            Some((rec, skipped))
+        });
+        Some(view! {
+            <div class="res" style=format!("--oc:{}", icons::status_color(st))>
+                <div class="rt">{icon(icons::status_icon(st), spin)}{title}</div>
+                {score.map(|s| view! { <div class="rs"><b>{s}</b><span>"/ 1000"</span></div> })}
+                {range.filter(|_| st.is_outcome()).map(|(rec, skipped)| view! {
+                    <div class="rl">{format!("{rec:.2} s recovered")}
+                        {(skipped > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{format!("{skipped:.1} s skipped")}</em> })}
+                    </div>
+                })}
+                {lost.into_iter().filter(|l| l.from.is_some()).take(3).map(|l| view! {
+                    <div class="rl">{format!("{:.2} – {:.2} s", l.from.unwrap_or(0.0), l.to.unwrap_or(0.0))}
+                        "\u{a0}\u{a0}"<em>{l.seconds.map(|s| format!("{s:.1} s lost")).unwrap_or_default()}</em></div>
+                }).collect_view()}
+                {r.note.clone().map(|n| view! { <div class="rn">{icon(icons::INFO, "")}{n}</div> })}
+                <div class="lead">{r.line.clone()}</div>
+            </div>
+        })
+    };
+
+    let tabs = move || {
+        [(Tab::Overview, "Overview"), (Tab::Strategies, "Strategies"), (Tab::Log, "Log")]
+            .into_iter()
+            .map(|(t, l)| view! { <button class:on=move || tab.get() == t on:click=move |_| tab.set(t)>{l}</button> })
+            .collect_view()
+    };
+
+    let reveal_label = cfg.reveal_label;
+    let overview = move || {
+        let r = row()?;
+        let d = detail.get()?;
+        let id = r.id;
+        let tags = d
+            .tags
+            .iter()
+            .map(|t| view! { <span>{t.clone()}</span> })
+            .collect_view();
+        let tracks = d
+            .tracks
+            .iter()
+            .map(|t| {
+                let (ic, name) = if t.kind == "video" { (icons::VIDEO, "Video") } else { (icons::AUDIO, "Audio") };
+                let state = match t.state.as_str() {
+                    "ok" => Some((icons::FULL, "var(--c-full)")),
+                    "partly" => Some((icons::PARTLY, "var(--c-partly)")),
+                    "lost" => Some((icons::FAILED, "var(--c-failed)")),
+                    _ => None,
+                };
+                view! {
+                    <div class="trk">{icon(ic, "")}<span class="tn">{name}</span><span class="tv">{t.text.clone()}</span>
+                        {state.map(|(i, c)| view! { <span style=format!("color:{c};display:flex")>{icon(i, "")}</span> })}
+                    </div>
+                }
+            })
+            .collect_view();
+        let pv = move || {
+            let p = previews.get();
+            (!p.is_empty()).then(|| {
+                let figs = p
+                    .into_iter()
+                    .map(|p| {
+                        let img = match p.image {
+                            Some(src) => view! { <img src=src alt=p.label.clone()/> }.into_any(),
+                            None => view! { <div class="nof">"NO FRAME"</div> }.into_any(),
+                        };
+                        view! { <figure>{img}<figcaption><span>{p.label.clone()}</span><span>{model::clock(p.at_seconds)}</span></figcaption></figure> }
+                    })
+                    .collect_view();
+                view! { <div class="sl">"Preview"</div><div class="pv">{figs}</div> }
+            })
+        };
+        let warnings = d
+            .warnings
+            .iter()
+            .map(|w| view! { <div class="warn">{w.clone()}</div> })
+            .collect_view();
+        let error = d.outcome.as_ref().and_then(|o| o.error.clone());
+        let retry = matches!(r.status, Status::Failed | Status::Partly);
+        Some(view! {
+            <div class="sl">"Diagnosis"</div>
+            <div class="dx">{tags}</div>
+            <div class="lead">{d.headline.clone()}" "{d.explanation.clone()}</div>
+            {warnings}
+            {error.map(|e| view! { <div class="sl">"Why it failed"</div><div class="err">{e}</div> })}
+            {(!d.tracks.is_empty()).then(|| view! { <div class="sl">"Tracks"</div> })}
+            {tracks}
+            {pv}
+            <div class="sl">"File"</div>
+            <dl class="kv">
+                <dt>"Camera"</dt><dd>{r.camera.clone()}</dd>
+                <dt>"Format"</dt><dd>{if d.format.is_empty() { "—".to_string() } else { d.format.clone() }}</dd>
+                <dt>"Size"</dt><dd>{model::size_text(r.size)}</dd>
+                <dt>"Length"</dt><dd>{r.seconds.map(model::clock).unwrap_or_else(|| "—".into())}</dd>
+                <dt>"Original"</dt><dd>{d.path.clone()}</dd>
+                {d.clip.clone().map(|c| view! { <dt>"Healthy clip"</dt><dd>{c}</dd> })}
+                {d.output.clone().map(|o| view! { <dt>"Output"</dt><dd>{o}</dd> })}
+            </dl>
+            {d.output_notice.clone().map(|n| view! { <div class="warn">{n}</div> })}
+            <div class="acts">
+                <button class="btn" on:click=move |_| tauri::fire("reveal", Id { id })>{icon(icons::REVEAL, "")}{reveal_label}</button>
+                <button class="btn" on:click=move |_| tauri::fire("open_file", Id { id })>{icon(icons::PLAY, "")}"Open"</button>
+                {retry.then(|| view! {
+                    <button class="btn" on:click=move |_| tauri::fire("job_retry", Ids { ids: vec![id] })>{icon(icons::RETRY, "")}"Retry"</button>
+                })}
+            </div>
+            <div class="safe">{icon(icons::LOCK, "")}"Original untouched · nothing uploaded"</div>
+        })
+    };
+
+    let strategies = move || {
+        let d = detail.get()?;
+        let attempts = d
+            .outcome
+            .as_ref()
+            .map(|o| o.attempts.clone())
+            .unwrap_or_default();
+        if !attempts.is_empty() {
+            let rows = attempts
+                .into_iter()
+                .map(|a| {
+                    let won = a.state == "won";
+                    let w = a.score.unwrap_or(0) as f64 / 10.0;
+                    view! {
+                        <div class="stg" class:win=won>
+                            <div class="sn">{a.label.clone()}{won.then(|| view! { <span class="w">"Used"</span> })}</div>
+                            <div class="ss">{a.score.map(|s| s.to_string()).unwrap_or_else(|| "—".into())}</div>
+                            <div class="sb"><i style=format!("width:{w}%")></i></div>
+                            <div class="why">{a.note.clone()}</div>
+                        </div>
+                    }
+                })
+                .collect_view();
+            return Some(view! { <div class="sl">"Methods tried"</div>{rows} }.into_any());
+        }
+        let rows = d
+            .methods
+            .iter()
+            .map(|m| {
+                let state = match m.state.as_str() {
+                    "ready" => "Will run",
+                    "needsClip" => "Needs a clip",
+                    _ => "Does not apply",
+                };
+                view! {
+                    <div class="stg"><div class="sn">{m.label.clone()}</div><div class="ss" style="font-size:11px">{state}</div>
+                        <div class="why">{m.why.clone()}</div></div>
+                }
+            })
+            .collect_view();
+        Some(view! { <div class="sl">"Planned methods"</div>{rows} }.into_any())
+    };
+
+    let log = move || {
+        let d = detail.get()?;
+        let text = d.log.join("\n");
+        let copy = format!("{}\n\n{}\n\n{}", d.path, text, d.technical);
+        Some(view! {
+            <div class="log">{if text.is_empty() { "Nothing yet.".to_string() } else { text }}</div>
+            <div class="acts"><button class="btn" on:click=move |_| {
+                if let Some(w) = web_sys::window() {
+                    let _ = w.navigator().clipboard().write_text(&copy);
+                }
+            }>"Copy details"</button></div>
+        })
+    };
+
+    view! {
+        {head}
+        {card}
+        <div class="tabs">{tabs}</div>
+        <div class="pane">
+            {move || match tab.get() {
+                Tab::Overview => overview().into_any(),
+                Tab::Strategies => strategies().into_any(),
+                Tab::Log => log().into_any(),
+            }}
+        </div>
+    }
+}

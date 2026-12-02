@@ -1,0 +1,30 @@
+# The FootageFix user interface: Rust compiled to WebAssembly with Leptos, shown in the Tauri
+# web view. Trunk builds it into `app/dist` (Trunk.toml). See docs/dev/rust-learnings.md, "Rust
+# front-end (Leptos)".
+#
+# A workspace of its own: it builds for `wasm32-unknown-unknown`, while the main workspace builds
+# for the desktop. `shell/` is the app-neutral interface (DATfix copies it); this crate only
+# gives it FootageFix's configuration.
+[workspace]
+members = [".", "shell"]
+resolver = "3"
+
+[package]
+name = "footagefix-ui"
+description = "The FootageFix interface (Leptos, WebAssembly)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+# Leptos 0.8 needs Rust 1.88.
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+job-shell = { path = "shell" }
+
+[profile.release]
+# Smaller WebAssembly: optimise for size, one codegen unit, link-time optimisation.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

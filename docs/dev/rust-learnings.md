@@ -150,7 +150,7 @@ argument.
 
 | Path | Holds |
 |---|---|
-| `app/src/` | The page: `main.ts` (state and rendering), `api.ts` (typed command wrappers), `dom.ts` (element builder), `format.ts`, `styles.css`. Plain TypeScript, built by Vite. |
+| `app/ui/` | The page, in Rust (Leptos, WebAssembly), built by Trunk. Until 2026-12-02 it was TypeScript (`app/src/`); see "Rust front-end" below. |
 | `app/src-tauri/src/engine.rs` | The only module that calls `footagefix-core`. Converts engine results and errors into plain-words types. Fix this file when the engine API changes. |
 | `app/src-tauri/src/commands.rs` | The commands. Each moves slow work to `spawn_blocking`, keeps cancel flags and cached `.DAT` indexes. |
 | `app/src-tauri/src/lib.rs` | Builds the app, registers plugins and commands, handles window close. |
@@ -671,3 +671,83 @@ repair pipeline on any file. Notes from building it:
   `clip-chosen`, `repairing`, `done` and `done-bottom`. `FOOTAGEFIX_DEV_SLOW_MS=500` keeps the
   progress bar on screen for small files. A scripted run without a bundle uses `cargo tauri
   build --debug --no-bundle` (a plain `cargo build` loads the page from the dev server).
+
+## Rust front-end: Leptos and WebAssembly (M1, 2026-12-02)
+
+The app's interface is Rust too. It replaced the TypeScript page. Notes from building it.
+
+### Terms
+
+- **WebAssembly (WASM)** is a compact machine code that web views run. `rustc` compiles to it
+  with the target `wasm32-unknown-unknown` (`rustup target add wasm32-unknown-unknown`).
+- **wasm-bindgen** generates the glue between Rust and JavaScript: Rust can call a JavaScript
+  function, and JavaScript can call Rust. `web-sys` and `js-sys` are its ready-made bindings to
+  the browser APIs (DOM, canvas, storage) and to JavaScript's own types (Promise, Object).
+- **Leptos** is a Rust UI framework. A component is a Rust function that returns `view! { … }`
+  (HTML-like markup inside Rust). Its state lives in **signals**: values that remember who read
+  them, and rerun only that code when they change. No virtual DOM, no full re-render.
+- **Trunk** is the build tool. It reads `app/ui/index.html`, compiles the crate to WASM, runs
+  `wasm-bindgen` and `wasm-opt`, hashes the files and writes everything to `app/dist`.
+
+### Choices and why
+
+| Choice | Why |
+|---|---|
+| Leptos 0.8 (client-side rendering, `csr` feature) | The founder chose "all Rust" (SCOPE §7). Leptos keeps concept E's HTML and CSS as they are, and its fine-grained signals update one row without touching the rest. |
+| Trunk, not cargo-leptos | cargo-leptos is built for server rendering; this app has no server. Trunk is one binary (`trunk-aarch64-apple-darwin.tar.gz` from GitHub releases, checked against its `.sha256`), needs no Node, and fetches the matching `wasm-bindgen` itself. |
+| No Tauri wrapper crate (`tauri-sys`, …) | Three bindings are enough (`invoke`, `Channel`, `listen`, about 40 lines in `shell/src/tauri.rs`). Fewer crates to keep in step with Tauri. |
+| Dialogs and "Show in Finder" in Rust commands | The page then needs no plugin JavaScript at all (`job/commands.rs` uses `DialogExt` and `OpenerExt`). |
+| `app/protocol` crate shared by both sides | One Rust type per message. A renamed field breaks both builds at once instead of failing at run time. |
+| `app/ui` is its own Cargo workspace | It builds for `wasm32`; the main workspace builds for the desktop. `cargo clippy --workspace` at the root would otherwise compile Leptos for macOS. |
+| Pure logic in `shell/src/model.rs` | Filter, sort, layout and formats have no web code, so `cargo test` runs them natively in milliseconds. |
+| Node stays, for the Tauri CLI only | `app/package.json` has one dev dependency, `@tauri-apps/cli`, pinned to the Rust crate's minor version. The installed `cargo tauri` was an older minor. |
+
+### Gotchas met
+
+- **CSP: `connect-src 'self'`.** The page was blank inside Tauri and fine in Chrome. wasm-bindgen
+  loads the `.wasm` file with `fetch()`, and the app's CSP allowed `connect-src ipc:` only. Add
+  `'self'`, and `script-src 'self' 'wasm-unsafe-eval'` so the web view may compile WASM. Tauri
+  hashes Trunk's inline loader script into the CSP by itself.
+- **Seeing errors before Rust runs.** There is no web inspector in a scripted run. A 10-line
+  `assets/boot-errors.js` (the only hand-written JavaScript) sends `error`, `unhandledrejection`
+  and `securitypolicyviolation` events to the `dev_report` command, which prints them on stdout.
+  That is how the CSP problem above showed up: `CSP connect-src tauri://localhost/…_bg.wasm`.
+- **Panics.** A Rust panic stops the WASM module. The panic hook calls `invoke` *without
+  awaiting it* (a second binding that returns the Promise): the message leaves at once, while
+  an `async` call would never be polled again.
+- **`window.__TAURI__` needs `app.withGlobalTauri: true`** in `tauri.conf.json`. The bindings
+  use `js_namespace = ["window", "__TAURI__", "core"]`.
+- **`serde_wasm_bindgen` turns maps into JavaScript `Map`s** by default; Tauri wants plain
+  objects. Use `Serializer::json_compatible()`.
+- **A signal read in a broad closure reruns the whole closure.** The shell's main view first
+  read `store.job` (which changes ten times a second during repairs) to know whether the job
+  was empty, so the header, rail and list were rebuilt ten times a second. Read a `Memo` of the
+  one fact you need (`Memo::new(move |_| job.with(|j| j.phase))`); a memo only notifies when its
+  value changes.
+- **Do not make every row subscribe to the layout.** Each row has its own `RwSignal<FileRow>`.
+  The layout memo (filter, sort, group) depends on an `epoch` counter that the store bumps only
+  when a change can move rows (status, camera, length, a new file), so a progress tick redraws
+  one row and never re-sorts.
+- **Leptos 0.8 signals need `Send + Sync` values.** Plain Rust data is fine. JavaScript values
+  (closures, `Function`) are not; hand them to JavaScript with `Closure::forget()` instead.
+- **A `rust-version` mismatch.** Leptos 0.8 needs Rust 1.88. The main workspace says 1.85 (and
+  Cargo's resolver picks dependency versions by it), so the UI keeps its own `rust-version`, and
+  the back-end avoids `let` chains (stable only since 1.88).
+- **macOS throttles a web view that is not frontmost** to about 3 frames a second
+  (`requestAnimationFrame` included). Frame-rate measurements from a scripted run are useless
+  on a CI Mac; measure the page's own work per step instead (`dev.rs`, the synthetic test).
+- **Clippy on WASM:** `cargo clippy --target wasm32-unknown-unknown`. New lints met:
+  `manual_is_multiple_of`, `redundant_closure` on event handlers (`on:mousedown=jump`).
+- **`gen` is a reserved word in edition 2024** (for `gen` blocks). A variable named `gen` fails
+  to parse.
+
+### Dev hooks for the new interface
+
+- `FOOTAGEFIX_DEV_AUTORUN='{"job": {…}}'` drives a job (`app/ui/shell/src/dev.rs`): `roots`,
+  `start`, `resume`, `pauseMs`, `themes` (`["light","dark"]`: every screen in both),
+  `group`, `exportCsv`, `exportJson`, and `synthetic: {"n": 2000, "rate": 150}` (a made-up job,
+  then the scroll test). Each screen prints `FOOTAGEFIX_DEV_REPORT {"screen": …, "theme": …}`.
+- `FOOTAGEFIX_DEV_JOB_DIR` keeps a scripted run's saved job apart from the real one.
+- `FOOTAGEFIX_DEV_WINDOW=1024x700` sets the window size.
+- A run without a bundle: `cd app && npx tauri build --no-bundle`, then copy the ffmpeg
+  sidecars next to `target/release/footagefix-app` as `ffmpeg` and `ffprobe`.

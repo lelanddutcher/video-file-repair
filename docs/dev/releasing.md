@@ -75,12 +75,20 @@ scripts/check-local.sh --windows   # also cargo test on the Windows host
 
 On the Mac it runs, in order:
 
-1. `npm ci && npm run build` in `app/` (front-end typecheck and bundle).
-2. `cargo fmt --all --check`.
-3. `cargo clippy --workspace --all-targets -- -D warnings`.
-4. `cargo test --workspace`.
+1. The Rust interface (`app/ui`, its own Cargo workspace): `cargo fmt --check`, `cargo clippy
+   --target wasm32-unknown-unknown -- -D warnings` and `cargo test` (its pure logic runs
+   natively).
+2. `trunk build --release` in `app/ui`, which writes the page to `app/dist`.
+3. `cargo fmt --all --check`.
+4. `cargo clippy --workspace --all-targets -- -D warnings`.
+5. `cargo test --workspace`.
 
-With `--windows`, it also copies a `git archive` of `HEAD` to the Windows host and runs
+The Mac needs Trunk (`trunk --version`; a release binary from the trunk-rs GitHub releases in
+`~/.cargo/bin`) and `rustup target add wasm32-unknown-unknown`. Trunk downloads the matching
+`wasm-bindgen` and `wasm-opt` on first use.
+
+With `--windows`, it first builds the page, then copies a `git archive` of `HEAD` plus the built
+`app/dist` to the Windows host (the Windows host needs no Trunk) and runs
 `cargo test --workspace` there, at the same time as the Mac checks. Commit first: uncommitted
 changes are not in the archive.
 
@@ -121,13 +129,15 @@ Logs, timings and the release notes go to `dist/<version>.logs/`.
    dav1d and no GPL or non-free part, and the Windows `.exe` files need no mingw DLL.
 3. **Windows, in the background.** It copies a `git archive` of the commit, the Windows
    sidecars and `scripts/windows-build.ps1` to the Windows host. There, `windows-build.ps1`
-   unpacks the source, runs `npx tauri build --target x86_64-pc-windows-msvc` with
-   `tauri.ffmpeg.conf.json`, and checks the installers: a 7-Zip listing of the setup `.exe`
+   unpacks the source (with `app/dist`, built once on the Mac by Trunk before this step), runs
+   `npx tauri build --target x86_64-pc-windows-msvc` with `tauri.ffmpeg.conf.json` and
+   `tauri.prebuilt.conf.json` (which skips the page build), and checks the installers: a 7-Zip listing of the setup `.exe`
    and an administrative unpack (`msiexec /a`) of the `.msi` must each contain `ffmpeg.exe`,
    `ffprobe.exe` and `THIRD_PARTY_NOTICES.md`. It then builds the CLI and zips it. The Mac
    copies the three files back.
-4. **macOS, at the same time.** `npm ci`, then `CI=true npx tauri build --target
-   universal-apple-darwin --config src-tauri/tauri.ffmpeg.conf.json`. `CI=true` skips the
+4. **macOS, at the same time.** `npm ci` (only the Tauri command-line tool), then `CI=true npx
+   tauri build --target universal-apple-darwin --config src-tauri/tauri.ffmpeg.conf.json
+   --config src-tauri/tauri.prebuilt.conf.json`. `CI=true` skips the
    Finder layout script of the `.dmg` step, which needs an automation permission; the `.dmg`
    is plain but valid. The bundle step is retried up to three times. Then the CLI for both Mac
    architectures.

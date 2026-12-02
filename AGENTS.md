@@ -61,8 +61,8 @@ Windows build host). `scripts/release-local.sh` builds a release. See `docs/dev/
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd app && npm ci && npm run build      # front-end typecheck + bundle
-cd app && cargo tauri dev              # run the desktop app
+cd app/ui && trunk build --release     # the Rust interface (Leptos/WebAssembly) into app/dist
+cd app && npm ci && npx tauri dev      # run the desktop app (Trunk serves app/ui)
 ```
 
 The app has dev hooks for scripted runs and screenshots (`FOOTAGEFIX_DEV_AUTORUN`,
@@ -83,7 +83,8 @@ The app has dev hooks for scripted runs and screenshots (`FOOTAGEFIX_DEV_AUTORUN
   the strategies; `scan/` finds samples in a file with no index; `repi.rs`/`repair.rs` are the
   Canon `.DAT` engine; `carve.rs` scans card images.
 - `crates/footagefix` — the `footagefix` CLI.
-- `app/` — the Tauri desktop app (Canon `.DAT` flow today).
+- `app/` — the Tauri desktop app: `src-tauri` (Rust back-end, `job/` model), `ui` (Rust
+  interface: Leptos compiled to WebAssembly), `protocol` (types both share).
 - `tools/` — throwaway research scripts (Python, run with `python3 -I`).
 - `scripts/` — release helpers.
 - `docs/` — format notes, design, research, test results.

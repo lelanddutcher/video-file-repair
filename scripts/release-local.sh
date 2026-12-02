@@ -68,7 +68,7 @@ cd "$ROOT"
 
 # ---- 1. Preflight: clean tree, versions, tools ---------------------------------------------
 step "Preflight"
-need git cargo rustup npm jq lipo hdiutil shasum python3 x86_64-w64-mingw32-objdump
+need git cargo rustup npm trunk jq lipo hdiutil shasum python3 x86_64-w64-mingw32-objdump
 [ -z "$(git status --porcelain)" ] || { git status --short; die "the working tree is not clean; commit or stash first"; }
 SHA="$(git rev-parse HEAD)"
 SHORT="$(git rev-parse --short=7 HEAD)"
@@ -162,6 +162,11 @@ rm -f app/src-tauri/binaries/ff*-*
 cp -p "$CACHE/$MAC_TARGET"/ff*-* app/src-tauri/binaries/
 chmod 755 app/src-tauri/binaries/*
 
+# ---- 2b. The web page (Rust interface, WebAssembly), built once for both systems ----------
+step "Web page (trunk build)"
+gate_wait
+timed "web page (trunk build)" - build_web
+
 # ---- 3. Windows, on the build host, in the background ---------------------------------------
 windows_build() {
   local t0
@@ -204,7 +209,7 @@ mac_app() {
   # permission). The .dmg is plain but valid. bundle_dmg.sh fails now and then; retry.
   local attempt
   for attempt in 1 2 3; do
-    (cd app && CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json) && break
+    (cd app && CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json) && break
     [ $attempt -lt 3 ] || die "tauri build failed 3 times"
     echo "tauri build failed (attempt $attempt of 3); retrying"
     hdiutil info | awk '/^\/dev\/disk/ && /Apple_HFS/ {print $1}' | xargs -n1 hdiutil detach -force 2>/dev/null || true

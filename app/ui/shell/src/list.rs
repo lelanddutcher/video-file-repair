@@ -1,0 +1,321 @@
+//! The List view: a virtual table. Only the items on screen (plus a margin) exist in the
+//! page; each is placed at its offset inside a spacer as tall as the whole list. Scrolling
+//! changes one signal (`scroll_top`); the visible range follows by binary search.
+//!
+//! Each row reads its own row signal, so a progress update redraws that row only.
+//! Beside the scrollbar, a canvas marks problem rows (Failed, Partly, Needs clip, Unsupported,
+//! Repairing) along the whole list; a click or drag on it jumps there.
+
+use job_protocol::{FileId, Status};
+use leptos::html;
+use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+
+use crate::icons::{self, icon};
+use crate::model::{self, GroupHead, HEAD_H, Item, SortKey, cycle_sort};
+use crate::store::Store;
+use crate::{Derived, tauri};
+
+const OVERSCAN: f64 = 8.0 * model::ROW_H;
+
+#[component]
+pub fn List() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let d = expect_context::<Derived>();
+
+    let measure = move || {
+        if let Some(w) = store.wall.get_untracked() {
+            store.viewport.set(w.client_height() as f64);
+            store.scroll_top.set(w.scroll_top() as f64);
+        }
+    };
+    Effect::new(move |_| {
+        if store.wall.get().is_some() {
+            measure();
+        }
+    });
+    let resize = window_event_listener(leptos::ev::resize, move |_| measure());
+    on_cleanup(move || resize.remove());
+
+    // When the filter or grouping changes, go back to the top.
+    Effect::new(move |prev: Option<()>| {
+        let _ = (
+            store.status_filter.get(),
+            store.query.get(),
+            store.camera_filter.get(),
+            store.folder_filter.get(),
+            store.group.get(),
+            store.sort.get(),
+        );
+        if prev.is_some()
+            && let Some(w) = store.wall.get_untracked()
+        {
+            w.set_scroll_top(0);
+        }
+    });
+
+    let visible = Memo::new(move |_| {
+        let top = (store.scroll_top.get() - HEAD_H).max(0.0);
+        let h = store.viewport.get();
+        d.layout.with(|l| {
+            let r = model::visible(l, top, h, OVERSCAN);
+            r.map(|i| (i, l.offsets[i], l.heights[i], l.items[i].clone()))
+                .collect::<Vec<_>>()
+        })
+    });
+
+    let header = move || {
+        SortKey::ALL
+            .iter()
+            .map(|&k| {
+                let on = move || store.sort.get().is_some_and(|s| s.key == k);
+                let dir = move || match store.sort.get() {
+                    Some(s) if s.key == k => Some(if s.ascending { "sc up" } else { "sc dn" }),
+                    _ => None,
+                };
+                let cls = format!("h-{} {}", k.label().to_lowercase(), if k.right() { "r" } else { "" });
+                view! {
+                    <button class=cls class:on=on on:click=move |_| store.sort.update(|s| *s = cycle_sort(*s, k))>
+                        {k.label()}
+                        {move || dir().map(|c| view! { <svg class=format!("i {c}") viewBox="0 0 16 16" inner_html=icons::CHEV></svg> })}
+                    </button>
+                }
+            })
+            .collect_view()
+    };
+
+    view! {
+        <div class="wall lv" tabindex="0" node_ref=store.wall
+            on:scroll=move |ev| {
+                let el = event_target::<web_sys::HtmlElement>(&ev);
+                store.scroll_top.set(el.scroll_top() as f64);
+            }>
+            <div class="lh">{header}</div>
+            <div class="vs" style=move || format!("height:{}px", d.layout.with(|l| l.total))>
+                <For
+                    each=move || visible.get()
+                    key=|(i, top, _, item)| (*i, *top as i64, match item { Item::Row(id) => *id as i64, Item::Group(g) => -(g.count as i64) - 1 })
+                    children=move |(_, top, h, item)| {
+                        let style = format!("top:{top}px;height:{h}px");
+                        match item {
+                            Item::Row(id) => view! { <div class="vi" style=style><Row id=id/></div> }.into_any(),
+                            Item::Group(g) => view! { <div class="vi" style=style><Group head=g/></div> }.into_any(),
+                        }
+                    }
+                />
+            </div>
+            <Show when=move || d.layout.with(|l| l.items.is_empty()) && d.counts.with(|c| c.all > 0)>
+                <div class="nores">"No files match the filters."</div>
+            </Show>
+        </div>
+        <Minimap/>
+    }
+}
+
+#[component]
+fn Row(id: FileId) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let Some(row) = store.row(id) else {
+        return ().into_any();
+    };
+    let sel = move || store.selected.get() == Some(id);
+    view! {
+        <div class="lr" class:sel=sel
+            style=move || format!("--oc:{}", icons::status_color(row.with(|r| r.status)))
+            on:click=move |_| store.selected.set(Some(id))
+            on:dblclick=move |_| {
+                #[derive(serde::Serialize)]
+                struct A { id: FileId }
+                tauri::fire("open_file", A { id });
+            }>
+            {move || row.with(|r| {
+                let (stem, ext) = model::split_name(&r.name);
+                let st = r.status;
+                let label = if st == Status::Repairing {
+                    format!("Repairing {}%", (r.progress * 100.0).round() as u32)
+                } else {
+                    st.label().to_string()
+                };
+                let spin = if icons::spins(st) { "spin" } else { "" };
+                let len = r.seconds.map(model::clock).unwrap_or_else(|| "—".into());
+                let note = r.note.clone();
+                view! {
+                    <span class="c-name"><b>{stem.to_string()}</b><i>{ext.to_string()}</i></span>
+                    <span class="c-fold" title=r.folder.clone()>{model::folder_tail(&r.folder).to_string()}</span>
+                    <span class="c-cam">{r.camera.clone()}</span>
+                    <span class="c-size">{model::size_text(r.size)}</span>
+                    <span class="c-len">{len}</span>
+                    <span class="c-st" title=r.line.clone()>
+                        {icon(icons::status_icon(st), spin)}<em class="pct">{label}</em>
+                        {note.map(|n| view! { <span title=n>{icon(icons::INFO, "nt")}</span> })}
+                    </span>
+                }
+            })}
+        </div>
+    }
+    .into_any()
+}
+
+#[derive(serde::Serialize)]
+struct ClipArgs {
+    camera: String,
+    clip: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct CameraArg {
+    camera: String,
+}
+
+#[component]
+fn Group(head: GroupHead) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let key = head.key.clone();
+    let mix = head
+        .mix
+        .iter()
+        .map(|(s, n)| view! { <i style=format!("flex:{n};background:{}", icons::status_color(*s))></i> })
+        .collect_view();
+    let k = key.clone();
+    let toggle = move |_| {
+        store.collapsed.update(|c| {
+            if !c.remove(&k) {
+                c.insert(k.clone());
+            }
+        })
+    };
+    let slot = store
+        .job
+        .with_untracked(|j| j.clips.iter().find(|c| c.camera == key).cloned());
+    let well = head.well.then(|| {
+        let n = head.needs_clip;
+        let cam = key.clone();
+        let cam2 = key.clone();
+        let suggested = slot.as_ref().and_then(|s| s.suggested.clone());
+        let use_btn = suggested.map(|path| {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
+            let cam = cam.clone();
+            view! {
+                <button class="go" on:click=move |_| tauri::fire("job_set_clip", ClipArgs { camera: cam.clone(), clip: Some(path.clone()) })>
+                    {icon(icons::PLUS, "")}"Use"<span>{name}</span>
+                </button>
+            }
+        });
+        let chosen = slot.as_ref().and_then(|s| s.clip.clone());
+        match chosen {
+            Some(c) => {
+                let name = c.rsplit(['/', '\\']).next().unwrap_or(&c).to_string();
+                view! {
+                    <div class="well ok"><div class="wl">{icon(icons::FULL, "")}"Healthy clip"</div>
+                        <div class="slot"></div><span class="nm2">{name}</span>
+                        <a class="alt" on:click=move |_| tauri::fire("job_choose_clip", CameraArg { camera: cam2.clone() })>"Change"</a>
+                    </div>
+                }
+                .into_any()
+            }
+            None => view! {
+                <div class="well"><div class="wl">{icon(icons::NEEDS, "")}{format!("{n} need a healthy clip")}</div>
+                    <div class="slot"></div>
+                    {use_btn}
+                    <a class="alt" on:click=move |_| tauri::fire("job_choose_clip", CameraArg { camera: cam2.clone() })>"Choose…"</a>
+                </div>
+            }
+            .into_any(),
+        }
+    });
+    view! {
+        <div class="gh v" style=format!("height:{}px", if head.well { model::GROUP_H + model::WELL_H } else { model::GROUP_H })>
+            <div class="gt" on:click=toggle>
+                <svg class="i chv" class:o=!head.collapsed viewBox="0 0 16 16" inner_html=icons::CHEV></svg>
+                <b>{head.key.clone()}</b><span class="c">{model::thousands(head.count)}</span>
+                <div class="mb">{mix}</div>
+            </div>
+            {well}
+        </div>
+    }
+}
+
+/// The problem-marker strip beside the scrollbar.
+#[component]
+fn Minimap() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let d = expect_context::<Derived>();
+    let canvas: NodeRef<html::Canvas> = NodeRef::new();
+
+    Effect::new(move |_| {
+        let _ = store.theme.get();
+        let _ = store.viewport.get();
+        let Some(c) = canvas.get() else { return };
+        d.layout.with(|l| draw(&c, l));
+    });
+
+    let total = move || d.layout.with(|l| l.total) + HEAD_H;
+    let shown = move || total() > store.viewport.get() + 2.0;
+    let vp_style = move || {
+        let t = total().max(1.0);
+        let h = store.viewport.get() - 16.0;
+        let top = store.scroll_top.get() / t * h;
+        let len = (store.viewport.get() / t * h).clamp(14.0, h);
+        format!("top:{top}px;height:{len}px")
+    };
+    let jump = move |ev: web_sys::MouseEvent| {
+        let Some(c) = canvas.get_untracked() else {
+            return;
+        };
+        let r = c.get_bounding_client_rect();
+        let frac = ((ev.client_y() as f64 - r.top()) / r.height()).clamp(0.0, 1.0);
+        if let Some(w) = store.wall.get_untracked() {
+            let target = frac * total() - store.viewport.get_untracked() / 2.0;
+            w.set_scroll_top(target.max(0.0) as i32);
+        }
+    };
+    view! {
+        <div class="mm" style=move || if shown() { "" } else { "display:none" }
+            on:mousedown=jump
+            on:mousemove=move |ev: web_sys::MouseEvent| if ev.buttons() & 1 == 1 { jump(ev) }>
+            <canvas node_ref=canvas></canvas>
+            <div class="vp" style=vp_style></div>
+        </div>
+    }
+}
+
+fn css_var(name: &str) -> String {
+    web_sys::window()
+        .and_then(|w| {
+            let el = w.document()?.document_element()?;
+            w.get_computed_style(&el).ok().flatten()
+        })
+        .and_then(|s| s.get_property_value(name).ok())
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn draw(c: &web_sys::HtmlCanvasElement, l: &model::Layout) {
+    let (w, h) = (
+        c.client_width().max(1) as f64,
+        c.client_height().max(1) as f64,
+    );
+    c.set_width((w * 2.0) as u32);
+    c.set_height((h * 2.0) as u32);
+    let Some(ctx) = c
+        .get_context("2d")
+        .ok()
+        .flatten()
+        .and_then(|x| x.dyn_into::<web_sys::CanvasRenderingContext2d>().ok())
+    else {
+        return;
+    };
+    let _ = ctx.scale(2.0, 2.0);
+    ctx.set_fill_style_str(&css_var("--well-deep"));
+    ctx.fill_rect(0.0, 0.0, w, h);
+    let total = l.total + HEAD_H;
+    let mark = (model::ROW_H / total * h).max(1.6);
+    let mut last: Option<Status> = None;
+    for &(y, s) in &l.marks {
+        if last != Some(s) {
+            ctx.set_fill_style_str(&css_var(icons::status_color_var(s)));
+            last = Some(s);
+        }
+        ctx.fill_rect(0.0, (y + HEAD_H) / total * h, w, mark);
+    }
+}
