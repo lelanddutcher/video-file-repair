@@ -13,7 +13,7 @@
   // version number or a renamed file does not break the button.
   var ASSET = {
     mac: { endings: [".dmg"], label: "Download for Mac" },
-    windows: { endings: ["-setup.exe", ".exe", ".msi"], label: "Download for Windows" }
+    windows: { endings: ["-setup.exe", ".msi"], label: "Download for Windows" }
   };
 
   function detectOS() {
