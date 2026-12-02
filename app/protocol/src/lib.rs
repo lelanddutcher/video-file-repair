@@ -246,8 +246,36 @@ pub struct ClipSlot {
     pub camera: String,
     /// The healthy clip the person chose for this group.
     pub clip: Option<String>,
-    /// A healthy file from the same group that could serve as the clip.
+    /// A healthy clip the search found for this group and checked against its files. It is
+    /// only suggested: the person uses it with one click ("Use").
     pub suggested: Option<String>,
+    /// Why the found clip fits ("Same camera and mode; reads these files").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_why: Option<String>,
+    /// The search for a clip is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub searching: bool,
+    /// Clips the search looked at.
+    #[serde(default)]
+    pub checked: u32,
+    /// Why the last clip the person gave was refused ("MVI_0110.MP4: 1920 × 1080, these files
+    /// are 3840 × 2160").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// Files of the group a clip would help: cut off before saving with no clip beside them,
+    /// or repaired only in part or not at all. (Files that cannot be repaired without one
+    /// show as [`Status::NeedsClip`].)
+    #[serde(default)]
+    pub helps: u32,
+}
+
+/// The answer to "may this clip serve this camera group?".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipCheck {
+    pub ok: bool,
+    /// A few plain words: why it fits, or why not.
+    pub why: String,
 }
 
 /// Where repaired files go.
@@ -425,6 +453,49 @@ pub struct Preview {
     pub at_seconds: f64,
     /// A `data:image/jpeg;base64,…` URL, or `None` when no frame came out.
     pub image: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Previews: frames and sound of repaired and healthy files
+// ---------------------------------------------------------------------------------------------
+
+/// Preview frames of one file, in the app's disk cache. Frame `i` is served at
+/// `thumb://localhost/<key>/<i>` (`http://thumb.localhost/<key>/<i>` on Windows).
+///
+/// Frames come only from a repaired output or a healthy original, never from a broken file
+/// before its repair (founder decision, `SCOPE.md` §7).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbSet {
+    pub id: FileId,
+    pub key: String,
+    /// Where each frame sits, in seconds of the file it came from (the repaired output, whose
+    /// time skips the lost spans that do not hold).
+    pub times: Vec<f32>,
+    /// Width ÷ height of the frames.
+    pub aspect: f32,
+}
+
+/// What the preview worker streams to the page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ThumbEvent {
+    Ready {
+        set: ThumbSet,
+    },
+    /// No frames came out (no video, or ffmpeg failed). The row keeps its plain bar.
+    None {
+        id: FileId,
+    },
+}
+
+/// A file's sound as peaks for the detail band and the hero.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waveform {
+    /// 0 to 255, evenly spread over `seconds` of the file it came from.
+    pub peaks: Vec<u8>,
+    pub seconds: f64,
 }
 
 /// Report formats.

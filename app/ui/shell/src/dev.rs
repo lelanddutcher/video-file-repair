@@ -17,6 +17,11 @@
 //! - `m2`: after the job, show the M2 screens: Strips at full and barcode zoom, the detail band
 //!   (a damaged file, then a cut-off one), and the List with the inspector. A job of one file
 //!   shows the one-file hero instead.
+//! - `m3`: the M3 screens too: the clip slots before the repair, then after it the Strips with
+//!   preview frames, the barcode wall, the band with frames and the waveform, several files
+//!   picked with the bulk bar, a scroll test with previews on, and the preview cost
+//!   (`dev_preview_stats`);
+//! - `useFound`: press "Use" on every clip the search found, before the repair.
 
 use job_protocol::{ExportFormat, Phase, Status};
 use leptos::prelude::*;
@@ -40,6 +45,18 @@ struct JobRun {
     export_json: Option<String>,
     synthetic: Option<Synthetic>,
     m2: bool,
+    m3: bool,
+    use_found: bool,
+    /// Clips to give camera groups, in order, as a drop on the slot does (`job_use_clip`);
+    /// each answer is reported and shown.
+    use_clips: Vec<UseClip>,
+}
+
+#[derive(Deserialize, Serialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+struct UseClip {
+    camera: String,
+    path: String,
 }
 
 #[derive(Deserialize, Serialize, Default, Clone, Copy)]
@@ -59,7 +76,7 @@ struct Line {
     line: String,
 }
 
-async fn sleep(ms: u32) {
+pub async fn sleep(ms: u32) {
     let p = js_sys::Promise::new(&mut |resolve, _| {
         if let Some(w) = web_sys::window() {
             let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms as i32);
@@ -206,6 +223,9 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             show(store, &run, "ready-inspector").await;
             store.selected.set(None);
         }
+        if run.m3 {
+            clip_screens(store, &run).await;
+        }
         if run.start {
             tauri::fire("job_start", tauri::NoArgs {});
         }
@@ -222,7 +242,37 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             store.selected.set(None);
         }
         sleep(2000).await;
-        if run.m2 {
+        for (i, u) in run.use_clips.iter().enumerate() {
+            store.group.set(GroupBy::Camera);
+            store.camera_filter.set(Some(u.camera.clone()));
+            let r: Result<job_protocol::ClipCheck, String> = tauri::invoke("job_use_clip", u).await;
+            report(
+                serde_json::json!({ "useClip": u.path.rsplit('/').next(), "camera": u.camera,
+                "answer": r.as_ref().ok(), "error": r.as_ref().err() }),
+            );
+            if let Ok(c) = &r {
+                store.say(
+                    if c.ok {
+                        format!("Using it: {}", c.why)
+                    } else {
+                        format!("Does not fit: {}", c.why)
+                    },
+                    c.ok,
+                );
+            }
+            sleep(1200).await;
+            show(store, &run, &format!("use-clip-{i}")).await;
+            if r.is_ok_and(|c| c.ok) {
+                // "Retry with a clip": the group's files read again and repair.
+                sleep(1500).await;
+                until(|| phase() != Phase::Scanning && phase() != Phase::Repairing).await;
+                show(store, &run, &format!("use-clip-{i}-done")).await;
+            }
+            store.camera_filter.set(None);
+        }
+        if run.m3 {
+            m3_screens(store, layout, &run).await;
+        } else if run.m2 {
             m2_screens(store, layout, &run).await;
         } else {
             show(store, &run, "current").await;
@@ -248,7 +298,9 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             "seconds": j.repair.elapsed_seconds, "total": j.repair.total })) }),
         );
         store.group.set(GroupBy::Flat);
-        if run.m2 {
+        if run.m3 {
+            m3_screens(store, layout, &run).await;
+        } else if run.m2 {
             m2_screens(store, layout, &run).await;
         } else {
             show(store, &run, "done").await;
@@ -357,6 +409,243 @@ async fn m2_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {
     store.view.set(View::Strips);
 }
 
+/// The clip slots before the repair: waits for the search, shows the groups that need a clip,
+/// reports what was found, and with `useFound` uses each found clip (one click each).
+async fn clip_screens(store: Store, run: &JobRun) {
+    // Groups that need a clip, or that a clip would help (cut off with none beside them).
+    let wanted = || {
+        let mut cams: std::collections::BTreeSet<String> = store.with_rows(|rows| {
+            rows.filter(|r| r.status == Status::NeedsClip)
+                .map(|r| r.camera)
+                .collect()
+        });
+        store.job.with_untracked(|j| {
+            cams.extend(
+                j.clips
+                    .iter()
+                    .filter(|s| s.helps > 0)
+                    .map(|s| s.camera.clone()),
+            )
+        });
+        cams
+    };
+    let t0 = now();
+    // The search starts once reading is done; give it a moment to mark its first group.
+    sleep(1500).await;
+    let mut cams = wanted();
+    if cams.is_empty() {
+        report(serde_json::json!({ "clips": "no group needs or wants a clip" }));
+        return;
+    }
+    let answered = |cams: &std::collections::BTreeSet<String>| {
+        store.job.with_untracked(|j| {
+            cams.iter().all(|c| {
+                j.clips.iter().any(|s| {
+                    s.camera == *c && !s.searching && (s.checked > 0 || s.suggested.is_some())
+                })
+            })
+        })
+    };
+    while !answered(&cams) && now() - t0 < 180_000.0 {
+        sleep(500).await;
+        cams = wanted();
+    }
+    let slots: Vec<serde_json::Value> = store.job.with_untracked(|j| {
+        j.clips
+            .iter()
+            .filter(|s| cams.contains(&s.camera))
+            .map(|s| {
+                serde_json::json!({ "camera": s.camera, "found": s.suggested.as_deref().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()),
+                    "why": s.found_why, "checked": s.checked, "helps": s.helps })
+            })
+            .collect()
+    });
+    let needs = store.with_rows(|rows| rows.filter(|r| r.status == Status::NeedsClip).count());
+    let found = slots.iter().filter(|s| !s["found"].is_null()).count();
+    report(
+        serde_json::json!({ "clipSearch": { "groups": cams.len(), "found": found,
+        "needClipFiles": needs, "ms": now() - t0, "slots": slots } }),
+    );
+    store.group.set(GroupBy::Camera);
+    let first_found = store.job.with_untracked(|j| {
+        j.clips
+            .iter()
+            .find(|s| cams.contains(&s.camera) && s.suggested.is_some())
+            .map(|s| s.camera.clone())
+    });
+    store
+        .camera_filter
+        .set(first_found.or_else(|| cams.iter().next().cloned()));
+    sleep(900).await;
+    show(store, run, "ready-clips").await;
+    store.view.set(View::List);
+    sleep(600).await;
+    show(store, run, "ready-clips-list").await;
+    store.view.set(View::Strips);
+    store.camera_filter.set(None);
+    if run.use_found {
+        let found: Vec<(String, String)> = store.job.with_untracked(|j| {
+            j.clips
+                .iter()
+                .filter(|s| cams.contains(&s.camera) && s.clip.is_none())
+                .filter_map(|s| s.suggested.clone().map(|p| (s.camera.clone(), p)))
+                .collect()
+        });
+        #[derive(Serialize)]
+        struct ClipArgs {
+            camera: String,
+            clip: Option<String>,
+        }
+        let used = found.len();
+        for (camera, clip) in found {
+            tauri::fire(
+                "job_set_clip",
+                ClipArgs {
+                    camera,
+                    clip: Some(clip),
+                },
+            );
+        }
+        sleep(1500).await;
+        until(|| store.job.with_untracked(|j| j.phase) != Phase::Scanning).await;
+        let left = store.with_rows(|rows| rows.filter(|r| r.status == Status::NeedsClip).count());
+        report(
+            serde_json::json!({ "afterUse": { "clipsUsed": used, "stillNeedClip": left, "neededBefore": needs } }),
+        );
+        store.camera_filter.set(first_found_clip(store, &cams));
+        sleep(900).await;
+        show(store, run, "clips-used").await;
+        store.camera_filter.set(None);
+    }
+    store.group.set(GroupBy::Flat);
+}
+
+fn first_found_clip(store: Store, cams: &std::collections::BTreeSet<String>) -> Option<String> {
+    store.job.with_untracked(|j| {
+        j.clips
+            .iter()
+            .find(|s| cams.contains(&s.camera) && s.clip.is_some())
+            .map(|s| s.camera.clone())
+    })
+}
+
+/// Waits until preview frames stop arriving (at most `max_ms`).
+async fn wait_thumbs(store: Store, max_ms: f64) -> usize {
+    let t0 = now();
+    let mut last = store.thumbs_ready.get_untracked();
+    let mut since = now();
+    while now() - t0 < max_ms {
+        sleep(400).await;
+        let n = store.thumbs_ready.get_untracked();
+        if n != last {
+            last = n;
+            since = now();
+        } else if now() - since > 3000.0 {
+            break;
+        }
+    }
+    last
+}
+
+async fn preview_stats(label: &str) {
+    let s: Result<serde_json::Value, String> =
+        tauri::invoke("dev_preview_stats", &tauri::NoArgs {}).await;
+    report(
+        serde_json::json!({ "previews": label, "stats": s.unwrap_or_default(),
+        "imagesHeld": crate::thumbs::images_held() }),
+    );
+}
+
+/// The M3 screens: previews in the Strips, the wall, the band with frames and sound, the
+/// bulk bar; a scroll test with previews on; the preview cost. A one-file job shows the hero.
+async fn m3_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {
+    store.previews.set(true);
+    let one = store.ids.with_untracked(|i| i.len() == 1);
+    if one {
+        sleep(3000).await;
+        wait_thumbs(store, 30_000.0).await;
+        sleep(1500).await; // the waveform
+        show(store, run, "hero").await;
+        preview_stats("hero").await;
+        return;
+    }
+    store.selected.set(None);
+    store.view.set(View::Strips);
+    store.zoom.set(Zoom::MAX);
+    let t0 = now();
+    sleep(800).await;
+    let n = wait_thumbs(store, 60_000.0).await;
+    report(serde_json::json!({ "firstScreenThumbs": n, "ms": now() - t0 }));
+    preview_stats("first screen").await;
+    show(store, run, "strips-full").await;
+    store.zoom.set(2);
+    sleep(600).await;
+    wait_thumbs(store, 20_000.0).await;
+    show(store, run, "strips-compact").await;
+    store.zoom.set(0);
+    sleep(700).await;
+    show(store, run, "strips-wall").await;
+    store.zoom.set(Zoom::MAX);
+    sleep(500).await;
+    use job_protocol::LossKind;
+    if select_spans(store, layout, |r| {
+        r.status == Status::Partly
+            && r.spans
+                .iter()
+                .any(|s| s.kind == LossKind::Damaged && !s.audio_only)
+    }) {
+        sleep(1500).await;
+        wait_thumbs(store, 20_000.0).await;
+        sleep(1500).await;
+        show(store, run, "strips-band").await;
+    }
+    if select_spans(store, layout, |r| {
+        r.status == Status::Recovered && r.spans.iter().any(|s| s.kind == LossKind::Cutoff)
+    }) {
+        sleep(1500).await;
+        wait_thumbs(store, 20_000.0).await;
+        sleep(1500).await;
+        show(store, run, "strips-band-cutoff").await;
+    }
+    // Several files picked: the bulk bar.
+    let pick: Vec<_> = layout.with_untracked(|l| l.rows.iter().copied().take(5).collect());
+    if pick.len() > 1 {
+        store.selected.set(pick.first().copied());
+        store.picked.set(pick.into_iter().collect());
+        crate::select_and_show(store, layout, store.selected.get_untracked().unwrap_or(0));
+        sleep(1200).await;
+        show(store, run, "strips-picked").await;
+        store.view.set(View::List);
+        sleep(800).await;
+        show(store, run, "list-picked").await;
+        store.picked.set(Default::default());
+        store.view.set(View::Strips);
+    }
+    store.view.set(View::List);
+    sleep(600).await;
+    if select_spans(store, layout, |r| {
+        r.status == Status::Recovered && r.spans.iter().any(|s| s.kind == LossKind::Cutoff)
+    }) || select_first(store, layout, &[Status::Partly])
+    {
+        sleep(2500).await;
+    }
+    show(store, run, "list-inspector").await;
+    store.selected.set(None);
+    store.view.set(View::Strips);
+    store.zoom.set(Zoom::MAX);
+    sleep(800).await;
+    // Scrolling with previews on: frames are asked for and dropped as rows pass.
+    let idle = idle_fps().await;
+    scroll_test(store, "strips-full-previews", idle).await;
+    wait_thumbs(store, 120_000.0).await;
+    preview_stats("after scroll").await;
+    scroll_test(store, "strips-full-previews-cached", idle).await;
+    store.zoom.set(0);
+    sleep(700).await;
+    scroll_test(store, "strips-wall", idle).await;
+    store.zoom.set(Zoom::MAX);
+}
+
 /// A made-up job of `n` files, then a scroll test while events stream: the Strips at full
 /// rows, the Strips as a barcode, then the List.
 async fn synthetic(store: Store, s: Synthetic) {
@@ -366,7 +655,8 @@ async fn synthetic(store: Store, s: Synthetic) {
     let idle = idle_fps().await;
     for (label, view, zoom) in [
         ("strips-full", View::Strips, Zoom::MAX),
-        ("strips-barcode", View::Strips, 0),
+        ("strips-barcode", View::Strips, 1),
+        ("strips-wall", View::Strips, 0),
         ("list", View::List, Zoom::MAX),
     ] {
         store.view.set(view);
@@ -374,6 +664,23 @@ async fn synthetic(store: Store, s: Synthetic) {
         sleep(900).await;
         scroll_test(store, label, idle).await;
     }
+    // The wall: how much of the job fits on one screen.
+    store.view.set(View::Strips);
+    store.zoom.set(0);
+    sleep(1200).await;
+    if let Some(w) = store.wall.get_untracked() {
+        report(serde_json::json!({ "wall": {
+            "files": store.ids.with_untracked(|i| i.len()),
+            "columns": store.metrics_untracked().cols,
+            "height": w.scroll_height(), "screen": w.client_height(),
+            "screens": w.scroll_height() as f64 / w.client_height().max(1) as f64 } }));
+    }
+    let run = JobRun {
+        themes: vec!["light".into(), "dark".into()],
+        pause_ms: Some(1500),
+        ..JobRun::default()
+    };
+    show(store, &run, "synthetic-wall").await;
 }
 
 /// Scrolls the current view top to bottom and back, timing each step.
@@ -420,7 +727,9 @@ async fn scroll_test(store: Store, label: &str, idle: f64) {
             "step_p50_ms": pct(0.5), "step_p95_ms": pct(0.95), "step_max_ms": pct(1.0),
             "steps_over_16ms": over,
             "dom_rows": web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector_all(".lr, .sr").ok()).map_or(0, |l| l.length()),
-            "canvases": web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector_all("canvas.bar").ok()).map_or(0, |l| l.length()),
+            "canvases": web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector_all("canvas.bar, canvas.wallc").ok()).map_or(0, |l| l.length()),
+            "thumbs_ready": store.thumbs_ready.get_untracked(),
+            "images_held": crate::thumbs::images_held(),
             "done_during_test": store.job.with_untracked(|j| j.repair.done),
         }
     }));

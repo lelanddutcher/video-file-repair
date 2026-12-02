@@ -782,8 +782,8 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// Clips in `dir` and its subfolders, `depth` levels deep.
-fn clips_in(dir: &Path, depth: u32) -> Vec<PathBuf> {
+/// Clips in `dir` and its subfolders, `depth` levels deep (at most a few hundred).
+pub fn clips_in(dir: &Path, depth: u32) -> Vec<PathBuf> {
     let mut out = clip_files(dir);
     if depth > 0 {
         for s in subdirs(dir) {
@@ -843,6 +843,64 @@ pub fn nearby_clips(input: &Path, out_dir: &Path) -> Vec<PathBuf> {
         })
         .take(MAX_NEARBY)
         .collect()
+}
+
+/// How well a healthy clip's codec settings read a file that has no index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipFit {
+    /// Video frames the settings found in the probed bytes.
+    pub frames: usize,
+    /// Share of the probed bytes the settings placed in a track (0 to 1).
+    pub share: f64,
+}
+
+/// Why a clip cannot serve a file, in a few plain words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipMisfit(pub String);
+
+/// Tries a healthy clip's codec settings on the first 8 MB of a file with no index, the same
+/// test [`resolve`] runs on every candidate. A clip fits when its settings find at least 3
+/// video frames and place at least half of the bytes in a track.
+///
+/// Used to check a clip a person drops on a camera group, and by the app's group-wide search
+/// for a healthy clip. Reads only.
+pub fn clip_fit(
+    d: &Diagnosis,
+    clip: &Path,
+    cancel: &Arc<std::sync::atomic::AtomicBool>,
+) -> std::result::Result<ClipFit, ClipMisfit> {
+    let no = |s: &str| ClipMisfit(s.to_string());
+    if is_footagefix_output(clip) {
+        return Err(no("it is a FootageFix output, not a camera original"));
+    }
+    let reference = Reference::open(clip).map_err(|_| no("it is not a readable MP4 or MOV"))?;
+    let Some(v) = reference.video_track() else {
+        return Err(no("it has no video track"));
+    };
+    let clip_family = family_of(v.codec);
+    let src = FileSource::open(&d.path).map_err(|_| no("the broken file cannot be read"))?;
+    let start = d
+        .payload_offset
+        .ok_or_else(|| no("the broken file holds no media data"))?;
+    if let Some(f) = payload_family(&src, start).filter(|f| *f != clip_family) {
+        return Err(ClipMisfit(format!(
+            "its video is {clip_family}; these files are {f}"
+        )));
+    }
+    let scanner = super::default_scanner().ok_or_else(|| no("the frame scanner is missing"))?;
+    let mut ctx = super::planning_context(Some(ReferenceSource::File(clip.to_path_buf())));
+    ctx.cancel = cancel.clone();
+    let mut c = Cand::new(clip_settings(reference, clip, SettingsKind::UserClip), 0);
+    let end = src.size().min(start.saturating_add(PROBE_FULL));
+    c.probe(&src, start..end, &scanner, &ctx);
+    let share = c.covered as f64 / c.probed.max(1) as f64;
+    if c.frames < 3 || share < 0.5 {
+        return Err(no("its settings do not read these files (another mode)"));
+    }
+    Ok(ClipFit {
+        frames: c.frames,
+        share,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------

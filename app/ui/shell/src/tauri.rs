@@ -111,15 +111,31 @@ pub fn listen(event: &'static str, on: impl Fn(JsValue) + 'static) {
     });
 }
 
-/// File drops on the window: `on_drop(paths)`, and `on_hover(true/false)` while dragging.
+/// Where a drag is, in the page's CSS pixels (Tauri gives physical pixels).
+fn drop_point(payload: &JsValue) -> Option<(f64, f64)> {
+    let pos = js_sys::Reflect::get(payload, &"position".into()).ok()?;
+    let x = js_sys::Reflect::get(&pos, &"x".into()).ok()?.as_f64()?;
+    let y = js_sys::Reflect::get(&pos, &"y".into()).ok()?.as_f64()?;
+    let dpr = web_sys::window()?.device_pixel_ratio().max(1.0);
+    Some((x / dpr, y / dpr))
+}
+
+/// File drops on the window: `on_drop(paths, point)`, `on_hover(true/false)` while dragging,
+/// and `on_move(point)` as the drag moves.
 pub fn on_file_drop(
-    on_drop: impl Fn(Vec<String>) + 'static,
+    on_drop: impl Fn(Vec<String>, Option<(f64, f64)>) + 'static,
     on_hover: impl Fn(bool) + Clone + 'static,
+    on_move: impl Fn((f64, f64)) + 'static,
 ) {
     let h1 = on_hover.clone();
     listen("tauri://drag-enter", move |_| h1(true));
     let h2 = on_hover.clone();
     listen("tauri://drag-leave", move |_| h2(false));
+    listen("tauri://drag-over", move |p| {
+        if let Some(at) = drop_point(&p) {
+            on_move(at);
+        }
+    });
     listen("tauri://drag-drop", move |p| {
         on_hover(false);
         let paths = js_sys::Reflect::get(&p, &"paths".into())
@@ -127,7 +143,7 @@ pub fn on_file_drop(
             .and_then(|v| serde_wasm_bindgen::from_value::<Vec<String>>(v).ok())
             .unwrap_or_default();
         if !paths.is_empty() {
-            on_drop(paths);
+            on_drop(paths, drop_point(&p));
         }
     });
 }

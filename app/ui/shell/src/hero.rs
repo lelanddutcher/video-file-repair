@@ -19,11 +19,6 @@ struct Id {
     id: FileId,
 }
 
-#[derive(serde::Serialize)]
-struct CameraArg {
-    camera: String,
-}
-
 #[component]
 pub fn Hero() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -173,7 +168,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
             <button class="btn" title="Start a new, empty job" on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>"New job"</button>
             {retry.then(|| view! {
                 <button class="btn" title="Choose a healthy clip from the same camera, then repair again"
-                    on:click=move |_| tauri::fire("job_choose_clip", CameraArg { camera: camera.clone() })>
+                    on:click=move |_| crate::clipslot::choose_clip(store, camera.clone())>
                     {icon(icons::RETRY, "")}"Retry with a clip"</button>
             })}
             <button class="btn pri lg" disabled=st == Status::Failed
@@ -186,6 +181,17 @@ fn HeroFor(id: FileId) -> impl IntoView {
         <div class="one">
             <div class="ow">
                 {head}
+                {move || {
+                    let camera = row.with(|r| r.camera.clone());
+                    let needs = status.get() == Status::NeedsClip;
+                    let helps = store.job.with(|j| j.clips.iter().any(|c| {
+                        c.camera == camera && c.helps > 0
+                            && (c.suggested.is_some() || c.searching || c.clip.is_some())
+                    }));
+                    (needs || helps).then(|| view! {
+                        <div class="owell"><crate::clipslot::ClipWell camera=camera waiting=usize::from(needs)/></div>
+                    })
+                }}
                 <Band id=id big=true/>
                 <div class="ofs">{tiles}{frames}</div>
             </div>

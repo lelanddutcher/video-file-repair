@@ -58,6 +58,8 @@ mode), never on the window's thread.
 | diagnose | half the cores, 1 to 4 | Reads each found file (`pipeline::diagnose_and_plan`, about 1 s). Groups it by camera. |
 | repair | 4, of which "repairs at once" (1 to 4, default 2) may work | Plans the output, runs `pipeline::fix`, records the result. |
 | events | 1 | Sends changes to the page at most 10 times a second and writes the job file. |
+| clips | 1 | After reading finishes, searches once for a healthy clip for each camera group that wants one (below). |
+| previews | 2 (1 while repairs run) | Makes preview frames for rows on screen, newest request first (`job/media.rs`). ffmpeg runs at background priority. |
 
 Workers wait on one condition variable. Pause stops repair workers from taking new files; files
 in work finish. Stop empties the queue (waiting files go back to Ready) and cancels files in work
@@ -85,11 +87,15 @@ settings and the folder "Show in Finder" opens.
 | `job_add_paths(paths)`, `job_choose(folders)` | Adds a drop, or opens the system dialog |
 | `job_cancel_scan` | Stops the walk; unread files leave the job |
 | `job_start`, `job_pause`, `job_resume`, `job_stop`, `job_retry(ids)` | The queue |
-| `job_set_clip(camera, clip)`, `job_choose_clip(camera)` | A camera group's healthy clip; files of that group that need one are read again with it |
+| `job_set_clip(camera, clip)` | Uses a clip for a camera group (the slot's "Use"). Files of the group that need or want one are read again with it; failed files, and files a clip helps that came back in part, repair again |
+| `job_use_clip(camera, path)`, `job_choose_clip(camera)` | Checks a dropped or chosen clip against the group and uses it only when it fits; returns `ClipCheck { ok, why }` |
+| `job_retry_with_clip(ids)` | Asks for one clip, checks it against each camera group of the chosen files, uses it where it fits and repairs those files again |
 | `job_clear` | A new, empty job (refused while repairs run) |
-| `job_export(format)`, `job_export_to(format, path)` | CSV or JSON report, written by the back-end |
-| `file_detail(id)`, `file_previews(id)` | The inspector; preview frames are made on request, after the repair |
-| `reveal`, `open_file` | Show in Finder or Explorer; open with the default app |
+| `job_export(format, ids?)`, `job_export_to(format, path, ids?)` | CSV or JSON report of every file, or of the chosen ones, written by the back-end |
+| `file_detail(id)`, `file_previews(id)` | The inspector; its two frames are made on request, after the repair |
+| `thumbs_subscribe(onEvent)`, `thumbs_request(ids)`, `thumbs_cancel(ids)` | Preview frames for the strips: `ThumbEvent::Ready { set }` or `None { id }`. Frames are served at `thumb://localhost/<key>/<i>` (`http://thumb.localhost/…` on Windows) |
+| `file_waveform(id)` | The sound's peaks for the detail band and the hero |
+| `reveal`, `reveal_many(ids)`, `open_file` | Show in Finder or Explorer (one window for several files); open with the default app |
 | `settings_get`, `settings_set`, `settings_choose_folder` | Output place and repairs at once |
 
 ## Where outputs go
@@ -151,5 +157,33 @@ A file's camera group comes from, strongest first:
    camera" with no mode), so one unknown camera still forms one group.
 
 On the 298-file mixed test folder of M2, "Unknown" fell from 159 files to 16
-(`docs/testing/ui-m2.md`). Each group has one healthy-clip slot. The slot suggests a healthy file
-of the same group; auto-find comes later (M3).
+(`docs/testing/ui-m2.md`).
+
+A file dropped alone has no folder neighbours in the job. When its own signals name no camera,
+up to six healthy videos in its folder are read once (they stay out of the job) and step 3 runs
+over them.
+
+## Healthy clips (auto-find)
+
+A **healthy clip** is an undamaged recording from the same camera and mode; a rebuild copies its
+codec settings. Each camera group has one slot. A group **wants** a clip when a file of it needs
+one (`NeedsClip`), or when a file was cut off before its index was saved, no clip sits beside it
+(so the frame scan would guess the settings), and it is not repaired yet or came back in part.
+
+The `clips` thread searches once per such group (again when more of its files want one),
+in `job/clips.rs`:
+
+1. Candidates, nearest first: healthy files of the group in the job; each broken file's folder,
+   sibling folders and card root (`settings::nearby_clips`); the dropped folders, three levels
+   deep. FootageFix outputs and broken job files are never candidates. Files named the way the
+   group's maker names them come first, then other camera originals.
+2. Each is checked (`clips::check`), at most 24: it must be healthy; from the same camera (or
+   maker); in the same recording mode and sound codec where both are known; and the engine must
+   read the broken file's first 8 MB with its settings (`settings::clip_fit`: at least 3 frames
+   and half the bytes placed). Copies an app exported are tried only after camera originals.
+3. The first that passes is **suggested** ("Found: GX011992.MP4", with why). It is used only
+   when the person presses **Use** (`SCOPE.md` §4, item 7). A clip dropped on the slot or chosen
+   with **Choose…** goes through the same check; a refused clip shows why in a few words.
+
+The engine's coverage test cannot tell two picture sizes of one codec apart (their frames read
+alike); the mode check covers that only when the broken files' mode is known.

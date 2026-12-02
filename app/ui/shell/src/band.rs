@@ -3,16 +3,27 @@
 //! lane for each track the repair left out, and the Recovered / Lost totals.
 //!
 //! The Strips view opens it under the selected row; the one-file hero shows it large (`big`).
-//! It is plain HTML and CSS: one band exists at a time. Thumbnails and the waveform come in M3;
-//! until then the lanes are tinted by outcome.
+//! It is plain HTML and CSS: one band exists at a time. After the repair (and for a healthy
+//! file) the video lane shows preview frames and the sound lane the waveform; before, the
+//! lanes are tinted by outcome (no previews of broken files).
+//!
+//! A label too wide for its span (a short cut-off end) sits above the lane, its right edge on
+//! the span's end, instead of being clipped by the lane's edge.
 
-use job_protocol::{FileDetail, FileId, FileRow, LossKind, Span, Status};
+use job_protocol::{FileDetail, FileId, FileRow, LossKind, Span, Status, Waveform};
+use leptos::html;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
 use crate::icons::{self, icon};
+use crate::list::css_var;
 use crate::model;
 use crate::store::Store;
 use crate::tauri;
+use crate::thumbs::{self, Thumb};
+
+/// A span narrower than this share of the lane puts its label above the lane.
+const NARROW: f64 = 0.16;
 
 #[derive(serde::Serialize)]
 struct Id {
@@ -108,6 +119,78 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
     };
     let detail = detail_of(id);
 
+    // Frames and sound, once the file is repaired (or healthy) and previews are on.
+    let slot = thumbs::slot(&store, id);
+    let ready =
+        Memo::new(move |_| store.previews.get() && row.with(|r| thumbs::eligible(r.status)));
+    Effect::new(move |_| {
+        if ready.get() && slot.state.with(|t| *t == Thumb::Waiting) {
+            thumbs::want(store, id);
+        }
+    });
+    let wave: RwSignal<Option<Waveform>> = RwSignal::new(None);
+    Effect::new(move |_| {
+        wave.set(None);
+        if !ready.get() {
+            return;
+        }
+        // The status is read so a new result loads its own sound.
+        let _ = row.with(|r| r.status);
+        leptos::task::spawn_local(async move {
+            let w: Option<Waveform> = tauri::invoke("file_waveform", &Id { id })
+                .await
+                .unwrap_or(None);
+            wave.try_set(w);
+        });
+    });
+    let wave_canvas: NodeRef<html::Canvas> = NodeRef::new();
+    Effect::new(move |_| {
+        let _ = store.wall_width.get();
+        let _ = store.theme.get();
+        let Some(c) = wave_canvas.get() else { return };
+        wave.with(|w| {
+            row.with(|r| {
+                if let Some(w) = w {
+                    draw_wave(&c, r, w);
+                }
+            })
+        });
+    });
+    // The lane's width, for how many frames fit.
+    let lane_w = move || {
+        if big {
+            860.0
+        } else {
+            (store.wall_width.get() - 60.0).max(200.0)
+        }
+    };
+    let lane_h = if big { 96.0 } else { 58.0 };
+    let frames = move || {
+        let on = ready.get();
+        slot.state.with(|t| match t {
+            Thumb::Ready(set) if on => row.with(|r| {
+                let tiles = model::frame_tiles(r, &set.times, set.aspect as f64, lane_w(), lane_h);
+                let key = set.key.clone();
+                Some(
+                    tiles
+                        .into_iter()
+                        .map(|(a, w, f)| {
+                            let style = format!("left:{};width:{}", pct(a), pct(w));
+                            match f {
+                                Some(i) => {
+                                    view! { <img src=thumbs::url(&key, i) style=style alt=""/> }
+                                        .into_any()
+                                }
+                                None => view! { <i style=style></i> }.into_any(),
+                            }
+                        })
+                        .collect_view(),
+                )
+            }),
+            _ => None,
+        })
+    };
+
     let head = move || {
         row.with(|r| {
             let st = r.status;
@@ -171,27 +254,51 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
                     [start.into_any(), end.into_any()]
                 })
                 .collect_view();
+            let label = |s: &Span| {
+                let w = (s.to - s.from).max(0.0);
+                if s.kind == LossKind::Cutoff {
+                    format!("{cut_word} · \u{2212}{}", model::secs(w))
+                } else if s.held {
+                    format!("\u{2212}{} · held", model::secs(w))
+                } else {
+                    format!("\u{2212}{}", model::secs(w))
+                }
+            };
+            let narrow = |s: &Span| (s.to - s.from).max(0.0) / total < NARROW;
             let video_spans = spans
                 .iter()
                 .filter(|s| !s.audio_only)
                 .map(|s| {
                     let cut = s.kind == LossKind::Cutoff;
                     let w = (s.to - s.from).max(0.0);
-                    let text = if cut {
-                        format!("{cut_word} · \u{2212}{}", model::secs(w))
-                    } else if s.held {
-                        format!("\u{2212}{} · held", model::secs(w))
-                    } else {
-                        format!("\u{2212}{}", model::secs(w))
-                    };
+                    let text = (!narrow(s)).then(|| view! { <em>{label(s)}</em> });
                     view! {
                         <div class="sp" class:cut=cut
                             style=format!("left:{};width:{}", pct(s.from / total), pct(w / total))>
-                            <em>{text}</em>
+                            {text}
                         </div>
                     }
                 })
                 .collect_view();
+            // Labels of narrow spans, above the lane: a cut-off end's label ends at the end;
+            // another's starts at its span (or ends there, near the right edge).
+            let outside: Vec<_> = spans
+                .iter()
+                .filter(|s| !s.audio_only && narrow(s))
+                .take(3)
+                .map(|s| {
+                    let cut = s.kind == LossKind::Cutoff;
+                    let style = if cut || s.from / total > 0.7 {
+                        format!("right:{}", pct(1.0 - s.to / total))
+                    } else {
+                        format!("left:{}", pct(s.from / total))
+                    };
+                    view! { <em class:cut=cut style=style>{label(s)}</em> }
+                })
+                .collect();
+            // The row is always there in the band under a strip, so the band keeps one height.
+            let outside = (!outside.is_empty() || !big)
+                .then(|| view! { <div class="spl">{outside.into_iter().collect_view()}</div> });
             // The sound is gone wherever the picture is gone (unless the picture only holds
             // still), and over sound-only losses.
             let audio_spans = spans
@@ -260,9 +367,10 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
             view! {
                 <div class="tl">
                     <div class="ruler">{ruler}{markers}</div>
+                    {outside}
                     <div class="tracks" class:pend=pending>
-                        <div class="tk v"><div class="fill"></div>{video_spans}</div>
-                        {has_audio.then(|| view! { <div class="tk a"><div class="fill"></div>{audio_spans}</div> })}
+                        <div class="tk v"><div class="fill"></div><div class="thf">{frames}</div>{video_spans}</div>
+                        {has_audio.then(|| view! { <div class="tk a"><div class="fill"></div><canvas class="wave" node_ref=wave_canvas></canvas>{audio_spans}</div> })}
                         {left_lanes}
                         <div class="okline">{okline}</div>
                         {progress}
@@ -311,4 +419,45 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
         </div>
     }
     .into_any()
+}
+
+/// Draws the sound's peaks across the audio lane, in recording time: nothing where the time
+/// is not in the repaired file.
+fn draw_wave(c: &web_sys::HtmlCanvasElement, r: &FileRow, w: &Waveform) {
+    let (cw, ch) = (c.client_width() as f64, c.client_height() as f64);
+    if cw < 2.0 || ch < 2.0 || w.peaks.is_empty() || w.seconds <= 0.0 {
+        return;
+    }
+    let dpr = web_sys::window()
+        .map_or(1.0, |w| w.device_pixel_ratio())
+        .max(1.0);
+    c.set_width((cw * dpr) as u32);
+    c.set_height((ch * dpr) as u32);
+    let Some(ctx) = c
+        .get_context("2d")
+        .ok()
+        .flatten()
+        .and_then(|x| x.dyn_into::<web_sys::CanvasRenderingContext2d>().ok())
+    else {
+        return;
+    };
+    let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
+    let total = r.bar_seconds().unwrap_or(w.seconds).max(0.001);
+    ctx.set_fill_style_str(&css_var("--tx2"));
+    ctx.set_global_alpha(0.75);
+    let mid = ch / 2.0;
+    let n = w.peaks.len() as f64;
+    let mut x = 0.0;
+    while x < cw {
+        let t = (x + 0.75) / cw * total;
+        if let Some(o) = model::out_time(&r.spans, t)
+            && o <= w.seconds
+        {
+            let i = ((o / w.seconds) * n).floor().clamp(0.0, n - 1.0) as usize;
+            let a = (w.peaks[i] as f64 / 255.0 * (mid - 1.0)).max(0.5);
+            ctx.fill_rect(x, mid - a, 1.5, a * 2.0);
+        }
+        x += 2.0;
+    }
+    ctx.set_global_alpha(1.0);
 }

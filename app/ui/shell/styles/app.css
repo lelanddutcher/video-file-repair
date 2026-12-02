@@ -156,3 +156,41 @@ html,body{background:var(--bg)}
 .band .tk .sp{overflow:visible}
 .band .tk .sp.cut{justify-items:end}
 .band .tk .sp.cut em{margin-right:6px}
+
+/* M3: previews, clip slots, the wall, multi-select */
+.tgl.pvt em{font:500 10.5px var(--mono);font-style:normal;color:var(--tx3);margin-left:2px}
+.tgl.pvt:not(.on){color:var(--tx3)}
+.band .tk .thf{position:absolute;inset:0}
+.band .tk .thf img,.band .tk .thf i{position:absolute;top:0;bottom:0;height:100%;object-fit:cover;display:block;box-shadow:inset -1px 0 0 rgba(0,0,0,.35)}
+.band .tk .thf i{background:none}
+.band .tk .thf img+img{border-left:1px solid rgba(0,0,0,.35)}
+.band .tk.a .wave{position:absolute;inset:0;width:100%;height:100%;display:block}
+.band .spl{position:relative;height:20px;margin-bottom:2px}
+.band .spl em{position:absolute;top:1px;font:600 10.5px var(--mono);font-style:normal;color:#fff;background:rgba(10,8,4,.82);padding:2px 7px;border-radius:4px;white-space:nowrap;letter-spacing:.04em}
+.band .spl em.cut{background:var(--tx3);color:var(--panel)}
+.owell{margin:-6px 0 14px}
+.owell .well{margin:0}
+.well{min-width:0}
+.well .slot{font:500 11px var(--font);color:var(--tx3);display:flex;align-items:center;padding:0 10px;background:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.well .found{flex:1;min-width:0;font:500 11.5px var(--font);color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.well .found b{font:500 11px var(--mono);color:var(--tx)}
+.well .wr{display:flex;align-items:center;gap:5px;font:500 11px var(--font);color:var(--c-failed);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.well .wr svg{width:13px;height:13px;flex:none}
+.well.ok .nm2{flex:1}
+.well.hot{border-style:solid;border-color:var(--ac);background:var(--ac-soft);box-shadow:0 0 0 2px var(--ac)}
+.wallc{display:block;width:100%;height:100%;cursor:pointer}
+
+.bulk{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:6px;padding:7px 8px 7px 14px;background:var(--raised);border-radius:11px;box-shadow:var(--sh),0 0 0 1px var(--line2);white-space:nowrap;max-width:calc(100% - 40px)}
+.bulk b{font:600 12px var(--font);margin-right:6px}
+.bulk .btn{height:28px}
+.bulk .xb{border:0;background:none;color:var(--tx3);display:flex;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);z-index:60;max-width:min(640px,calc(100% - 40px));padding:9px 14px;border-radius:9px;background:var(--tx);color:var(--panel);font:500 12.5px var(--font);box-shadow:var(--sh);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast.bad{background:var(--c-failed);color:#fff}
+@media (max-width:1100px){
+  .bulk .btn{padding:0 8px}
+}
+/* the header's tools need the room below 1300 px: drop the counter and the totals' details */
+@media (max-width:1300px){
+  .tgl.pvt em{display:none}
+  .h1 .tot .mt{display:none}
+}

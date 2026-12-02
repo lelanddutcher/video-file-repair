@@ -33,6 +33,7 @@ features = [
   "Element",
   "HtmlCanvasElement",
   "HtmlElement",
+  "HtmlImageElement",
   "HtmlInputElement",
   "KeyboardEvent",
   "MediaQueryList",
@@ -40,6 +41,7 @@ features = [
   "Navigator",
   "NodeList",
   "Performance",
+  "ResizeObserver",
   "Storage",
   "Window",
 ]

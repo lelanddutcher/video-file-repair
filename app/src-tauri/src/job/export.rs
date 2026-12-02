@@ -137,12 +137,15 @@ mod tests {
             path: PathBuf::from("/x").join(name),
             dropped: false,
             needs_clip: false,
+            clip_helps: false,
             planned: 1,
             output: Some(PathBuf::from("/x/out.mp4")),
             output_notice: None,
             clip: None,
             own_camera: None,
             mode: None,
+            sound: None,
+            sibling_camera: None,
         }
     }
 

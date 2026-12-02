@@ -13,16 +13,18 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use job_protocol::{FileId, FileRow, Status};
+use job_protocol::{FileId, FileRow, Status, ThumbSet};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
 use web_sys::{CanvasPattern, CanvasRenderingContext2d, HtmlCanvasElement};
 
 use crate::icons::{self, icon};
 use crate::list::{Group, Minimap, css_var};
 use crate::model::{self, Item, Zoom};
 use crate::store::Store;
+use crate::thumbs::{self, Thumb};
 use crate::{Derived, band};
 
 /// Rows drawn above and below the screen.
@@ -35,6 +37,7 @@ pub struct Palette {
     pub well_deep: String,
     pub tx3: String,
     pub cobalt: String,
+    pub ac: String,
     pub hatch_bg: String,
     /// Outcome colour per status.
     pub status: HashMap<Status, String>,
@@ -51,6 +54,7 @@ impl Palette {
             well_deep: css_var("--well-deep"),
             tx3: css_var("--tx3"),
             cobalt: css_var("--cobalt"),
+            ac: css_var("--ac"),
             hatch_bg: "#16120c".into(),
             status,
         }
@@ -100,6 +104,38 @@ fn ctx2d(c: &HtmlCanvasElement) -> Option<CanvasRenderingContext2d> {
     c.get_context("2d").ok()??.dyn_into().ok()
 }
 
+/// Preview frames to draw on a strip, and the counter their images bump when they load.
+pub struct Frames<'a> {
+    pub set: &'a ThumbSet,
+    pub loaded: RwSignal<u32>,
+}
+
+/// Draws `img` over `(x, y, w, h)`, cropped to fill it (like CSS `object-fit: cover`).
+pub fn draw_cover(
+    ctx: &CanvasRenderingContext2d,
+    img: &web_sys::HtmlImageElement,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) {
+    let (nw, nh) = (img.natural_width() as f64, img.natural_height() as f64);
+    if !img.complete() || nw < 1.0 || nh < 1.0 || w < 1.0 || h < 1.0 {
+        return;
+    }
+    let (ia, ta) = (nw / nh, w / h);
+    let (sx, sy, sw, sh) = if ia > ta {
+        let sw = nh * ta;
+        ((nw - sw) / 2.0, 0.0, sw, nh)
+    } else {
+        let sh = nw / ta;
+        (0.0, (nh - sh) / 2.0, nw, sh)
+    };
+    let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+        img, sx, sy, sw, sh, x, y, w, h,
+    );
+}
+
 /// Draws one strip. `w` and `h` are CSS pixels.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_strip(
@@ -110,6 +146,7 @@ pub fn draw_strip(
     pal: &Palette,
     w: f64,
     h: f64,
+    frames: Option<Frames<'_>>,
 ) {
     let dpr = web_sys::window()
         .map_or(1.0, |w| w.device_pixel_ratio())
@@ -176,16 +213,41 @@ pub fn draw_strip(
         ctx.set_global_alpha(0.22);
         ctx.set_fill_style_str(oc);
         ctx.fill_rect(0.0, 0.0, bw, h);
-        // Faint frame lines, as if thumbnails sat there.
-        ctx.set_global_alpha(0.09);
-        ctx.set_fill_style_str("#000");
-        let fw = if zoom.0 == Zoom::MAX { 50.0 } else { 27.0 };
-        let mut x = fw;
-        while x < bw {
-            ctx.fill_rect(x - 1.0, 0.0, 1.0, h);
-            x += fw;
-        }
         ctx.set_global_alpha(1.0);
+        let tiles = frames
+            .as_ref()
+            .map(|f| {
+                model::frame_tiles(r, &f.set.times, f.set.aspect as f64, bw, h)
+                    .into_iter()
+                    .map(|(a, tw, i)| (a * bw, tw * bw, i))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if let Some(f) = &frames {
+            // Preview frames, each cropped to its tile, with a hairline between tiles.
+            for &(x, tw, i) in &tiles {
+                if let Some(img) = i.and_then(|i| thumbs::image(&f.set.key, i, f.loaded)) {
+                    draw_cover(&ctx, &img, x, 0.0, tw, h);
+                }
+            }
+            ctx.set_global_alpha(0.35);
+            ctx.set_fill_style_str("#000");
+            for &(x, _, _) in tiles.iter().skip(1) {
+                ctx.fill_rect(x, 0.0, 1.0, h);
+            }
+            ctx.set_global_alpha(1.0);
+        } else {
+            // Faint frame lines: the neutral placeholder until frames are ready.
+            ctx.set_global_alpha(0.09);
+            ctx.set_fill_style_str("#000");
+            let fw = if zoom.0 == Zoom::MAX { 50.0 } else { 27.0 };
+            let mut x = fw;
+            while x < bw {
+                ctx.fill_rect(x - 1.0, 0.0, 1.0, h);
+                x += fw;
+            }
+            ctx.set_global_alpha(1.0);
+        }
         // The outcome line along the bottom.
         ctx.set_fill_style_str(oc);
         ctx.fill_rect(0.0, h - 2.0, bw, 2.0);
@@ -285,6 +347,8 @@ pub fn Strips() -> impl IntoView {
     });
     let resize = window_event_listener(leptos::ev::resize, move |_| measure());
     on_cleanup(move || resize.remove());
+    // The scrolling area also changes width when the inspector opens or closes.
+    observe_width(store);
 
     // Back to the top when the filter, grouping or zoom changes.
     Effect::new(move |prev: Option<()>| {
@@ -349,17 +413,14 @@ pub fn Strips() -> impl IntoView {
             <div class="vs" style=move || format!("height:{}px", d.layout.with(|l| l.total))>
                 <For
                     each=move || visible.get()
-                    key=|(i, top, h, item)| (*i, *top as i64, *h as i64, match item {
-                        Item::Row(id) => *id as i64,
-                        Item::Group(g) => -(g.count as i64) - 1,
-                        Item::Band(id) => -(*id as i64) - 1_000_000,
-                    })
+                    key=|(i, top, h, item)| (*i, *top as i64, *h as i64, item.key())
                     children=move |(_, top, h, item)| {
                         let style = format!("top:{top}px;height:{h}px");
                         match item {
                             Item::Row(id) => view! { <div class="vi" style=style><StripRow id=id/></div> }.into_any(),
                             Item::Group(g) => view! { <div class="vi" style=style><Group head=g/></div> }.into_any(),
                             Item::Band(id) => view! { <div class="vi bandi" style=style><band::Band id=id big=false/></div> }.into_any(),
+                            Item::Wall { ids, cols } => view! { <div class="vi" style=style><WallBlock ids=ids cols=cols/></div> }.into_any(),
                         }
                     }
                 />
@@ -380,19 +441,44 @@ fn StripRow(id: FileId) -> impl IntoView {
         return ().into_any();
     };
     let canvas: NodeRef<html::Canvas> = NodeRef::new();
+    let d = expect_context::<Derived>();
+    // Frames for this row while it is on screen, at a zoom that shows them, once repaired.
+    let slot = thumbs::slot(&store, id);
+    let show_frames = Memo::new(move |_| {
+        store.previews.get()
+            && Zoom(store.zoom.get()).frames()
+            && row.with(|r| thumbs::eligible(r.status))
+    });
+    Effect::new(move |_| {
+        if show_frames.get() && slot.state.with(|t| *t == Thumb::Waiting) {
+            thumbs::want(store, id);
+        }
+    });
+    on_cleanup(move || thumbs::unwant(id));
     Effect::new(move |_| {
         let z = Zoom(store.zoom.get());
         let _ = store.wall_width.get();
+        let _ = slot.loaded.get();
         let longest = sc.longest.get();
         let Some(c) = canvas.get() else { return };
         let (w, h) = (c.client_width() as f64, c.client_height() as f64);
         if w < 2.0 || h < 1.0 {
             return;
         }
-        sc.palette
-            .with(|pal| row.with(|r| draw_strip(&c, r, longest, z, pal, w, h)));
+        let on = show_frames.get();
+        slot.state.with(|t| {
+            let frames = match t {
+                Thumb::Ready(set) if on => Some(Frames {
+                    set,
+                    loaded: slot.loaded,
+                }),
+                _ => None,
+            };
+            sc.palette
+                .with(|pal| row.with(|r| draw_strip(&c, r, longest, z, pal, w, h, frames)));
+        });
     });
-    let sel = move || store.selected.get() == Some(id);
+    let sel = move || crate::is_chosen(store, id);
     let title = move || {
         row.with(|r| {
             let mut t = format!("{} · {}", r.name, r.status.label());
@@ -405,7 +491,7 @@ fn StripRow(id: FileId) -> impl IntoView {
     view! {
         <div class="sr" class:sel=sel title=title
             style=move || format!("--oc:{}", icons::status_color(row.with(|r| r.status)))
-            on:click=move |_| store.selected.update(|s| *s = if *s == Some(id) { None } else { Some(id) })>
+            on:click=move |ev| crate::click_row(store, d.layout, id, &ev)>
             {move || row.with(|r| {
                 let st = r.status;
                 let spin = if icons::spins(st) { "spin" } else { "" };
@@ -431,4 +517,173 @@ fn StripRow(id: FileId) -> impl IntoView {
         </div>
     }
     .into_any()
+}
+
+/// Calls the Strips' measure whenever the scrolling area changes size (the inspector opens,
+/// the window resizes), so bars and the wall's columns follow.
+fn observe_width(store: Store) {
+    Effect::new(move |_| {
+        let Some(wall) = store.wall.get() else { return };
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            if let Some(w) = store.wall.get_untracked() {
+                let width = w.client_width() as f64;
+                if (width - store.wall_width.get_untracked()).abs() >= 1.0 {
+                    store.wall_width.set(width);
+                    store.viewport.set(w.client_height() as f64);
+                }
+            }
+        });
+        if let Ok(ro) = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()) {
+            ro.observe(&wall);
+            let ro = send_wrapper(ro);
+            on_cleanup(move || ro.with_some(|r| r.disconnect()));
+        }
+        cb.forget();
+    });
+}
+
+/// A JavaScript value kept on the one WebAssembly thread (Leptos asks cleanups to be `Send`).
+fn send_wrapper<T: 'static>(v: T) -> StoredValue<Option<T>, LocalStorage> {
+    StoredValue::new_local(Some(v))
+}
+
+trait WithLocal<T> {
+    fn with_some(&self, f: impl FnOnce(&T));
+}
+
+impl<T: 'static> WithLocal<T> for StoredValue<Option<T>, LocalStorage> {
+    fn with_some(&self, f: impl FnOnce(&T)) {
+        self.with_value(|v| {
+            if let Some(v) = v {
+                f(v)
+            }
+        });
+    }
+}
+
+/// A block of the barcode wall: up to [`model::WALL_BLOCK`] lines of `cols` bars on one canvas.
+/// Each bar is a file: its length is the recording's, its colour the outcome, its gaps the lost
+/// spans. Click picks (with ⌘ or ⇧ as in the rows); hovering names the file.
+#[component]
+fn WallBlock(ids: Vec<FileId>, cols: usize) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let sc = expect_context::<StripCtx>();
+    let d = expect_context::<Derived>();
+    let canvas: NodeRef<html::Canvas> = NodeRef::new();
+    let rows: Vec<(FileId, RwSignal<FileRow>)> = ids
+        .iter()
+        .filter_map(|&id| store.row(id).map(|r| (id, r)))
+        .collect();
+    let rows = StoredValue::new(rows);
+    Effect::new(move |_| {
+        let _ = store.wall_width.get();
+        let longest = sc.longest.get();
+        let sel = store.selected.get();
+        let picked = store.picked.get();
+        let Some(c) = canvas.get() else { return };
+        let (w, h) = (c.client_width() as f64, c.client_height() as f64);
+        if w < 2.0 || h < 1.0 {
+            return;
+        }
+        sc.palette.with(|pal| {
+            rows.with_value(|rows| {
+                draw_wall(&c, rows, cols, longest, pal, w, h, |id| {
+                    sel == Some(id) || picked.contains(&id)
+                })
+            })
+        });
+    });
+    let at = move |ev: &web_sys::MouseEvent| -> Option<FileId> {
+        let c = canvas.get_untracked()?;
+        let colw = c.client_width() as f64 / cols as f64;
+        let col = (ev.offset_x() as f64 / colw).floor() as usize;
+        let line = (ev.offset_y() as f64 / model::WALL_PITCH).floor() as usize;
+        let i = line * cols + col.min(cols - 1);
+        rows.with_value(|r| r.get(i).map(|x| x.0))
+    };
+    view! {
+        <canvas class="wallc" node_ref=canvas
+            style=format!("height:{}px", ids.len().div_ceil(cols) as f64 * model::WALL_PITCH)
+            on:click=move |ev| {
+                if let Some(id) = at(&ev) {
+                    crate::click_row(store, d.layout, id, &ev);
+                }
+            }
+            on:mousemove=move |ev| {
+                let t = at(&ev)
+                    .and_then(|id| store.row(id))
+                    .map(|r| r.with_untracked(|r| format!("{} · {}", r.name, r.status.label())))
+                    .unwrap_or_default();
+                if let Some(c) = canvas.get_untracked() {
+                    let _ = c.set_attribute("title", &t);
+                }
+            }></canvas>
+    }
+}
+
+/// Draws a wall block.
+#[allow(clippy::too_many_arguments)]
+fn draw_wall(
+    c: &HtmlCanvasElement,
+    rows: &[(FileId, RwSignal<FileRow>)],
+    cols: usize,
+    longest: f64,
+    pal: &Palette,
+    w: f64,
+    h: f64,
+    chosen: impl Fn(FileId) -> bool,
+) {
+    let dpr = web_sys::window()
+        .map_or(1.0, |w| w.device_pixel_ratio())
+        .max(1.0);
+    let (pw, ph) = ((w * dpr).round().max(1.0), (h * dpr).round().max(1.0));
+    if c.width() != pw as u32 || c.height() != ph as u32 {
+        c.set_width(pw as u32);
+        c.set_height(ph as u32);
+    }
+    let Some(ctx) = ctx2d(c) else { return };
+    let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
+    ctx.clear_rect(0.0, 0.0, w, h);
+    let colw = w / cols as f64;
+    let full = (colw - 6.0).max(4.0);
+    let bh = model::WALL_PITCH - 1.0;
+    for (i, (id, row)) in rows.iter().enumerate() {
+        let (x, y) = (
+            (i % cols) as f64 * colw,
+            (i / cols) as f64 * model::WALL_PITCH,
+        );
+        row.with(|r| {
+            let st = r.status;
+            let g = model::strip_geom(r, longest, 1.5 / full);
+            // On the wall a bar's length follows the square root of the recording's: one very
+            // long file must not shrink every other bar to a dot.
+            let bw = (model::wall_share(g.len) * full).max(3.0);
+            let pending = matches!(
+                st,
+                Status::Ready | Status::Reading | Status::Waiting | Status::NeedsClip
+            );
+            ctx.set_global_alpha(if pending { 0.45 } else { 1.0 });
+            ctx.set_fill_style_str(if st == Status::Unsupported {
+                &pal.well_deep
+            } else {
+                pal.oc(st)
+            });
+            ctx.fill_rect(x, y, bw, bh);
+            ctx.set_global_alpha(1.0);
+            for s in g.spans.iter().filter(|s| !s.audio_only) {
+                ctx.set_fill_style_str(if s.cutoff { &pal.well } else { &pal.well_deep });
+                ctx.fill_rect(x + s.from * bw, y, ((s.to - s.from) * bw).max(1.0), bh);
+            }
+            if st == Status::Repairing {
+                let px = (r.progress as f64).clamp(0.0, 1.0) * bw;
+                ctx.set_fill_style_str(&pal.well);
+                ctx.fill_rect(x + px, y, bw - px, bh);
+            }
+            if chosen(*id) {
+                ctx.set_stroke_style_str(&pal.ac);
+                ctx.set_line_width(1.5);
+                ctx.stroke_rect(x - 1.0, y - 0.5, bw + 2.0, bh + 1.0);
+            }
+        });
+    }
 }

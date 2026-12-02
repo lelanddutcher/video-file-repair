@@ -1,10 +1,10 @@
 //! The list's logic, with no web code: filter, sort, group, the virtual layout and number
 //! formats. Plain functions over plain data, so `cargo test` runs them natively.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 
-use job_protocol::{FileId, FileRow, LossKind, Phase, Status};
+use job_protocol::{FileId, FileRow, LossKind, Phase, Span, Status};
 
 /// Row height of the list, in CSS pixels. Matches `.lr { height: 28px }`.
 pub const ROW_H: f64 = 28.0;
@@ -14,7 +14,14 @@ pub const HEAD_H: f64 = 30.0;
 pub const GROUP_H: f64 = 36.0;
 pub const WELL_H: f64 = 50.0;
 /// The detail band under the selected strip.
-pub const BAND_H: f64 = 206.0;
+pub const BAND_H: f64 = 228.0;
+/// The barcode wall: one line of bars every `WALL_PITCH` px, columns `WALL_COL` px wide.
+pub const WALL_PITCH: f64 = 5.0;
+pub const WALL_COL: f64 = 48.0;
+/// Lines of the wall drawn on one canvas (one virtual item).
+pub const WALL_BLOCK: usize = 12;
+/// The space under a wall's last line, before the next group.
+pub const WALL_PAD: f64 = 6.0;
 
 /// The Strips view's zoom stops, from full rows to a dense barcode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,14 +30,15 @@ pub struct Zoom(pub u8);
 impl Zoom {
     pub const MAX: u8 = 4;
 
-    /// Row height in CSS pixels: two-line rows, compact rows, then barcodes of 10 and 7 px.
+    /// Row height in CSS pixels: two-line rows, compact rows, one dense barcode column, then
+    /// the multi-column barcode wall.
     pub fn row_h(self) -> f64 {
         match self.0 {
             4 => 52.0,
             3 => 26.0,
             2 => 20.0,
-            1 => 10.0,
-            _ => 7.0,
+            1 => 7.0,
+            _ => WALL_PITCH,
         }
     }
 
@@ -39,12 +47,30 @@ impl Zoom {
         match self.0 {
             4 => "z3",
             2 | 3 => "z2",
-            _ => "z1",
+            1 => "z1",
+            _ => "z1 z0",
         }
     }
 
     pub fn barcode(self) -> bool {
         self.0 <= 1
+    }
+
+    /// The multi-column wall (the smallest zoom).
+    pub fn wall(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Rows that draw preview frames (full and compact rows).
+    pub fn frames(self) -> bool {
+        self.0 >= 2
+    }
+
+    /// Columns of the wall in a scrolling area `width` px wide; 1 (one dense column) when
+    /// fewer than two fit.
+    pub fn wall_cols(width: f64) -> usize {
+        let n = ((width - 24.0) / WALL_COL).floor();
+        if n < 2.0 { 1 } else { n as usize }
     }
 }
 
@@ -101,6 +127,65 @@ pub fn strip_geom(r: &FileRow, longest: f64, min_frac: f64) -> StripGeom {
         None => Vec::new(),
     };
     StripGeom { len, spans }
+}
+
+/// A wall bar's length (share of its column) for a strip of `len` (share of the longest).
+pub fn wall_share(len: f64) -> f64 {
+    0.2 + 0.8 * len.clamp(0.0, 1.0).sqrt()
+}
+
+/// Where a moment of the recording (`t`, seconds) is in the repaired file: lost time that is
+/// not in the file (spans that neither hold the picture nor lose only the sound) comes out.
+/// `None` inside such a span.
+pub fn out_time(spans: &[Span], t: f64) -> Option<f64> {
+    let mut gone = 0.0;
+    for s in spans.iter().filter(|s| !s.audio_only && !s.held) {
+        if t >= s.from && t < s.to {
+            return None;
+        }
+        if s.to <= t {
+            gone += s.to - s.from;
+        }
+    }
+    Some((t - gone).max(0.0))
+}
+
+/// The frame (of frames taken at `times`) nearest to `t`.
+pub fn nearest_frame(times: &[f32], t: f64) -> Option<usize> {
+    times
+        .iter()
+        .enumerate()
+        .min_by(|a, b| {
+            ((*a.1 as f64) - t)
+                .abs()
+                .total_cmp(&((*b.1 as f64) - t).abs())
+        })
+        .map(|(i, _)| i)
+}
+
+/// Preview tiles across a bar: `(left, width, frame)` in shares of the bar, each tile as wide
+/// as a frame `aspect` wide at `height`. A tile whose middle is lost time has no frame.
+pub fn frame_tiles(
+    r: &FileRow,
+    times: &[f32],
+    aspect: f64,
+    width: f64,
+    height: f64,
+) -> Vec<(f64, f64, Option<usize>)> {
+    let total = r.bar_seconds().unwrap_or(0.0);
+    if total <= 0.0 || width <= 0.0 || height <= 0.0 || times.is_empty() {
+        return Vec::new();
+    }
+    let tw = (height * aspect.clamp(0.3, 4.0)).max(8.0);
+    let n = (width / tw).ceil().max(1.0) as usize;
+    (0..n)
+        .map(|i| {
+            let (a, w) = (i as f64 / n as f64, 1.0 / n as f64);
+            let t = (a + w / 2.0) * total;
+            let f = out_time(&r.spans, t).and_then(|o| nearest_frame(times, o));
+            (a, w, f)
+        })
+        .collect()
 }
 
 /// The text beside a strip: "−6.3 s" for lost time inside the file, "ends −3.3 s" for a
@@ -394,6 +479,28 @@ pub enum Item {
     Row(FileId),
     /// The detail band under a selected strip.
     Band(FileId),
+    /// A block of the barcode wall: up to [`WALL_BLOCK`] lines of `cols` bars, left to right.
+    Wall {
+        ids: Vec<FileId>,
+        cols: usize,
+    },
+}
+
+impl Item {
+    /// A key that stays the same while the item does (for the virtual lists).
+    pub fn key(&self) -> i64 {
+        match self {
+            Item::Row(id) => *id as i64,
+            Item::Group(g) => -(g.count as i64) - 1,
+            Item::Band(id) => -(*id as i64) - 1_000_000,
+            Item::Wall { ids, cols } => {
+                -((ids.first().copied().unwrap_or(0) as i64) << 20)
+                    - ((ids.len() as i64) << 8)
+                    - *cols as i64
+                    - 2_000_000_000
+            }
+        }
+    }
 }
 
 /// How tall the items are: the List's rows, or the Strips' rows at a zoom, with or without the
@@ -403,12 +510,15 @@ pub struct Metrics {
     pub row_h: f64,
     /// The band under this row, when one is open.
     pub band: Option<FileId>,
+    /// Columns of the barcode wall; 1 for one row per file.
+    pub cols: usize,
 }
 
 impl Metrics {
     pub const LIST: Metrics = Metrics {
         row_h: ROW_H,
         band: None,
+        cols: 1,
     };
 }
 
@@ -437,6 +547,33 @@ pub fn build_layout<'a>(
     phase: Phase,
     show_wells: bool,
     m: Metrics,
+) -> Layout {
+    build_layout_with(
+        rows,
+        filter,
+        sort,
+        group,
+        collapsed,
+        phase,
+        show_wells,
+        m,
+        &BTreeSet::new(),
+    )
+}
+
+/// [`build_layout`], where the camera groups in `clip_groups` also show their clip slot (a
+/// healthy clip was found for them, or would help).
+#[allow(clippy::too_many_arguments)]
+pub fn build_layout_with<'a>(
+    rows: impl Iterator<Item = &'a FileRow>,
+    filter: &Filter,
+    sort: Option<Sort>,
+    group: GroupBy,
+    collapsed: &HashSet<String>,
+    phase: Phase,
+    show_wells: bool,
+    m: Metrics,
+    clip_groups: &BTreeSet<String>,
 ) -> Layout {
     let mut rows: Vec<&FileRow> = rows.filter(|r| filter.matches(r)).collect();
     sort_rows(&mut rows, sort, phase);
@@ -481,7 +618,9 @@ pub fn build_layout<'a>(
                 .iter()
                 .filter(|r| r.status == Status::NeedsClip)
                 .count();
-            let well = show_wells && group == GroupBy::Camera && needs_clip > 0;
+            let well = show_wells
+                && group == GroupBy::Camera
+                && (needs_clip > 0 || clip_groups.contains(&key));
             let collapsed = collapsed.contains(&key);
             let h = GROUP_H + if well { WELL_H } else { 0.0 };
             out.items.push(Item::Group(GroupHead {
@@ -498,6 +637,33 @@ pub fn build_layout<'a>(
             if collapsed {
                 continue;
             }
+        }
+        if m.cols > 1 {
+            // The wall: blocks of lines, each line `cols` files wide.
+            let per_block = m.cols * WALL_BLOCK;
+            for block in members.chunks(per_block) {
+                let lines = block.len().div_ceil(m.cols);
+                let h = lines as f64 * m.row_h;
+                for (i, r) in block.iter().enumerate() {
+                    out.rows.push(r.id);
+                    if r.status.is_problem() {
+                        out.marks
+                            .push((y + (i / m.cols) as f64 * m.row_h, r.status));
+                    }
+                }
+                out.items.push(Item::Wall {
+                    ids: block.iter().map(|r| r.id).collect(),
+                    cols: m.cols,
+                });
+                out.offsets.push(y);
+                out.heights.push(h);
+                y += h;
+            }
+            if let Some(h) = out.heights.last_mut() {
+                *h += WALL_PAD;
+                y += WALL_PAD;
+            }
+            continue;
         }
         for r in members {
             out.items.push(Item::Row(r.id));
@@ -736,6 +902,77 @@ pub fn chip_order(phase: Phase) -> &'static [Status] {
 mod tests {
     use super::*;
 
+    #[test]
+    fn recording_time_maps_to_the_repaired_file() {
+        let lost = |from, to, held| Span {
+            from,
+            to,
+            kind: LossKind::Damaged,
+            audio_only: false,
+            held,
+        };
+        let spans = vec![lost(2.0, 3.0, false), lost(5.0, 6.0, true)];
+        assert_eq!(out_time(&spans, 1.0), Some(1.0));
+        assert_eq!(out_time(&spans, 2.5), None, "inside a gap");
+        assert_eq!(out_time(&spans, 4.0), Some(3.0), "after the gap");
+        assert_eq!(
+            out_time(&spans, 5.5),
+            Some(4.5),
+            "a held span stays in the file"
+        );
+        assert_eq!(nearest_frame(&[0.5, 1.5, 2.5], 1.9), Some(1));
+        assert_eq!(nearest_frame(&[], 1.0), None);
+    }
+
+    #[test]
+    fn tiles_cover_the_bar_and_skip_lost_time() {
+        let mut r = row(1, "A.MP4", "x", Status::Partly);
+        r.seconds = Some(8.0);
+        r.recording = Some(10.0);
+        r.spans = vec![Span {
+            from: 8.0,
+            to: 10.0,
+            kind: LossKind::Cutoff,
+            audio_only: false,
+            held: false,
+        }];
+        let times: Vec<f32> = (0..8).map(|i| i as f32 + 0.5).collect();
+        let t = frame_tiles(&r, &times, 16.0 / 9.0, 400.0, 22.5);
+        assert_eq!(t.len(), 10);
+        assert_eq!(t[0].2, Some(0));
+        assert!(t[9].2.is_none(), "the cut-off end has no frame");
+        let sum: f64 = t.iter().map(|x| x.1).sum();
+        assert!((sum - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_wall_packs_files_into_lines_of_columns() {
+        let rows: Vec<FileRow> = (0..30)
+            .map(|i| row(i, &format!("GX{i:06}.MP4"), "a", Status::Recovered))
+            .collect();
+        let m = Metrics {
+            row_h: WALL_PITCH,
+            band: None,
+            cols: 4,
+        };
+        let l = build_layout(
+            rows.iter(),
+            &Filter::default(),
+            None,
+            GroupBy::Flat,
+            &HashSet::new(),
+            Phase::Done,
+            false,
+            m,
+        );
+        assert_eq!(l.rows.len(), 30, "every file can still be selected");
+        // 30 files, 4 a line: 8 lines, in one block of up to 12 lines.
+        assert_eq!(l.items.len(), 1);
+        assert_eq!(l.total, 8.0 * WALL_PITCH + WALL_PAD);
+        assert_eq!(Zoom::wall_cols(800.0), 16);
+        assert_eq!(Zoom::wall_cols(80.0), 1, "too narrow: one dense column");
+    }
+
     fn row(id: FileId, name: &str, folder: &str, status: Status) -> FileRow {
         FileRow {
             id,
@@ -925,6 +1162,7 @@ mod tests {
         let m = Metrics {
             row_h: Zoom(4).row_h(),
             band: Some(0),
+            cols: 1,
         };
         let l = build_layout(
             rows.iter(),
@@ -958,7 +1196,8 @@ mod tests {
         assert_eq!(tick_label(1.5), "1.5 s");
         assert_eq!(tick_label(65.0), "1:05");
         assert_eq!(timecode(61.5, 30.0), "00:01:01:15");
-        assert_eq!(Zoom(0).row_h(), 7.0);
+        assert_eq!(Zoom(1).row_h(), 7.0);
+        assert!(Zoom(0).wall() && !Zoom(1).wall());
         assert!(Zoom(1).barcode() && !Zoom(2).barcode());
     }
 

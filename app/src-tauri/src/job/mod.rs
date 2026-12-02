@@ -19,9 +19,11 @@
 //! Like `engine`, this module never opens an input for writing. Repairs go through
 //! `engine::general::fix_file`, outputs are planned by `engine::output`.
 
+pub mod clips;
 pub mod commands;
 mod export;
 pub mod fingerprint;
+pub mod media;
 mod persist;
 mod priority;
 pub mod walk;
@@ -34,8 +36,8 @@ use std::time::{Duration, Instant};
 
 use footagefix_core::pipeline::LossKind;
 use job_protocol::{
-    Attempt, ClipSlot, FileDetail, FileId, FileRow, JobEvent, JobView, Lost, MethodPlan, Outcome,
-    OutputMode, Phase, RepairView, ScanView, Settings, Span, Status, Track,
+    Attempt, ClipCheck, ClipSlot, FileDetail, FileId, FileRow, JobEvent, JobView, Lost, MethodPlan,
+    Outcome, OutputMode, Phase, RepairView, ScanView, Settings, Span, Status, Track,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -69,6 +71,10 @@ pub struct FileRec {
     /// Nothing can be repaired without a healthy clip.
     #[serde(default)]
     pub needs_clip: bool,
+    /// A healthy clip would help: the recording was cut off before its index was saved and
+    /// no clip sits beside it, so the repair guesses the codec settings.
+    #[serde(default)]
+    pub clip_helps: bool,
     /// The repair methods the diagnosis planned to run (for the progress estimate).
     #[serde(default)]
     pub planned: u32,
@@ -87,6 +93,27 @@ pub struct FileRec {
     /// The recording mode ("H.264 1920 × 1080 25p").
     #[serde(default)]
     pub mode: Option<String>,
+    /// The sound ("AAC 48 kHz stereo"), for checking a healthy clip.
+    #[serde(default)]
+    pub sound: Option<String>,
+    /// For a file dropped alone: the camera the healthy files in its folder (not in the job)
+    /// name ([`fingerprint::adopt_from_siblings`]).
+    #[serde(default)]
+    pub sibling_camera: Option<String>,
+}
+
+impl FileRec {
+    /// A clip is wanted for this file now: it cannot be repaired without one, or a clip would
+    /// help and the file is not repaired yet, or its repair failed or came back in part.
+    fn wants_clip(&self) -> bool {
+        self.row.status == Status::NeedsClip
+            || (self.needs_clip && self.row.status == Status::Ready)
+            || (self.clip_helps
+                && matches!(
+                    self.row.status,
+                    Status::Ready | Status::Failed | Status::Partly
+                ))
+    }
 }
 
 /// The repair queue's current run: from "Repair" until the queue is empty.
@@ -146,6 +173,22 @@ pub struct Job {
     generation: u64,
     /// A synthetic job for performance tests: never saved, never repaired.
     synthetic: bool,
+    /// Healthy clips the search found, by camera group (suggested, not used until chosen).
+    found: BTreeMap<String, clips::Found>,
+    /// Clips the search looked at, by camera group.
+    checked: BTreeMap<String, u32>,
+    /// The group whose clip search is running.
+    searching: Option<String>,
+    /// Groups searched, with the number of files that needed a clip then. A group is searched
+    /// again when more of its files need one.
+    searched: BTreeMap<String, usize>,
+    /// Why the last clip given for a group was refused.
+    refused: BTreeMap<String, String>,
+    /// Files read again because their group got a clip, to queue once they are Ready
+    /// ("Retry with a clip").
+    queue_when_read: BTreeSet<FileId>,
+    /// Camera found from the healthy files in a folder, by folder (files dropped alone).
+    folder_cameras: BTreeMap<PathBuf, Vec<(String, Option<String>)>>,
 }
 
 impl Job {
@@ -186,7 +229,8 @@ impl Job {
         for (id, cam) in ids.into_iter().zip(got) {
             let f = self.files.get_mut(&id).expect("listed");
             let want = fingerprint::shown(
-                &cam.unwrap_or_else(|| f.own_camera.clone().unwrap_or_default()),
+                &cam.or_else(|| f.sibling_camera.clone())
+                    .unwrap_or_else(|| f.own_camera.clone().unwrap_or_default()),
                 f.mode.as_deref(),
             );
             if f.row.camera != want {
@@ -247,23 +291,31 @@ impl Job {
         let elapsed = self.run.elapsed();
         let eta_seconds = (fraction > 0.02 && elapsed > Duration::from_secs(5))
             .then(|| (elapsed.as_secs_f64() * (1.0 - fraction) / fraction).round() as u64);
-        // Camera groups, largest first; each with its clip or a healthy file to suggest.
-        let mut cams: BTreeMap<&str, (usize, Option<&Path>)> = BTreeMap::new();
+        // Camera groups, largest first; each with its clip, or the clip the search found.
+        let mut cams: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut helps: BTreeMap<&str, u32> = BTreeMap::new();
         for f in self.files.values() {
-            let e = cams.entry(f.row.camera.as_str()).or_default();
-            e.0 += 1;
-            if e.1.is_none() && f.row.status == Status::Healthy && f.row.camera != UNKNOWN_CAMERA {
-                e.1 = Some(&f.path);
+            *cams.entry(f.row.camera.as_str()).or_default() += 1;
+            if f.wants_clip() && f.row.status != Status::NeedsClip {
+                *helps.entry(f.row.camera.as_str()).or_default() += 1;
             }
         }
         let mut cams: Vec<_> = cams.into_iter().collect();
-        cams.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+        cams.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
         let clips = cams
             .into_iter()
-            .map(|(cam, (_, healthy))| ClipSlot {
-                camera: cam.to_string(),
-                clip: self.clips.get(cam).map(|p| p.display().to_string()),
-                suggested: healthy.map(|p| p.display().to_string()),
+            .map(|(cam, _)| {
+                let found = self.found.get(cam);
+                ClipSlot {
+                    camera: cam.to_string(),
+                    clip: self.clips.get(cam).map(|p| p.display().to_string()),
+                    suggested: found.map(|f| f.path.display().to_string()),
+                    found_why: found.map(|f| f.why.clone()),
+                    searching: self.searching.as_deref() == Some(cam),
+                    checked: self.checked.get(cam).copied().unwrap_or(0),
+                    refused: self.refused.get(cam).cloned(),
+                    helps: helps.get(cam).copied().unwrap_or(0),
+                }
             })
             .collect();
         let reveal = match self.settings.output {
@@ -338,12 +390,15 @@ impl Job {
                 path,
                 dropped,
                 needs_clip: false,
+                clip_helps: false,
                 planned: 0,
                 output: None,
                 output_notice: None,
                 clip: None,
                 own_camera: None,
                 mode: None,
+                sound: None,
+                sibling_camera: None,
             },
         );
         self.diag_q.push_back(id);
@@ -496,6 +551,11 @@ impl JobHandle {
                 .spawn(move || h.repair_worker(i))
                 .expect("spawn a repair worker");
         }
+        let c = h.clone();
+        std::thread::Builder::new()
+            .name("job-clips".into())
+            .spawn(move || c.clip_worker())
+            .expect("spawn the clip search");
         let e = h.clone();
         std::thread::Builder::new()
             .name("job-events".into())
@@ -622,7 +682,7 @@ impl JobHandle {
     fn diagnose_worker(&self) {
         priority::lower_this_thread();
         loop {
-            let (id, path, clip, started_gen) = {
+            let (id, path, clip, dropped, started_gen) = {
                 let mut j = self.lock();
                 loop {
                     if self.0.shutdown.load(Ordering::Relaxed) {
@@ -631,7 +691,7 @@ impl JobHandle {
                     if let Some(id) = j.diag_q.pop_front() {
                         if let Some(f) = j.files.get(&id) {
                             let clip = j.clips.get(&f.row.camera).cloned();
-                            let r = (id, f.path.clone(), clip, j.generation);
+                            let r = (id, f.path.clone(), clip, f.dropped, j.generation);
                             j.current = f.row.folder.clone();
                             break r;
                         }
@@ -655,6 +715,18 @@ impl JobHandle {
                     result = general::diagnose_for_job(&path, Some(&c));
                 }
             }
+            // A file dropped alone with no camera of its own: ask the healthy files in its
+            // folder (they are not in the job).
+            let sibling = match &result {
+                Ok(d) if dropped => {
+                    let own =
+                        fingerprint::camera_group(d.camera.as_deref(), &path, d.mode.as_deref());
+                    fingerprint::is_generic(&own)
+                        .then(|| self.sibling_camera(&path, &own, d.mode.as_deref()))
+                        .flatten()
+                }
+                _ => None,
+            };
             let mut j = self.lock();
             if j.generation != started_gen {
                 continue;
@@ -663,12 +735,263 @@ impl JobHandle {
                 continue;
             };
             let detail = apply_diagnosis(f, result);
+            if let Some(cam) = sibling {
+                f.row.camera = fingerprint::shown(&cam, f.mode.as_deref());
+                f.sibling_camera = Some(cam);
+            }
             let folder = f.row.folder.clone();
+            let ready = f.row.status == Status::Ready;
             j.touch(id);
             j.adopt_cameras(&folder);
+            // "Retry with a clip": a file read again with its group's new clip repairs now.
+            let mut queued = false;
+            if j.queue_when_read.remove(&id) && ready {
+                j.enqueue(&[id]);
+                queued = true;
+            }
             j.view_dirty = true;
+            let idle = j.diag_q.is_empty();
             drop(j);
             persist::save_detail(&self.0.dir, &detail);
+            if queued || idle {
+                // Repair workers (a queued file) and the clip search (reading finished).
+                self.0.work.notify_all();
+            }
+        }
+    }
+
+    /// The camera that healthy files beside `path` name, for a file dropped alone whose own
+    /// group is `own` (only a maker, or unknown). Reads up to 6 files of the folder once per
+    /// folder; never the file itself, files of the job, or FootageFix outputs.
+    fn sibling_camera(&self, path: &Path, own: &str, mode: Option<&str>) -> Option<String> {
+        let dir = footagefix_core::volume::parent_dir(path);
+        let cached = self.lock().folder_cameras.get(&dir).cloned();
+        let found = match cached {
+            Some(v) => v,
+            None => {
+                let in_job: HashSet<PathBuf> = self.lock().by_path.clone();
+                let mut names = footagefix_core::pipeline::settings::clips_in(&dir, 0);
+                names.retain(|p| {
+                    p != path
+                        && !in_job.contains(p)
+                        && !footagefix_core::pipeline::settings::is_footagefix_output(p)
+                });
+                // Files of the same kind first (a camera writes one kind).
+                let ext = path.extension().map(|e| e.to_ascii_lowercase());
+                names.sort_by_key(|p| p.extension().map(|e| e.to_ascii_lowercase()) != ext);
+                let mut v = Vec::new();
+                for p in names.into_iter().take(6) {
+                    if let Ok(d) = general::diagnose_for_job(&p, None) {
+                        if d.view.status == "healthy" {
+                            let g = fingerprint::camera_group(
+                                d.camera.as_deref(),
+                                &p,
+                                d.mode.as_deref(),
+                            );
+                            v.push((g, d.mode.clone()));
+                        }
+                    }
+                }
+                self.lock().folder_cameras.insert(dir, v.clone());
+                v
+            }
+        };
+        if found.is_empty() {
+            return None;
+        }
+        let mut members = vec![fingerprint::Member {
+            folder: "",
+            mode,
+            own,
+        }];
+        members.extend(found.iter().map(|(g, m)| fingerprint::Member {
+            folder: "",
+            mode: m.as_deref(),
+            own: g.as_str(),
+        }));
+        fingerprint::adopt_from_siblings(&members)
+            .into_iter()
+            .next()
+            .flatten()
+    }
+
+    // ---- healthy-clip search -----------------------------------------------------------------
+
+    /// What a camera group needs a clip for, from the job's files.
+    fn need_of(j: &Job, camera: &str) -> clips::Need {
+        let mut need = clips::Need {
+            camera: camera.to_string(),
+            roots: j.roots.clone(),
+            ..clips::Need::default()
+        };
+        let mut folders = HashSet::new();
+        let mut later = Vec::new();
+        for f in j.files.values() {
+            if f.row.status != Status::Healthy {
+                need.skip.insert(f.path.clone());
+            }
+            if f.row.camera != camera {
+                continue;
+            }
+            match f.row.status {
+                Status::Healthy => {
+                    need.healthy.push(f.path.clone());
+                    continue;
+                }
+                _ if f.wants_clip() => {
+                    // One file per folder first, so the search looks beside each.
+                    if folders.insert(f.row.folder.clone()) {
+                        need.broken.push(f.path.clone());
+                    } else {
+                        later.push(f.path.clone());
+                    }
+                }
+                _ => continue,
+            }
+            // The mode and sound of the files that want the clip (an unknown group can mix
+            // cameras; a healthy file of it says nothing about the broken ones).
+            if need.mode.is_none() {
+                need.mode = f.mode.clone();
+            }
+            if need.sound.is_none() {
+                need.sound = f.sound.clone();
+            }
+        }
+        need.broken.extend(later);
+        need.broken.truncate(8);
+        need
+    }
+
+    /// The clip search thread: after reading finishes, searches once for each camera group
+    /// that has files needing a clip and no clip yet.
+    fn clip_worker(&self) {
+        priority::lower_this_thread();
+        loop {
+            let (camera, need, gen_) = {
+                let mut j = self.lock();
+                loop {
+                    if self.0.shutdown.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let reading =
+                        j.walkers > 0 || j.files.values().any(|f| f.row.status == Status::Reading);
+                    let next = if reading || j.synthetic {
+                        None
+                    } else {
+                        let mut want: BTreeMap<&str, usize> = BTreeMap::new();
+                        for f in j.files.values() {
+                            if f.wants_clip() {
+                                *want.entry(f.row.camera.as_str()).or_default() += 1;
+                            }
+                        }
+                        want.into_iter()
+                            .find(|(cam, n)| {
+                                !j.clips.contains_key(*cam)
+                                    && j.searched.get(*cam).is_none_or(|s| s < n)
+                            })
+                            .map(|(cam, n)| (cam.to_string(), n))
+                    };
+                    if let Some((cam, n)) = next {
+                        j.searched.insert(cam.clone(), n);
+                        j.searching = Some(cam.clone());
+                        j.view_dirty = true;
+                        let need = Self::need_of(&j, &cam);
+                        break (cam, need, j.generation);
+                    }
+                    j = self.0.work.wait(j).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            let t0 = Instant::now();
+            let cancel = self.lock().scan_cancel.clone();
+            let found = clips::search(&need, cancel);
+            eprintln!(
+                "[clips] {camera}: {} after {} checked, {:.1} s",
+                found
+                    .found
+                    .as_ref()
+                    .map_or("none".to_string(), |f| f.path.display().to_string()),
+                found.checked,
+                t0.elapsed().as_secs_f64()
+            );
+            let mut j = self.lock();
+            if j.generation != gen_ {
+                continue;
+            }
+            j.searching = None;
+            j.checked.insert(camera.clone(), found.checked);
+            match found.found {
+                Some(f) => {
+                    j.found.insert(camera, f);
+                }
+                None => {
+                    j.found.remove(&camera);
+                }
+            }
+            j.view_dirty = true;
+        }
+    }
+
+    /// Checks a clip for a camera group and uses it when it fits. Otherwise the slot shows
+    /// why not.
+    pub fn use_clip(&self, camera: &str, clip: PathBuf) -> ClipCheck {
+        let need = Self::need_of(&self.lock(), camera);
+        let probe = clips::Probe::new(&need, Arc::new(AtomicBool::new(false)));
+        match clips::check(&need, &clip, &probe, true) {
+            Ok(why) => {
+                self.set_clip(camera, Some(clip));
+                ClipCheck { ok: true, why }
+            }
+            Err(why) => {
+                let mut j = self.lock();
+                j.refused
+                    .insert(camera.to_string(), clips::refused(&clip, &why));
+                j.view_dirty = true;
+                ClipCheck { ok: false, why }
+            }
+        }
+    }
+
+    /// "Retry with a clip" for chosen files: checks the clip for each of their camera groups,
+    /// uses it where it fits, and repairs the files again.
+    pub fn retry_with_clip(&self, ids: &[FileId], clip: PathBuf) -> ClipCheck {
+        let cams: BTreeSet<String> = {
+            let j = self.lock();
+            ids.iter()
+                .filter_map(|id| j.files.get(id).map(|f| f.row.camera.clone()))
+                .collect()
+        };
+        let mut fits = Vec::new();
+        let mut misfits = Vec::new();
+        for cam in &cams {
+            let c = self.use_clip(cam, clip.clone());
+            if c.ok {
+                fits.push(cam.clone());
+            } else {
+                misfits.push(format!("{cam}: {}", c.why));
+            }
+        }
+        // Files already repaired in the groups that took the clip go again (set_clip queued
+        // the files that waited on a clip).
+        let again: Vec<FileId> = {
+            let j = self.lock();
+            ids.iter()
+                .copied()
+                .filter(|id| {
+                    j.files.get(id).is_some_and(|f| {
+                        fits.contains(&f.row.camera)
+                            && matches!(f.row.status, Status::Failed | Status::Partly)
+                    })
+                })
+                .collect()
+        };
+        self.retry(&again);
+        ClipCheck {
+            ok: !fits.is_empty(),
+            why: if misfits.is_empty() {
+                format!("Used for {}", fits.join(", "))
+            } else {
+                misfits.join("; ")
+            },
         }
     }
 
@@ -1015,10 +1338,12 @@ impl JobHandle {
     // ---- clips, settings, new job ------------------------------------------------------------
 
     /// Sets (or with `None`, clears) the healthy clip of a camera group, then reads the files
-    /// of that group that need one again.
+    /// of that group that need or want one again. Failed files, and files a clip helps that
+    /// came back in part, repair again with it ("Retry with a clip").
     pub fn set_clip(&self, camera: &str, clip: Option<PathBuf>) {
         {
             let mut j = self.lock();
+            let adding = clip.is_some();
             match clip {
                 Some(c) => {
                     j.clips.insert(camera.to_string(), c);
@@ -1027,20 +1352,32 @@ impl JobHandle {
                     j.clips.remove(camera);
                 }
             }
-            let again: Vec<FileId> = j
+            j.refused.remove(camera);
+            // Files waiting on a clip are read again with it. Once a repair has run in this
+            // job, they (and the group's failed files) repair as soon as they are read:
+            // "Retry with a clip".
+            let ran = j.ran;
+            let again: Vec<(FileId, bool)> = j
                 .files
                 .iter()
-                .filter(|(_, f)| {
-                    f.row.camera == camera
-                        && (f.row.status == Status::NeedsClip
-                            || (f.needs_clip && f.row.status == Status::Ready))
+                .filter(|(_, f)| f.row.camera == camera)
+                .filter_map(|(id, f)| {
+                    let waiting = f.row.status == Status::NeedsClip
+                        || (f.needs_clip && f.row.status == Status::Ready)
+                        || (adding && f.clip_helps && f.row.status == Status::Ready);
+                    let again = adding
+                        && (f.row.status == Status::Failed
+                            || (f.clip_helps && f.row.status == Status::Partly));
+                    (waiting || again).then_some((*id, again || ran))
                 })
-                .map(|(id, _)| *id)
                 .collect();
-            for id in again {
+            for (id, queue) in again {
                 j.set_status(id, Status::Reading);
                 if let Some(f) = j.files.get_mut(&id) {
                     f.row.line = "Reading the file with the clip".into();
+                }
+                if queue && adding {
+                    j.queue_when_read.insert(id);
                 }
                 j.diag_q.push_back(id);
             }
@@ -1121,8 +1458,37 @@ impl JobHandle {
         self.lock().files.get(&id).map(|f| f.path.clone())
     }
 
-    pub fn export(&self, format: job_protocol::ExportFormat, to: &Path) -> std::io::Result<()> {
-        let files: Vec<FileRec> = self.lock().files.values().cloned().collect();
+    /// Where a file's previews come from: its repaired output, or the file itself when it is
+    /// healthy. `None` for a file not repaired yet (no previews of broken files).
+    pub fn preview_source(&self, id: FileId) -> Option<media::Source> {
+        let j = self.lock();
+        let f = j.files.get(&id)?;
+        let seconds = f.row.seconds.filter(|s| *s > 0.0)?;
+        let path = match f.row.status {
+            Status::Healthy => f.path.clone(),
+            Status::Recovered | Status::Partly => f.output.clone().filter(|p| p.is_file())?,
+            _ => return None,
+        };
+        Some(media::Source { id, path, seconds })
+    }
+
+    /// Writes a report of every file, or of the chosen ones (`ids`).
+    pub fn export(
+        &self,
+        format: job_protocol::ExportFormat,
+        to: &Path,
+        ids: Option<&[FileId]>,
+    ) -> std::io::Result<()> {
+        let files: Vec<FileRec> = {
+            let j = self.lock();
+            match ids {
+                Some(ids) => ids
+                    .iter()
+                    .filter_map(|id| j.files.get(id).cloned())
+                    .collect(),
+                None => j.files.values().cloned().collect(),
+            }
+        };
         let bytes = match format {
             job_protocol::ExportFormat::Csv => export::csv(&files),
             job_protocol::ExportFormat::Json => {
@@ -1274,12 +1640,15 @@ impl JobHandle {
                     path: PathBuf::from(format!("/synthetic/{i}.MP4")),
                     dropped: false,
                     needs_clip: false,
+                    clip_helps: false,
                     planned: 1,
                     output: None,
                     output_notice: None,
                     clip: None,
                     own_camera: None,
                     mode: None,
+                    sound: None,
+                    sibling_camera: None,
                 };
                 j.files.insert(i, rec);
             }
@@ -1510,10 +1879,19 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
     f.row.camera = fingerprint::camera_group(d.camera.as_deref(), &f.path, d.mode.as_deref());
     f.own_camera = Some(f.row.camera.clone());
     f.mode = d.mode.clone();
+    f.sound = v.sound.clone();
     f.row.seconds = v.expected_seconds;
     f.row.size = v.size_bytes;
     f.row.note = None;
     f.needs_clip = v.clip_need == ClipNeed::Needed;
+    // The frame scan rebuilds the file with guessed codec settings when no clip sits beside
+    // it; a clip from the same camera is the surer source. (Canon's recovery index, or an
+    // index to rewrite, needs none.)
+    let scans = v
+        .methods
+        .iter()
+        .any(|m| m.id == "generic_scan" && m.state == "ready");
+    f.clip_helps = v.clip.is_none() && (v.clip_need != ClipNeed::No || scans);
     f.planned = v.methods.iter().filter(|m| m.state == "ready").count() as u32;
     f.clip = v.clip.clone();
     f.row.status = match v.status {
@@ -1763,12 +2141,15 @@ mod tests {
             path: PathBuf::from(format!("/nowhere/F{id}.MP4")),
             dropped: false,
             needs_clip: false,
+            clip_helps: false,
             planned: 1,
             output: None,
             output_notice: None,
             clip: None,
             own_camera: None,
             mode: None,
+            sound: None,
+            sibling_camera: None,
         }
     }
 

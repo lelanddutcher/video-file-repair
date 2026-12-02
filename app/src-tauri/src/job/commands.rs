@@ -4,13 +4,16 @@
 
 use std::path::PathBuf;
 
-use job_protocol::{ExportFormat, FileDetail, FileId, JobEvent, Preview, Settings};
+use job_protocol::{
+    ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, Settings, ThumbEvent, Waveform,
+};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::JobHandle;
+use super::media::Media;
 use crate::engine::general;
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -93,30 +96,60 @@ pub fn job_set_clip(job: State<'_, JobHandle>, camera: String, clip: Option<Path
     job.set_clip(&camera, clip);
 }
 
-/// Opens "Choose a healthy clip" for a camera group and sets the choice.
+fn pick_clip(app: &AppHandle, title: String) -> Option<PathBuf> {
+    app.dialog()
+        .file()
+        .set_title(title)
+        .add_filter("Video", &["mp4", "MP4", "mov", "MOV", "m4v", "insv", "lrv"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+}
+
+/// Opens "Choose a healthy clip" for a camera group, checks the choice and uses it when it
+/// fits. Null when the person cancelled.
 #[tauri::command]
 pub async fn job_choose_clip(
     app: AppHandle,
     job: State<'_, JobHandle>,
     camera: String,
-) -> Result<bool, String> {
-    let title = format!("Choose a healthy clip from {camera}");
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title(title)
-            .blocking_pick_file()
-            .and_then(|p| p.into_path().ok())
+) -> Result<Option<ClipCheck>, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = pick_clip(&app, format!("Choose a healthy clip from {camera}"))?;
+        Some(job.use_clip(&camera, picked))
     })
     .await
-    .map_err(err)?;
-    match picked {
-        Some(p) => {
-            job.set_clip(&camera, Some(p));
-            Ok(true)
-        }
-        None => Ok(false),
-    }
+    .map_err(err)
+}
+
+/// Checks a clip (dropped on a camera group's slot) and uses it when it fits.
+#[tauri::command]
+pub async fn job_use_clip(
+    job: State<'_, JobHandle>,
+    camera: String,
+    path: PathBuf,
+) -> Result<ClipCheck, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.use_clip(&camera, path))
+        .await
+        .map_err(err)
+}
+
+/// "Retry with a clip" for chosen files: asks for a clip, checks it against each of their
+/// camera groups, and repairs the files again with it. Null when the person cancelled.
+#[tauri::command]
+pub async fn job_retry_with_clip(
+    app: AppHandle,
+    job: State<'_, JobHandle>,
+    ids: Vec<FileId>,
+) -> Result<Option<ClipCheck>, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = pick_clip(&app, "Choose a healthy clip from the same camera".into())?;
+        Some(job.retry_with_clip(&ids, picked))
+    })
+    .await
+    .map_err(err)
 }
 
 /// Starts a new, empty job. False while repairs run.
@@ -131,6 +164,7 @@ pub async fn job_export(
     app: AppHandle,
     job: State<'_, JobHandle>,
     format: ExportFormat,
+    ids: Option<Vec<FileId>>,
 ) -> Result<Option<String>, String> {
     let (ext, label) = match format {
         ExportFormat::Csv => ("csv", "CSV report"),
@@ -150,7 +184,7 @@ pub async fn job_export(
     let Some(to) = to else {
         return Ok(None);
     };
-    export_to(&job, format, to)
+    export_to(&job, format, to, ids)
 }
 
 /// Writes the report to a given path (the dev hook and tests use this).
@@ -159,13 +193,19 @@ pub async fn job_export_to(
     job: State<'_, JobHandle>,
     format: ExportFormat,
     path: PathBuf,
+    ids: Option<Vec<FileId>>,
 ) -> Result<Option<String>, String> {
-    export_to(&job, format, path)
+    export_to(&job, format, path, ids)
 }
 
-fn export_to(job: &JobHandle, format: ExportFormat, to: PathBuf) -> Result<Option<String>, String> {
+fn export_to(
+    job: &JobHandle,
+    format: ExportFormat,
+    to: PathBuf,
+    ids: Option<Vec<FileId>>,
+) -> Result<Option<String>, String> {
     let job = job.clone();
-    job.export(format, &to).map_err(err)?;
+    job.export(format, &to, ids.as_deref()).map_err(err)?;
     Ok(Some(to.display().to_string()))
 }
 
@@ -221,6 +261,83 @@ pub fn reveal(
         return Ok(());
     };
     app.opener().reveal_item_in_dir(t).map_err(err)
+}
+
+/// Shows several files in one Finder or Explorer window: each output, or the original when it
+/// has none.
+#[tauri::command]
+pub fn reveal_many(
+    app: AppHandle,
+    job: State<'_, JobHandle>,
+    ids: Vec<FileId>,
+) -> Result<(), String> {
+    let targets: Vec<PathBuf> = ids
+        .iter()
+        .filter_map(|&id| {
+            job.detail(id)
+                .and_then(|d| d.output.map(PathBuf::from))
+                .filter(|p| p.exists())
+                .or_else(|| job.path_of(id))
+        })
+        .collect();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    app.opener().reveal_items_in_dir(targets).map_err(err)
+}
+
+// ---- previews ------------------------------------------------------------------------------
+
+/// Streams preview frames to the page as they are made.
+#[tauri::command]
+pub fn thumbs_subscribe(media: State<'_, Media>, on_event: Channel<ThumbEvent>) {
+    media.subscribe(on_event);
+}
+
+/// Asks for the preview frames of rows on screen. Files with nothing to show yet (not
+/// repaired) get a `none` event at once.
+#[tauri::command]
+pub fn thumbs_request(job: State<'_, JobHandle>, media: State<'_, Media>, ids: Vec<FileId>) {
+    let mut sources = Vec::new();
+    for id in ids {
+        match job.preview_source(id) {
+            Some(s) => sources.push(s),
+            None => media.none(id),
+        }
+    }
+    media.request(sources);
+}
+
+/// Drops the requests of rows that left the screen.
+#[tauri::command]
+pub fn thumbs_cancel(media: State<'_, Media>, ids: Vec<FileId>) {
+    media.cancel(&ids);
+}
+
+/// The sound's waveform of a repaired or healthy file, for the detail band and the hero.
+#[tauri::command]
+pub async fn file_waveform(
+    job: State<'_, JobHandle>,
+    media: State<'_, Media>,
+    id: FileId,
+) -> Result<Option<Waveform>, String> {
+    let Some(src) = job.preview_source(id) else {
+        return Ok(None);
+    };
+    let media = media.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        media.waveform(&src.path, &cancel)
+    })
+    .await
+    .map_err(err)
+}
+
+/// Test hook: preview frame sets made, their mean time, and the cache's size.
+#[tauri::command]
+pub fn dev_preview_stats(media: State<'_, Media>) -> serde_json::Value {
+    let (made, mean_ms, bytes, files) = media.stats();
+    serde_json::json!({ "made": made, "meanMs": mean_ms, "cacheBytes": bytes, "cacheFiles": files })
 }
 
 /// Opens a job file's output (or original) with the system's default app.
