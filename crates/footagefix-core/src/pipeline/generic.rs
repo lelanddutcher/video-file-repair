@@ -1186,7 +1186,14 @@ pub fn build_output<R: ReadAt + ?Sized>(
     let mut analyzer = FrameAnalyzer::new(codec.clone());
     for (i, (o, s)) in vp.sample_locations().enumerate() {
         let f = match analyzer.analyze(src, o, s) {
-            Ok(f) => f,
+            // The scan marks a CRA picture as a keyframe when the device's healthy clip lists
+            // CRA pictures in `stss` (Apple, Nikon). Keep that.
+            Ok(mut f) => {
+                if f.cra && keyflags.get(i) == Some(&true) {
+                    f.sync = true;
+                }
+                f
+            }
             Err(_) => {
                 damaged += 1;
                 FrameInfo {
