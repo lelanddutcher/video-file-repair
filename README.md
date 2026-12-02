@@ -1,12 +1,31 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme_banner_1280x320_dark.png">
-  <img alt="FootageFix: free, open-source repair for broken camera video" src="assets/brand/readme_banner_1280x320_light.png">
-</picture>
-
 # FootageFix
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/readme_hero_dark.png">
+  <img alt="FootageFix repairing a folder of camera videos: each file is a strip of frames, and the 6.2 seconds that could not be read are marked with orange hatching." src="docs/assets/readme/readme_hero_light.png" width="1280">
+</picture>
 
 **Free, open-source repair for broken camera video: MP4 and MOV with a missing index, Canon
 .DAT, GoPro, DJI, iPhone. Nothing uploaded.**
+
+When a recording is cut off (the battery dies, the card is pulled, the camera stops with an
+error), FootageFix rebuilds the file on your own computer and shows exactly what was lost. On a
+sample of 193 cut-off recordings, usable results went from 12 % to 61 % without a healthy clip
+from the same camera, and to 74 % with one
+([test results](docs/testing/cutoff-results.md)).
+
+## Download
+
+| You have | Download |
+|---|---|
+| Mac (Apple silicon or Intel, macOS 11 or later) | [`FootageFix_<version>_macos_universal.dmg`](https://github.com/lelanddutcher/video-file-repair/releases/latest) |
+| Windows 10 or 11 (64-bit) | [`FootageFix_<version>_windows_x64-setup.exe`](https://github.com/lelanddutcher/video-file-repair/releases/latest) |
+| Windows, for managed installs | [`FootageFix_<version>_windows_x64_en-US.msi`](https://github.com/lelanddutcher/video-file-repair/releases/latest) |
+| Command line (Mac, Windows) | `footagefix-cli-<version>-<system>` on the [latest release](https://github.com/lelanddutcher/video-file-repair/releases/latest) |
+
+The Mac app is signed with an Apple Developer ID and notarized by Apple. The Windows build is
+not code-signed yet: SmartScreen may warn about an unknown publisher (choose **More info**, then
+**Run anyway**). Each release lists SHA-256 checksums in `SHA256SUMS.txt`.
 
 
 ## What breaks, and what FootageFix does
@@ -21,6 +40,18 @@ FootageFix rebuilds the index and writes a new file. It copies the video and aud
 unchanged: no re-encoding, no quality loss. It runs on your computer, uploads nothing, and
 never changes the original file.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how_it_works_dark.png">
+  <img alt="How it works: 1 drop the folder, 2 repair, 3 see what was lost." src="docs/assets/readme/how_it_works_light.png" width="1280">
+</picture>
+
+<details>
+<summary>See it run (animation)</summary>
+
+<img alt="A folder is dropped into FootageFix, the strips fill in as files are repaired, and the lost span is marked." src="docs/assets/readme/readme_loop_light.gif" width="800">
+
+</details>
+
 It tries every repair method that applies and keeps the best result:
 
 | Method | When it applies | What it needs |
@@ -33,11 +64,35 @@ It tries every repair method that applies and keeps the best result:
 Each result is checked with ffmpeg (decode, duration, frame count, audio sync, keyframes) and
 scored out of 1000. You get the best one and a plain report of anything that was lost.
 
+## The app
+
+- **Strips.** Every repaired file as a strip of frames. Orange hatching marks damaged video
+  that could not be read; grey hatching marks the end the camera never saved.
+- **One file.** What was recovered, what was lost, and where.
+- **A whole card.** Hundreds of videos in one list, each with its outcome.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/feature_strips_dark.png">
+  <img alt="Strips view: every repaired file as a strip of frames. Orange hatching marks damaged video that could not be read; grey hatching marks the end the camera never saved." src="docs/assets/readme/feature_strips_light.png" width="600">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/feature_single_file_dark.png">
+  <img alt="Single-file view: the recording ends early, and the last 1.5 seconds were never saved. 15.0 seconds recovered." src="docs/assets/readme/feature_single_file_light.png" width="600">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/feature_list_dark.png">
+  <img alt="List view of a whole card: 1,284 videos with name, folder, camera, size, length and status (Recovered, Partly, Failed, Unsupported, Healthy)." src="docs/assets/readme/feature_list_light.png" width="600">
+</picture>
+
+The screenshots use invented file names and data.
+
 ## Supported formats
 
 **Works** means real broken files of that kind were repaired and passed every check (frame
 count, a clean full decode, audio and video the same length, frames looked at).
-**Needs community samples** means we have no real broken file of that kind. Most of these
+**Not supported yet** means FootageFix cannot repair that kind of file today; it says so
+instead of guessing. **Needs community samples** means we have no real broken file of that
+kind. Most of these
 already repair in the lab, on copies of real camera clips that we damaged on purpose, but a lab
 copy is not proof. If you have one,
 [send a sample](https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml):
@@ -52,15 +107,18 @@ the broken file plus one healthy clip from the same camera.
 | GoPro (HERO6 and similar, H.264 or HEVC) | Needs community samples | Lab: index-less copies recover every video frame and score 987–1000. The two real GoPro files we have were already playable. |
 | DJI drones and Osmo cameras | Partial | 1 real interrupted DJI recording repaired (score 899): every video frame, no decode errors; its audio ends 0.5 s before the video. Lab: index-less copies of every Osmo Pocket 3 mode recover every video frame and score 975–1000. |
 | Sony XAVC S / HS (`.MP4`) | Needs community samples | Lab: index-less copies of A7 IV, A7R V (HEVC 4:2:2) and FX3 clips recover every video frame. |
-| Sony `.RSV` (unfinished recording) | Needs community samples | Not tested. |
-| Panasonic `.MDT` (unfinished recording) | Needs community samples | Not tested. Panasonic `.MOV`/`.MP4` copies without an index repair in the lab. |
+| Sony `.RSV` (unfinished recording) | Not supported yet; needs community samples | Not tested: we have no real `.RSV` file. |
+| Panasonic `.MDT` (unfinished recording) | Not supported yet; needs community samples | Not tested: we have no real `.MDT` file. Panasonic `.MOV`/`.MP4` copies without an index repair in the lab. |
 | Insta360 `.insv` | Partial | 2 real interrupted files repaired: a lens-00 `.insv` (score 749: 11,464 frames, 6:22, with AAC decode errors) and its `.lrv` proxy (score 872: 10,499 of about 10,629 frames, 10 AAC errors). Lab: index-less copies of every Insta360 mode recover every video frame and score 950–1000. Each lens is its own file; repair each with a healthy clip of the same lens. |
 | ProRes `.mov` without an index (renders, recorders, DJI, Apple) | **Works** | 4 real broken files pass every check: an unfinished 9.2 GB ProRes 422 HQ 5K render (1,219 frames, score 999), a cut-off ProRes proxy (504 frames, score 999; its half-written last frame is left out), and two unfinished Mac renders (score 1000). A fifth, an interrupted copy of an iPhone ProRes clip with AAC, recovers 1,275 frames with 5 audio timing errors (score 836). Lab: index-less copies of DJI and Apple ProRes clips (422 HQ, Standard, 4444) recover every frame with PCM audio in both writer orders. A healthy clip of another picture size still works: the frames' own size is used. |
 | AV1 `.mp4` without an index | Partial | 1 real unfinished AV1 encode repaired: 3,600 frames, no decode errors, score 999. A second, a transcoder's temporary file, is not: its encoder settings differ from every healthy clip we have. Lab: index-less copies of GoPro, DJI and Apple AV1 clips recover every frame. After a zeroed block, frames are found again only from the next keyframe, and the audio in between is lost. |
-| Blackmagic `.braw` | Needs community samples | BRAW frames are not scanned yet. |
+| Blackmagic `.braw` | Not supported yet; needs community samples | BRAW frames are not scanned yet. |
 | Nikon, Fujifilm `.MOV`/`.MP4` (H.264/HEVC) | Needs community samples | Lab copies exist; not run in this release. |
 | Screen recorders and editors (H.264/HEVC renders that never finished) | Partial | 2 real unfinished renders: an H.264 Premiere render repaired (score 900); an HEVC proxy recovered all its frames but with decode errors (score 600). |
-| MXF, ProRes RAW, VP9 | Not supported yet | FootageFix says so instead of guessing. |
+| AVCHD `.MTS`/`.M2TS` (camcorders) | Not supported yet | Recognised and reported, not repaired. |
+| MXF (Sony XAVC Intra, Canon XF, broadcast cameras) | Not supported yet | Recognised and reported, not repaired. |
+| ProRes RAW, VP9 | Not supported yet | FootageFix says so instead of guessing. |
+| Apple spatial audio (APAC) and variable-bit-rate Opus audio | Not supported yet | In a file without an index these tracks cannot be split; they are left out and the report says so. The video and other tracks are still rebuilt. |
 
 Codecs the frame scan understands: H.264, HEVC, ProRes and AV1 video; AAC, PCM, AC-3, E-AC-3
 and constant-bit-rate Opus audio; GoPro, Apple, Sony and Canon metadata tracks. Apple's spatial
@@ -125,7 +183,13 @@ card…** in the app). [How card scanning works](docs/format/card-carving.md).
 
 ## Privacy
 
-FootageFix runs on your computer, never uploads files and works offline. A repaired file does
+FootageFix runs on your computer and never uploads your files. Your original file is only read,
+never changed; every repair is a new file. The app's only network request is a check for a new
+version: once a day (you can turn it off in Settings), and when you choose **Check for
+updates…**. It downloads a small list of versions from this project's GitHub Pages site and sends
+nothing about you or your files. Updates are installed only when you agree, and only if their
+signature matches the key built into the app. The command-line tool makes no network requests.
+The macOS app is signed and notarized by Apple. The Windows build is not code-signed yet. A repaired file does
 not carry the reference clip's identity: only the settings a player needs are copied, not its
 thumbnail, serial numbers, dates or location. `--keep-reference-metadata` (or the app's
 **Advanced** option) keeps the reference clip's camera metadata for Canon repairs.
