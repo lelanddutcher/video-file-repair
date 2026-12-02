@@ -64,12 +64,6 @@ h3 { font-size: 1.05rem; margin: 20px 0 4px; }
 .facts { color: var(--muted); }
 .steps { padding-left: 1.3em; }
 .steps li { margin: 6px 0; }
-.shot { margin: 16px 0 0; }
-.shot img {
-  display: block; width: 100%; max-width: 380px; height: auto;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
-}
-.shot figcaption { color: var(--muted); font-size: 0.93rem; margin-top: 6px; }
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 0.95rem; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
