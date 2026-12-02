@@ -1,0 +1,428 @@
+//! The job contract: what the back-end sends the page, and what the page asks for.
+//!
+//! A **job** is one set of dropped files that are repaired together. The back-end owns the job
+//! (`app/src-tauri/src/job/`). The page keeps a copy, built from [`JobEvent`]s:
+//!
+//! 1. The page subscribes and receives one [`JobEvent::Snapshot`]: every file and the job view.
+//! 2. After that, at most 10 times a second, a [`JobEvent::Changed`] carries only the files
+//!    that changed, plus the (small) job view.
+//!
+//! Field names are camelCase on the wire. Both sides use these Rust types, so the JSON shape
+//! is defined once. Words shown to the person come from the back-end (`line`, `note`, notices),
+//! except labels that belong to a [`Status`].
+
+use serde::{Deserialize, Serialize};
+
+/// A file's number inside its job. Stable for the life of the job, also after a restart.
+pub type FileId = u32;
+
+// ---------------------------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------------------------
+
+/// Where one file is in its life. Each has one word and one icon in the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    /// Found; the diagnosis has not finished.
+    Reading,
+    /// Diagnosed and repairable.
+    Ready,
+    /// Repairable only with a healthy clip from the same camera.
+    NeedsClip,
+    /// A format or a kind of damage FootageFix cannot repair (yet), or not a video at all.
+    Unsupported,
+    /// Nothing to repair.
+    Healthy,
+    /// In the repair queue.
+    Waiting,
+    /// Being repaired now ([`FileRow::progress`]).
+    Repairing,
+    /// Fully or mostly recovered. "Mostly" carries a [`FileRow::note`].
+    Recovered,
+    /// Part of the recording came back.
+    Partly,
+    /// The repair ran and produced nothing.
+    Failed,
+}
+
+impl Status {
+    pub const ALL: [Status; 10] = [
+        Status::Reading,
+        Status::Ready,
+        Status::NeedsClip,
+        Status::Unsupported,
+        Status::Healthy,
+        Status::Waiting,
+        Status::Repairing,
+        Status::Recovered,
+        Status::Partly,
+        Status::Failed,
+    ];
+
+    /// The one word shown in the Status column and on the filter chips.
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Reading => "Reading",
+            Status::Ready => "Ready",
+            Status::NeedsClip => "Needs clip",
+            Status::Unsupported => "Unsupported",
+            Status::Healthy => "Healthy",
+            Status::Waiting => "Waiting",
+            Status::Repairing => "Repairing",
+            Status::Recovered => "Recovered",
+            Status::Partly => "Partly",
+            Status::Failed => "Failed",
+        }
+    }
+
+    /// Sort rank for "problems first": lower comes first.
+    pub fn rank(self) -> u8 {
+        match self {
+            Status::Failed => 0,
+            Status::Repairing => 1,
+            Status::NeedsClip => 2,
+            Status::Partly => 3,
+            Status::Unsupported => 4,
+            Status::Recovered => 5,
+            Status::Ready => 6,
+            Status::Waiting => 7,
+            Status::Healthy => 8,
+            Status::Reading => 9,
+        }
+    }
+
+    /// True when the person should look at the file; these get a mark beside the scrollbar.
+    pub fn is_problem(self) -> bool {
+        matches!(
+            self,
+            Status::Failed
+                | Status::Partly
+                | Status::NeedsClip
+                | Status::Unsupported
+                | Status::Repairing
+        )
+    }
+
+    /// True once a repair has finished for the file, with any result.
+    pub fn is_outcome(self) -> bool {
+        matches!(self, Status::Recovered | Status::Partly | Status::Failed)
+    }
+}
+
+/// One row of the list. Small on purpose: 10,000 of these cross the bridge at start-up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRow {
+    pub id: FileId,
+    /// The file name with its extension.
+    pub name: String,
+    /// The folder, from the dropped folder's own name down, with `/` between names.
+    pub folder: String,
+    /// The camera group ("Canon EOS R5", "Unknown camera").
+    pub camera: String,
+    pub size: u64,
+    /// The recording's length: recovered after a repair, expected before.
+    pub seconds: Option<f64>,
+    pub status: Status,
+    /// 0.0 to 1.0 while [`Status::Repairing`].
+    pub progress: f32,
+    /// A short note behind an info icon ("Mostly recovered: the last 2.0 s were never saved").
+    pub note: Option<String>,
+    /// One line about the file: the diagnosis before a repair, the result after it.
+    pub line: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// The job
+// ---------------------------------------------------------------------------------------------
+
+/// The screen the job is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    /// No files: the drop card.
+    #[default]
+    Empty,
+    /// Folders are being walked or files read.
+    Scanning,
+    /// Everything is read; nothing is repairing.
+    Ready,
+    /// The repair queue is running or paused.
+    Repairing,
+    /// The queue is empty and repairs have finished.
+    Done,
+}
+
+/// The scan of dropped folders.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanView {
+    /// Videos found so far.
+    pub found: u32,
+    /// Folders that hold at least one video.
+    pub folders: u32,
+    /// Videos whose diagnosis finished.
+    pub read: u32,
+    /// The walk has finished (or was cancelled).
+    pub walked: bool,
+    /// The folder being walked or read now, for the footer.
+    pub current: String,
+}
+
+/// The repair queue.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairView {
+    /// Files finished in this run of the queue.
+    pub done: u32,
+    /// Files in this run of the queue (done + waiting + repairing).
+    pub total: u32,
+    /// 0.0 to 1.0, by bytes, counting the progress of files in work.
+    pub fraction: f64,
+    pub eta_seconds: Option<u64>,
+    /// Time the queue has run, paused time excluded.
+    pub elapsed_seconds: u64,
+    /// No new repair starts; repairs in work finish.
+    pub paused: bool,
+}
+
+/// A camera group's healthy-clip slot.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipSlot {
+    pub camera: String,
+    /// The healthy clip the person chose for this group.
+    pub clip: Option<String>,
+    /// A healthy file from the same group that could serve as the clip.
+    pub suggested: Option<String>,
+}
+
+/// Where repaired files go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OutputMode {
+    /// Next to each original, as `<name>_repaired.mp4` (the default).
+    #[default]
+    NextToOriginal,
+    /// All in [`Settings::folder`].
+    Folder,
+}
+
+/// The settings the person can change. Saved between runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub output: OutputMode,
+    /// The folder for [`OutputMode::Folder`], and the fallback when the original's folder
+    /// cannot take the file. `None` means `Movies/FootageFix` (`Videos` on Windows).
+    pub folder: Option<String>,
+    /// Repairs that run at once (1 to 4).
+    pub repairs_at_once: u8,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            output: OutputMode::NextToOriginal,
+            folder: None,
+            repairs_at_once: 2,
+        }
+    }
+}
+
+/// Everything about the job except the file rows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+    pub phase: Phase,
+    /// The names of the dropped folders or files, for the title bar.
+    pub title: String,
+    pub scan: ScanView,
+    pub repair: RepairView,
+    pub clips: Vec<ClipSlot>,
+    /// One line for the whole job (a fallback folder, a job reopened after a crash).
+    pub notice: Option<String>,
+    pub settings: Settings,
+    /// The folder "Show in Finder" opens when no file is selected.
+    pub reveal: Option<String>,
+}
+
+/// What the back-end streams to the page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum JobEvent {
+    /// The whole job. Sent on subscribe and after files are removed.
+    Snapshot { job: JobView, files: Vec<FileRow> },
+    /// Files that changed since the last event, and the job view.
+    Changed { job: JobView, files: Vec<FileRow> },
+}
+
+// ---------------------------------------------------------------------------------------------
+// The inspector
+// ---------------------------------------------------------------------------------------------
+
+/// One repair method, as the diagnosis planned it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MethodPlan {
+    pub label: String,
+    /// "ready", "needsClip" or "no".
+    pub state: String,
+    pub why: String,
+}
+
+/// One method's result after a repair.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attempt {
+    pub label: String,
+    /// "won", "scored", "failed" or "skipped".
+    pub state: String,
+    pub score: Option<u32>,
+    pub note: String,
+}
+
+/// A stretch of the recording that is not in the repaired file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lost {
+    pub message: String,
+    pub seconds: Option<f64>,
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+    /// The picture holds still over it.
+    pub held: bool,
+}
+
+/// A track of the recording and what happened to it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    /// "video" or "audio".
+    pub kind: String,
+    /// "HEVC 3840 × 2160, 59.94 fps", "AAC 48 kHz".
+    pub text: String,
+    /// "ok", "partly", "lost" or "" (not repaired yet).
+    pub state: String,
+}
+
+/// A repair's result, for the inspector.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    /// "Fully recovered", "Mostly recovered (…)", "Partly recovered (…)", "Could not repair".
+    pub label: String,
+    /// The winner's score out of 1000. Shown only in the inspector.
+    pub score: Option<u32>,
+    pub recovered_seconds: Option<f64>,
+    pub expected_seconds: Option<f64>,
+    /// Video frames in the repaired file.
+    pub video_frames: Option<u64>,
+    pub lost: Vec<Lost>,
+    pub left_out: Vec<String>,
+    pub attempts: Vec<Attempt>,
+    pub summary: Vec<String>,
+    /// For a failure: title, message and next step, one per line.
+    pub error: Option<String>,
+}
+
+/// Everything the inspector shows about one file. Asked for when a row is selected.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDetail {
+    pub id: FileId,
+    pub path: String,
+    pub headline: String,
+    pub explanation: String,
+    /// "MP4 video", "Canon .DAT recording".
+    pub format: String,
+    /// Short diagnosis tags ("Cut off before saving", "A clip helps").
+    pub tags: Vec<String>,
+    pub tracks: Vec<Track>,
+    pub warnings: Vec<String>,
+    pub methods: Vec<MethodPlan>,
+    /// The healthy clip the repair uses or used.
+    pub clip: Option<String>,
+    pub output: Option<String>,
+    /// Why the output is not next to the original.
+    pub output_notice: Option<String>,
+    pub outcome: Option<Outcome>,
+    /// Timestamped lines: diagnosis, each method, the result.
+    pub log: Vec<String>,
+    /// The engine's own words, for "Copy details".
+    pub technical: String,
+}
+
+/// A frame from the repaired file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    /// "Middle" or "Last GOP".
+    pub label: String,
+    pub at_seconds: f64,
+    /// A `data:image/jpeg;base64,…` URL, or `None` when no frame came out.
+    pub image: Option<String>,
+}
+
+/// Report formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportFormat {
+    Csv,
+    Json,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_tagged_camel_case_json() {
+        let ev = JobEvent::Changed {
+            job: JobView::default(),
+            files: vec![FileRow {
+                id: 7,
+                name: "A.MP4".into(),
+                folder: "Card/DCIM".into(),
+                camera: "Unknown camera".into(),
+                size: 10,
+                seconds: Some(1.5),
+                status: Status::NeedsClip,
+                progress: 0.0,
+                note: None,
+                line: String::new(),
+            }],
+        };
+        let s = serde_json::to_string(&ev).unwrap();
+        assert!(
+            s.starts_with(r#"{"type":"changed","job":{"phase":"empty""#),
+            "{s}"
+        );
+        assert!(s.contains(r#""status":"needsClip""#), "{s}");
+        assert!(s.contains(r#""repairsAtOnce":2"#), "{s}");
+        let back: JobEvent = serde_json::from_str(&s).unwrap();
+        assert_eq!(back, ev);
+    }
+
+    #[test]
+    fn problems_sort_first() {
+        let mut all = Status::ALL.to_vec();
+        all.sort_by_key(|s| s.rank());
+        assert_eq!(all[0], Status::Failed);
+        assert_eq!(*all.last().unwrap(), Status::Reading);
+        let ranks: std::collections::HashSet<u8> = Status::ALL.iter().map(|s| s.rank()).collect();
+        assert_eq!(
+            ranks.len(),
+            Status::ALL.len(),
+            "every status has its own rank"
+        );
+    }
+
+    #[test]
+    fn old_settings_files_still_load() {
+        let s: Settings = serde_json::from_str(r#"{"output":"folder"}"#).unwrap();
+        assert_eq!(s.output, OutputMode::Folder);
+        assert_eq!(s.repairs_at_once, 2);
+    }
+}
