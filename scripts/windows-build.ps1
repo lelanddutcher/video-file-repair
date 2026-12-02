@@ -13,8 +13,11 @@
 #   -Work          A work folder. <Work>\src is replaced on every run; <Work>\target keeps
 #                  compiled code between runs.
 #   -Archive       A `git archive --format=tar` of the commit to build.
-#   -Sidecars      A folder with ffmpeg-x86_64-pc-windows-msvc.exe and
-#                  ffprobe-x86_64-pc-windows-msvc.exe (release only).
+#   -Sidecars      A folder with ffmpeg-x86_64-pc-windows-msvc.exe,
+#                  ffprobe-x86_64-pc-windows-msvc.exe and WinSparkle.dll (the updater, from
+#                  scripts/fetch-updater.sh) (release only).
+#   -ExtraConfig   Optional. One more Tauri config file to merge, for example a version
+#                  override for an update test (docs/dev/releasing.md, "Testing an update").
 #   -Version       The version in the asset names (release only).
 #
 # Needs: Rust (MSVC toolchain), Visual Studio Build Tools with the C++ workload, Node.js,
@@ -24,7 +27,8 @@ param(
   [Parameter(Mandatory = $true)][string]$Work,
   [Parameter(Mandatory = $true)][string]$Archive,
   [string]$Sidecars,
-  [string]$Version
+  [string]$Version,
+  [string]$ExtraConfig
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -46,6 +50,7 @@ function Run {
 $Work = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Work))
 $Archive = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Archive))
 if ($Sidecars) { $Sidecars = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Sidecars)) }
+if ($ExtraConfig) { $ExtraConfig = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $ExtraConfig)) }
 $src = Join-Path $Work 'src'
 $env:CARGO_TARGET_DIR = Join-Path $Work 'target'
 $env:CARGO_TERM_COLOR = 'never'
@@ -87,6 +92,15 @@ foreach ($b in 'ffmpeg', 'ffprobe') {
 }
 Get-ChildItem $bin | Format-Table Name, Length -AutoSize | Out-String | Write-Output
 
+Step 'Copy the updater (WinSparkle.dll)'
+$dll = Join-Path $Sidecars 'WinSparkle.dll'
+if (-not (Test-Path $dll)) { throw "missing $dll" }
+$vendor = Join-Path $src 'app\src-tauri\vendor'
+New-Item -ItemType Directory -Force -Path $vendor | Out-Null
+Copy-Item $dll $vendor
+$extra = @()
+if ($ExtraConfig) { $extra = @('--config', $ExtraConfig) }
+
 Step 'npm ci (the Tauri command-line tool)'
 if (-not (Test-Path 'app\dist\index.html')) { throw 'app\dist is missing from the archive' }
 Push-Location app
@@ -98,7 +112,7 @@ Step "tauri build --target $triple"
 $built = $false
 for ($attempt = 1; $attempt -le 3 -and -not $built; $attempt++) {
   # tauri.prebuilt.conf.json skips beforeBuildCommand: app\dist came built from the Mac.
-  & npx.cmd tauri build --target $triple --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json
+  & npx.cmd tauri build --target $triple --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json --config src-tauri/tauri.winsparkle.conf.json @extra
   if ($LASTEXITCODE -eq 0) { $built = $true } else { Write-Output "tauri build failed (attempt $attempt of 3)"; Start-Sleep 20 }
 }
 if (-not $built) { throw 'tauri build failed 3 times' }
@@ -115,10 +129,10 @@ $msi = One "$bundle\msi\FootageFix_*_x64_en-US.msi"
 
 # NSIS: 7-Zip lists the files inside the setup .exe.
 # MSI: an administrative install unpacks the files without installing anything.
-Step 'Check that the installers carry ffmpeg and ffprobe'
+Step 'Check that the installers carry ffmpeg, ffprobe and WinSparkle'
 $listing = & 7z.exe l -ba $setup.FullName
 if ($LASTEXITCODE -ne 0) { throw "7z could not read $($setup.Name)" }
-foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
+foreach ($b in 'ffmpeg.exe', 'ffprobe.exe', 'WinSparkle.dll') {
   if (-not ($listing | Select-String -SimpleMatch -Quiet $b)) { throw "$b is missing from $($setup.Name)" }
 }
 $listing | Select-String -SimpleMatch '.exe' | Out-String | Write-Output
@@ -126,7 +140,7 @@ $unpack = Join-Path $Work 'msi-unpack'
 if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
 $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpack`"")
 if ($p.ExitCode -ne 0) { throw "msiexec /a failed with exit code $($p.ExitCode)" }
-foreach ($b in 'ffmpeg.exe', 'ffprobe.exe', 'THIRD_PARTY_NOTICES.md') {
+foreach ($b in 'ffmpeg.exe', 'ffprobe.exe', 'WinSparkle.dll', 'THIRD_PARTY_NOTICES.md') {
   $f = Get-ChildItem -Recurse -File -Path $unpack -Filter $b | Select-Object -First 1
   if (-not $f) { throw "$b is missing from $($msi.Name)" }
   if ($b -like '*.exe' -and $f.Length -lt 1MB) { throw "$b in $($msi.Name) is too small ($($f.Length) bytes)" }

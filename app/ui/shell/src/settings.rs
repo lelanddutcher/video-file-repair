@@ -1,6 +1,7 @@
 //! The Settings sheet: where repaired files go, how many repairs run at once, keeping the
 //! computer awake and the notification while a job runs, and the preview cache (its size limit,
-//! what it holds now, and a button that empties it).
+//! what it holds now, and a button that empties it), and updates (the daily check and "Check for
+//! updates…").
 //!
 //! It opens from the gear in the title bar, from "Save to" in the footer, and with ⌘, (Ctrl+,
 //! on Windows). Esc or a click outside closes it. Every change is saved at once
@@ -93,6 +94,15 @@ pub fn Sheet() -> impl IntoView {
             })
             .unwrap_or_else(|| "…".into())
     };
+    // The updater is only in release builds (Sparkle, WinSparkle; `updater.rs`).
+    let can_update: RwSignal<bool> = RwSignal::new(false);
+    leptos::task::spawn_local(async move {
+        let ok: bool = tauri::invoke("update_available", &tauri::NoArgs {})
+            .await
+            .unwrap_or(false);
+        can_update.set(ok);
+    });
+    let check_now = move |_| tauri::fire("update_check", tauri::NoArgs {});
     let close = move || store.settings_open.set(false);
     view! {
         <div class="scrim" on:click=move |_| close()>
@@ -149,6 +159,24 @@ pub fn Sheet() -> impl IntoView {
                         <span>"Notify me when a long job finishes"
                             <small>"For jobs that run 30 seconds or more."</small></span>
                     </label>
+                </section>
+                <section aria-labelledby="set-upd">
+                    <h3 id="set-upd">"Updates"</h3>
+                    <label class="chk">
+                        <input type="checkbox" prop:checked=move || settings().check_updates
+                            on:change=move |ev| {
+                                let on = event_target_checked(&ev);
+                                update(&|s| s.check_updates = on);
+                            }/>
+                        <span>"Check for updates once a day"
+                            <small>"FootageFix asks GitHub for the list of versions. Nothing about you or your files is sent."</small></span>
+                    </label>
+                    <div class="row2">
+                        <button class="btn" disabled=move || !can_update.get() on:click=check_now>"Check for updates…"</button>
+                        <Show when=move || !can_update.get()>
+                            <small>"Updates work in the installed app."</small>
+                        </Show>
+                    </div>
                 </section>
                 <section aria-labelledby="set-cache">
                     <h3 id="set-cache">"Preview cache"</h3>

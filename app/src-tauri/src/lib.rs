@@ -7,6 +7,7 @@
 //!   files that use `footagefix-core`.
 //! - `commands.rs` holds the functions the web page calls. Slow work runs on a background
 //!   thread; progress goes back to the page through a Tauri `Channel`.
+//! - `updater.rs` checks for new versions (Sparkle on macOS, WinSparkle on Windows).
 //! - `job/` holds the job model behind the main screen: the files of one drop, the walk,
 //!   diagnose and repair workers, the event stream and the saved job (`job/mod.rs`).
 //! - `run()` below builds the window and wires everything together.
@@ -22,10 +23,11 @@ pub mod commands;
 pub mod engine;
 pub mod job;
 pub mod os;
+pub mod updater;
 
 use std::time::{Duration, Instant};
 
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 use commands::AppState;
 use job::JobHandle;
@@ -95,6 +97,10 @@ pub fn run() {
                 media.cache().set_cap(mb.clamp(50, 20_000) << 20);
             }
             app.manage(media);
+            // Updates: Sparkle or WinSparkle, when this build carries one.
+            updater::start(app.handle(), job.settings().check_updates);
+            #[cfg(target_os = "macos")]
+            add_update_menu(app.handle())?;
             // Dock or taskbar progress, keep awake, the notification at the end.
             job.set_os_hook(os::hook(app.handle().clone()));
             app.manage(job);
@@ -207,7 +213,41 @@ pub fn run() {
             job::commands::settings_set,
             job::commands::settings_choose_folder,
             job::commands::dev_synthetic,
+            commands::update_available,
+            commands::update_check,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the FootageFix app");
+        .on_menu_event(|app, event| {
+            if event.id() == UPDATE_MENU_ID {
+                updater::check_now(app);
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building the FootageFix app")
+        .run(|_app, event| {
+            if let RunEvent::Exit = event {
+                updater::shutdown();
+            }
+        });
+}
+
+/// The id of "Check for Updates…" in the app menu.
+const UPDATE_MENU_ID: &str = "check-for-updates";
+
+/// Puts "Check for Updates…" under "About FootageFix" in the macOS app menu.
+#[cfg(target_os = "macos")]
+fn add_update_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    let menu = Menu::default(app)?;
+    if let Some(first) = menu.items()?.first().and_then(|i| i.as_submenu().cloned()) {
+        let item = MenuItem::with_id(
+            app,
+            UPDATE_MENU_ID,
+            "Check for Updates…",
+            updater::available(),
+            None::<&str>,
+        )?;
+        first.insert(&item, 1)?;
+    }
+    app.set_menu(menu)?;
+    Ok(())
 }

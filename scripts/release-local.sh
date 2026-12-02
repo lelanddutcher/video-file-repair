@@ -30,6 +30,13 @@
 #   SHA256SUMS.txt
 # Logs and the release notes go to <out>/<version>.logs/.
 #
+# Updates: the app carries Sparkle (macOS) or WinSparkle (Windows), staged by
+# scripts/fetch-updater.sh. Without --dev, the script signs the .dmg and the setup .exe with the
+# ed25519 key in the login keychain (Sparkle's sign_update, account footagefix.sparkle) and adds
+# this version to docs/appcast.xml and docs/appcast-windows.xml. Commit those after the release
+# is published. FOOTAGEFIX_APPCAST_BASE replaces the download URL's folder (default: this
+# version's GitHub Release), for a local update test.
+#
 # The ffmpeg sidecars are built by scripts/build-ffmpeg.sh on this Mac (the Windows ones are
 # cross-built with mingw-w64) and cached by the script's SHA-256 in
 # $FOOTAGEFIX_FFMPEG_CACHE (default: ~/Library/Caches/footagefix/ffmpeg/<hash>/<target>/).
@@ -70,6 +77,7 @@ cd "$ROOT"
 step "Preflight"
 need git cargo rustup npm trunk jq lipo hdiutil shasum python3 x86_64-w64-mingw32-objdump
 [ -z "$(git status --porcelain)" ] || { git status --short; die "the working tree is not clean; commit or stash first"; }
+scripts/fetch-updater.sh fetch | sed 's/^/  /'
 SHA="$(git rev-parse HEAD)"
 SHORT="$(git rev-parse --short=7 HEAD)"
 
@@ -172,8 +180,9 @@ windows_build() {
   local t0
   t0=$(date +%s)
   win_upload_source
+  local dll; dll="$(scripts/fetch-updater.sh win "$LOGS/winsparkle" | tail -1)"
   win_put "$CACHE/$WIN_TARGET/ffmpeg-$WIN_TARGET.exe" "$CACHE/$WIN_TARGET/ffprobe-$WIN_TARGET.exe" \
-    "$(win_host):$WIN_WORK/in/"
+    "$dll" "$(win_host):$WIN_WORK/in/"
   echo "upload: $(( $(date +%s) - t0 ))s"
   t0=$(date +%s)
   win_run -Mode release -Sidecars "$WIN_WORK\\in" -Version "$VERSION"
@@ -207,9 +216,11 @@ mac_app() {
   fi
   # CI=true skips the Finder layout script in the .dmg step (it needs an automation
   # permission). The .dmg is plain but valid. bundle_dmg.sh fails now and then; retry.
+  # Sparkle.framework (the updater) as it ships, unsigned by us.
+  scripts/fetch-updater.sh mac app/src-tauri/vendor >/dev/null
   local attempt
   for attempt in 1 2 3; do
-    (cd app && CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json) && break
+    (cd app && CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json --config src-tauri/tauri.sparkle.conf.json) && break
     [ $attempt -lt 3 ] || die "tauri build failed 3 times"
     echo "tauri build failed (attempt $attempt of 3); retrying"
     hdiutil info | awk '/^\/dev\/disk/ && /Apple_HFS/ {print $1}' | xargs -n1 hdiutil detach -force 2>/dev/null || true
@@ -256,6 +267,10 @@ check_dmg() {
     done
     is_universal "$app/MacOS/footagefix-app" || { echo "the app binary is not universal"; exit 1; }
     test -f "$app/Resources/THIRD_PARTY_NOTICES.md" || { echo "THIRD_PARTY_NOTICES.md is missing from the .dmg"; exit 1; }
+    test -x "$app/Frameworks/Sparkle.framework/Versions/B/Sparkle" || { echo "Sparkle.framework is missing from the .dmg"; exit 1; }
+    is_universal "$app/Frameworks/Sparkle.framework/Versions/B/Sparkle" || { echo "Sparkle is not universal"; exit 1; }
+    /usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Info.plist" >/dev/null || { echo "SUPublicEDKey is missing from Info.plist"; exit 1; }
+    echo "  dmg: Frameworks/Sparkle.framework present; SUPublicEDKey $(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Info.plist")"
     if "$app/MacOS/ffmpeg" -hide_banner -buildconf | grep -E -- '--enable-(gpl|nonfree)'; then exit 1; fi
     echo "  dmg: Resources/THIRD_PARTY_NOTICES.md present; app binary universal"
   ) || rc=$?  # every check above exits explicitly; `||` keeps the detach below running
@@ -287,7 +302,7 @@ if [ -n "$WIN_PID" ]; then
   fi
   # The installer contents were checked on the Windows host (7-Zip listing of the setup .exe,
   # administrative unpack of the .msi). Show that part of the log.
-  sed -n '/Check that the installers/,/Build the command-line tool/p' "$LOGS/windows.log" | grep -E 'ffmpeg|ffprobe|NOTICES' | sed 's/^/  /' || true
+  sed -n '/Check that the installers/,/Build the command-line tool/p' "$LOGS/windows.log" | grep -E 'ffmpeg|ffprobe|WinSparkle|NOTICES' | sed 's/^/  /' || true
   unzip -Z1 "$OUT/footagefix-cli-${VERSION}-$WIN_TARGET.zip" | sort | tr '\n' ' ' | grep -q '^LICENSE README.md footagefix.exe $' ||
     die "the Windows CLI zip has the wrong contents"
   echo "  Windows CLI zip: footagefix.exe README.md LICENSE"
@@ -334,6 +349,31 @@ expected=("FootageFix_${VERSION}_macos_universal.dmg"
     echo "  --skip-windows: incomplete release, no SHA256SUMS.txt"
   fi
 )
+
+# ---- 7b. Update feeds (appcast) ------------------------------------------------------------
+# Sparkle and WinSparkle check the ed25519 signature of the file they download against the
+# public key in the app. sign_update prints: sparkle:edSignature="<base64>" length="<bytes>".
+appcast_add() { # feed os file [extra appcast.py args]
+  local feed="$1" os="$2" file="$3" sig len in; shift 3
+  sig="$("$SPARKLE_BIN/sign_update" --account footagefix.sparkle "$OUT/$file")" || die "sign_update failed for $file"
+  len="$(sed -n 's/.*length="\([0-9]*\)".*/\1/p' <<<"$sig")"
+  sig="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$sig")"
+  [ -n "$sig" ] && [ -n "$len" ] || die "could not read sign_update's output for $file"
+  in="$feed"; [ -f "$feed" ] || in=-
+  python3 -I scripts/appcast.py --feed "$in" --out "$feed" --version "$VERSION" --os "$os" \
+    --url "$APPCAST_BASE/$file" --signature "$sig" --length "$len" \
+    --notes-url "https://github.com/lelanddutcher/video-file-repair/releases/tag/v$VERSION" "$@"
+  echo "  $feed: $file signed ($len bytes)"
+}
+if [ $DEV = 0 ]; then
+  step "Sign the update archives and write the appcast"
+  SPARKLE_BIN="$(scripts/fetch-updater.sh tools)"
+  APPCAST_BASE="${FOOTAGEFIX_APPCAST_BASE:-https://github.com/lelanddutcher/video-file-repair/releases/download/v$VERSION}"
+  appcast_add docs/appcast.xml macos "FootageFix_${VERSION}_macos_universal.dmg" --min-system 11.0
+  [ $WINDOWS = 0 ] || appcast_add docs/appcast-windows.xml windows "FootageFix_${VERSION}_windows_x64-setup.exe" \
+    --installer-args "/P /R /UPDATE"
+  echo "  Commit docs/appcast*.xml once the release is published (docs/dev/releasing.md, \"Updates\")."
+fi
 
 # ---- 8. Optional: draft GitHub Release ------------------------------------------------------
 if [ $DRAFT = 1 ]; then

@@ -28,3 +28,6 @@ node_modules/
 
 # ffmpeg sidecars, built by scripts/build-ffmpeg.sh
 /app/src-tauri/binaries/
+
+# Updater frameworks, staged by scripts/fetch-updater.sh
+/app/src-tauri/vendor/

@@ -364,6 +364,7 @@ pub fn settings_get(job: State<'_, JobHandle>) -> Settings {
 
 #[tauri::command]
 pub fn settings_set(
+    app: AppHandle,
     job: State<'_, JobHandle>,
     media: State<'_, Media>,
     settings: Settings,
@@ -372,6 +373,9 @@ pub fn settings_set(
         media
             .cache()
             .set_cap((settings.preview_cache_mb as u64).clamp(50, 20_000) << 20);
+    }
+    if settings.check_updates != job.settings().check_updates {
+        crate::updater::set_auto(&app, settings.check_updates);
     }
     job.set_settings(settings).map_err(err)
 }
