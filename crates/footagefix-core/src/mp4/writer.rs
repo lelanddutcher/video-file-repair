@@ -484,6 +484,32 @@ pub fn write_file<R: ReadAt + ?Sized>(
     silence: u64,
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<u64> {
+    write_file_with_tail(
+        path,
+        ftyp,
+        moov,
+        src,
+        copy_start,
+        copy_end,
+        silence,
+        &[],
+        progress,
+    )
+}
+
+/// [`write_file`] that also appends `tail` after the zeros (inserted silent AAC frames).
+#[allow(clippy::too_many_arguments)]
+pub fn write_file_with_tail<R: ReadAt + ?Sized>(
+    path: &Path,
+    ftyp: &[u8],
+    moov: &[u8],
+    src: &R,
+    copy_start: u64,
+    copy_end: u64,
+    silence: u64,
+    tail: &[u8],
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<u64> {
     let ctx = |what: &str| format!("cannot {what} {}", path.display());
     // `create_new` refuses to clobber anything; the caller picked a fresh temp name.
     let mut f = File::options()
@@ -491,7 +517,7 @@ pub fn write_file<R: ReadAt + ?Sized>(
         .create_new(true)
         .open(path)
         .map_err(|e| Error::io(ctx("create"), e))?;
-    let payload = copy_end - copy_start + silence;
+    let payload = copy_end - copy_start + silence + tail.len() as u64;
     let mut header = Vec::with_capacity(ftyp.len() + moov.len() + 16);
     header.extend_from_slice(ftyp);
     header.extend_from_slice(moov);
@@ -522,6 +548,7 @@ pub fn write_file<R: ReadAt + ?Sized>(
             .map_err(|e| Error::io(ctx("write"), e))?;
         left -= n as u64;
     }
+    f.write_all(tail).map_err(|e| Error::io(ctx("write"), e))?;
     f.sync_all().map_err(|e| Error::io(ctx("flush"), e))?;
     Ok(header.len() as u64 + payload)
 }

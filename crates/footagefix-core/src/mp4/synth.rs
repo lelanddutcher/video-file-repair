@@ -408,6 +408,162 @@ pub fn model_of(udta: &Atom) -> Option<String> {
     Some(String::from_utf8_lossy(&text[..end]).into_owned())
 }
 
+// ---------------------------------------------------------------------------------------------
+// Templates from a stream's own parameter sets (no healthy clip)
+// ---------------------------------------------------------------------------------------------
+
+/// `avcC` (ISO 14496-15 §5.3.3) from in-band SPS and PPS NAL units (headers included).
+pub fn avcc(sps: &[Vec<u8>], pps: &[Vec<u8>]) -> Option<Atom> {
+    let first = sps.first()?;
+    if first.len() < 4 || pps.is_empty() {
+        return None;
+    }
+    let mut p = vec![
+        1,
+        first[1],
+        first[2],
+        first[3],
+        0xff,
+        0xe0 | sps.len().min(31) as u8,
+    ];
+    for s in sps.iter().take(31) {
+        p.put_u16(s.len() as u16);
+        p.extend_from_slice(s);
+    }
+    p.push(pps.len().min(255) as u8);
+    for s in pps.iter().take(255) {
+        p.put_u16(s.len() as u16);
+        p.extend_from_slice(s);
+    }
+    Some(Atom::leaf(b"avcC", p))
+}
+
+/// `hvcC` (ISO 14496-15 §8.3.3) from in-band VPS, SPS and PPS NAL units (headers included).
+/// `sps_rbsp` is the SPS without its NAL header and emulation prevention bytes.
+pub fn hvcc(
+    vps: &[Vec<u8>],
+    sps: &[Vec<u8>],
+    pps: &[Vec<u8>],
+    sps_rbsp: &[u8],
+    chroma_format_idc: u32,
+    bit_depth: u32,
+    bit_depth_chroma: u32,
+) -> Option<Atom> {
+    if sps.is_empty() || pps.is_empty() || sps_rbsp.len() < 13 {
+        return None;
+    }
+    let sub_layers = ((sps_rbsp[0] >> 1) & 7) + 1;
+    let nested = sps_rbsp[0] & 1;
+    let mut p = vec![1];
+    p.extend_from_slice(&sps_rbsp[1..13]); // general profile_tier_level, 12 bytes
+    p.put_u16(0xf000); // min_spatial_segmentation_idc 0
+    p.push(0xfc); // parallelismType unknown
+    p.push(0xfc | (chroma_format_idc & 3) as u8);
+    p.push(0xf8 | (bit_depth.saturating_sub(8) & 7) as u8);
+    p.push(0xf8 | (bit_depth_chroma.saturating_sub(8) & 7) as u8);
+    p.put_u16(0); // avgFrameRate
+    p.push((sub_layers << 3) | (nested << 2) | 3); // 4-byte NAL lengths
+    let arrays: Vec<(u8, &[Vec<u8>])> = [(32u8, vps), (33, sps), (34, pps)]
+        .into_iter()
+        .filter(|a| !a.1.is_empty())
+        .collect();
+    p.push(arrays.len() as u8);
+    for (t, nals) in arrays {
+        p.push(0x80 | t);
+        p.put_u16(nals.len() as u16);
+        for n in nals {
+            p.put_u16(n.len() as u16);
+            p.extend_from_slice(n);
+        }
+    }
+    Some(Atom::leaf(b"hvcC", p))
+}
+
+/// A visual sample entry (ISO 14496-12 §12.1.3) holding one configuration box.
+pub fn visual_entry(kind: &[u8; 4], width: u32, height: u32, config: &Atom) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0; 16]); // pre_defined, reserved
+    body.put_u16(width.min(u16::MAX as u32) as u16);
+    body.put_u16(height.min(u16::MAX as u32) as u16);
+    body.put_u32(0x0048_0000);
+    body.put_u32(0x0048_0000);
+    body.put_u32(0);
+    body.put_u16(1); // frame_count
+    body.extend_from_slice(&[0; 32]); // compressorname
+    body.put_u16(0x0018);
+    body.put_u16(0xffff);
+    body.extend(config.to_bytes());
+    let mut e = entry_header(kind, body.len());
+    e.extend(body);
+    e
+}
+
+/// A video track with one sample entry. The writer rebuilds every table.
+pub fn video_trak(
+    track_id: u32,
+    entry: Vec<u8>,
+    timescale: u32,
+    delta: u32,
+    size: (u32, u32),
+) -> Atom {
+    let mut vmhd = full(0, 1);
+    vmhd.extend_from_slice(&[0; 8]);
+    let mut table = stbl(entry, delta, 0, 1);
+    table.children_mut().push(tables::build_stss(&[]));
+    table.children_mut().push(tables::build_ctts(&[]));
+    let minf = Atom::container(b"minf", vec![Atom::leaf(b"vmhd", vmhd), dinf(), table]);
+    Atom::container(
+        b"trak",
+        vec![
+            tkhd(track_id, 0, 0, size),
+            Atom::container(b"mdia", vec![mdhd(timescale), hdlr(b"vide"), minf]),
+        ],
+    )
+}
+
+/// `ftyp` for a rebuilt file with no reference: QuickTime for `.mov`, ISO otherwise.
+pub fn plain_ftyp(quicktime: bool) -> Vec<u8> {
+    let mut p = Vec::new();
+    if quicktime {
+        p.extend_from_slice(b"qt  ");
+        p.put_u32(0);
+        p.extend_from_slice(b"qt  ");
+    } else {
+        p.extend_from_slice(b"isom");
+        p.put_u32(0x200);
+        for b in [b"isom", b"iso2", b"mp41"] {
+            p.extend_from_slice(b);
+        }
+    }
+    Atom::leaf(b"ftyp", p).to_bytes()
+}
+
+/// A `moov` holding `mvhd` (timescale 600) and the given tracks, renumbered from 1.
+pub fn movie(traks: Vec<Atom>) -> Result<Atom, String> {
+    let n = traks.len() as u32;
+    let mut children = vec![mvhd(600, n + 1)];
+    for (i, mut t) in traks.into_iter().enumerate() {
+        set_track_id(&mut t, i as u32 + 1)?;
+        children.push(t);
+    }
+    Ok(Atom::container(b"moov", children))
+}
+
+/// A timescale and frame duration that hold `fps` exactly for the standard rates (NTSC
+/// `n × 1000/1001` and whole rates); other rates are rounded to 1/1000 fps.
+pub fn rate_for(fps: f64) -> (u32, u32) {
+    for base in [24u32, 25, 30, 48, 50, 60, 90, 100, 120, 240] {
+        let ntsc = base as f64 * 1000.0 / 1001.0;
+        if (fps - ntsc).abs() <= ntsc * 2e-4 {
+            return (base * 1000, 1001);
+        }
+        if (fps - base as f64).abs() <= base as f64 * 2e-4 {
+            return (base * 1000, 1000);
+        }
+    }
+    (((fps * 1000.0).round() as u32).max(1), 1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

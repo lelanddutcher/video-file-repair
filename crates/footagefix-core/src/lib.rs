@@ -33,6 +33,7 @@
 //!
 //! The input file is only ever opened for reading.
 
+pub mod bank;
 pub mod carve;
 pub mod codec;
 pub mod diagnose;

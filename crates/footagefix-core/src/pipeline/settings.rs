@@ -1,0 +1,1300 @@
+//! Where a rebuild without an index gets its codec settings.
+//!
+//! A recording cut off before its index was written holds its frames and sound, but the
+//! decoder settings (H.264/HEVC parameter sets, the audio configuration, the frame rate)
+//! usually lived only in the index. [`resolve`] finds them, in this order:
+//!
+//! 1. **The user's clip** (`--reference`): always used as given.
+//! 2. **The file's own provisional header.** iPhones (and AVFoundation apps) write a full
+//!    `moov` as a `hoov` box into the media data a few seconds into a recording, so that a
+//!    cut recording can be recovered. It describes this very recording: codec settings,
+//!    sample layout, rotation and creation date.
+//! 3. **A healthy clip found nearby**: the same folder, its sibling folders, and the
+//!    memory card's root (the folder above `DCIM`, `PRIVATE`, ...). Every candidate is tried
+//!    on the first megabytes of the broken file; the one whose settings explain the most
+//!    bytes wins. Outputs of FootageFix are never used.
+//! 4. **The stream's own parameter sets.** Some writers repeat the SPS/PPS before each
+//!    keyframe (renders, some drones); ProRes frames carry their own picture size and rate.
+//! 5. **The built-in profile bank** ([`crate::bank`]): codec settings of common camera and
+//!    phone modes, tried the same way as nearby clips.
+//!
+//! Candidates of steps 3–5 are ranked together by how many bytes of the first megabytes
+//! their settings place in a track. Near-ties are decided by decoding a small rebuilt file
+//! with ffmpeg (fewest errors), then by the order above.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::Serialize;
+
+use crate::bank;
+use crate::codec::VideoCodec;
+use crate::codec::bits::unescape;
+use crate::codec::{avc, hevc};
+use crate::diagnose::{Container, Diagnosis};
+use crate::error::{Error, Result};
+use crate::mp4::atom::{self, Atom};
+use crate::mp4::reference::{Reference, TrackKind};
+use crate::mp4::synth;
+use crate::mp4::tables::TimedHeader;
+use crate::read_at::{FileSource, ReadAt};
+use crate::repair::ReferenceSource;
+
+use super::generic::{self, ScanInput, ScanOutput, TrackTemplate, UnindexedScanner};
+use super::{Context, PipelineEvent, StrategyId};
+
+/// Where the codec settings of a rebuild came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsKind {
+    /// The file's own index (remux, Canon `repi`).
+    OwnIndex,
+    /// A healthy clip the user chose.
+    UserClip,
+    /// A healthy clip FootageFix found next to the file.
+    AutoClip,
+    /// A provisional header the camera wrote into the media data (`hoov`).
+    InFileHeader,
+    /// Parameter sets repeated inside the stream.
+    InBand,
+    /// A built-in profile of a common camera mode.
+    BuiltinProfile,
+}
+
+impl SettingsKind {
+    /// True when no healthy clip was needed.
+    pub fn needs_no_clip(self) -> bool {
+        !matches!(self, SettingsKind::UserClip | SettingsKind::AutoClip)
+    }
+}
+
+/// The settings source as the report shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SettingsSource {
+    pub kind: SettingsKind,
+    /// The clip's path or the profile id.
+    pub detail: String,
+    /// One plain sentence.
+    pub description: String,
+}
+
+/// Settings for a rebuild: a reference (real or built) plus how far to trust it.
+pub struct Settings {
+    pub reference: Reference,
+    pub source: SettingsSource,
+    /// The reference's sample table describes real bytes that can be read (a healthy clip or
+    /// the file's own provisional header): the scanner may learn the chunk layout from it.
+    pub learn_layout: bool,
+    /// The reference describes this very recording: its metadata, rotation and creation time
+    /// belong in the output.
+    pub own_recording: bool,
+    /// Creation time from the file's own metadata (seconds since 1904).
+    pub creation_time: Option<u64>,
+    /// The audio was not described by any clip or profile: AAC sample rate chosen by default
+    /// and corrected after the scan ([`InBandSpec::with_rate`]).
+    pub inband: Option<InBandSpec>,
+    pub notes: Vec<String>,
+}
+
+/// How many bytes of the payload each candidate is tried on, first round and final round.
+const PROBE_SMALL: u64 = 2 << 20;
+const PROBE_FULL: u64 = 8 << 20;
+/// Candidates kept for the final round.
+const FINAL_ROUND: usize = 12;
+/// Most candidates kept when they tie (decoded one by one until one decodes cleanly).
+const MAX_TIED: usize = 48;
+/// Video frames in the small file a candidate is decoded from.
+const DECODE_FRAMES: usize = 6;
+/// How far into the payload the provisional header is searched for.
+const HEADER_SEARCH: u64 = 160 << 20;
+/// Most clips looked at when searching nearby folders.
+const MAX_NEARBY: usize = 400;
+
+/// True when a rebuild could get settings without a clip: an in-file header, in-band
+/// parameter sets or self-describing frames, or a built-in profile for the codec. Cheap: no
+/// candidate is scanned.
+pub fn clipless_possible(d: &Diagnosis) -> bool {
+    let Ok(src) = FileSource::open(&d.path) else {
+        return false;
+    };
+    let Some(start) = d.payload_offset else {
+        return false;
+    };
+    if in_file_header(d, &src, start).is_some() {
+        return true;
+    }
+    let family = payload_family(&src, start);
+    if family.is_some_and(|f| f == "ProRes") {
+        return true;
+    }
+    if family.is_some() && inband_video(&src, start).is_some() {
+        return true;
+    }
+    !bank_candidates(family).is_empty()
+}
+
+/// Finds the settings for a rebuild. `scanner` tries candidates on the first megabytes.
+pub fn resolve(
+    d: &Diagnosis,
+    ctx: &Context,
+    scanner: &Arc<dyn UnindexedScanner>,
+    events: &mut dyn FnMut(&PipelineEvent),
+) -> Result<Settings> {
+    let src = FileSource::open(&d.path)
+        .map_err(|e| Error::io(format!("cannot open {}", d.path.display()), e))?;
+    let start = d
+        .payload_offset
+        .ok_or_else(|| Error::Unsupported("no media data".into()))?;
+    if let ReferenceSource::File(p) = &ctx.reference {
+        let reference = Reference::open(p)?;
+        return Ok(clip_settings(reference, p, SettingsKind::UserClip));
+    }
+    if let Some(s) = in_file_header(d, &src, start) {
+        return Ok(s);
+    }
+    let note = |events: &mut dyn FnMut(&PipelineEvent), m: String| {
+        events(&PipelineEvent::Phase {
+            strategy: StrategyId::GenericScan,
+            message: m,
+        })
+    };
+    let family = payload_family(&src, start);
+    let mut cands: Vec<Cand> = Vec::new();
+    let clips = match &ctx.reference {
+        ReferenceSource::Dir(dir) => clips_in(dir, 3),
+        ReferenceSource::Auto => nearby_clips(&d.path, &ctx.out_dir),
+        _ => Vec::new(),
+    };
+    let kind = if matches!(ctx.reference, ReferenceSource::Dir(_)) {
+        SettingsKind::UserClip
+    } else {
+        SettingsKind::AutoClip
+    };
+    let mut seen_configs: Vec<Vec<u8>> = Vec::new();
+    for p in clips {
+        let Ok(r) = Reference::open(&p) else { continue };
+        let Some(v) = r.video_track() else { continue };
+        if family.is_some_and(|f| f != family_of(v.codec)) {
+            continue;
+        }
+        // One candidate per distinct set of sample entries: clips of one mode are alike.
+        let key = entries_key(&r);
+        if seen_configs.contains(&key) {
+            continue;
+        }
+        seen_configs.push(key);
+        let s = clip_settings(r, &p, kind);
+        cands.push(Cand::new(s, 0));
+    }
+    if !cands.is_empty() {
+        note(
+            events,
+            format!("trying {} healthy clip(s) found nearby", cands.len()),
+        );
+    }
+    cands.extend(inband_candidates(d, &src, start, family));
+    let profiles = bank_candidates(family);
+    if !profiles.is_empty() {
+        note(
+            events,
+            format!("trying {} built-in camera profile(s)", profiles.len()),
+        );
+    }
+    for p in profiles {
+        let Ok(r) = p.to_reference() else { continue };
+        cands.push(Cand::new(
+            Settings {
+                reference: r,
+                source: SettingsSource {
+                    kind: SettingsKind::BuiltinProfile,
+                    detail: p.id.clone(),
+                    description: format!("the built-in profile for {}", p.plain()),
+                },
+                // Profiles keep the start of their clip's sample table: the camera's layout.
+                learn_layout: true,
+                own_recording: false,
+                creation_time: None,
+                inband: None,
+                notes: Vec::new(),
+            },
+            2,
+        ));
+        cands.last_mut().unwrap().mean_frame = Some(p.mean_frame_bytes);
+    }
+    if cands.is_empty() {
+        return Err(no_settings());
+    }
+    let end = src.size();
+    // Big frames (ProRes at 4K and above) need a longer probe to hold a few of them.
+    let frame = src
+        .read_vec(start, 4 << 20)
+        .ok()
+        .and_then(|b| prores_frame(&b).map(|at| be32(&b[at..]) as u64));
+    let floor = frame.map_or(0, |f| (f * 4).min(128 << 20));
+    let probe_end = |n: u64| start.saturating_add(n.max(floor)).min(end);
+    // First round on a short prefix when there are many candidates. Every candidate that
+    // ties with the best on video stays in: settings that differ only in picture size read
+    // the same, and only a decode tells them apart.
+    if cands.len() > FINAL_ROUND {
+        for c in cands.iter_mut() {
+            if ctx.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            c.probe(&src, start..probe_end(PROBE_SMALL), scanner, ctx);
+            c.scan = None;
+        }
+        cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
+        let best_video = cands[0].video_bytes;
+        let keep = cands
+            .iter()
+            .take_while(|c| c.video_bytes as f64 >= best_video as f64 * 0.99)
+            .count()
+            .clamp(FINAL_ROUND, MAX_TIED);
+        cands.truncate(keep);
+    }
+    for c in cands.iter_mut() {
+        if ctx.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        c.probe(&src, start..probe_end(PROBE_FULL), scanner, ctx);
+    }
+    if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
+        for c in &cands {
+            eprintln!(
+                "settings: {:>9} video {:>9} bytes {:>5} frames  {}",
+                c.video_bytes, c.covered, c.frames, c.settings.source.detail
+            );
+        }
+    }
+    cands.retain(|c| c.frames >= 3);
+    if cands.is_empty() {
+        return Err(no_settings());
+    }
+    cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
+    let (best_video, best) = (cands[0].video_bytes, cands[0].covered);
+    let mut tied: Vec<Cand> = Vec::new();
+    let mut rest = Vec::new();
+    for c in cands {
+        if tied.len() < MAX_TIED
+            && c.video_bytes as f64 >= best_video as f64 * 0.99
+            && c.covered as f64 >= best as f64 * 0.99
+        {
+            tied.push(c);
+        } else {
+            rest.push(c);
+        }
+    }
+    // Most likely first: the order above, then the frame size closest to the profile's.
+    tied.sort_by(|a, b| {
+        a.order
+            .cmp(&b.order)
+            .then(a.size_misfit().total_cmp(&b.size_misfit()))
+            .then(b.covered.cmp(&a.covered))
+    });
+    if tied.len() > 1 && ctx.decode && crate::ffmpeg::ffmpeg_path().is_some() {
+        note(
+            events,
+            format!(
+                "decoding a few frames with up to {} close candidates",
+                tied.len()
+            ),
+        );
+        // The first candidate that decodes without an error wins; otherwise the fewest.
+        let mut clean = None;
+        for (i, c) in tied.iter_mut().enumerate() {
+            if ctx.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            c.errors = c.decode_errors(&src, &ctx.work_dir.join(format!("settings-{i}.mp4")));
+            if c.errors == 0 {
+                clean = Some(i);
+                break;
+            }
+        }
+        if let Some(i) = clean {
+            for c in tied.iter_mut().skip(i + 1) {
+                c.errors = u32::MAX - 1;
+            }
+        }
+    }
+    // Sorting is stable: among equal error counts the most likely stays first.
+    tied.sort_by_key(|c| c.errors);
+    let mut chosen = tied.remove(0);
+    if chosen.errors == u32::MAX {
+        // Not even the best candidate opened: report the coverage winner anyway.
+        chosen.errors = 0;
+    }
+    let mut s = chosen.settings;
+    s.notes.push(format!(
+        "codec settings: {} (it placed {:.0} % of the first {:.1} MB in a track)",
+        s.source.description,
+        100.0 * chosen.covered as f64 / chosen.probed.max(1) as f64,
+        chosen.probed as f64 / 1e6
+    ));
+    Ok(s)
+}
+
+fn no_settings() -> Error {
+    Error::Unsupported(
+        "The codec settings are not in the file and no built-in profile or nearby clip fits \
+         it. A healthy clip recorded with the same camera and settings is needed."
+            .into(),
+    )
+}
+
+fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Settings {
+    let what = if kind == SettingsKind::AutoClip {
+        "a healthy clip found nearby"
+    } else {
+        "the healthy clip"
+    };
+    Settings {
+        reference,
+        source: SettingsSource {
+            kind,
+            detail: path.display().to_string(),
+            description: format!("{what} ({})", path.display()),
+        },
+        learn_layout: true,
+        own_recording: false,
+        creation_time: None,
+        inband: None,
+        notes: Vec::new(),
+    }
+}
+
+/// One candidate and how it did on the first megabytes.
+struct Cand {
+    settings: Settings,
+    /// Preference among equals: 0 clip, 1 in-band, 2 profile.
+    order: u8,
+    covered: u64,
+    video_bytes: u64,
+    probed: u64,
+    frames: usize,
+    mean_seen: f64,
+    mean_frame: Option<f64>,
+    scan: Option<(ScanOutput, Vec<TrackTemplate>)>,
+    errors: u32,
+}
+
+impl Cand {
+    fn new(settings: Settings, order: u8) -> Cand {
+        Cand {
+            settings,
+            order,
+            covered: 0,
+            video_bytes: 0,
+            probed: 0,
+            frames: 0,
+            mean_seen: 0.0,
+            mean_frame: None,
+            scan: None,
+            errors: 0,
+        }
+    }
+
+    /// Video first: a wrong audio template can claim video bytes as sound (PCM has no
+    /// syntax), but only the right video settings find frames.
+    fn rank_key(&self) -> (u64, u64) {
+        (self.video_bytes, self.covered)
+    }
+
+    /// How far the frames seen are from the profile's mean frame size (log ratio); a weak
+    /// hint of the picture size, used last.
+    fn size_misfit(&self) -> f64 {
+        match self.mean_frame {
+            Some(m) if m > 0.0 && self.mean_seen > 0.0 => (self.mean_seen / m).ln().abs(),
+            _ => 0.0,
+        }
+    }
+
+    fn probe(
+        &mut self,
+        src: &FileSource,
+        range: Range<u64>,
+        scanner: &Arc<dyn UnindexedScanner>,
+        ctx: &Context,
+    ) {
+        self.covered = 0;
+        self.video_bytes = 0;
+        self.frames = 0;
+        self.scan = None;
+        self.probed = range.end - range.start;
+        let r = &self.settings.reference;
+        let Some(vt) = r.video_track() else { return };
+        let vi = r
+            .tracks
+            .iter()
+            .position(|t| t.kind == TrackKind::Video)
+            .unwrap_or(0);
+        let nal = if generic::self_delimiting(vt.codec) {
+            0
+        } else {
+            let vf = vt.video.as_ref();
+            match VideoCodec::from_config(
+                vt.codec,
+                vf.and_then(|v| v.config_kind),
+                vf.map_or(&[][..], |v| &v.config),
+            ) {
+                Ok(c) => c.length_size(),
+                Err(_) => return,
+            }
+        };
+        let templates = generic::templates_from(r);
+        let input = ScanInput {
+            src,
+            range,
+            tracks: &templates,
+            nal_length_size: nal,
+            reference: self.settings.learn_layout.then_some(r),
+        };
+        let Ok(out) = scanner.scan(&input, &mut |_| {}, &ctx.cancel) else {
+            return;
+        };
+        let video: Vec<_> = out.samples.iter().filter(|s| s.track == vi).collect();
+        self.frames = video.len();
+        self.mean_seen = if video.is_empty() {
+            0.0
+        } else {
+            video.iter().map(|s| s.size as f64).sum::<f64>() / video.len() as f64
+        };
+        self.covered = out.samples.iter().map(|s| s.size as u64).sum();
+        self.video_bytes = video.iter().map(|s| s.size as u64).sum();
+        self.scan = Some((out, templates));
+    }
+
+    /// Errors ffmpeg reports on a small file rebuilt from the probe; `u32::MAX` when it does
+    /// not open or cannot be built.
+    fn decode_errors(&self, src: &FileSource, path: &Path) -> u32 {
+        let Some((scan, templates)) = &self.scan else {
+            return u32::MAX;
+        };
+        let r = &self.settings.reference;
+        // The first few frames and the samples between them: enough to see a wrong picture
+        // size or audio layout, small enough to write and decode in a moment.
+        let vi = r
+            .tracks
+            .iter()
+            .position(|t| t.kind == TrackKind::Video)
+            .unwrap_or(0);
+        let cut = scan
+            .samples
+            .iter()
+            .filter(|s| s.track == vi)
+            .nth(DECODE_FRAMES - 1)
+            .map_or(u64::MAX, |s| s.offset + s.size as u64);
+        let mut small = scan.clone();
+        small.samples.retain(|s| s.offset + s.size as u64 <= cut);
+        let res = generic::write_rebuild(
+            r,
+            templates,
+            src,
+            &small,
+            path,
+            &crate::mp4::writer::MoovOptions::default(),
+            0,
+            &mut |_, _| true,
+        );
+        let t0 = std::time::Instant::now();
+        let errors = match res {
+            Ok(_) => crate::ffmpeg::quick_errors(path, 2.0, std::time::Duration::from_secs(10))
+                .unwrap_or(0),
+            Err(_) => u32::MAX,
+        };
+        if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
+            eprintln!(
+                "settings: decode {} errors in {:.1} s  {}",
+                errors,
+                t0.elapsed().as_secs_f64(),
+                self.settings.source.detail
+            );
+        }
+        let _ = std::fs::remove_file(path);
+        errors
+    }
+}
+
+/// One key per distinct set of sample entries (codec settings) of a clip.
+fn entries_key(r: &Reference) -> Vec<u8> {
+    let mut k = Vec::new();
+    for t in generic::templates_from(r) {
+        k.extend_from_slice(&t.sample_entry);
+        k.extend_from_slice(&t.timescale.to_be_bytes());
+    }
+    k
+}
+
+/// `H.264`, `HEVC`, `ProRes`, `AV1` or the codec's FourCC.
+fn family_of(codec: crate::FourCC) -> &'static str {
+    match &codec.0 {
+        b"avc1" | b"avc3" => "H.264",
+        b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" => "HEVC",
+        b"av01" => "AV1",
+        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => "ProRes",
+        _ => "other",
+    }
+}
+
+/// The codec family of the payload's first frames, when the diagnosis walk recognizes it.
+fn payload_family(src: &FileSource, start: u64) -> Option<&'static str> {
+    let buf = src.read_vec(start, 4 << 20).ok()?;
+    if prores_frame(&buf).is_some() && crate::diagnose::find_frames(&buf).is_none() {
+        return Some("ProRes");
+    }
+    let (_, name) = crate::diagnose::find_frames(&buf)?;
+    Some(match name {
+        "HEVC" => "HEVC",
+        "H.264" => "H.264",
+        "ProRes" => "ProRes",
+        _ => return None,
+    })
+}
+
+fn bank_candidates(family: Option<&str>) -> Vec<&'static bank::GeneralProfile> {
+    bank::bank()
+        .iter()
+        .filter(|p| {
+            let f = family_of(crate::FourCC::from_slice(p.codec.as_bytes()));
+            match family {
+                Some(fam) => f == fam,
+                // Frames the walk does not recognize: AV1 (deliberately unrecognized) or
+                // damaged data. Try everything.
+                None => true,
+            }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// The file's own provisional header
+// ---------------------------------------------------------------------------------------------
+
+fn be32(b: &[u8]) -> u32 {
+    u32::from_be_bytes([b[0], b[1], b[2], b[3]])
+}
+
+/// A provisional `moov` (`hoov`, or a `moov` box inside the media data) with a video track.
+fn in_file_header(d: &Diagnosis, src: &FileSource, start: u64) -> Option<Settings> {
+    let end = src.size().min(start.saturating_add(HEADER_SEARCH));
+    let block = 8u64 << 20;
+    let mut at = start;
+    while at < end {
+        let len = block.min(end - at) as usize + 8;
+        let buf = src.read_vec(at, len).ok()?;
+        let mut i = 4;
+        while i + 4 <= buf.len() {
+            let k = &buf[i..i + 4];
+            if (k == b"hoov" || k == b"moov") && i >= 4 {
+                let size = be32(&buf[i - 4..]) as u64;
+                let box_at = at + i as u64 - 4;
+                if (256..16 << 20).contains(&size)
+                    && box_at + size <= src.size()
+                    && src.read_vec(box_at + 12, 4).ok().as_deref() == Some(b"mvhd")
+                {
+                    if let Some(s) = header_settings(d, src, box_at, size) {
+                        return Some(s);
+                    }
+                }
+            }
+            i += 1;
+        }
+        at += block;
+    }
+    None
+}
+
+fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Option<Settings> {
+    let mut bytes = src.read_vec(at, size as usize).ok()?;
+    bytes[4..8].copy_from_slice(b"moov");
+    let mut moov = atom::parse_atoms(&bytes).ok()?.pop()?;
+    // Fragment defaults per track (`trex`), for tracks whose own table is still empty.
+    let mut durations = Vec::new();
+    if let Some(mvex) = moov.child(b"mvex") {
+        for t in mvex.children().iter().filter(|a| a.kind.0 == *b"trex") {
+            if let Some(p) = t.payload().filter(|p| p.len() >= 16) {
+                durations.push((be32(&p[4..]), be32(&p[12..])));
+            }
+        }
+    }
+    // The output is a plain file: no fragments follow its index.
+    moov.children_mut()
+        .retain(|a| !matches!(&a.kind.0, b"mvex" | b"free" | b"skip"));
+    let ftyp = src
+        .read_vec(0, 64)
+        .ok()
+        .filter(|h| h.len() >= 16 && &h[4..8] == b"ftyp")
+        .and_then(|h| {
+            let n = be32(&h) as usize;
+            (16..=4096)
+                .contains(&n)
+                .then(|| src.read_vec(0, n).ok())
+                .flatten()
+        })
+        .unwrap_or_else(|| synth::plain_ftyp(is_mov(d)));
+    let creation_time = moov
+        .child(b"mvhd")
+        .and_then(Atom::payload)
+        .and_then(|p| TimedHeader::parse(p, 4).ok())
+        .map(|h| h.creation_time)
+        .filter(|&t| t > 0);
+    let mut reference =
+        Reference::from_parts_with(&d.path, src.size(), ftyp.clone(), moov.clone(), &durations)
+            .ok();
+    if reference.is_none() {
+        // A track the parser refuses (an empty metadata track): leave it out.
+        let keep: Vec<Atom> = moov
+            .children()
+            .iter()
+            .filter(|a| {
+                a.kind.0 != *b"trak"
+                    || Reference::from_parts_with(
+                        &d.path,
+                        0,
+                        ftyp.clone(),
+                        Atom::container(
+                            b"moov",
+                            vec![moov.child(b"mvhd").cloned().unwrap(), (*a).clone()],
+                        ),
+                        &durations,
+                    )
+                    .is_ok()
+            })
+            .cloned()
+            .collect();
+        moov = Atom::container(b"moov", keep);
+        reference = Reference::from_parts_with(&d.path, src.size(), ftyp, moov, &durations).ok();
+    }
+    let mut reference = reference?;
+    reference.video_track()?;
+    // The header covers the first seconds only, where phones vary the frame duration most:
+    // its mean is snapped to the nearest standard rate within 1 %.
+    for t in reference
+        .tracks
+        .iter_mut()
+        .filter(|t| t.kind == TrackKind::Video)
+    {
+        if t.mean_delta > 0.0 && t.timescale > 0 {
+            let fps = t.timescale as f64 / t.mean_delta;
+            if let Some(std) = standard_rate(fps, 0.01) {
+                t.mean_delta = t.timescale as f64 / std;
+            }
+        }
+    }
+    Some(Settings {
+        reference,
+        source: SettingsSource {
+            kind: SettingsKind::InFileHeader,
+            detail: format!("byte {at}"),
+            description: "the recording's own provisional header (written by the camera while \
+                          it recorded)"
+                .into(),
+        },
+        learn_layout: true,
+        own_recording: true,
+        creation_time,
+        inband: None,
+        notes: vec![format!(
+            "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
+             and date are used"
+        )],
+    })
+}
+
+/// The standard frame rate (NTSC `n × 1000/1001` or whole) within `tolerance` of `fps`.
+fn standard_rate(fps: f64, tolerance: f64) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for base in [24.0, 25.0, 30.0, 48.0, 50.0, 60.0, 100.0, 120.0, 240.0] {
+        for r in [base * 1000.0 / 1001.0, base] {
+            let err = (fps - r).abs() / r;
+            if err <= tolerance && best.is_none_or(|b| err < (fps - b).abs() / b) {
+                best = Some(r);
+            }
+        }
+    }
+    best
+}
+
+fn is_mov(d: &Diagnosis) -> bool {
+    d.container == Container::Mov
+        || d.extension
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mov"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Healthy clips nearby
+// ---------------------------------------------------------------------------------------------
+
+const CLIP_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "insv", "lrv"];
+
+/// True for files FootageFix wrote: they never serve as a reference.
+pub fn is_footagefix_output(p: &Path) -> bool {
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    name.contains("_repaired")
+        || p.components().any(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .ends_with(super::WORK_SUFFIX)
+        })
+}
+
+fn clip_files(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_file())
+                .filter(|p| {
+                    let hidden = p
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+                    !hidden
+                        && p.extension().is_some_and(|e| {
+                            CLIP_EXTENSIONS
+                                .contains(&e.to_string_lossy().to_ascii_lowercase().as_str())
+                        })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.is_dir()
+                        && !p
+                            .file_name()
+                            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Clips in `dir` and its subfolders, `depth` levels deep.
+fn clips_in(dir: &Path, depth: u32) -> Vec<PathBuf> {
+    let mut out = clip_files(dir);
+    if depth > 0 {
+        for s in subdirs(dir) {
+            out.extend(clips_in(&s, depth - 1));
+            if out.len() > MAX_NEARBY {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Folder names that mark the top of a camera's folder tree on a card.
+fn is_card_folder(name: &str) -> bool {
+    matches!(
+        name.to_ascii_uppercase().as_str(),
+        "DCIM" | "PRIVATE" | "M4ROOT" | "AVCHD" | "CLIP" | "XDROOT" | "CONTENTS"
+    )
+}
+
+/// Healthy-clip candidates near `input`, nearest first: its folder, sibling folders, and the
+/// card root when the file sits in a camera folder tree. Never `input` itself, files in
+/// `out_dir`'s work folders, or FootageFix outputs.
+pub fn nearby_clips(input: &Path, out_dir: &Path) -> Vec<PathBuf> {
+    let me = input.canonicalize().ok();
+    let dir = crate::volume::parent_dir(input);
+    let mut out: Vec<PathBuf> = clip_files(&dir);
+    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        for s in subdirs(parent) {
+            if s != dir {
+                out.extend(clip_files(&s));
+            }
+        }
+        // Up to the card root: the folder that holds DCIM (or another camera tree).
+        let mut up = Some(dir.as_path());
+        for _ in 0..4 {
+            let Some(cur) = up else { break };
+            if cur
+                .file_name()
+                .is_some_and(|n| is_card_folder(&n.to_string_lossy()))
+            {
+                if let Some(root) = cur.parent() {
+                    out.extend(clips_in(root, 3));
+                }
+                break;
+            }
+            up = cur.parent();
+        }
+    }
+    let _ = out_dir;
+    let mut seen = std::collections::HashSet::new();
+    out.into_iter()
+        .filter(|p| !is_footagefix_output(p))
+        .filter(|p| {
+            let c = p.canonicalize().ok();
+            c.is_some() && c != me && seen.insert(c.clone())
+        })
+        .take(MAX_NEARBY)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// The stream's own parameter sets
+// ---------------------------------------------------------------------------------------------
+
+/// Parameter sets found in the payload, and what they say.
+#[derive(Clone, Debug)]
+pub struct InBandVideo {
+    pub hevc: bool,
+    pub vps: Vec<Vec<u8>>,
+    pub sps: Vec<Vec<u8>>,
+    pub pps: Vec<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub fps: Option<f64>,
+    pub chroma: u32,
+    pub bit_depth: u32,
+    pub bit_depth_chroma: u32,
+}
+
+/// Looks for a run of length-prefixed parameter sets (VPS, SPS, PPS) in the first 4 MiB.
+pub fn inband_video(src: &FileSource, start: u64) -> Option<InBandVideo> {
+    let buf = src.read_vec(start, 4 << 20).ok()?;
+    inband_video_in(&buf)
+}
+
+/// [`inband_video`] on bytes.
+pub fn inband_video_in(buf: &[u8]) -> Option<InBandVideo> {
+    let n = buf.len();
+    let mut i = 0;
+    while i + 6 < n {
+        let len = be32(&buf[i..]) as usize;
+        if !(4..=4096).contains(&len) || i + 4 + len > n {
+            i += 1;
+            continue;
+        }
+        let h = buf[i + 4];
+        let hevc_sps = h == 0x42 && buf[i + 5] == 0x01;
+        let hevc_vps = h == 0x40 && buf[i + 5] == 0x01;
+        let avc_sps = h & 0x9f == 0x07 && h & 0x60 != 0;
+        if !(hevc_sps || hevc_vps || avc_sps) {
+            i += 1;
+            continue;
+        }
+        let hevc = hevc_sps || hevc_vps;
+        // Walk the run of parameter sets (and SEI) that starts here.
+        let mut v = InBandVideo {
+            hevc,
+            vps: Vec::new(),
+            sps: Vec::new(),
+            pps: Vec::new(),
+            width: 0,
+            height: 0,
+            fps: None,
+            chroma: 1,
+            bit_depth: 8,
+            bit_depth_chroma: 8,
+        };
+        let mut j = i;
+        while j + 6 < n {
+            let l = be32(&buf[j..]) as usize;
+            if l < 2 || j + 4 + l > n || l > 1 << 16 {
+                break;
+            }
+            let nal = &buf[j + 4..j + 4 + l];
+            if nal[0] & 0x80 != 0 {
+                break;
+            }
+            if hevc {
+                match (nal[0] >> 1) & 0x3f {
+                    32 => v.vps.push(nal.to_vec()),
+                    33 => v.sps.push(nal.to_vec()),
+                    34 => v.pps.push(nal.to_vec()),
+                    35 | 39 | 40 => {}
+                    _ => break,
+                }
+            } else {
+                match nal[0] & 0x1f {
+                    7 => v.sps.push(nal.to_vec()),
+                    8 => v.pps.push(nal.to_vec()),
+                    6 | 9 | 13 => {}
+                    _ => break,
+                }
+            }
+            j += 4 + l;
+        }
+        let ok = if hevc {
+            !v.vps.is_empty()
+                && !v.pps.is_empty()
+                && v.sps.first().is_some_and(|s| {
+                    hevc::parse_sps(&unescape(&s[2..])).is_ok_and(|p| {
+                        v.width = p.display.0;
+                        v.height = p.display.1;
+                        v.fps = p.ext.as_ref().and_then(|e| e.fps);
+                        v.chroma = p.chroma_format_idc;
+                        v.bit_depth = p.bit_depth;
+                        v.bit_depth_chroma = p.bit_depth_chroma;
+                        p.width > 0 && p.height > 0
+                    })
+                })
+        } else {
+            !v.pps.is_empty()
+                && v.sps.first().is_some_and(|s| {
+                    avc::parse_sps(&unescape(&s[1..])).is_ok_and(|p| {
+                        v.width = p.display.0;
+                        v.height = p.display.1;
+                        v.fps = p.fps;
+                        p.width > 0 && p.height > 0
+                    })
+                })
+        };
+        if ok {
+            return Some(v);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// What an in-band reference was built from, so the audio rate can be corrected after the
+/// scan (44.1 and 48 kHz AAC frames look alike).
+#[derive(Clone, Debug)]
+pub struct InBandSpec {
+    video: Atom,
+    audio: Option<InBandAudio>,
+    quicktime: bool,
+    fps: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum InBandAudio {
+    Aac { rate: u32, channels: u16 },
+    Pcm(PcmCand),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PcmCand {
+    Twos16,
+    Sowt16,
+    In24,
+}
+
+impl InBandSpec {
+    fn reference(&self, path: &Path) -> Option<Reference> {
+        let mut traks = vec![self.video.clone()];
+        match self.audio {
+            Some(InBandAudio::Aac { rate, channels }) => {
+                traks.push(synth::aac_trak(2, channels, rate, 0)?);
+            }
+            Some(InBandAudio::Pcm(p)) => traks.push(pcm_trak(p)),
+            None => {}
+        }
+        let moov = synth::movie(traks).ok()?;
+        Reference::from_parts(path, 0, synth::plain_ftyp(self.quicktime), moov).ok()
+    }
+
+    /// The AAC sample rate, when the audio is AAC.
+    pub fn aac_rate(&self) -> Option<u32> {
+        match self.audio {
+            Some(InBandAudio::Aac { rate, .. }) => Some(rate),
+            _ => None,
+        }
+    }
+
+    pub fn fps(&self) -> f64 {
+        self.fps
+    }
+
+    /// The same reference with another AAC sample rate.
+    pub fn with_rate(&self, path: &Path, rate: u32) -> Option<Reference> {
+        let mut s = self.clone();
+        if let Some(InBandAudio::Aac { channels, .. }) = s.audio {
+            s.audio = Some(InBandAudio::Aac { rate, channels });
+        }
+        s.reference(path)
+    }
+}
+
+fn pcm_trak(p: PcmCand) -> Atom {
+    match p {
+        PcmCand::Twos16 => synth::pcm_trak(2, synth::PcmKind::Twos),
+        PcmCand::Sowt16 | PcmCand::In24 => {
+            let mut t = synth::pcm_trak(2, synth::PcmKind::Twos);
+            // Same layout with another sample entry: little-endian 16-bit, or 24-bit stereo.
+            let (kind, bits, frame): (&[u8; 4], u16, u32) = if p == PcmCand::Sowt16 {
+                (b"sowt", 16, 4)
+            } else {
+                (b"in24", 24, 6)
+            };
+            if let Some(stsd) = t.find_mut(&[b"mdia", b"minf", b"stbl", b"stsd"]) {
+                if let Some(pl) = stsd.payload() {
+                    let mut pl = pl.to_vec();
+                    if pl.len() >= 8 + 16 + 12 {
+                        pl[12..16].copy_from_slice(kind);
+                        pl[8 + 16 + 10..8 + 16 + 12].copy_from_slice(&bits.to_be_bytes());
+                        *stsd = Atom::leaf(b"stsd", pl);
+                    }
+                }
+            }
+            if let Some(stsz) = t.find_mut(&[b"mdia", b"minf", b"stbl", b"stsz"]) {
+                *stsz = crate::mp4::tables::build_stsz_fixed(frame, 0);
+            }
+            t
+        }
+    }
+}
+
+/// The first ProRes frame in `buf`: a size, `icpf`, and a frame header with a legal size,
+/// version and a picture size. One frame is enough: a 4K or 8K frame can fill megabytes.
+fn prores_frame(buf: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while let Some(k) = buf
+        .get(i + 4..)
+        .and_then(|b| b.windows(4).position(|w| w == b"icpf"))
+    {
+        let at = i + k;
+        if let Some(h) = buf.get(at..at + 22) {
+            let size = be32(h) as usize;
+            let hdr = u16::from_be_bytes([h[8], h[9]]) as usize;
+            let version = u16::from_be_bytes([h[10], h[11]]);
+            let w = u16::from_be_bytes([h[16], h[17]]);
+            let ht = u16::from_be_bytes([h[18], h[19]]);
+            if size > 1024 && (20..=1024).contains(&hdr) && version <= 1 && w > 0 && ht > 0 {
+                return Some(at);
+            }
+        }
+        i = at + 1;
+    }
+    None
+}
+
+/// ProRes frame rate codes (Apple ProRes bitstream syntax, `frame_rate_code`).
+fn prores_rate(code: u8) -> Option<f64> {
+    Some(match code {
+        1 => 24000.0 / 1001.0,
+        2 => 24.0,
+        3 => 25.0,
+        4 => 30000.0 / 1001.0,
+        5 => 30.0,
+        6 => 50.0,
+        7 => 60000.0 / 1001.0,
+        8 => 60.0,
+        9 => 100.0,
+        10 => 120000.0 / 1001.0,
+        11 => 120.0,
+        _ => return None,
+    })
+}
+
+/// The video track built from the stream itself, with its frame rate.
+fn inband_video_trak(src: &FileSource, start: u64) -> Option<(Atom, f64, String)> {
+    let buf = src.read_vec(start, 4 << 20).ok()?;
+    // ProRes: every frame says its size, chroma format and rate.
+    let prores = match crate::diagnose::find_frames(&buf) {
+        Some((at, "ProRes")) => Some(at),
+        Some(_) => None,
+        None => prores_frame(&buf),
+    };
+    if let Some(at) = prores {
+        let h = buf.get(at..at + 22)?;
+        let w = u16::from_be_bytes([h[16], h[17]]) as u32;
+        let ht = u16::from_be_bytes([h[18], h[19]]) as u32;
+        let chroma = h[20] >> 6;
+        let fps = prores_rate(h[21] & 0x0f);
+        let kind: &[u8; 4] = if chroma == 3 { b"ap4h" } else { b"apcn" };
+        let fps = fps.unwrap_or(30000.0 / 1001.0);
+        let (ts, delta) = synth::rate_for(fps);
+        // ProRes entries carry no configuration box: an empty `free` keeps the entry valid.
+        let entry = synth::visual_entry(kind, w, ht, &Atom::leaf(b"free", Vec::new()));
+        let t = synth::video_trak(1, entry, ts, delta, (w, ht));
+        return Some((t, fps, format!("ProRes frames ({w}x{ht})")));
+    }
+    let v = inband_video_in(&buf)?;
+    let fps = v.fps.unwrap_or(30000.0 / 1001.0);
+    let (ts, delta) = synth::rate_for(fps);
+    let (config, kind): (Atom, &[u8; 4]) = if v.hevc {
+        let rbsp = unescape(&v.sps[0][2..]);
+        (
+            synth::hvcc(
+                &v.vps,
+                &v.sps,
+                &v.pps,
+                &rbsp,
+                v.chroma,
+                v.bit_depth,
+                v.bit_depth_chroma,
+            )?,
+            b"hev1",
+        )
+    } else {
+        (synth::avcc(&v.sps, &v.pps)?, b"avc3")
+    };
+    let entry = synth::visual_entry(kind, v.width, v.height, &config);
+    let t = synth::video_trak(1, entry, ts, delta, (v.width, v.height));
+    let what = format!(
+        "{} parameter sets repeated in the stream ({}x{}{})",
+        if v.hevc { "HEVC" } else { "H.264" },
+        v.width,
+        v.height,
+        v.fps.map_or(
+            ", frame rate not stated: 29.97 fps assumed".into(),
+            |f| format!(", {} fps", crate::layout::fps_text(f))
+        )
+    );
+    Some((t, fps, what))
+}
+
+/// Candidates built from the stream itself: the video track plus each common audio layout.
+fn inband_candidates(
+    d: &Diagnosis,
+    src: &FileSource,
+    start: u64,
+    family: Option<&str>,
+) -> Vec<Cand> {
+    if !matches!(family, Some("H.264" | "HEVC" | "ProRes")) {
+        return Vec::new();
+    }
+    let Some((video, fps, what)) = inband_video_trak(src, start) else {
+        return Vec::new();
+    };
+    let quicktime = is_mov(d);
+    let mut audios: Vec<Option<InBandAudio>> = vec![None];
+    for (rate, channels) in [(48_000, 2), (44_100, 2), (48_000, 1), (44_100, 1)] {
+        audios.push(Some(InBandAudio::Aac { rate, channels }));
+    }
+    for p in [PcmCand::Sowt16, PcmCand::Twos16, PcmCand::In24] {
+        audios.push(Some(InBandAudio::Pcm(p)));
+    }
+    let mut out = Vec::new();
+    for audio in audios {
+        let spec = InBandSpec {
+            video: video.clone(),
+            audio,
+            quicktime,
+            fps,
+        };
+        let Some(reference) = spec.reference(&d.path) else {
+            continue;
+        };
+        let c = Cand::new(
+            Settings {
+                reference,
+                source: SettingsSource {
+                    kind: SettingsKind::InBand,
+                    detail: what.clone(),
+                    description: format!("the stream's own settings: {what}"),
+                },
+                learn_layout: false,
+                own_recording: false,
+                creation_time: None,
+                inband: matches!(audio, Some(InBandAudio::Aac { .. })).then(|| spec.clone()),
+                notes: Vec::new(),
+            },
+            1,
+        );
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nal(len_prefixed: &mut Vec<u8>, n: &[u8]) {
+        len_prefixed.extend_from_slice(&(n.len() as u32).to_be_bytes());
+        len_prefixed.extend_from_slice(n);
+    }
+
+    #[test]
+    fn finds_inband_h264_parameter_sets_with_frame_rate() {
+        // 1920x1080 High profile SPS with VUI timing 30000/1001 (x264 defaults), and a PPS.
+        let sps = [
+            0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0, 0x44, 0x00,
+            0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc6, 0x58,
+        ];
+        let pps = [0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0];
+        let mut buf = vec![0x11; 1000];
+        nal(&mut buf, &sps);
+        nal(&mut buf, &pps);
+        nal(&mut buf, &[0x65, 0x88, 0x84, 0x00, 0x33]);
+        buf.extend_from_slice(&[0x22; 100]);
+        let v = inband_video_in(&buf).expect("parameter sets");
+        assert!(!v.hevc);
+        assert_eq!((v.width, v.height), (1920, 1080));
+        let fps = v.fps.expect("VUI timing");
+        assert!((fps - 30.0).abs() < 0.5, "{fps}");
+        let c = synth::avcc(&v.sps, &v.pps).unwrap();
+        let cfg = avc::AvcConfig::from_avcc(c.payload().unwrap()).unwrap();
+        assert_eq!(cfg.sps.len(), 1);
+    }
+
+    #[test]
+    fn one_large_prores_frame_is_enough_to_know_the_codec() {
+        let mut buf = vec![0x55u8; 100];
+        let at = buf.len();
+        buf.extend_from_slice(&(6_000_000u32).to_be_bytes());
+        buf.extend_from_slice(b"icpf");
+        buf.extend_from_slice(&[0, 148, 0, 0, b'a', b'p', b'l', b'0']);
+        buf.extend_from_slice(&5472u16.to_be_bytes());
+        buf.extend_from_slice(&3078u16.to_be_bytes());
+        buf.extend_from_slice(&[0x80, 0x04]);
+        buf.extend_from_slice(&[0x11; 200]);
+        assert_eq!(prores_frame(&buf), Some(at));
+        assert_eq!(prores_rate(buf[at + 21] & 0x0f), Some(30000.0 / 1001.0));
+        assert_eq!(prores_frame(&buf[at + 1..]), None);
+    }
+
+    #[test]
+    fn footagefix_outputs_are_never_references() {
+        assert!(is_footagefix_output(Path::new("/x/GX010001_repaired.MP4")));
+        assert!(is_footagefix_output(Path::new(
+            "/x/.a_repaired.MP4.footagefix-work/generic_scan.mp4"
+        )));
+        assert!(!is_footagefix_output(Path::new("/x/GX010001.MP4")));
+    }
+
+    #[test]
+    fn nearby_search_walks_folder_siblings_and_card_root() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let dcim = root.join("DCIM");
+        let a = dcim.join("100GOPRO");
+        let b = dcim.join("101GOPRO");
+        let other = root.join("MISC");
+        for d in [&a, &b, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let broken = a.join("GX010003.MP4");
+        for p in [
+            broken.clone(),
+            a.join("GX010002.MP4"),
+            a.join("GX010002_repaired.MP4"),
+            b.join("GX010010.MP4"),
+            other.join("clip.mov"),
+            a.join("notes.txt"),
+        ] {
+            std::fs::write(&p, b"x").unwrap();
+        }
+        let found = nearby_clips(&broken, root);
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names[0], "GX010002.MP4", "same folder first: {names:?}");
+        assert!(names.contains(&"GX010010.MP4".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"clip.mov".to_string()),
+            "card root: {names:?}"
+        );
+        assert!(!names.iter().any(|n| n.contains("_repaired")), "{names:?}");
+        assert!(!names.contains(&"GX010003.MP4".to_string()), "{names:?}");
+    }
+}

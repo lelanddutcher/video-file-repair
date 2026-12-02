@@ -11,9 +11,11 @@
 //! 4. The best candidate becomes the output; the others are deleted (or kept on request).
 //!    [`report::FixReport`] says what was recovered, what was lost and why.
 
+pub mod audiofit;
 pub mod generic;
 pub mod report;
 pub mod score;
+pub mod settings;
 pub mod strategies;
 
 use std::path::{Path, PathBuf};
@@ -155,6 +157,8 @@ pub struct Candidate {
     /// The Canon engine's report, when it made the file.
     pub detail: Option<Box<RepairReport>>,
     pub notes: Vec<String>,
+    /// Where the codec settings came from (the file's own index, a clip, a profile, ...).
+    pub settings: Option<Box<settings::SettingsSource>>,
 }
 
 /// One input a strategy found inside another (a recording on a card image).
@@ -190,6 +194,8 @@ pub struct Context {
     pub cancel: Arc<AtomicBool>,
     /// The Canon index, walked once and shared by the Canon strategies.
     pub canon_index: std::sync::OnceLock<Arc<crate::repi::DatIndex>>,
+    /// ffmpeg may be used (off with `--no-decode`).
+    pub decode: bool,
 }
 
 impl Context {
@@ -322,6 +328,7 @@ pub fn planning_context(reference: Option<ReferenceSource>) -> Context {
         scanner: default_scanner(),
         cancel: Arc::new(AtomicBool::new(false)),
         canon_index: Default::default(),
+        decode: true,
     }
 }
 
@@ -434,6 +441,7 @@ pub fn fix_with(
         scanner: opts.scanner.clone().or_else(default_scanner),
         cancel,
         canon_index: Default::default(),
+        decode: opts.score.decode != DecodeMode::Off,
     };
     d.strategies = plan(&d, &ctx, strategies);
     events(&PipelineEvent::Diagnosed {

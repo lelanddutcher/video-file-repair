@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-pub use probe::{PayloadProbe, codec_name};
+pub use probe::{PayloadProbe, codec_name, find_frames};
 
 use crate::error::{Error, Result};
 use crate::fourcc::FourCC;

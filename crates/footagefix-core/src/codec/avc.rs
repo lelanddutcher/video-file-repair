@@ -18,6 +18,10 @@ pub struct Sps {
     pub frame_mbs_only: bool,
     pub width: u32,
     pub height: u32,
+    /// Picture size after the frame cropping rectangle (what a player shows).
+    pub display: (u32, u32),
+    /// Frame rate from the VUI timing information, when the SPS carries it.
+    pub fps: Option<f64>,
 }
 
 /// Fields of a PPS that slice parsing needs.
@@ -162,6 +166,9 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
         return Err("picture size out of range".into());
     }
     let width = width_mbs * 16;
+    let height = height_units * 16 * if frame_mbs_only { 1 } else { 2 };
+    let (display, fps) =
+        sps_tail(&mut r, frame_mbs_only, (width, height)).unwrap_or(((width, height), None));
     Ok(Sps {
         id,
         separate_colour_plane,
@@ -170,8 +177,78 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
         log2_max_poc_lsb,
         frame_mbs_only,
         width,
-        height: height_units * 16 * if frame_mbs_only { 1 } else { 2 },
+        height,
+        display,
+        fps,
     })
+}
+
+/// Reads the SPS after `frame_mbs_only_flag`: the cropping rectangle and the VUI timing
+/// (§7.3.2.1.1, Annex E.1.1). Crop units assume 4:2:0, the camera case.
+fn sps_tail(
+    r: &mut BitReader,
+    frame_mbs_only: bool,
+    size: (u32, u32),
+) -> Result<((u32, u32), Option<f64>), String> {
+    if !frame_mbs_only {
+        r.skip(1)?; // mb_adaptive_frame_field_flag
+    }
+    r.skip(1)?; // direct_8x8_inference_flag
+    let mut display = size;
+    if r.flag()? {
+        let (left, right, top, bottom) = (r.ue()?, r.ue()?, r.ue()?, r.ue()?);
+        let ux = 2;
+        let uy = 2 * if frame_mbs_only { 1 } else { 2 };
+        let w = size.0.saturating_sub(ux * (left + right));
+        let h = size.1.saturating_sub(uy * (top + bottom));
+        if w > 0 && h > 0 {
+            display = (w, h);
+        }
+    }
+    if !r.flag()? {
+        return Ok((display, None));
+    }
+    Ok((display, vui_timing(r, false)?))
+}
+
+/// Reads a VUI up to its timing information (H.264 Annex E.1.1; HEVC Annex E.2.1 when
+/// `hevc`). Returns frames per second.
+pub fn vui_timing(r: &mut BitReader, hevc: bool) -> Result<Option<f64>, String> {
+    if r.flag()? && r.u(8)? == 255 {
+        r.skip(32)?; // sar_width, sar_height
+    }
+    if r.flag()? {
+        r.skip(1)?; // overscan_appropriate_flag
+    }
+    if r.flag()? {
+        r.skip(4)?; // video_format, video_full_range_flag
+        if r.flag()? {
+            r.skip(24)?; // colour primaries, transfer, matrix
+        }
+    }
+    if r.flag()? {
+        r.ue()?;
+        r.ue()?;
+    }
+    if hevc {
+        r.skip(3)?; // neutral_chroma, field_seq, frame_field_info_present
+        if r.flag()? {
+            for _ in 0..4 {
+                r.ue()?;
+            }
+        }
+    }
+    if !r.flag()? {
+        return Ok(None);
+    }
+    let units = (r.u(16)? << 16) | r.u(16)?;
+    let scale = (r.u(16)? << 16) | r.u(16)?;
+    if units == 0 || scale == 0 {
+        return Ok(None);
+    }
+    // H.264 counts field ticks: two per frame.
+    let fps = scale as f64 / units as f64 / if hevc { 1.0 } else { 2.0 };
+    Ok((1.0..=1000.0).contains(&fps).then_some(fps))
 }
 
 /// Parses the start of a PPS (§7.3.2.2).

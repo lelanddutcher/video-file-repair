@@ -29,6 +29,7 @@ use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
 use crate::timing;
 
+use super::settings::SettingsKind;
 use super::{
     Applicability, Candidate, Context, Expectation, Loss, Outcome, PipelineEvent, Strategy,
     StrategyId,
@@ -251,15 +252,34 @@ impl Strategy for GenericScan {
         if ctx.scanner.is_none() {
             return na("the frame scanner for files without an index is not built yet");
         }
-        if template_clip(d, &ctx.reference).is_none() {
-            return Applicability::NeedsReference {
+        match &ctx.reference {
+            ReferenceSource::File(_) => Applicability::Applicable {
+                why: "media data without an index; settings from the healthy clip".into(),
+            },
+            ReferenceSource::Dir(_) if template_clip(d, &ctx.reference).is_some() => {
+                Applicability::Applicable {
+                    why: "media data without an index; settings from a clip in the folder".into(),
+                }
+            }
+            ReferenceSource::Auto
+                if !super::settings::nearby_clips(&d.path, &ctx.out_dir).is_empty() =>
+            {
+                Applicability::Applicable {
+                    why: "media data without an index; settings from a healthy clip nearby, \
+                          the file itself or a built-in profile"
+                        .into(),
+                }
+            }
+            _ if super::settings::clipless_possible(d) => Applicability::Applicable {
+                why: "media data without an index; settings from the file itself or a \
+                      built-in camera profile"
+                    .into(),
+            },
+            _ => Applicability::NeedsReference {
                 why: "the codec settings are not in the file; a healthy clip from the same \
                       camera with the same settings is needed"
                     .into(),
-            };
-        }
-        Applicability::Applicable {
-            why: "media data without an index; settings from a healthy clip".into(),
+            },
         }
     }
 
@@ -274,35 +294,32 @@ impl Strategy for GenericScan {
             .scanner
             .clone()
             .ok_or_else(|| Error::Unsupported("the frame scanner is not built yet".into()))?;
-        let clip = template_clip(d, &ctx.reference)
-            .ok_or_else(|| Error::Unsupported("no healthy clip to take settings from".into()))?;
-        let reference = Reference::open(&clip)?;
-        let templates = templates_from(&reference);
+        events(&PipelineEvent::Phase {
+            strategy: self.id(),
+            message: "looking for the codec settings".into(),
+        });
+        let settings = super::settings::resolve(d, ctx, &scanner, events)?;
+        let mut reference = settings.reference;
+        let mut templates = templates_from(&reference);
         let vt = reference
             .video_track()
-            .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?;
+            .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?
+            .clone();
         let vf = vt.video.as_ref();
         // ProRes and AV1 frames delimit themselves and need no parameter sets; every other
         // codec needs its NAL unit configuration.
-        let codec = if self_delimiting(vt.codec) {
-            None
-        } else {
-            Some(
-                VideoCodec::from_config(
-                    vt.codec,
-                    vf.and_then(|v| v.config_kind),
-                    vf.map_or(&[][..], |v| &v.config),
-                )
-                .map_err(|e| {
-                    unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e)
-                })?,
-            )
-        };
+        let codec = video_codec(&reference)?;
         let src = FileSource::open(&d.path)
             .map_err(|e| Error::io(format!("cannot open {}", d.path.display()), e))?;
-        let start = d
+        let mut start = d
             .payload_offset
             .ok_or_else(|| Error::Unsupported("no media data".into()))?;
+        // A bare payload (the file starts with media data, no header and no zeros): sound
+        // written before the first frame belongs to the recording too. iPhones write the
+        // first 2 s of sound there.
+        if d.container == Container::Headerless && d.head_zero_bytes == 0 && start <= 4 << 20 {
+            start = 0;
+        }
         let payload_end = d
             .mp4
             .as_ref()
@@ -320,9 +337,9 @@ impl Strategy for GenericScan {
         events(&PipelineEvent::Phase {
             strategy: self.id(),
             message: format!(
-                "scanning {:.1} MB for frames with {}'s settings",
+                "scanning {:.1} MB for frames with {}",
                 (end - start) as f64 / 1e6,
-                clip.display()
+                settings.source.description
             ),
         });
         let input = ScanInput {
@@ -330,7 +347,7 @@ impl Strategy for GenericScan {
             range: start..end,
             tracks: &templates,
             nal_length_size: codec.as_ref().map_or(0, VideoCodec::length_size),
-            reference: Some(&reference),
+            reference: settings.learn_layout.then_some(&reference),
         };
         let id = self.id();
         let scan = scanner.scan(
@@ -349,33 +366,76 @@ impl Strategy for GenericScan {
         if codec.is_none() && vt.codec.0 != *b"av01" {
             drop_unfinished_prores_frame(&src, &mut scan);
         }
-        let built = build_output(&reference, &templates, codec.as_ref(), &src, &scan)?;
-        // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
-        // not its most common frame duration.
-        let exact_video = exact_rate(&reference.tracks[built.video_index]);
-        let mtime = std::fs::metadata(&d.path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |t| t.as_secs() + MP4_EPOCH_OFFSET);
-        let outputs: Vec<TrackOutput> = built
-            .plans
-            .iter()
-            .map(|p| TrackOutput {
-                ref_track: match &exact_video {
-                    Some(v) if p.ref_track == built.video_index => v,
-                    _ => &reference.tracks[p.ref_track],
-                },
-                plan: p,
-                video: (p.ref_track == built.video_index).then_some(&built.timing),
-            })
-            .collect();
+        let mut notes = settings.notes.clone();
+        // Frames before the first keyframe refer to a picture that is gone (a damaged or
+        // missing start): they cannot be shown, and decoders report errors on them.
+        let lead_lost = drop_before_first_keyframe(&mut scan, &reference);
+        if lead_lost > 0 {
+            notes.push(format!(
+                "{lead_lost} frame(s) before the first keyframe were left out: they need the \
+                 lost picture before them"
+            ));
+        }
+        // AAC frames of 44.1 and 48 kHz look alike: when no clip or profile said which, the
+        // rate that makes the sound as long as the picture wins.
+        if let Some(spec) = &settings.inband {
+            if let Some(rate) = spec.aac_rate() {
+                let vi = reference
+                    .tracks
+                    .iter()
+                    .position(|t| t.kind == TrackKind::Video);
+                let count = |t: Option<usize>| {
+                    scan.samples.iter().filter(|s| Some(s.track) == t).count() as f64
+                };
+                let ai = reference
+                    .tracks
+                    .iter()
+                    .position(|t| t.kind == TrackKind::CompressedAudio);
+                let (v, a) = (count(vi), count(ai));
+                if v > 0.0 && a > 0.0 {
+                    let video_s = v / spec.fps();
+                    let best = [48_000u32, 44_100, 32_000, 24_000, 22_050, 16_000]
+                        .into_iter()
+                        .min_by(|x, y| {
+                            let e = |r: u32| (a * 1024.0 / r as f64 - video_s).abs();
+                            e(*x).total_cmp(&e(*y))
+                        })
+                        .unwrap_or(rate);
+                    if best != rate {
+                        if let Some(r) = spec.with_rate(&d.path, best) {
+                            reference = r;
+                            templates = templates_from(&reference);
+                            notes.push(format!(
+                                "the AAC sound is {best} Hz: at that rate it is as long as the \
+                                 picture"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let mtime = settings.creation_time.unwrap_or_else(|| {
+            std::fs::metadata(&d.path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |t| t.as_secs() + MP4_EPOCH_OFFSET)
+        });
         // ProRes frames carry their picture size. A healthy clip recorded in another mode
         // gives the wrong size: the rebuilt file takes the frames' own.
-        let mut opts = MoovOptions::default();
+        let mut opts = MoovOptions {
+            // The provisional header is this recording's own: keep its date, place and
+            // orientation.
+            keep_reference_metadata: settings.own_recording,
+            ..MoovOptions::default()
+        };
         let mut size_note = None;
         if codec.is_none() && vt.codec.0 != *b"av01" {
-            let first = scan.samples.iter().find(|s| s.track == built.video_index);
+            let vi = reference
+                .tracks
+                .iter()
+                .position(|t| t.kind == TrackKind::Video);
+            let first = scan.samples.iter().find(|s| Some(s.track) == vi);
             if let Some(h) = first.and_then(|s| src.read_vec(s.offset, 20).ok()) {
                 if h.len() == 20 && &h[4..8] == b"icpf" {
                     let w = u16::from_be_bytes([h[16], h[17]]);
@@ -392,21 +452,14 @@ impl Strategy for GenericScan {
                 }
             }
         }
-        let (probe, _) = writer::build_moov_with(&reference, &outputs, 0, mtime, &opts)
-            .map_err(Error::Unsupported)?;
-        let payload_at = reference.ftyp.len() as u64 + probe.encoded_len() + 16;
-        let delta = payload_at as i64 - built.copy_start as i64;
-        let (moov, summary) = writer::build_moov_with(&reference, &outputs, delta, mtime, &opts)
-            .map_err(Error::Unsupported)?;
-        src.sequential_hint(true);
-        writer::write_file(
-            out,
-            &reference.ftyp,
-            &moov.to_bytes(),
+        let (built, summary) = write_rebuild(
+            &reference,
+            &templates,
             &src,
-            built.copy_start,
-            built.copy_end,
-            0,
+            &scan,
+            out,
+            &opts,
+            mtime,
             &mut |done, total| {
                 events(&PipelineEvent::Progress {
                     strategy: id,
@@ -416,10 +469,7 @@ impl Strategy for GenericScan {
                 });
                 !ctx.cancelled()
             },
-        )
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(out);
-        })?;
+        )?;
         let unassigned: u64 = scan.unassigned.iter().map(|r| r.end - r.start).sum();
         // What a full recovery holds, for the scorer: the share of the media data placed in a
         // track (zero bytes are padding or never written, not media) and the reference
@@ -451,7 +501,8 @@ impl Strategy for GenericScan {
             if t.kind == TrackKind::Video || built.plans.iter().any(|p| p.ref_track == ti) {
                 continue;
             }
-            if t.handler.0 == *b"soun" {
+            // A guessed audio layout that found nothing is not a loss.
+            if t.handler.0 == *b"soun" && settings.source.kind != SettingsKind::InBand {
                 let name = crate::diagnose::codec_name(t.codec);
                 let why = match &t.codec.0 {
                     b"apac" => {
@@ -473,6 +524,10 @@ impl Strategy for GenericScan {
                 ));
             }
         }
+        for (_, m) in &built.audio.losses {
+            losses.push(Loss::new(None, m.clone()));
+        }
+        notes.extend(built.audio.notes.iter().cloned());
         if unassigned > 1 << 20 {
             losses.push(Loss::new(
                 None,
@@ -482,11 +537,11 @@ impl Strategy for GenericScan {
                 ),
             ));
         }
-        let mut notes = scan.notes.clone();
+        notes.extend(scan.notes.iter().cloned());
         notes.extend(size_note);
         notes.push(format!(
             "codec settings from {} (scanner: {})",
-            clip.display(),
+            settings.source.description,
             scanner.name()
         ));
         if built.damaged > 0 {
@@ -516,8 +571,145 @@ impl Strategy for GenericScan {
             dropped_bytes: unassigned,
             detail: None,
             notes,
+            settings: Some(Box::new(settings.source.clone())),
         }))
     }
+}
+
+/// Leaves out the video samples before the first keyframe, when there is one. Returns how
+/// many were left out.
+pub fn drop_before_first_keyframe(scan: &mut ScanOutput, reference: &Reference) -> usize {
+    let Some(vi) = reference
+        .tracks
+        .iter()
+        .position(|t| t.kind == TrackKind::Video)
+    else {
+        return 0;
+    };
+    let mut lead = 0usize;
+    let mut found = false;
+    for s in scan.samples.iter().filter(|s| s.track == vi) {
+        if s.keyframe {
+            found = true;
+            break;
+        }
+        lead += 1;
+    }
+    if !found || lead == 0 {
+        return 0;
+    }
+    let mut left = lead;
+    scan.samples.retain(|s| {
+        if left > 0 && s.track == vi {
+            left -= 1;
+            return false;
+        }
+        true
+    });
+    lead
+}
+
+/// The NAL unit configuration of the reference's video, `None` for ProRes and AV1.
+fn video_codec(reference: &Reference) -> Result<Option<VideoCodec>> {
+    let vt = reference
+        .video_track()
+        .ok_or_else(|| Error::Unsupported("the healthy clip has no video track".into()))?;
+    if self_delimiting(vt.codec) {
+        return Ok(None);
+    }
+    let vf = vt.video.as_ref();
+    VideoCodec::from_config(
+        vt.codec,
+        vf.and_then(|v| v.config_kind),
+        vf.map_or(&[][..], |v| &v.config),
+    )
+    .map(Some)
+    .map_err(|e| unsupported_codec(vt.codec, vf.is_some_and(|v| v.config_kind.is_none()), e))
+}
+
+/// Writes `ftyp + moov + mdat` for a scan: the sample tables, the video timing at the
+/// reference's mean frame rate, and the payload copied from `src`. `progress` returns false
+/// to cancel.
+#[allow(clippy::too_many_arguments)]
+pub fn write_rebuild<R: ReadAt + ?Sized>(
+    reference: &Reference,
+    templates: &[TrackTemplate],
+    src: &R,
+    scan: &ScanOutput,
+    out: &Path,
+    opts: &MoovOptions,
+    mtime: u64,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<(Built, writer::MoovSummary)> {
+    let codec = video_codec(reference)?;
+    let mut built = build_output(reference, templates, codec.as_ref(), src, scan)?;
+    // Inserted silence: PCM zeros in one block after the copied payload, then silent AAC
+    // frames.
+    let silence = built
+        .plans
+        .iter()
+        .filter(|p| p.fixed_size > 0)
+        .map(TrackPlan::silence_bytes)
+        .max()
+        .unwrap_or(0);
+    let mut tail: Vec<u8> = Vec::new();
+    for p in built.plans.iter_mut() {
+        let t = &reference.tracks[p.ref_track];
+        let frame = t
+            .audio
+            .as_ref()
+            .and_then(|a| super::audiofit::silent_aac(a.channels));
+        for c in p.chunks.iter_mut() {
+            let n = c.samples as usize;
+            if c.silence {
+                if p.fixed_size > 0 {
+                    c.offset = built.copy_end;
+                } else if let Some(f) = frame {
+                    c.offset = built.copy_end + silence + tail.len() as u64;
+                    for _ in 0..n {
+                        tail.extend_from_slice(f);
+                    }
+                }
+            }
+        }
+    }
+    // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
+    // not its most common frame duration.
+    let exact_video = exact_rate(&reference.tracks[built.video_index]);
+    let outputs: Vec<TrackOutput> = built
+        .plans
+        .iter()
+        .map(|p| TrackOutput {
+            ref_track: match &exact_video {
+                Some(v) if p.ref_track == built.video_index => v,
+                _ => &reference.tracks[p.ref_track],
+            },
+            plan: p,
+            video: (p.ref_track == built.video_index).then_some(&built.timing),
+        })
+        .collect();
+    let (probe, _) =
+        writer::build_moov_with(reference, &outputs, 0, mtime, opts).map_err(Error::Unsupported)?;
+    let payload_at = reference.ftyp.len() as u64 + probe.encoded_len() + 16;
+    let delta = payload_at as i64 - built.copy_start as i64;
+    let (moov, summary) = writer::build_moov_with(reference, &outputs, delta, mtime, opts)
+        .map_err(Error::Unsupported)?;
+    src.sequential_hint(true);
+    writer::write_file_with_tail(
+        out,
+        &reference.ftyp,
+        &moov.to_bytes(),
+        src,
+        built.copy_start,
+        built.copy_end,
+        silence,
+        &tail,
+        progress,
+    )
+    .inspect_err(|_| {
+        let _ = std::fs::remove_file(out);
+    })?;
+    Ok((built, summary))
 }
 
 /// A copy of the reference video track whose timescale and frame duration give its mean
@@ -616,6 +808,8 @@ pub struct Built {
     pub copy_start: u64,
     pub copy_end: u64,
     pub damaged: u64,
+    /// How the sound was put in step with the picture.
+    pub audio: super::audiofit::AudioFit,
 }
 
 /// True for video codecs whose frames delimit themselves (ProRes, AV1): the scanner finds
@@ -673,43 +867,6 @@ fn drop_unfinished_prores_frame<R: ReadAt + ?Sized>(src: &R, scan: &mut ScanOutp
     scan.notes.push(
         "the last video frame was only partly written (its end is zeros) and was left out".into(),
     );
-}
-
-/// Cuts audio that would play past the end of the video. A writer that puts audio ahead of
-/// the frames (Adobe renders, AVFoundation) leaves up to a few seconds of sound with no
-/// picture when the recording is cut off. Only PCM and fixed-duration tracks are cut; a
-/// track keeps at least one sample.
-fn trim_audio_to(plans: &mut [TrackPlan], reference: &Reference, video_seconds: f64) {
-    for p in plans.iter_mut() {
-        let t = &reference.tracks[p.ref_track];
-        if !matches!(t.kind, TrackKind::PcmAudio | TrackKind::CompressedAudio)
-            || !p.steps.is_empty()
-            || t.timescale == 0
-        {
-            continue;
-        }
-        let per = t.sample_delta as f64 / t.timescale as f64;
-        if per <= 0.0 {
-            continue;
-        }
-        let keep = ((video_seconds / per).ceil() as u64).max(1);
-        if keep >= p.sample_count {
-            continue;
-        }
-        let mut left = keep;
-        p.chunks.retain_mut(|c| {
-            if left == 0 {
-                return false;
-            }
-            c.samples = c.samples.min(left.min(u32::MAX as u64) as u32);
-            left -= c.samples as u64;
-            true
-        });
-        if p.fixed_size == 0 {
-            p.sizes.truncate(keep as usize);
-        }
-        p.sample_count = keep;
-    }
 }
 
 pub fn self_delimiting(codec: FourCC) -> bool {
@@ -808,13 +965,16 @@ pub fn build_output<R: ReadAt + ?Sized>(
         .collect();
     let mut frames: Vec<FrameInfo> = Vec::with_capacity(vp.sample_count as usize);
     let mut damaged = 0u64;
+    let video_dur = {
+        let t = &reference.tracks[video_index];
+        let t = exact_rate(t).unwrap_or_else(|| t.clone());
+        t.mean_delta / t.timescale.max(1) as f64
+    };
+    let audio = super::audiofit::fit_audio(&mut plans, reference, video_index, video_dur);
+    let Some(vp) = plans.iter().find(|p| p.ref_track == video_index) else {
+        return Err(Error::Unsupported("no video plan".into()));
+    };
     let Some(codec) = codec else {
-        let video_seconds = {
-            let t = &reference.tracks[video_index];
-            vp.sample_count as f64 * t.mean_delta / t.timescale.max(1) as f64
-        };
-        let mut plans = plans;
-        trim_audio_to(&mut plans, reference, video_seconds);
         frames.extend(keyflags.iter().enumerate().map(|(i, &sync)| FrameInfo {
             sync,
             order: (0, i as i64),
@@ -827,6 +987,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
             copy_start,
             copy_end,
             damaged,
+            audio,
         });
     };
     let mut analyzer = FrameAnalyzer::new(codec.clone());
@@ -852,6 +1013,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
         copy_start,
         copy_end,
         damaged,
+        audio,
     })
 }
 
