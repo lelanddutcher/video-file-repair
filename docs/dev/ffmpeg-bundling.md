@@ -12,7 +12,7 @@ the first frame decodes. Most people who download the app have no ffmpeg install
 the checks are skipped and a repair cannot be scored.
 
 So the desktop app carries a small ffmpeg build of its own. The maintainer approved this on
-2026-11-27 (`docs/roadmap.md`, Phase 4, item 1). The command-line tool does not carry one. CLI
+2026-11-27. The command-line tool does not carry one. CLI
 users are expected to install ffmpeg themselves.
 
 ## How it is shipped

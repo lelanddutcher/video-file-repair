@@ -1,9 +1,7 @@
 # FootageFix user guide: how to repair a Canon `.DAT` file
 
 > Most of this guide is about Canon `.DAT` files. For any other video (MP4, MOV, GoPro, DJI,
-> iPhone, Insta360), start with [Repair any video](#repair-any-video). The screenshots were
-> taken when the app was called DATfix; they will be replaced when the FootageFix branding is
-> done.
+> iPhone, Insta360), start with [Repair any video](#repair-any-video).
 
 ## Repair any video
 
@@ -100,7 +98,7 @@ This guide covers:
 
 Where to find the `.DAT`: in the folder where the camera saves its clips, usually under `DCIM`
 (for example `DCIM/100CANON/`), or under `XFVC` for XF-HEVC S recordings. The name looks like the
-camera's normal clips, for example `LAD12345.DAT` or `A_0012C345H250101_120000AB.DAT`.
+camera's normal clips, for example `ABC12345.DAT` or `A_0012C345H010203_040506AB.DAT`.
 
 ## Repair with the app
 
@@ -108,7 +106,6 @@ camera's normal clips, for example `LAD12345.DAT` or `A_0012C345H250101_120000AB
 
 Open FootageFix. Drop the `.DAT` file into the window, or click the drop zone and choose it.
 
-![The FootageFix window with an empty drop zone and a "Recover from a memory card" button](img/01-drop-zone.png)
 
 If the `.DAT` is 0 bytes, missing or deleted, click **Recover from a memory card…** instead. See
 [Recover a 0-byte or missing `.DAT`](#recover-a-0-byte-or-missing-dat).
@@ -124,7 +121,6 @@ FootageFix reads the file. For a large file this takes up to a minute. It then s
 - **Cut off at the end**: "Yes" means the camera stopped in the middle of a group. FootageFix leaves
   out that unfinished last moment, which is under one second.
 
-![The file summary after FootageFix read a .DAT: camera, contents, size, cut off at the end](img/02-file-summary.png)
 
 ### Advanced options
 
@@ -139,7 +135,6 @@ Each file has an **Advanced** section under its summary. Most people never need 
   These describe that other recording, so FootageFix leaves them out. Turn this on only if you need
   them in the repaired file.
 
-![The Advanced section with Rotate set to 90° clockwise](img/06-advanced.png)
 
 ### 2. Video settings
 
@@ -149,9 +144,8 @@ a card). If no clip matches, it uses its built-in settings for your camera mode.
 
 The step shows which source it chose, for example
 "Using FootageFix's built-in settings for your camera. No clip needed." or
-"Using the clip you chose: LAD12344.MP4."
+"Using the clip you chose: ABC12344.MP4."
 
-![The Video settings step: "Using built-in settings for Canon EOS R5 Mark II, 4K 119.88p"](img/03-video-settings.png)
 
 To choose yourself:
 
@@ -176,7 +170,6 @@ Press **Repair**. The progress bar shows the three steps: checking the settings,
 frames and writing the repaired video. You can stop at any time. A stopped repair leaves no partial
 file behind.
 
-![A repair in progress: step 2 of 3, reading the video frames](img/04-progress.png)
 
 When it finishes, FootageFix shows "Your video is repaired." and the recovered length. Click
 **Show in Finder** (macOS) or **Show in Explorer** (Windows) to find the file.
@@ -189,7 +182,6 @@ Open **Details** under the result to see:
 - what FootageFix left out from the reference clip for privacy;
 - technical notes, for example how much of an unfinished last moment was dropped.
 
-![The finished screen with Details open](img/05-done.png)
 
 ### Leftover files from a stopped repair
 
@@ -205,7 +197,7 @@ Add `--json` to any command for newline-delimited JSON events.
 ### See what is in a `.DAT`
 
 ```sh
-footagefix inspect LAD12345.DAT
+footagefix inspect ABC12345.DAT
 ```
 
 It lists the streams, the sample counts, an estimate of the duration and whether the file is cut
@@ -214,10 +206,10 @@ off.
 ### Repair
 
 ```sh
-footagefix repair LAD12345.DAT
+footagefix repair ABC12345.DAT
 ```
 
-This writes `LAD12345_repaired.MP4` in the current folder. Without a reference option, FootageFix
+This writes `ABC12345_repaired.MP4` in the current folder. Without a reference option, FootageFix
 first tries the clips in the `.DAT`'s own folder, then its built-in settings.
 
 | Option | What it does |
@@ -234,7 +226,7 @@ first tries the clips in the `.DAT`'s own folder, then its built-in settings.
 Examples:
 
 ```sh
-footagefix repair LAD12345.DAT --reference LAD12344.MP4 -o ~/Movies/ceremony.MP4
+footagefix repair ABC12345.DAT --reference ABC12344.MP4 -o ~/Movies/ceremony.MP4
 footagefix repair A_0012C345.DAT --reference-dir /Volumes/EOS_DIGITAL
 ```
 
@@ -271,7 +263,6 @@ Click **Recover from a memory card…** on the first screen. If you added a 0-by
 shows "This .DAT file is empty" with a **Scan the memory card for this recording…** button; it
 opens the same screens and tells you which file it is looking for.
 
-![The "This .DAT file is empty" message with the Scan the memory card button](img/07-empty-dat.png)
 
 Choose how to read the card:
 
@@ -281,7 +272,6 @@ Choose how to read the card:
   because only administrators may read a whole card.
 - **Scan the card directly (advanced)**: faster, but the card is read again for every scan.
 
-![The Recover from a memory card screen](img/08-card-choose.png)
 
 FootageFix lists each recording it finds: the name it had on the card (when the card's file list
 still knows it), a badge such as **Deleted** or **0-byte file on the card**, the camera, the length
@@ -289,7 +279,6 @@ and whether it is in one piece. Choose where to save, then press **Repair all**.
 each recording off the card into that folder, repairs it with the normal flow, and uses finished
 clips from the same card for the video settings when they fit.
 
-![Scan results: a 0-byte recording and a deleted recording, ready to repair](img/09-card-results.png)
 
 A recording keeps its original name, also when its card entry has 0 bytes: FootageFix matches the
 entry by the start time in its name (or its creation time) against the recording's timecode. The
@@ -333,7 +322,7 @@ footagefix scan card.img -o recovered             # save each recording as a .DA
 footagefix scan card.img -o recovered --repair    # also repair each one to an MP4
 ```
 
-Saved recordings keep their name from the card (`LAD12345.DAT`) when it is known. Otherwise, or
+Saved recordings keep their name from the card (`ABC12345.DAT`) when it is known. Otherwise, or
 when two recordings would get the same name, they are named `recovered_<offset>.DAT`.
 
 `--repair` uses finished clips from the same card as references, then the built-in settings.
@@ -362,7 +351,7 @@ has. The result's **Details** (and the command line's `recorded:` line) say whic
 
 | Details says | Where the time comes from |
 |---|---|
-| Recording time from the file name | A Canon file name that holds the date and time, such as `A_0002D054H241221_134042C0.DAT` (21 December 2024, 13:40:42). |
+| Recording time from the file name | A Canon file name that holds the date and time, such as `A_0002D054H010203_040506C0.DAT` (21 December 2024, 13:40:42). |
 | Recording time from the memory card's list of files | Card recovery only: the time the camera created the file, from the card's file list. |
 | Recording time from the camera's timecode, with the date from the file's date | The timecode gives the time of day; the `.DAT`'s own file date gives the day. |
 | Recording time estimated from the file's date | The time the `.DAT` was last saved, minus the recording's length. |

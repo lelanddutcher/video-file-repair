@@ -11,7 +11,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let _ = index.shapes();
-    let lay = layout::analyze(data, &index, "A_0002D054H241221_134042C0_LAD04.DAT");
+    let lay = layout::analyze(data, &index, "A_0002D054H010203_040506C0_ABC04.DAT");
     let _ = lay.describe();
     let _ = timeline::build(data, &index, &lay);
     let _ = inspect::inspect_index(Path::new("fuzz.DAT"), data, &index);

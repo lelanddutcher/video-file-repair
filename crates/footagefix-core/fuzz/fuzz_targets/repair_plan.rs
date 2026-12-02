@@ -14,7 +14,7 @@ use std::path::Path;
 fuzz_target!(|data: &[u8]| {
     // No ffmpeg trial decodes while fuzzing.
     unsafe { std::env::set_var("PATH", "") };
-    let path = Path::new("A_0002D054H241221_134042C0_LAD04.DAT");
+    let path = Path::new("A_0002D054H010203_040506C0_ABC04.DAT");
     let (reference, data) = match data.strip_prefix(b"REF1") {
         Some(rest) if rest.len() >= 4 => {
             let n = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
@@ -42,7 +42,7 @@ fuzz_target!(|data: &[u8]| {
         &index,
         &ReferenceSource::Builtin,
         reference.as_ref(),
-        Some(1_734_800_000),
+        Some(981_180_000),
         &opts,
         &mut |_| {},
     ) {

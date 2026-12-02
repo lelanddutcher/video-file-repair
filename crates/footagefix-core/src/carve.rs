@@ -1449,8 +1449,8 @@ pub fn scan<R: ReadAt + Sync + ?Sized>(
 }
 
 /// Seconds after midnight from a Canon file name with a date and time, such as
-/// `A_0001C809H241214_1422235Q_LAD04.DAT` (`H` + `YYMMDD_HHMMSS`). `None` for names without
-/// one (`LAD12345.DAT`).
+/// `A_0001C809H010203_1422235Q_ABC04.DAT` (`H` + `YYMMDD_HHMMSS`). `None` for names without
+/// one (`ABC12345.DAT`).
 pub fn name_time_of_day(path: &str) -> Option<u32> {
     let name = path.rsplit('/').next()?.as_bytes();
     (0..name.len().saturating_sub(13)).find_map(|i| {

@@ -245,8 +245,8 @@ fn names_a_recording_from_a_deleted_exfat_entry() {
     // Cluster 40 of the tiny exFAT volume (heap at 16 KiB, 4 KiB clusters).
     let cluster = 40u32;
     let entries = vec![
-        exfat_set("A_0001C001_LAD04.DAT", cluster, 1 << 20, false, true),
-        exfat_set("A_0001C002_LAD04.DAT", 0, 0, false, false),
+        exfat_set("A_0001C001_ABC04.DAT", cluster, 1 << 20, false, true),
+        exfat_set("A_0001C002_ABC04.DAT", 0, 0, false, false),
     ];
     let dat = canon_stream(200_000, 42, true, 20_000);
     let mut img = exfat_image(&entries, 0, 2 << 20);
@@ -258,7 +258,7 @@ fn names_a_recording_from_a_deleted_exfat_entry() {
     let rec = &r.recordings[0];
     let f = rec.file.as_ref().unwrap();
     assert!(f.deleted);
-    assert_eq!(f.path, "/DCIM/A_0001C001_LAD04.DAT");
+    assert_eq!(f.path, "/DCIM/A_0001C001_ABC04.DAT");
     assert_eq!(r.dat_entries.len(), 2);
     assert_eq!(r.dat_entries[0].recording, Some(at as u64));
     assert_eq!(r.dat_entries[1].recording, None);
@@ -345,9 +345,9 @@ fn two_equal_continuations_leave_the_recording_partial() {
 fn carved_recording_keeps_its_card_name_and_times() {
     use super::fs::tests::{exfat_image, exfat_set};
     let cluster = 40u32;
-    let mut set = exfat_set("LAD12345.DAT", cluster, 0, false, true);
-    // Created 2022-04-24 10:22:33.50 at UTC-04:00, modified 10:22:41 the same day.
-    let date = (42u32 << 9) | (4 << 5) | 24;
+    let mut set = exfat_set("ABC12345.DAT", cluster, 0, false, true);
+    // Created 2001-02-03 10:22:33.50 at UTC-04:00, modified 10:22:41 the same day.
+    let date = (21u32 << 9) | (2 << 5) | 3;
     let created = (date << 16) | (10 << 11) | (22 << 5) | 16;
     let modified = (date << 16) | (10 << 11) | (22 << 5) | 20;
     set[8..12].copy_from_slice(&created.to_le_bytes());
@@ -362,7 +362,7 @@ fn carved_recording_keeps_its_card_name_and_times() {
     let r = run(&img);
     let rec = &r.recordings[0];
     let f = rec.file.as_ref().unwrap();
-    let local = crate::layout::days_from_civil(2022, 4, 24) * 86_400 + 10 * 3600 + 22 * 60 + 33;
+    let local = crate::layout::days_from_civil(2001, 2, 3) * 86_400 + 10 * 3600 + 22 * 60 + 33;
     assert_eq!(
         f.created,
         Some(FsTime {
@@ -372,9 +372,9 @@ fn carved_recording_keeps_its_card_name_and_times() {
     );
     assert_eq!(f.created.unwrap().utc(), Some(local + 4 * 3600));
     assert_eq!(f.modified.unwrap().local, local + 7);
-    assert_eq!(recovered_name(rec), PathBuf::from("LAD12345.DAT"));
+    assert_eq!(recovered_name(rec), PathBuf::from("ABC12345.DAT"));
     let hint = hint_for(rec);
-    assert_eq!(hint.name.as_deref(), Some("LAD12345.DAT"));
+    assert_eq!(hint.name.as_deref(), Some("ABC12345.DAT"));
     assert_eq!(hint.created_local, Some(local));
     assert_eq!(hint.utc_offset, Some(-4 * 3600));
     assert!(hint.ignore_file_time);
@@ -424,20 +424,20 @@ fn image_with_unplaced_recording(entries: &[Vec<u8>], start: u32) -> (Vec<u8>, u
 #[test]
 fn canon_name_times() {
     assert_eq!(
-        name_time_of_day("/XFVC/CLIPS001/A_0001C809H241214_1422235Q_LAD04.DAT"),
+        name_time_of_day("/XFVC/CLIPS001/A_0001C809H010203_1422235Q_ABC04.DAT"),
         Some(14 * 3600 + 22 * 60 + 23)
     );
-    assert_eq!(name_time_of_day("/DCIM/100EOSR5/LAD12345.DAT"), None);
-    assert_eq!(name_time_of_day("H241214_996060"), None);
-    assert_eq!(name_time_of_day("H241214_12345"), None);
+    assert_eq!(name_time_of_day("/DCIM/100EOSR5/ABC12345.DAT"), None);
+    assert_eq!(name_time_of_day("H010203_996060"), None);
+    assert_eq!(name_time_of_day("H010203_12345"), None);
 }
 
 #[test]
 fn names_a_recording_from_a_zero_byte_entry_by_the_time_in_its_name() {
     use super::fs::tests::exfat_set;
-    let name = "A_0002C054H220424_102233C0_LAD04.DAT";
+    let name = "A_0002C054H010203_102233C0_ABC04.DAT";
     let entries = vec![
-        exfat_set("A_0001C001_LAD04.MP4", 10, 50_000, false, false),
+        exfat_set("A_0001C001_ABC04.MP4", 10, 50_000, false, false),
         exfat_set(name, 0, 0, false, false),
     ];
     let (img, at) = image_with_unplaced_recording(&entries, 10 * 3600 + 22 * 60 + 34);
@@ -460,8 +460,8 @@ fn names_a_recording_from_a_zero_byte_entry_by_the_time_in_its_name() {
 #[test]
 fn names_a_recording_from_a_zero_byte_entry_by_its_creation_time() {
     use super::fs::tests::exfat_set;
-    let mut set = exfat_set("LAD12345.DAT", 0, 0, false, false);
-    let date = (42u32 << 9) | (4 << 5) | 24;
+    let mut set = exfat_set("ABC12345.DAT", 0, 0, false, false);
+    let date = (21u32 << 9) | (2 << 5) | 3;
     let created = (date << 16) | (10 << 11) | (22 << 5) | 16; // 10:22:32
     set[8..12].copy_from_slice(&created.to_le_bytes());
     set[12..16].copy_from_slice(&created.to_le_bytes());
@@ -470,8 +470,8 @@ fn names_a_recording_from_a_zero_byte_entry_by_its_creation_time() {
     let rec = &r.recordings[0];
     assert_eq!(rec.file_match, Some(FileMatch::StartTime));
     let hint = hint_for(rec);
-    assert_eq!(hint.name.as_deref(), Some("LAD12345.DAT"));
-    let local = crate::layout::days_from_civil(2022, 4, 24) * 86_400 + 10 * 3600 + 22 * 60 + 32;
+    assert_eq!(hint.name.as_deref(), Some("ABC12345.DAT"));
+    let local = crate::layout::days_from_civil(2001, 2, 3) * 86_400 + 10 * 3600 + 22 * 60 + 32;
     assert_eq!(hint.created_local, Some(local));
 }
 
@@ -481,8 +481,8 @@ fn does_not_name_by_time_when_the_match_is_ambiguous_or_off() {
     let start = 10 * 3600 + 22 * 60 + 33;
     // Two entries with the same start time: neither names the recording.
     let entries = vec![
-        exfat_set("A_0002C054H220424_102233C0_LAD04.DAT", 0, 0, false, false),
-        exfat_set("B_0002C054H220424_102234C0_LAD04.DAT", 0, 0, false, false),
+        exfat_set("A_0002C054H010203_102233C0_ABC04.DAT", 0, 0, false, false),
+        exfat_set("B_0002C054H010203_102234C0_ABC04.DAT", 0, 0, false, false),
     ];
     let (img, _) = image_with_unplaced_recording(&entries, start);
     let r = run(&img);
@@ -493,7 +493,7 @@ fn does_not_name_by_time_when_the_match_is_ambiguous_or_off() {
     );
     // A name 5 s away does not match.
     let entries = vec![exfat_set(
-        "A_0002C054H220424_102238C0_LAD04.DAT",
+        "A_0002C054H010203_102238C0_ABC04.DAT",
         0,
         0,
         false,
@@ -508,7 +508,7 @@ fn does_not_name_by_time_when_the_match_is_ambiguous_or_off() {
 #[test]
 fn first_cluster_match_is_marked() {
     use super::fs::tests::{exfat_image, exfat_set};
-    let entries = vec![exfat_set("LAD1.DAT", 40, 0, false, true)];
+    let entries = vec![exfat_set("ABC1.DAT", 40, 0, false, true)];
     let dat = canon_stream(200_000, 42, true, 20_000);
     let mut img = exfat_image(&entries, 0, 2 << 20);
     let at = 32 * 512 + 38 * 4096;

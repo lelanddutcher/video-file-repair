@@ -158,7 +158,7 @@ impl std::fmt::Display for FrameRate {
 /// Recording start as read from the `.DAT` and its name.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct StartTime {
-    /// Date and time from a Canon file name such as `A_0002D054H241221_134042C0_LAD04`, as
+    /// Date and time from a Canon file name such as `A_0002D054H010203_040506C0_ABC04`, as
     /// seconds since 1970 in the camera's local time.
     pub name_local: Option<i64>,
     /// Time of day from the first timecode sample, in seconds after local midnight.
@@ -324,7 +324,7 @@ fn guess_codec<R: ReadAt + ?Sized>(src: &R, g: &Group) -> Option<(FourCC, bool)>
     codec.map(|c| (c, long))
 }
 
-/// Parses `H241221_134042` (or `A241029_…`) out of a Canon file name: a letter, YYMMDD,
+/// Parses `H010203_040506` (or `A241029_…`) out of a Canon file name: a letter, YYMMDD,
 /// underscore, HHMMSS. Returns seconds since 1970 in local time.
 pub fn time_from_name(name: &str) -> Option<i64> {
     let b = name.as_bytes();
@@ -447,10 +447,10 @@ mod tests {
 
     #[test]
     fn parses_canon_names() {
-        let t = time_from_name("A_0002D054H241221_134042C0_LAD04.DAT").unwrap();
-        // 2024-12-21 13:40:42
-        assert_eq!(t, 1_734_788_442);
-        assert_eq!(time_from_name("LAD33743.DAT"), None);
+        let t = time_from_name("A_0002D054H010203_040506C0_ABC04.DAT").unwrap();
+        // 2001-02-03 04:05:06
+        assert_eq!(t, 981_173_106);
+        assert_eq!(time_from_name("ABC33743.DAT"), None);
         assert_eq!(days_from_civil(1970, 1, 1), 0);
     }
 

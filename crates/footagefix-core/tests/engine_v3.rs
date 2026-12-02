@@ -301,7 +301,7 @@ fn hints_name_and_date_carved_recordings() {
     // A Canon name from the card wins; the copy's own file time (scan time) is ignored.
     let opts = RepairOptions {
         hint: Some(RecordingHint {
-            name: Some("A_0002D054H241221_134042C0_LAD04.DAT".into()),
+            name: Some("A_0002D054H010203_040506C0_ABC04.DAT".into()),
             utc_offset: Some(-5 * 3600),
             ignore_file_time: true,
             ..Default::default()
@@ -310,12 +310,12 @@ fn hints_name_and_date_carved_recordings() {
     };
     let r = run(&dat, &reference, &dir.path().join("a.MP4"), &opts).unwrap();
     assert_eq!(r.date_source, DateSource::FileName);
-    assert_eq!(r.creation_time, Some(1_734_788_442 + 5 * 3600));
+    assert_eq!(r.creation_time, Some(981_173_106 + 5 * 3600));
 
     // No dated name: the directory entry's creation time.
     let opts = RepairOptions {
         hint: Some(RecordingHint {
-            name: Some("LAD12345.DAT".into()),
+            name: Some("ABC12345.DAT".into()),
             created_local: Some(1_650_000_000),
             ignore_file_time: true,
             ..Default::default()

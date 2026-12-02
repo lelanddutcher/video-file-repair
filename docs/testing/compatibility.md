@@ -37,8 +37,8 @@ attributable to the repair. All originals passed every check.
 | `R5II-13_repaired.MP4` (5.8 GB) | same | Pass, 0 errors | Pass | Pass | Not run |
 | `R3-02_repaired.MP4` (6.4 GB) | R3, 4K DCI 29.97p ALL-I, no audio | Pass, 0 errors | Pass | Pass | Not run |
 | Family B R5 repair | R5, 4K DCI 59.94p ALL-I, LPCM | — | — | — | — |
-| Original `A_0026C730…_LAD04.MP4` | R5 II 119.88p | Pass | Pass | Pass | Not run |
-| Original `LAD37341.MP4` | R3 29.97p | Pass | Pass | Pass | Not run |
+| Original `A_0026C730…_ABC04.MP4` | R5 II 119.88p | Pass | Pass | Pass | Not run |
+| Original `ABC37341.MP4` | R3 29.97p | Pass | Pass | Pass | Not run |
 
 No family B R5 file could be made. `footagefix` rejects every family B `.DAT` (issue 1).
 
@@ -66,7 +66,7 @@ Clip properties:
 | `R5II-13_repaired` | 4096x2160 | 119.88 | 12303 | H.265 Main 4:2:2 10 L6.1 | 4 ch LPCM 24-bit | 12:35:15;013 |
 | Original `A_0026C730` | 4096x2160 | 119.88 | 124 | H.265 Main 4:2:2 10 L6.1 | 4 ch LPCM 24-bit | 10:51:58;013 |
 | `R3-02_repaired` | 4096x2160 | 29.97 | 3303 | H.265 Main 4:2:2 10 L5.2 | none | 00:00:00:00 |
-| Original `LAD37341` | 4096x2160 | 29.97 | 335 | H.265 Main 4:2:2 10 L5.2 | none | 00:00:00:00 |
+| Original `ABC37341` | 4096x2160 | 29.97 | 335 | H.265 Main 4:2:2 10 L5.2 | none | 00:00:00:00 |
 
 - The start timecode comes from the `.DAT` itself. It matches the time in the Canon file name (`…_123515…` → 12:35:15).
 - A timeline built from the repaired R5 II clip and one built from the original are identical:
@@ -81,8 +81,8 @@ the app open and the bridge panel started by hand ("Start Bridge").
 
 ### Metadata diff (exiftool `-a -G1 -s`, mediainfo `-f`)
 
-Compared: `R5II-13_repaired.MP4` against original `A_0026C730…_LAD04.MP4`, and
-`R3-02_repaired.MP4` against original `LAD37341.MP4`. Dumps are in `out/compat/meta/`.
+Compared: `R5II-13_repaired.MP4` against original `A_0026C730…_ABC04.MP4`, and
+`R3-02_repaired.MP4` against original `ABC37341.MP4`. Dumps are in `out/compat/meta/`.
 
 Same in both: brands, model (`Canon EOS R5m2`, `Canon EOS R3`), codec, profile, level, chroma, bit
 depth, color fields, audio format, track count and order, timecode track.
@@ -129,13 +129,13 @@ Sixteen corpus `.DAT` files had no usable reference in their own folder.
 
 | `.DAT` | Family | Reference that works | Result |
 |---|---|---|---|
-| `R5II-01` | C | R5 II `A_0026C730H250623_105158EJ` | **Repaired.** 1127 frames, 0 decode errors, audio = video, frames clean |
+| `R5II-01` | C | R5 II `A_0026C730H010203_060708EJ` | **Repaired.** 1127 frames, 0 decode errors, audio = video, frames clean |
 | `R5II-02` | C | same | **Repaired.** 135 frames |
 | `R5II-03` | C | same | **Repaired.** 20464 frames, 9.70 GB, audio 170.703875 s = video 170.703867 s |
 | `R5II-07` | C | same | **Repaired.** 12820 frames, 6.07 GB |
-| `R3-01` | A | R3 `LAD37341` (4K 29.97p, no audio) | **Repaired.** 16383 frames, 31.9 GB, last 6 s decode clean. Shot in portrait; no rotation flag, same as originals. |
-| `R3-11` | B (R3) | R3 `LAD33690` or `LAD33745` | **Blocked by issue 1.** Independent decode: 368/368 frames, 0 errors |
-| `R5-01`, `R5-02`, `R5-03`, `R5-04`, `R5-05`, `R5-06`, `R5-07`, `R5-08`, `R5-09`, `R5-10` | B (R5) | R5 `LAD19893` or `LAD19894` (4K 59.94p ALL-I `twos`, `refs/R5/hvc1-4096x2160-59.940-ALL-I-42210b-twos2ch/`) | **Blocked by issue 1.** Independent decode: 578, 30, 303, 577, 578, 159, 337, 240, 63, 94 frames. All match the spec. 0 errors. Last frames clean |
+| `R3-01` | A | R3 `ABC37341` (4K 29.97p, no audio) | **Repaired.** 16383 frames, 31.9 GB, last 6 s decode clean. Shot in portrait; no rotation flag, same as originals. |
+| `R3-11` | B (R3) | R3 `ABC33690` or `ABC33745` | **Blocked by issue 1.** Independent decode: 368/368 frames, 0 errors |
+| `R5-01`, `R5-02`, `R5-03`, `R5-04`, `R5-05`, `R5-06`, `R5-07`, `R5-08`, `R5-09`, `R5-10` | B (R5) | R5 `ABC19893` or `ABC19894` (4K 59.94p ALL-I `twos`, `refs/R5/hvc1-4096x2160-59.940-ALL-I-42210b-twos2ch/`) | **Blocked by issue 1.** Independent decode: 578, 30, 303, 577, 578, 159, 337, 240, 63, 94 frames. All match the spec. 0 errors. Last frames clean |
 
 The "independent decode" took the parameter sets from the reference and walked the `.DAT` with
 the spec's family B layout (each frame padded to a multiple of 8, then 128 bytes × n of records).
@@ -151,7 +151,7 @@ So 5 of the 16 now repair. The other 11 will repair once issue 1 is fixed.
 **What.** Family B is a CAEP recording with LPCM audio: R3 at 59.94p with sound, and R5. The groups
 per interval are `tmcd`, `lpcm`, `vide`. All 11 family B corpus files fail at "checking the
 reference clip". The error is `temporal id is zero` or `frame does not start with its first slice
-segment`. This happens even with `LAD33745.MP4`, the documented reference from the same shoot.
+segment`. This happens even with `ABC33745.MP4`, the documented reference from the same shoot.
 
 **Cause.** `repi.rs` pads each video sample to an **absolute file offset** (`align_up(off, align)`
 in `Group::samples` and `detect_alignment`). Canon pads the **sample size** (spec §5: each sample
@@ -172,7 +172,7 @@ another reference, but no reference will work.
 **Fix.** Pad relative to the sample: `next = here + round_up(size, align)`. Apply this in
 `Group::samples`, `Group::end_of` and `detect_alignment`.
 
-**Check.** `footagefix repair R3-11.DAT --reference LAD33745.MP4` writes 368 frames with a clean
+**Check.** `footagefix repair R3-11.DAT --reference ABC33745.MP4` writes 368 frames with a clean
 ffmpeg decode. Add a synthetic test whose first `vide` sample starts at 4 mod 8.
 
 ### 2. Creation date is the `.DAT` modification time (medium)
@@ -182,10 +182,10 @@ writes the recording **start** time in the camera's own time convention.
 
 **Examples.**
 
-1. `R5II-13`: the repaired file says 2024-11-09 17:36:58 UTC. The camera would write
-   about 16:35:15. Its neighbour `B_0004C511…123428` says 16:34:28. The value is 1 h 1 m 43 s late:
+1. `R5II-13`: the repaired file says 2001-02-03 05:06:43 UTC. The camera would write
+   about 04:05:00. Its neighbour `B_0004C511…040413` says 04:04:13. The value is 1 h 1 m 43 s late:
    the clip's length, plus the gap between the host time zone and the camera's.
-2. `R3-02` (R3): the repaired file says 21:13:04. Its neighbour `LAD37316` started at 19:13:28.
+2. `R3-02` (R3): the repaired file says 06:00:00. Its neighbour `ABC37316` started at 04:00:24.
 3. `r5m2_64MB_repaired` was made from a copied `.DAT` with `cp`. It says 2026-11-26, the day of the
    copy. Resolve shows that date as "Date Created".
 
@@ -194,7 +194,7 @@ writes the recording **start** time in the camera's own time convention.
 
 **Fix.** Subtract the recovered duration from the mtime. Then shift by the reference's offset:
 reference `mvhd` time minus (reference mtime − reference duration). For R5 II, the file name
-holds the start time (`H241109_123515`), and the `tmcd` start agrees with it. Prefer that when it
+holds the start time (`H010203_040500`), and the `tmcd` start agrees with it. Prefer that when it
 parses.
 
 **Check.** Repairing `R5II-13` gives `CreateDate` 16:35:15 ± 2 s.
@@ -211,7 +211,7 @@ reference too.
    belong to the reference `B_0004C511`.
 2. `r5m2_64MB_repaired.MP4` is a December 2024 recording. It has an EXIF date from November 2026
    and firmware 1.3.1, both from its reference clip.
-3. `R3-02_repaired.MP4` has GPS coordinates from the reference `LAD37314`. The original `LAD37341`
+3. `R3-02_repaired.MP4` has GPS coordinates from the reference `ABC37314`. The original `ABC37341`
    has none.
 
 **User result.** Finder, Canon software and DAMs show another clip's thumbnail and date. A user

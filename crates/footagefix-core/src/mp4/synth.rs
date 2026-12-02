@@ -578,7 +578,7 @@ mod tests {
     // Sample entries copied from healthy camera files (stsd payload after the entry count).
     #[test]
     fn entries_match_camera_files() {
-        // R3 LAD37313.MP4, twos.
+        // R3 ABC37313.MP4, twos.
         assert_eq!(
             pcm_entry(PcmKind::Twos),
             hex("0000002474776f73000000000000000100000000000000000002001000000000bb800000")
