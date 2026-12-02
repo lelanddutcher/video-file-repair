@@ -370,7 +370,7 @@ pub async fn fix_file(
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
     background(move || {
-        general::fix_file(&input, clip.as_deref(), &output, cancel, &mut |p| {
+        general::fix_file(&input, clip.as_deref(), &output, cancel, true, &mut |p| {
             let step = matches!(p, FixProgress::Step { .. });
             let _ = progress.send(p);
             if let Some(d) = slow.filter(|_| step) {
@@ -499,5 +499,7 @@ pub fn dev_autorun() -> Option<serde_json::Value> {
 pub fn dev_report(line: String) {
     if std::env::var_os("FOOTAGEFIX_DEV_AUTORUN").is_some() {
         println!("FOOTAGEFIX_DEV_REPORT {line}");
+        // A script reads this through a pipe, where stdout is block-buffered.
+        let _ = std::io::Write::flush(&mut std::io::stdout());
     }
 }

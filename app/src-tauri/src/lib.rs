@@ -7,6 +7,8 @@
 //!   files that use `footagefix-core`.
 //! - `commands.rs` holds the functions the web page calls. Slow work runs on a background
 //!   thread; progress goes back to the page through a Tauri `Channel`.
+//! - `job/` holds the job model behind the main screen: the files of one drop, the walk,
+//!   diagnose and repair workers, the event stream and the saved job (`job/mod.rs`).
 //! - `run()` below builds the window and wires everything together.
 //!
 //! The app's name lives in one place: `productName` in `tauri.conf.json`. The window title and
@@ -18,12 +20,14 @@
 
 pub mod commands;
 pub mod engine;
+pub mod job;
 
 use std::time::{Duration, Instant};
 
 use tauri::{Manager, WindowEvent};
 
 use commands::AppState;
+use job::JobHandle;
 
 /// Starts the app. Called from `main.rs`.
 pub fn run() {
@@ -34,6 +38,26 @@ pub fn run() {
         .setup(|app| {
             // Decode checks use the ffmpeg that ships next to the app (docs/dev/ffmpeg-bundling.md).
             engine::use_bundled_tools();
+            // The job: reopened from disk when the last one did not finish.
+            let paths = app.path();
+            let data = paths
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("FootageFix"));
+            let config = paths.app_config_dir().unwrap_or_else(|_| data.clone());
+            let fallback = paths
+                .video_dir()
+                .or_else(|_| paths.home_dir())
+                .unwrap_or_else(|_| std::env::temp_dir())
+                .join(&app.package_info().name);
+            // Test hook: FOOTAGEFIX_DEV_JOB_DIR keeps a scripted run's job apart from the real one.
+            let job_dir = std::env::var_os("FOOTAGEFIX_DEV_JOB_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| data.join("job"));
+            app.manage(JobHandle::start(
+                job_dir,
+                config.join("settings.json"),
+                fallback,
+            ));
             let window = app
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines a window labelled \"main\"");
@@ -55,15 +79,20 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Closing the window during a repair: stop the job first, so the engine can delete
             // its temporary file, then quit.
+            // The job's repairs in work are cancelled too; they go back to the queue, and the
+            // job reopens paused next time.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
-                if state.running() == 0 {
+                let job = window.state::<JobHandle>().inner().clone();
+                if state.running() == 0 && job.busy() == 0 {
+                    job.flush();
                     return;
                 }
                 api.prevent_close();
                 state.cancel_all();
                 let app = window.app_handle().clone();
                 std::thread::spawn(move || {
+                    job.shutdown(Duration::from_secs(15));
                     let state = app.state::<AppState>();
                     let deadline = Instant::now() + Duration::from_secs(15);
                     while state.running() > 0 && Instant::now() < deadline {
@@ -98,6 +127,28 @@ pub fn run() {
             commands::card_save,
             commands::dev_autorun,
             commands::dev_report,
+            job::commands::job_subscribe,
+            job::commands::job_add_paths,
+            job::commands::job_choose,
+            job::commands::job_cancel_scan,
+            job::commands::job_start,
+            job::commands::job_pause,
+            job::commands::job_resume,
+            job::commands::job_stop,
+            job::commands::job_retry,
+            job::commands::job_set_clip,
+            job::commands::job_choose_clip,
+            job::commands::job_clear,
+            job::commands::job_export,
+            job::commands::job_export_to,
+            job::commands::file_detail,
+            job::commands::file_previews,
+            job::commands::reveal,
+            job::commands::open_file,
+            job::commands::settings_get,
+            job::commands::settings_set,
+            job::commands::settings_choose_folder,
+            job::commands::dev_synthetic,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the FootageFix app");

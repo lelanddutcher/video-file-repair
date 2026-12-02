@@ -280,6 +280,81 @@ pub fn diagnose_file(path: &Path, clip: Option<&Path>) -> AppResult<FileDiagnosi
     Ok(describe(&d, clip))
 }
 
+/// A diagnosis for the job list: the plain-words view plus the short facts a row and the
+/// inspector need.
+#[derive(Clone, Debug)]
+pub struct JobDiagnosis {
+    pub view: FileDiagnosis,
+    /// Short tags ("Cut off before saving", "A clip helps").
+    pub tags: Vec<String>,
+    /// The camera or maker the engine recognised ("Canon EOS R5 Mark II", "GoPro camera").
+    pub camera: Option<String>,
+    /// "HEVC 3840 × 2160, 59.94 fps".
+    pub video: Option<String>,
+}
+
+/// [`diagnose_file`] for the job queue. Reads only.
+pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagnosis> {
+    let meta = std::fs::metadata(path).map_err(|e| io_error(path, e))?;
+    if meta.is_dir() {
+        return Err(AppError::new(
+            "not_a_file",
+            "This is a folder",
+            format!("{} is a folder.", path.display()),
+            "Drop the video file itself.",
+        ));
+    }
+    let reference = clip.map(|c| ReferenceSource::File(c.to_path_buf()));
+    let d = pipeline::diagnose_and_plan(path, reference).map_err(|e| map_error_for(e, path))?;
+    let view = describe(&d, clip);
+    let mut tags = Vec::new();
+    let mdat_empty = d
+        .mp4
+        .as_ref()
+        .and_then(|m| m.mdat.as_ref())
+        .is_some_and(|m| m.payload_in_file == 0);
+    if view.unsupported.is_some() {
+        tags.push("Format not supported".to_string());
+    } else if mdat_empty {
+        tags.push("No recording data".to_string());
+    } else {
+        let tag = match d.verdict.kind {
+            VerdictKind::Healthy => "Healthy",
+            VerdictKind::HealthyButHard => "Healthy, hard to play",
+            VerdictKind::MissingIndex => "Cut off before saving",
+            VerdictKind::Truncated => "Incomplete copy",
+            VerdictKind::DamagedIndex => "Bad index",
+            VerdictKind::DamagedData => "Damage mid-file",
+            VerdictKind::Empty => "Empty file",
+            VerdictKind::NotAVideo => "Not a video",
+            VerdictKind::CardImage => "Card image",
+            VerdictKind::Unsupported => "Format not supported",
+        };
+        tags.push(tag.to_string());
+        if d.container == Container::Headerless || d.head_zero_bytes > 0 {
+            tags.push("Header missing".to_string());
+        }
+    }
+    match view.clip_need {
+        ClipNeed::Needed => tags.push("Needs a healthy clip".to_string()),
+        ClipNeed::Helps => tags.push("A clip helps".to_string()),
+        ClipNeed::No => {}
+    }
+    let video = d.video.as_ref().filter(|v| v.width >= 64).map(|v| {
+        let mut s = format!("{} {} × {}", v.codec, v.width, v.height);
+        if let Some(f) = v.fps {
+            s.push_str(&format!(", {} fps", fps_text(f)));
+        }
+        s
+    });
+    Ok(JobDiagnosis {
+        camera: d.camera.clone(),
+        view,
+        tags,
+        video,
+    })
+}
+
 /// Plain name of a method.
 pub fn method_label(s: StrategyId) -> &'static str {
     match s {
@@ -660,12 +735,14 @@ fn preflight(input: &Path, output: &Path) -> AppResult<()> {
 // ---------------------------------------------------------------------------------------------
 
 /// Repairs one file. Blocks until done; call it from a background thread. `cancel` stops the
-/// repair; the pipeline deletes everything it wrote.
+/// repair; the pipeline deletes everything it wrote. `want_previews` extracts two preview
+/// frames after the repair (the job queue skips them and makes them when the inspector asks).
 pub fn fix_file(
     input: &Path,
     clip: Option<&Path>,
     output: &Path,
     cancel: Arc<AtomicBool>,
+    want_previews: bool,
     on_progress: &mut dyn FnMut(FixProgress),
 ) -> AppResult<FixOutcome> {
     preflight(input, output)?;
@@ -686,6 +763,9 @@ pub fn fix_file(
         return Err(AppError::cancelled());
     }
     let mut outcome = outcome(&report);
+    if !want_previews {
+        return Ok(outcome);
+    }
     if let (Some(out), Some(secs)) = (&outcome.output, outcome.recovered_seconds) {
         on_progress(FixProgress::Previews);
         outcome.previews = previews(out, secs, outcome.video_frames);

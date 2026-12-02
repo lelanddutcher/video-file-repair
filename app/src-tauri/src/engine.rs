@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 pub mod card;
 /// The general flow: diagnose and repair any video with the repair pipeline.
 pub mod general;
+/// Where a repaired file goes: next to the original, or a folder (with the fallback rules).
+pub mod output;
 
 /// How many candidate clips a folder search checks before it gives up.
 const MAX_CANDIDATES: usize = 60;

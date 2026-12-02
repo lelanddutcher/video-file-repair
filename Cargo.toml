@@ -2,10 +2,10 @@
 # The Tauri desktop app (`app/src-tauri`) is a third member that depends on `footagefix-core`.
 [workspace]
 resolver = "3"
-members = ["crates/footagefix-core", "crates/footagefix", "app/src-tauri"]
+members = ["crates/footagefix-core", "crates/footagefix", "app/protocol", "app/src-tauri"]
 # Plain `cargo build/test/clippy` at the root skips the app: it needs the built web page
 # (`app/dist`) and, on Linux, WebKitGTK. Build it with `cargo tauri build` or `-p footagefix-app`.
-default-members = ["crates/footagefix-core", "crates/footagefix"]
+default-members = ["crates/footagefix-core", "crates/footagefix", "app/protocol"]
 
 [workspace.package]
 version = "0.1.0"
