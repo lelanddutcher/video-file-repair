@@ -142,8 +142,11 @@ reference for video.
 ### 4.5 Keyframes and display order
 
 - Keyframes: H.264 IDR; HEVC IDR and BLA. HEVC CRA counts when the reference marks CRA pictures
-  as sync samples (learned by `learn_layout_from`); without a reference, only when no RASL
-  picture follows it.
+  as sync samples (learned by `learn_layout_from`). Without a reference: when no IDR or BLA
+  picture follows the first frame, every CRA counts, with or without RASL pictures (Apple and
+  Nikon encode this way and list each CRA in `stss`; without them a 15-minute iPhone file had
+  one keyframe). When IDR pictures recur (Canon, Panasonic), a CRA counts only when no RASL
+  picture follows it. `timing::video_timing` applies the same rule to the rebuilt index.
 - Display order: the picture order count from the existing slice parsers and POC trackers
   (`codec::hevc::PocTracker`, `codec::avc::PocTracker`). H.264 `pic_order_cnt_type` 1 is not
   supported: then `pts_hint` is empty and a note says so.
@@ -256,6 +259,15 @@ Frame sizes from the reference:
   (another frame that continues it, a frame start, a protobuf record, the end of the data) is
   collected, and the one whose frame size is closest to the reference's mean wins. Elsewhere
   the first confirmed end wins.
+- **Running median.** For every stream, the median size of the last 64 accepted frames is kept.
+  A confirmed end below a quarter of it is held back: the search goes on to twice the median,
+  and an end that is also confirmed, at half to twice the median, wins. After a chunk's chain
+  is built, a frame over 1.5 times the median is split again together with the frame before
+  it: every split at a valid end that a valid, continuing frame start follows is scored by
+  the squared log ratio of each size to the median, and a split that costs less than half of
+  the found one replaces it. On a 15-minute iPhone 8 file this cut the misplaced boundaries
+  from 5 to 2. The 2 left split one frame into two ordinary-sized ones (169 + 138 bytes for
+  307); only full parsing can tell those apart.
 
 Full AAC parsing (Huffman decoding of scale factors and spectra) would make the end exact on
 its own; it is not needed on the test data and would require the standard's code tables.

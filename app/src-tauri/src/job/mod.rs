@@ -2087,6 +2087,95 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
             .map(|e| format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
     });
     detail.technical = o.details.clone();
+    reconcile_diagnosis(o, detail);
+}
+
+/// Damage the quick read cannot see. The diagnosis reads the file's structure in about a
+/// second; it does not read the media data. A file whose index is missing can also hold a
+/// stretch of zeros or noise in the middle, which only the repair finds. After a repair, the
+/// tags and the explanation say what the repair found, so they agree with the lost spans, the
+/// label and the score.
+fn reconcile_diagnosis(o: &FixOutcome, detail: &mut FileDetail) {
+    if o.result != "repaired" {
+        return;
+    }
+    const DAMAGE: &str = "Damage mid-file";
+    const ENDS: &str = "Ends early";
+    let damaged: Vec<&crate::engine::general::LostView> = o
+        .lost
+        .iter()
+        .filter(|l| l.kind == LossKind::Damaged)
+        .collect();
+    let has = |d: &FileDetail, t: &str| d.tags.iter().any(|x| x == t);
+    if !damaged.is_empty() && !has(detail, DAMAGE) {
+        detail
+            .tags
+            .insert(1.min(detail.tags.len()), DAMAGE.to_string());
+        let secs: f64 = damaged.iter().filter_map(|l| l.seconds).sum();
+        let at = damaged
+            .iter()
+            .filter_map(|l| Some((l.from?, l.to?)))
+            .map(|(a, b)| format!("{}–{}", clock(a), clock(b)))
+            .collect::<Vec<_>>();
+        let what = if damaged.iter().all(|l| l.audio_only) {
+            "sound"
+        } else {
+            "video"
+        };
+        let mut line = format!(
+            "The repair also found damaged data inside the file: {} of {what} could not be read",
+            seconds_text(secs)
+        );
+        if !at.is_empty() {
+            line.push_str(&format!(" ({})", at.join(", ")));
+        }
+        line.push_str(" and was left out.");
+        if !detail.explanation.contains(&line) {
+            if !detail.explanation.is_empty() {
+                detail.explanation.push(' ');
+            }
+            detail.explanation.push_str(&line);
+        }
+    }
+    let cut = o
+        .lost
+        .iter()
+        .any(|l| l.kind == LossKind::Cutoff && !l.audio_only);
+    let cut_tag = detail
+        .tags
+        .iter()
+        .any(|t| t == "Cut off before saving" || t == "Incomplete copy" || t == ENDS);
+    if cut && !cut_tag {
+        detail
+            .tags
+            .insert(1.min(detail.tags.len()), ENDS.to_string());
+    }
+}
+
+/// "0:07", "1:02:03", or "0.33 s" below ten seconds.
+fn clock(s: f64) -> String {
+    if s < 10.0 {
+        return format!("{s:.2} s");
+    }
+    let t = s.round() as u64;
+    let (h, m, sec) = (t / 3600, (t / 60) % 60, t % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{sec:02}")
+    } else {
+        format!("{m}:{sec:02}")
+    }
+}
+
+/// "0.1 s", "4 s", "2 min 5 s".
+fn seconds_text(s: f64) -> String {
+    if s < 10.0 {
+        format!("{:.1} s", s.max(0.1))
+    } else if s < 60.0 {
+        format!("{} s", s.round())
+    } else {
+        let t = s.round() as u64;
+        format!("{} min {} s", t / 60, t % 60)
+    }
 }
 
 fn protocol_kind(k: LossKind) -> job_protocol::LossKind {
@@ -2121,6 +2210,51 @@ fn spans(o: &FixOutcome) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repair_found_damage_is_added_to_the_diagnosis() {
+        // A GoPro file with no index and 1 MiB of zeros in the middle: the quick read says
+        // "Cut off before saving", the repair loses 0.33–0.46 s.
+        let o = FixOutcome {
+            result: "repaired",
+            output: None,
+            quality: None,
+            headline: String::new(),
+            recovered_seconds: Some(0.63),
+            expected_seconds: Some(0.75),
+            video_frames: Some(38),
+            lost: vec![crate::engine::general::LostView {
+                message: "damaged".into(),
+                seconds: Some(0.117),
+                from: Some(0.334),
+                to: Some(0.451),
+                held: false,
+                kind: LossKind::Damaged,
+                audio_only: false,
+            }],
+            left_out: Vec::new(),
+            decode_errors: None,
+            previews: Vec::new(),
+            attempts: Vec::new(),
+            summary: Vec::new(),
+            error: None,
+            details: String::new(),
+        };
+        let mut d = blank_detail(&rec(1, Status::Partly));
+        d.tags = vec!["Cut off before saving".into(), "A clip helps".into()];
+        d.explanation = "This recording was cut off before the camera finished saving it.".into();
+        reconcile_diagnosis(&o, &mut d);
+        reconcile_diagnosis(&o, &mut d);
+        assert_eq!(
+            d.tags,
+            vec!["Cut off before saving", "Damage mid-file", "A clip helps"]
+        );
+        assert!(d.explanation.ends_with(
+            "The repair also found damaged data inside the file: 0.1 s of video could not be \
+             read (0.33 s–0.45 s) and was left out."
+        ));
+        assert_eq!(d.explanation.matches("The repair also").count(), 1);
+    }
 
     fn rec(id: FileId, status: Status) -> FileRec {
         FileRec {

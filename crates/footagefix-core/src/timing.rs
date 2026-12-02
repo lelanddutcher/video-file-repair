@@ -25,14 +25,24 @@ pub struct VideoTiming {
 
 /// Computes keyframes and composition offsets for frames listed in decode order.
 ///
-/// Keyframes are IDR/BLA pictures, plus CRA pictures that no RASL picture follows. A CRA with
-/// RASL leading pictures is not a clean seek point (those pictures reference frames before
-/// the CRA), and Canon's own files do not list it in `stss` either.
+/// Keyframes are IDR/BLA pictures and CRA pictures, by [`cra_policy`] rules:
+///
+/// - When IDR or BLA pictures recur after the first frame, those are the seek points. A CRA
+///   then counts only when no RASL picture follows it: a CRA with RASL leading pictures is not
+///   a clean seek point (they reference frames before the CRA), and Canon and Panasonic do
+///   not list it in `stss`.
+/// - When no IDR or BLA picture follows the first frame, every CRA counts, with or without
+///   RASL pictures. Apple (every iPhone) and Nikon encode this way and list each CRA in
+///   `stss`, as ISO/IEC 14496-15 allows (an IRAP picture is a sync sample). Leaving them out
+///   gives a file with one keyframe, which players cannot seek in.
 pub fn video_timing(frames: &[FrameInfo]) -> VideoTiming {
+    let all_cra = cra_policy(frames);
     let sync_samples: Vec<u32> = frames
         .iter()
         .enumerate()
-        .filter(|&(i, f)| f.sync || (f.cra && !frames.get(i + 1).is_some_and(|n| n.rasl)))
+        .filter(|&(i, f)| {
+            f.sync || (f.cra && (all_cra || !frames.get(i + 1).is_some_and(|n| n.rasl)))
+        })
         .map(|(i, _)| i as u32 + 1)
         .collect();
 
@@ -64,6 +74,12 @@ pub fn video_timing(frames: &[FrameInfo]) -> VideoTiming {
     }
 }
 
+/// True when every CRA picture is a seek point: no IDR or BLA picture follows the first frame,
+/// so the CRA pictures are the only random access points the encoder wrote.
+pub fn cra_policy(frames: &[FrameInfo]) -> bool {
+    frames.iter().any(|f| f.cra) && !frames.iter().skip(1).any(|f| f.sync)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,9 +104,38 @@ mod tests {
             order: (0, poc),
             ..Default::default()
         };
-        // IDR, P, CRA + RASL, CRA without leading pictures.
-        let t = video_timing(&[f(true, 0), f(false, 1), cra(4), rasl(3), cra(5)]);
-        assert_eq!(t.sync_samples, vec![1, 5]);
+        // IDR, P, CRA + RASL, CRA without leading pictures, IDR: IDR pictures recur, so
+        // they are the seek points (Canon, Panasonic).
+        let t = video_timing(&[f(true, 0), f(false, 1), cra(4), rasl(3), cra(5), f(true, 0)]);
+        assert_eq!(t.sync_samples, vec![1, 5, 6]);
+    }
+
+    #[test]
+    fn cra_with_rasl_is_a_keyframe_when_no_idr_recurs() {
+        // iPhone HEVC: one IDR, then a CRA followed by RASL pictures about once a second.
+        let cra = |poc| FrameInfo {
+            cra: true,
+            order: (0, poc),
+            ..Default::default()
+        };
+        let rasl = |poc| FrameInfo {
+            rasl: true,
+            order: (0, poc),
+            ..Default::default()
+        };
+        let t = video_timing(&[
+            f(true, 0),
+            f(false, 1),
+            f(false, 2),
+            cra(6),
+            rasl(4),
+            rasl(3),
+            rasl(5),
+            f(false, 7),
+            cra(10),
+            rasl(9),
+        ]);
+        assert_eq!(t.sync_samples, vec![1, 4, 9]);
     }
 
     #[test]

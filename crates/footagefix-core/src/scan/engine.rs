@@ -84,6 +84,8 @@ pub struct Engine<'a, 'p> {
     layout: Option<&'a LayoutModel>,
     video: Option<(usize, VideoWalker)>,
     aac_prev: Vec<Option<FrameStart>>,
+    /// Per track: sizes of the last accepted AAC frames ([`AAC_RECENT`] at most).
+    aac_recent: Vec<std::collections::VecDeque<u32>>,
     tmcd_last: Vec<Option<u32>>,
     out: ScanOutput,
     orders: Vec<Option<(u32, i64)>>,
@@ -114,6 +116,9 @@ pub struct Engine<'a, 'p> {
     verify_memo: std::collections::HashMap<(u64, usize), (bool, u32)>,
 }
 
+/// AAC frames remembered per track for the running median frame size.
+const AAC_RECENT: usize = 64;
+
 fn io_err(e: io::Error) -> Error {
     Error::io("cannot read the recording", e)
 }
@@ -139,6 +144,7 @@ impl<'a, 'p> Engine<'a, 'p> {
             layout,
             video,
             aac_prev: vec![None; n],
+            aac_recent: vec![std::collections::VecDeque::new(); n],
             tmcd_last: vec![None; n],
             out: ScanOutput::default(),
             orders: Vec::new(),
@@ -484,6 +490,13 @@ impl<'a, 'p> Engine<'a, 'p> {
         }
         if p.aac_last.is_some() {
             self.aac_prev[p.track] = p.aac_last;
+            let r = &mut self.aac_recent[p.track];
+            for &(_, size) in &p.samples {
+                if r.len() == AAC_RECENT {
+                    r.pop_front();
+                }
+                r.push_back(size);
+            }
         }
         if matches!(self.kinds[p.track], ScanKind::Pcm { .. }) && !self.pcm_heard[p.track] {
             let n = (p.end - p.start).min(4096) as usize;
@@ -819,9 +832,10 @@ impl<'a, 'p> Engine<'a, 'p> {
             let prev = frames.last().map(|f| f.2);
             let info = aac::check_start(&head, cfg)
                 .filter(|i| prev.is_none_or(|pr| aac::continuity(&pr, i) > -10));
+            let running = self.aac_running(t, &frames);
             let found = match info {
                 Some(info) => self
-                    .aac_frame_end(t, p, &info, max, cfg, resume)?
+                    .aac_frame_end(t, p, &info, max, cfg, resume, running)?
                     .map(|e| (info, e)),
                 None => None,
             };
@@ -866,6 +880,7 @@ impl<'a, 'p> Engine<'a, 'p> {
         if frames.is_empty() {
             return Ok(Vec::new());
         }
+        let frames = self.aac_resplit(t, cfg, frames)?;
         let mut frames: Vec<(u64, u32, FrameStart)> = frames
             .into_iter()
             .map(|(a, b, i)| (a, (b - a) as u32, i))
@@ -980,8 +995,116 @@ impl<'a, 'p> Engine<'a, 'p> {
         frames[..n].iter().map(|f| f.1 as f64).sum::<f64>() / n as f64
     }
 
+    /// Splits again a frame that is oversized for the stream, together with the frame before
+    /// it. A chance boundary inside a frame often makes the next "frame" swallow the rest of it
+    /// and the frames after (281 + 323 + 322 bytes read as 215 + 711). Every split of the pair's
+    /// bytes at a valid end followed by a valid frame start is scored by how far each frame's
+    /// size is from the running median (squared log ratio); a split that costs less than half
+    /// of the found one replaces it.
+    fn aac_resplit(
+        &mut self,
+        t: usize,
+        cfg: &AacConfig,
+        frames: Vec<(u64, u64, FrameStart)>,
+    ) -> io::Result<Vec<(u64, u64, FrameStart)>> {
+        let Some(m) = self.aac_running(t, &frames) else {
+            return Ok(frames);
+        };
+        let cost = |n: u64| ((n.max(1) as f64) / m).ln().powi(2);
+        let mut out: Vec<(u64, u64, FrameStart)> = Vec::with_capacity(frames.len());
+        for f in frames {
+            let n = f.1 - f.0;
+            let Some(prev) = out.last().copied().filter(|_| n as f64 > m * 1.5) else {
+                out.push(f);
+                continue;
+            };
+            let (a, b) = (prev.0, f.1);
+            let len = (b - a) as usize;
+            if len > 8 * m as usize + 64 {
+                out.push(f);
+                continue;
+            }
+            let buf = self.w.get(a, len + 96)?.to_vec();
+            // Positions where a frame may start: the pair's start and every valid end that a
+            // valid frame start follows.
+            let mut pos: Vec<(usize, Option<FrameStart>)> = vec![(0, Some(prev.2))];
+            for i in 2..len {
+                if aac::end_ok(buf[i - 2], buf[i - 1]) {
+                    if let Some(st) = aac::check_start(&buf[i..], cfg) {
+                        pos.push((i, Some(st)));
+                    }
+                }
+            }
+            pos.push((len, None));
+            // Least cost to reach each position, and from where.
+            let k = pos.len();
+            let mut best = vec![(f64::INFINITY, usize::MAX); k];
+            best[0] = (0.0, usize::MAX);
+            for j in 1..k {
+                for i in 0..j {
+                    let size = (pos[j].0 - pos[i].0) as u64;
+                    if best[i].0.is_infinite() || (size as f64) < m / 4.0 || size as f64 > m * 2.0 {
+                        continue;
+                    }
+                    // Each frame must continue the one before it.
+                    if let (Some(x), Some(y)) = (pos[i].1, pos[j].1) {
+                        if aac::continuity(&x, &y) < 3 {
+                            continue;
+                        }
+                    }
+                    let c = best[i].0 + cost(size);
+                    if c < best[j].0 {
+                        best[j] = (c, i);
+                    }
+                }
+            }
+            let found = cost(prev.1 - prev.0) + cost(n);
+            if best[k - 1].0 < found / 2.0 {
+                let mut path = vec![k - 1];
+                while let Some(&j) = path.last() {
+                    if best[j].1 == usize::MAX {
+                        break;
+                    }
+                    path.push(best[j].1);
+                }
+                path.reverse();
+                out.pop();
+                for w in path.windows(2) {
+                    let (i, j) = (w[0], w[1]);
+                    let st = pos[i].1.unwrap_or(prev.2);
+                    out.push((a + pos[i].0 as u64, a + pos[j].0 as u64, st));
+                }
+            } else {
+                out.push(f);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The median size of the last [`AAC_RECENT`] frames of track `t`, from earlier chunks and
+    /// the chain being built. `None` with fewer than 16 frames.
+    fn aac_running(&self, t: usize, chain: &[(u64, u64, FrameStart)]) -> Option<f64> {
+        let mut v: Vec<u32> = self.aac_recent[t].iter().copied().collect();
+        v.extend(chain.iter().map(|f| (f.1 - f.0) as u32));
+        if v.len() > AAC_RECENT {
+            v.drain(..v.len() - AAC_RECENT);
+        }
+        if v.len() < 16 {
+            return None;
+        }
+        v.sort_unstable();
+        Some(v[v.len() / 2] as f64)
+    }
+
     /// Finds where the AAC frame starting at `p` ends. Returns the end and what follows it
     /// (`Open` = another frame of the same stream).
+    ///
+    /// `running` is the median size of recent frames ([`Engine::aac_running`]). A frame end
+    /// found below a quarter of it is often a chance match: the end marker and a valid frame
+    /// start both occur by chance inside a frame about once in several thousand frames. The
+    /// search then goes on to twice the median, and an end that is also confirmed and is
+    /// within half to twice the median wins.
+    #[allow(clippy::too_many_arguments)]
     fn aac_frame_end(
         &mut self,
         t: usize,
@@ -990,6 +1113,7 @@ impl<'a, 'p> Engine<'a, 'p> {
         max: u64,
         cfg: &AacConfig,
         resume: u64,
+        running: Option<f64>,
     ) -> io::Result<Option<(u64, Ending)>> {
         let hi = (p + max).min(self.limit);
         let lo = (p + self.aac_min_size(t)).max(resume);
@@ -1044,6 +1168,15 @@ impl<'a, 'p> Engine<'a, 'p> {
         }
         let mut fallback: Option<(u64, Ending)> = None;
         let mut gap_end: Option<(u64, Ending)> = None;
+        // A confirmed end that is suspiciously small for the stream (see above).
+        let mut early: Option<(u64, Ending)> = None;
+        let ordinary = |q: u64| {
+            running.is_none_or(|m| {
+                let n = (q - p) as f64;
+                n >= m / 2.0 && n <= m * 2.0
+            })
+        };
+        let tiny = |q: u64| running.is_some_and(|m| ((q - p) as f64) < m / 4.0);
         // A rate-controlled stream: every confirmed end is collected and the one whose frame
         // size is closest to the reference's mean wins (a chance boundary early inside a
         // frame is confirmed by a chance frame start just as well).
@@ -1058,6 +1191,11 @@ impl<'a, 'p> Engine<'a, 'p> {
                 .copied()
         };
         for q in lo..=hi {
+            if let (Some(e), Some(m)) = (early, running) {
+                if (q - p) as f64 > m * 2.0 {
+                    return Ok(Some(e));
+                }
+            }
             let i = (q - p) as usize;
             if i < 2 || i > buf.len() || !aac::end_ok(buf[i - 2], buf[i - 1]) {
                 continue;
@@ -1084,6 +1222,9 @@ impl<'a, 'p> Engine<'a, 'p> {
                 None
             };
             if let Some(ev) = structural {
+                if let Some(e) = early.filter(|_| !ordinary(q)) {
+                    return Ok(Some(e));
+                }
                 return Ok(match mean {
                     Some(m) => {
                         confirmed.push((q, ev));
@@ -1096,6 +1237,16 @@ impl<'a, 'p> Engine<'a, 'p> {
                 if aac::continuity(info, &next) >= 3 {
                     if mean.is_some() {
                         confirmed.push((q, Ending::Open));
+                        continue;
+                    }
+                    if early.is_some() {
+                        if ordinary(q) {
+                            return Ok(Some((q, Ending::Open)));
+                        }
+                        continue;
+                    }
+                    if tiny(q) {
+                        early = Some((q, Ending::Open));
                         continue;
                     }
                     return Ok(Some((q, Ending::Open)));
@@ -1125,6 +1276,9 @@ impl<'a, 'p> Engine<'a, 'p> {
         }
         if let (Some(m), false) = (mean, confirmed.is_empty()) {
             return Ok(pick(&confirmed, m));
+        }
+        if early.is_some() {
+            return Ok(early);
         }
         if gap_end.is_some() {
             return Ok(gap_end);
@@ -2135,7 +2289,10 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             // CRA pictures count as keyframes only when no RASL picture (which needs pictures
             // before the CRA) follows, unless the caller or the reference said otherwise.
+            // When no IDR or BLA picture follows the first frame, the CRA pictures are the only
+            // seek points and all count (Apple, Nikon; see `timing::video_timing`).
             if v.cra_pending() {
+                let idr_later = self.vtypes.iter().skip(1).any(|t| matches!(t, 16..=20));
                 for k in 0..self.vtypes.len() {
                     if self.vtypes[k] != 21 {
                         continue;
@@ -2144,7 +2301,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                         .iter()
                         .take_while(|&&t| matches!(t, 6..=9))
                         .any(|&t| t == 8 || t == 9);
-                    self.out.samples[idx[k]].keyframe = !rasl;
+                    self.out.samples[idx[k]].keyframe = !rasl || !idr_later;
                 }
             }
             let frames = idx.len();
