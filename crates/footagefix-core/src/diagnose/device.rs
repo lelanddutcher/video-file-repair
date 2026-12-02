@@ -132,6 +132,78 @@ fn gopro_model(firm: &str) -> Option<&'static str> {
         .map(|(_, m)| *m)
 }
 
+/// The firmware string in GoPro's `GPRO` block, which GoPro cameras write at the start of the
+/// media data: `GPRO`, 4 bytes, then the firmware ("HD6.01.02.01.00").
+fn gpro_firmware(head: &[u8]) -> Option<String> {
+    let h = &head[..head.len().min(64 << 10)];
+    let i = super::probe::find(h, b"mdatGPRO")? + 8;
+    let body = h.get(i + 4..h.len().min(i + 4 + 32))?;
+    let n = body
+        .iter()
+        .position(|&b| !(b.is_ascii_alphanumeric() || b == b'.'))
+        .unwrap_or(body.len());
+    let f = std::str::from_utf8(&body[..n]).ok()?;
+    (f.len() >= 6 && f.starts_with('H')).then(|| f.to_string())
+}
+
+/// The brands of a file's `ftyp` box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FtypBrands {
+    pub major: [u8; 4],
+    pub minor: u32,
+    /// Compatible brands, without the zero padding some cameras write.
+    pub compatible: Vec<[u8; 4]>,
+}
+
+/// Reads the `ftyp` box at the start of `buf` (a box with its header, or the file's first
+/// bytes).
+pub fn ftyp_brands(buf: &[u8]) -> Option<FtypBrands> {
+    if buf.get(4..8)? != b"ftyp" {
+        return None;
+    }
+    let size = u32::from_be_bytes(buf.get(0..4)?.try_into().ok()?) as usize;
+    let body = buf.get(8..size.min(buf.len()).max(8))?;
+    let major: [u8; 4] = body.get(0..4)?.try_into().ok()?;
+    let minor = u32::from_be_bytes(body.get(4..8)?.try_into().ok()?);
+    let compatible = body
+        .get(8..)
+        .unwrap_or(&[])
+        .chunks_exact(4)
+        .filter(|c| c.iter().any(|&b| b != 0))
+        .filter_map(|c| c.try_into().ok())
+        .collect();
+    Some(FtypBrands {
+        major,
+        minor,
+        compatible,
+    })
+}
+
+/// A file type signature for matching files from one camera: the `ftyp` brands and minor
+/// version ("qt  /20140200/qt  "). Cameras write a date or firmware code as the minor version,
+/// so two files with the same distinctive signature very likely come from the same camera
+/// model. `None` when the signature is one many devices share (an ISO brand with a zero or
+/// default minor version and only standard compatible brands): it says nothing.
+pub fn ftyp_signature(buf: &[u8]) -> Option<String> {
+    const COMMON: [&[u8; 4]; 14] = [
+        b"qt  ", b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"hvc1",
+        b"M4V ", b"3gp4", b"3gp5", b"MSNV",
+    ];
+    let b = ftyp_brands(buf)?;
+    let vendor = |x: &[u8; 4]| !COMMON.contains(&x);
+    let dated = (b.minor >> 24) == 0x20;
+    if !dated && !vendor(&b.major) && !b.compatible.iter().any(vendor) {
+        return None;
+    }
+    let s = |x: &[u8; 4]| String::from_utf8_lossy(x).into_owned();
+    Some(format!(
+        "{}/{:08x}/{}",
+        s(&b.major),
+        b.minor,
+        b.compatible.iter().map(s).collect::<Vec<_>>().join(",")
+    ))
+}
+
 /// Facts gathered from the boxes.
 #[derive(Debug, Default)]
 struct Tags {
@@ -416,6 +488,34 @@ pub fn identify(moov: &[u8], head: &[u8], tail: &[u8]) -> Device {
             }
         }
     }
+    // GoPro: a `GPRO` block at the start of the media data holds the firmware too. It
+    // survives when the index is gone.
+    if d.model.is_none() {
+        if let Some(f) = gpro_firmware(head) {
+            if let Some(m) = gopro_model(&f) {
+                d.make.get_or_insert_with(|| "GoPro".into());
+                d.model = Some(m.into());
+                d.evidence.push(format!(
+                    "GoPro firmware \"{f}\" (GPRO block in the media data)"
+                ));
+            }
+        }
+    }
+    // Compatible brands in `ftyp` that only one maker writes.
+    if d.make.is_none() {
+        if let Some(b) = ftyp_brands(head) {
+            for (brand, make) in [(b"CAEP", "Canon"), (b"niko", "Nikon")] {
+                if b.compatible.iter().any(|c| c == brand) {
+                    d.make = Some(make.into());
+                    d.evidence.push(format!(
+                        "ftyp compatible brand \"{}\"",
+                        String::from_utf8_lossy(brand)
+                    ));
+                    break;
+                }
+            }
+        }
+    }
     // MXF: the Identification set names the company and the product that wrote the file.
     if d.make.is_none() && head.len() >= 16 && head[..4] == [0x06, 0x0e, 0x2b, 0x34] {
         let h = &head[..head.len().min(256 << 10)];
@@ -552,6 +652,38 @@ mod tests {
         v.extend_from_slice(&[0x15, 0xc7]);
         v.extend_from_slice(s.as_bytes());
         v
+    }
+
+    #[test]
+    fn gopro_firmware_in_the_media_data_names_the_model() {
+        // A GoPro file whose index is gone: ftyp, then mdat starting with the GPRO block.
+        let mut head = bx(b"ftyp", b"mp41\x20\x13\x10\x18mp41");
+        head.extend_from_slice(&[0, 0x7a, 0xde, 0x08]);
+        head.extend_from_slice(b"mdatGPRO0\x02\0\0HD6.01.02.01.00LAJ7052616600");
+        let d = identify(&[], &head, &[]);
+        assert_eq!(d.name().as_deref(), Some("GoPro HERO6 Black"));
+    }
+
+    #[test]
+    fn ftyp_brands_name_the_maker_and_sign_the_camera() {
+        let nikon = bx(b"ftyp", b"qt  \x20\x16\x09\0qt  niko");
+        assert_eq!(
+            identify(&[], &nikon, &[]).name().as_deref(),
+            Some("Nikon camera")
+        );
+        assert_eq!(
+            ftyp_signature(&nikon).as_deref(),
+            Some("qt  /20160900/qt  ,niko")
+        );
+        // DJI pads its compatible brands with zeros; the date still signs it.
+        let dji = bx(b"ftyp", b"qt  \x20\x14\x02\0qt  \0\0\0\0\0\0\0\0");
+        assert_eq!(ftyp_signature(&dji).as_deref(), Some("qt  /20140200/qt  "));
+        // Apple and plain ISO files share their brands: no signature.
+        assert_eq!(ftyp_signature(&bx(b"ftyp", b"qt  \0\0\0\0qt  ")), None);
+        assert_eq!(
+            ftyp_signature(&bx(b"ftyp", b"isom\0\0\x02\0isomiso2mp41")),
+            None
+        );
     }
 
     #[test]

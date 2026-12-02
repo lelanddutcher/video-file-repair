@@ -130,6 +130,35 @@ pub fn adopt_from_siblings(members: &[Member<'_>]) -> Vec<Option<String>> {
     out
 }
 
+/// For files that share one file type signature anywhere in the job, the camera each file
+/// with only a maker (or none) takes: the one model the named files agree on.
+///
+/// `owns` are the files' own groups. A named file ("Canon EOS 70D") lends its name to a
+/// maker-only file of the same maker ("Canon camera") or to an unknown one; two different
+/// models with the signature leave every file as it is.
+pub fn adopt_by_signature(owns: &[&str]) -> Vec<Option<String>> {
+    use std::collections::BTreeSet;
+    let named: BTreeSet<&str> = owns
+        .iter()
+        .copied()
+        .filter(|o| !is_generic(o) && !o.starts_with("Exported"))
+        .collect();
+    let one = (named.len() == 1).then(|| *named.iter().next().expect("one"));
+    owns.iter()
+        .map(|own| {
+            let cam = one?;
+            if !is_generic(own) {
+                return None;
+            }
+            let maker = own.trim_end_matches(" camera").trim_end_matches(" device");
+            let fits = is_unknown(own)
+                || cam.starts_with(maker)
+                || maker == "Apple" && cam.starts_with("iP");
+            fits.then(|| cam.to_string())
+        })
+        .collect()
+}
+
 /// Shortens the engine's longer names for a list column.
 fn tidy(name: &str) -> String {
     if name.starts_with("Apple device") {
@@ -201,6 +230,26 @@ pub(crate) fn from_names(path: &Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_model_with_the_signature_names_the_maker_only_files() {
+        let got = adopt_by_signature(&["Canon EOS 70D", "Canon camera", "Unknown camera"]);
+        assert_eq!(
+            got,
+            vec![
+                None,
+                Some("Canon EOS 70D".to_string()),
+                Some("Canon EOS 70D".to_string())
+            ]
+        );
+        // Another maker's generic name is not overruled.
+        assert_eq!(adopt_by_signature(&["DJI FC330", "Nikon camera"])[1], None);
+        // Two models with one signature: nothing changes.
+        assert_eq!(
+            adopt_by_signature(&["GoPro HERO5 Black", "GoPro HERO6 Black", "GoPro camera"]),
+            vec![None, None, None]
+        );
+    }
+
     use super::*;
 
     fn group(p: &str) -> String {

@@ -146,6 +146,8 @@ mod tests {
             mode: None,
             sound: None,
             sibling_camera: None,
+            signature: None,
+            job_camera: None,
         }
     }
 
