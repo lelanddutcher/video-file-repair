@@ -42,9 +42,12 @@ ignore = "0.4"
 # Low-priority worker threads (job/priority.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# The Sparkle bridge (updater.rs): Objective-C messages to Sparkle.framework.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_System_Threading", "Win32_System_Power"] }
+windows-sys = { version = "0.59", features = ["Win32_System_Threading", "Win32_System_Power", "Win32_System_LibraryLoader", "Win32_Foundation"] }
 
 [dev-dependencies]
 tempfile.workspace = true

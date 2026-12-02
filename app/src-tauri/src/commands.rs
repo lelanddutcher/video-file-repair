@@ -139,6 +139,18 @@ pub fn app_info(app: AppHandle) -> AppInfo {
     }
 }
 
+/// True when this build can check for updates (an installed release, not a development build).
+#[tauri::command]
+pub fn update_available() -> bool {
+    crate::updater::available()
+}
+
+/// "Check for updates…" in Settings: the updater checks now and shows its own window.
+#[tauri::command]
+pub fn update_check(app: AppHandle) {
+    crate::updater::check_now(&app);
+}
+
 /// Licenses of the programs that ship with the app (FFmpeg, dav1d), for the About section.
 #[tauri::command]
 pub fn third_party_notices() -> &'static str {

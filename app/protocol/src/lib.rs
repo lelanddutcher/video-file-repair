@@ -305,6 +305,8 @@ pub struct Settings {
     pub notify: bool,
     /// The preview cache's size limit in megabytes (frames and waveforms of repaired files).
     pub preview_cache_mb: u32,
+    /// Look for a new version once a day (the app's only network request).
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -316,6 +318,7 @@ impl Default for Settings {
             keep_awake: true,
             notify: true,
             preview_cache_mb: 500,
+            check_updates: true,
         }
     }
 }

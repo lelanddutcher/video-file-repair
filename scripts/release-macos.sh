@@ -42,13 +42,19 @@ if [ ! -x "$SIDECARS/ffmpeg-$TARGET" ] || [ ! -x "$SIDECARS/ffprobe-$TARGET" ]; 
   "$ROOT/scripts/build-ffmpeg.sh" "$TARGET"
 fi
 
+step "Stage Sparkle.framework (the updater), signed with $IDENTITY"
+# Sparkle's helpers (Autoupdate, Updater.app, the XPC services) must carry our Developer ID and
+# the hardened runtime, or notarization fails. Tauri then signs the framework itself again.
+"$ROOT/scripts/fetch-updater.sh" mac "$ROOT/app/src-tauri/vendor" "$IDENTITY"
+
 step "Build and sign FootageFix $VERSION ($IDENTITY)"
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 (cd "$ROOT/app" && npm ci --silent)
 # CI=true skips Finder's DMG layout script, which needs an automation permission.
 # tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars.
 (cd "$ROOT/app" && APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
-  cargo tauri build --target "$TARGET" --config src-tauri/tauri.ffmpeg.conf.json)
+  cargo tauri build --target "$TARGET" --config src-tauri/tauri.ffmpeg.conf.json \
+    --config src-tauri/tauri.sparkle.conf.json)
 
 APP="$BUNDLE/macos/FootageFix.app"
 DMG="$(ls "$BUNDLE"/dmg/FootageFix_*.dmg | head -1)"
@@ -67,6 +73,17 @@ for bin in ffmpeg ffprobe; do
     { echo "$bin is not signed by the app's team ($TEAM)" >&2; exit 1; }
   ARCHS="$(lipo -archs "$SIDE")"
   [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] || { echo "$bin is not universal" >&2; exit 1; }
+done
+# The updater: present, and every helper signed by the app's team with the hardened runtime.
+FW="$APP/Contents/Frameworks/Sparkle.framework"
+[ -d "$FW" ] || { echo "Sparkle.framework is missing from the app" >&2; exit 1; }
+for part in "$FW" "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" \
+  "$FW/Versions/B/XPCServices/Installer.xpc" "$FW/Versions/B/XPCServices/Downloader.xpc"; do
+  codesign --verify --strict "$part"
+  PARTINFO="$(codesign -dv "$part" 2>&1)"
+  [[ "$PARTINFO" == *"(runtime)"* ]] || { echo "$part: hardened runtime missing" >&2; exit 1; }
+  [ "$(sed -n 's/^TeamIdentifier=//p' <<<"$PARTINFO")" = "$TEAM" ] ||
+    { echo "$part is not signed by the app's team ($TEAM)" >&2; exit 1; }
 done
 codesign --verify "$DMG"
 

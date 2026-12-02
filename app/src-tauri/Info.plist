@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app's Info.plist by Tauri. Sparkle reads these keys (src/updater.rs). -->
+<plist version="1.0">
+<dict>
+  <key>SUFeedURL</key>
+  <string>https://lelanddutcher.github.io/video-file-repair/appcast.xml</string>
+  <key>SUPublicEDKey</key>
+  <string>sF/P4vq8kvjJhzQld7oCbIb89VSEI7q2YAloMNitckg=</string>
+  <key>SUEnableAutomaticChecks</key>
+  <true/>
+  <key>SUScheduledCheckInterval</key>
+  <integer>86400</integer>
+  <key>SUEnableSystemProfiling</key>
+  <false/>
+</dict>
+</plist>

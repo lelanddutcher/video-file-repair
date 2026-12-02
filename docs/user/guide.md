@@ -39,6 +39,9 @@ Windows). Changes are saved at once.
   (Windows) shows the progress.
 - **Preview cache**: how much space the preview frames and sound may use (500 MB by default),
   what they use now, and **Clear cache**.
+- **Updates**: check for a new version once a day (on by default), and **Check for updates…**.
+  The check asks GitHub for the list of versions; nothing about you or your files is sent. You
+  choose whether to install. On macOS, **Check for Updates…** is also in the FootageFix menu.
 
 ### Keyboard
 
