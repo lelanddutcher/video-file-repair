@@ -178,12 +178,87 @@ Order (least invasive first):
 | 1 | `remux` | MP4/MOV with a readable `moov` that is damaged: samples past the end of the file, 32-bit `stco` offsets that wrapped in a file over 4 GiB, `moov` after `mdat`, samples whose data the data check found damaged; or a fragmented MP4 cut inside its last fragment. | Pure Rust (`mp4/remux.rs`, `mp4/fragment.rs`): keep the `moov`, cut each track's tables to the samples inside the file and leave out damaged ones, unwrap offsets, write `co64`, copy the payload. A fragmented file keeps its complete fragments and gets its last one rebuilt. No ffmpeg. |
 | 2 | `canon_repi` | Canon `repi` index found. | Existing engine, `ReferenceSource` from the user (`File`, `Dir`) or `Auto`. |
 | 3 | `builtin_profile` | Canon `repi` found and a built-in profile may fit. | Existing engine, `ReferenceSource::Builtin`. |
-| 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs track templates from a reference clip (P2.1) and the scanner (§8). Scans `payload_offset..` the end of the data. | Scanner output → `TrackPlan`s → existing `mp4::writer`. |
+| 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
 | 5 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
 | 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
+
+### 4.1 Codec settings without a healthy clip
+
+Status: built 2026-12-01 (`feat/cutoff-settings`). Module `pipeline/settings.rs`, bank
+`bank.rs`.
+
+Most cameras keep the decoder settings of a recording (H.264/HEVC parameter sets, the audio
+configuration, the frame rate) only in the index, so a recording cut off before its index was
+written needed a healthy clip from the same camera. `settings::resolve` now finds the
+settings itself, in this order:
+
+1. **The user's clip** (`--reference`): used as given.
+2. **The file's own provisional header.** iPhones (and other AVFoundation writers) put a full
+   `moov` into the media data as a `hoov` box about 10 s into a recording. It describes this
+   recording: settings, sample layout, rotation, creation date and place. The output keeps its
+   metadata (`keep_reference_metadata`), its creation time, and its frame rate snapped to the
+   nearest standard rate within 1 % (the header covers the first seconds only).
+3. **A healthy clip nearby** (automatic mode only): the input's folder, its sibling folders,
+   and the card root (the folder above `DCIM`, `PRIVATE`, `M4ROOT`, `AVCHD`, ...), at most 400
+   clips, one per distinct set of sample entries. Never the input, hidden files, or a
+   FootageFix output (`_repaired` in the name, or inside a work folder).
+4. **The stream's own settings.** In-band VPS/SPS/PPS (renders, some drones) become an
+   `hev1`/`avc3` entry; the SPS's VUI gives the frame rate (29.97 fps when it is missing) and
+   its cropping the picture size. A ProRes frame header gives the size, chroma format and
+   frame rate. Audio is guessed from a short list (AAC 48/44.1 kHz mono/stereo, 16-bit and
+   24-bit PCM); after the scan the AAC rate that makes the sound as long as the picture wins.
+5. **The built-in profile bank** (`profiles/general.json`, 133 modes of iPhone, iPad, Mac,
+   GoPro, DJI, Sony, Insta360, Panasonic, Canon, Nikon, Fujifilm and Blackmagic). A profile is
+   a healthy original's `ftyp` and its `moov` stripped to one template per track: the sample
+   entry, timescale, mean frame duration, and the first 120 video samples' table (offsets,
+   sizes, chunks, keyframes: the camera's layout, no media). `udta`, `meta`, `uuid`, Apple
+   `mebx` tracks, times and the display matrix are removed. Built with `footagefix profiles
+   harvest-general <list.json> -o general.json`; `FOOTAGEFIX_PROFILE_BANK` names another bank
+   file.
+
+Candidates of steps 3–5 are ranked together. Each is scanned over the first 2 MiB (when there
+are more than 12) and the best are scanned over 8 MiB (at least four frames' worth for large
+ProRes frames). The rank is the video bytes the candidate's settings place in a track, then
+all bytes placed: a wrong PCM template can claim video bytes as sound, but only the right
+video settings find frames. Settings that differ only in picture size read the same, so every
+candidate within 1 % of the best is kept (up to 48). These are decoded one by one, most likely
+first (clip, then in-band, then profile; then the profile whose mean frame size is closest),
+from a small file of their first six frames (`ffmpeg::quick_errors`, 2 s, 10 s limit). The
+first that decodes without an error wins; without ffmpeg, the most likely one.
+
+The winner's source is the candidate's `settings` and the report's `settings_source`
+(`kind`: `own_index`, `user_clip`, `auto_clip`, `in_file_header`, `in_band`,
+`builtin_profile`; `detail`; `description`). `FOOTAGEFIX_SETTINGS_DEBUG` prints every
+candidate's probe to stderr.
+
+`applies()` stays cheap: `generic_scan` is applicable without a clip when a provisional header,
+in-band settings, ProRes frames or a bank profile of the payload's codec exists
+(`settings::clipless_possible`); the probing happens in `run()`.
+
+### 4.2 Sound in step with the picture
+
+`pipeline/audiofit.rs`, called by `generic::build_output`. A scan finds samples, not times:
+each rebuilt audio track starts at 0. Two things then break sync in a cut-off file:
+
+- **Sound lost at the start.** Writers keep the sound ahead of the picture in the file (an
+  iPhone writes the first 2 s of sound before the first frame, then stays about 1.5 s ahead).
+  When the start is damaged, that sound is gone and the rest plays early.
+- **Uneven ends.** At a cut, sound written ahead runs past the last frame, or the picture runs
+  past the last sound written.
+
+`fit_audio` measures the lead: for every sound chunk but the first, its time minus the time of
+the next picture chunk in the file; the median when at least three chunks agree within 0.25 s.
+It compares the reference's lead (the camera's habit, from its sample table) with the scan's.
+A difference of 0.1–30 s is sound lost at the start: silence takes its place (a loss in the
+report), or, when the picture lost more, the sound before the first frame is left out. Then
+every audio track ends at the last frame: cut, or filled with silence (PCM zeros after the
+payload, or a silent AAC-LC frame for one or two channels; a loss in the report).
+
+Frames before the first keyframe need a picture that is gone (a damaged start): they are left
+out (`generic::drop_before_first_keyframe`) instead of decoding with errors.
 
 Runner rules:
 

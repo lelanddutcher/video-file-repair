@@ -19,9 +19,11 @@ and the next begins. This is the most common kind of broken video by far (see
 `docs/research/video-repair-market.md`).
 
 The scanner reads such an `mdat` and finds every sample again. It runs automatically as one
-strategy of the repair pipeline; the user only supplies the broken file and, when FootageFix has
-no built-in profile for the device, one healthy clip recorded in the same mode (the
-*reference*).
+strategy of the repair pipeline; the user only supplies the broken file. The track templates
+(the *reference*) come from the user's healthy clip, the recording's own provisional header,
+a clip found nearby, the stream's own parameter sets, or a built-in profile
+(`pipeline.md` §4.1). A built-in profile carries the start of its clip's sample table, so the
+scanner learns the camera's layout from it as from a clip.
 
 What should happen: every sample of every track is found with its exact offset and size, no
 byte of one track is given to another, and bytes that belong to no track are reported.
