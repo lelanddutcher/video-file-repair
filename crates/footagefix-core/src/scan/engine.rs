@@ -41,6 +41,9 @@ const DJI_READ: usize = 256 << 10;
 /// Most protobuf record fields in one run.
 const DJI_MAX_FIELDS: usize = 64;
 
+/// Where a PCM chunk ends and why, when it ends here.
+type PcmEnd = Option<(u64, Ending)>;
+
 /// How an audio chunk ended.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ending {
@@ -107,12 +110,10 @@ pub struct Engine<'a, 'p> {
     started: std::time::Instant,
     /// [`Engine::pcm_window`] results by (track, from, to, alignment); cleared when a
     /// sample is kept.
-    pcm_window_memo: std::collections::HashMap<(usize, u64, u64, u64), Option<(u64, Ending)>>,
+    pcm_window_memo: std::collections::HashMap<(usize, u64, u64, u64), PcmEnd>,
     /// [`Engine::pcm_block`] results by (track, position, length, first block); cleared when
     /// a sample is kept.
-    #[allow(clippy::type_complexity)]
-    pcm_block_memo:
-        std::collections::HashMap<(usize, u64, u64, bool), (bool, Option<(u64, Ending)>)>,
+    pcm_block_memo: std::collections::HashMap<(usize, u64, u64, bool), (bool, PcmEnd)>,
     /// Per track: bytes and chunks recognized but left unassigned (samples that cannot be
     /// split: APAC, variable-rate Opus).
     opaque: Vec<(u64, u32)>,
