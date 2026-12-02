@@ -11,6 +11,7 @@ use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::clipslot::ClipWell;
 use crate::icons::{self, icon};
 use crate::model::{self, GroupHead, HEAD_H, Item, SortKey, cycle_sort};
 use crate::store::Store;
@@ -95,13 +96,13 @@ pub fn List() -> impl IntoView {
             <div class="vs" style=move || format!("height:{}px", d.layout.with(|l| l.total))>
                 <For
                     each=move || visible.get()
-                    key=|(i, top, _, item)| (*i, *top as i64, match item { Item::Row(id) => *id as i64, Item::Group(g) => -(g.count as i64) - 1, Item::Band(id) => -(*id as i64) - 1_000_000 })
+                    key=|(i, top, _, item)| (*i, *top as i64, item.key())
                     children=move |(_, top, h, item)| {
                         let style = format!("top:{top}px;height:{h}px");
                         match item {
                             Item::Row(id) => view! { <div class="vi" style=style><Row id=id/></div> }.into_any(),
                             Item::Group(g) => view! { <div class="vi" style=style><Group head=g/></div> }.into_any(),
-                            Item::Band(_) => ().into_any(),
+                            Item::Band(_) | Item::Wall { .. } => ().into_any(),
                         }
                     }
                 />
@@ -120,11 +121,19 @@ fn Row(id: FileId) -> impl IntoView {
     let Some(row) = store.row(id) else {
         return ().into_any();
     };
-    let sel = move || store.selected.get() == Some(id);
+    let d = expect_context::<Derived>();
+    let sel = move || crate::is_chosen(store, id);
     view! {
         <div class="lr" class:sel=sel
             style=move || format!("--oc:{}", icons::status_color(row.with(|r| r.status)))
-            on:click=move |_| store.selected.set(Some(id))
+            on:click=move |ev| {
+                // In the List a plain click always selects (the inspector stays open).
+                if ev.shift_key() || ev.meta_key() || ev.ctrl_key() || store.picked.with_untracked(|p| !p.is_empty()) {
+                    crate::click_row(store, d.layout, id, &ev);
+                } else {
+                    store.selected.set(Some(id));
+                }
+            }
             on:dblclick=move |_| {
                 #[derive(serde::Serialize)]
                 struct A { id: FileId }
@@ -158,17 +167,6 @@ fn Row(id: FileId) -> impl IntoView {
     .into_any()
 }
 
-#[derive(serde::Serialize)]
-struct ClipArgs {
-    camera: String,
-    clip: Option<String>,
-}
-
-#[derive(serde::Serialize)]
-struct CameraArg {
-    camera: String,
-}
-
 #[component]
 pub(crate) fn Group(head: GroupHead) -> impl IntoView {
     let store = expect_context::<Store>();
@@ -186,45 +184,9 @@ pub(crate) fn Group(head: GroupHead) -> impl IntoView {
             }
         })
     };
-    let slot = store
-        .job
-        .with_untracked(|j| j.clips.iter().find(|c| c.camera == key).cloned());
-    let well = head.well.then(|| {
-        let n = head.needs_clip;
-        let cam = key.clone();
-        let cam2 = key.clone();
-        let suggested = slot.as_ref().and_then(|s| s.suggested.clone());
-        let use_btn = suggested.map(|path| {
-            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
-            let cam = cam.clone();
-            view! {
-                <button class="go" on:click=move |_| tauri::fire("job_set_clip", ClipArgs { camera: cam.clone(), clip: Some(path.clone()) })>
-                    {icon(icons::PLUS, "")}"Use"<span>{name}</span>
-                </button>
-            }
-        });
-        let chosen = slot.as_ref().and_then(|s| s.clip.clone());
-        match chosen {
-            Some(c) => {
-                let name = c.rsplit(['/', '\\']).next().unwrap_or(&c).to_string();
-                view! {
-                    <div class="well ok"><div class="wl">{icon(icons::FULL, "")}"Healthy clip"</div>
-                        <div class="slot"></div><span class="nm2">{name}</span>
-                        <a class="alt" on:click=move |_| tauri::fire("job_choose_clip", CameraArg { camera: cam2.clone() })>"Change"</a>
-                    </div>
-                }
-                .into_any()
-            }
-            None => view! {
-                <div class="well"><div class="wl">{icon(icons::NEEDS, "")}{format!("{n} need a healthy clip")}</div>
-                    <div class="slot"></div>
-                    {use_btn}
-                    <a class="alt" on:click=move |_| tauri::fire("job_choose_clip", CameraArg { camera: cam2.clone() })>"Choose…"</a>
-                </div>
-            }
-            .into_any(),
-        }
-    });
+    let well = head
+        .well
+        .then(|| view! { <ClipWell camera=key.clone() waiting=head.needs_clip/> });
     view! {
         <div class="gh v" style=format!("height:{}px", if head.well { model::GROUP_H + model::WELL_H } else { model::GROUP_H })>
             <div class="gt" on:click=toggle>

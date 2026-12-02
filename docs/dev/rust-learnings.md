@@ -791,3 +791,56 @@ What the M2 interface added in Rust and WebAssembly, and what it taught.
 - **JavaScript values in Rust statics.** Hatch patterns are cached in a `thread_local!` map.
   WebAssembly here is single-threaded, and a `thread_local` needs no `Send`, which a
   `CanvasPattern` (a JavaScript object) is not.
+
+## Previews, clip slots and the barcode wall (M3, 2026-12-02)
+
+What M3 added (preview frames, waveforms, healthy-clip search, multi-select, the wall) and what
+it taught.
+
+### Preview frames with a decode-only ffmpeg
+
+- **The bundled ffmpeg has two outputs: `image2pipe` and `null`.** There is no `select`, `fps`
+  or `tile` filter and no `s16le` or `wav` muxer. Two tricks cover what M3 needed:
+  - **Several frames in one run:** one input per frame (`-ss t -i file`, repeated) and one
+    output per input (`-map i:v:0 -frames:v 1 … -f image2pipe out_i.jpg`). One process start,
+    one file open per frame.
+  - **Raw sound:** `-c:a pcm_s16le -f image2pipe -` writes the PCM packets to stdout one after
+    another. `image2pipe` does not care that the stream is audio.
+- **Seek to keyframes and decode only keyframes.** `-noaccurate_seek -skip_frame nokey -threads 1`
+  per input made 8 frames of a 4K 4:2:2 10-bit HEVC file take 2 s instead of 9–12 s at
+  background priority. A strip tile does not need the exact frame.
+- **Start the child at low priority.** A thread's QoS class is not a process policy. On macOS,
+  `Command::pre_exec` with `setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)` gives ffmpeg the
+  same policy as `taskpolicy -b`; on Windows `creation_flags(IDLE_PRIORITY_CLASS |
+  CREATE_NO_WINDOW)`. `pre_exec` makes `std` fork instead of `posix_spawn`; that is fine for a
+  rare child.
+- **A custom URI scheme serves the cache.** `register_asynchronous_uri_scheme_protocol("thumb", …)`
+  answers `thumb://localhost/<key>/<i>` (macOS) and `http://thumb.localhost/<key>/<i>` (Windows)
+  from a thread. Add both to the CSP's `img-src`. The key hashes path, size and modified time,
+  so the response can be `immutable`.
+- **One cache file per result** (`<key>.thm`: a small header, then the JPEGs) makes the LRU
+  simple: the file's modified time is "last used" (`File::set_modified` on a hit), the index is
+  rebuilt from `read_dir` at start, and eviction deletes whole files down to 90 % of the cap.
+- **FNV-1a for cache keys.** `DefaultHasher` is not promised to stay the same across Rust
+  versions; a 10-line FNV is.
+
+### Leptos
+
+- **A signal belongs to the component that made it.** A row made its preview slot's signals; the
+  row scrolled away and was disposed; the slot stayed in a map, and the next read panicked
+  ("Tried to access a reactive value that has already been disposed"). Make long-lived signals
+  under the shell's `Owner` (`owner.with(|| RwSignal::new(…))`; keep `Owner::current()` from
+  the shell in a `StoredValue::new_local`).
+- **`try_set` from async work.** A waveform that arrives after its band closed must not touch a
+  disposed signal.
+- **Ask in batches.** Rows call `want(id)` / `unwant(id)` as they mount and unmount; a 60 ms
+  timer sends one `thumbs_request` and one `thumbs_cancel`. A fast scroll sends a few messages.
+- **Images on a canvas.** `HtmlImageElement` with `set_onload` (`Closure::once_into_js`, freed
+  after the call) bumps a per-file counter; the row's draw effect reads the counter and draws
+  the images that are `complete()`. Decoded images live in a capped LRU (900).
+- **`ResizeObserver` on the scrolling area**, not only `window.resize`: the inspector opening
+  narrows the area, and the wall's column count depends on it.
+- **The wall is one canvas per block of 12 lines**, not one element per file: 2,000 files are
+  about 10 canvases. Clicks map `offset_x/offset_y` back to a file.
+- **Tauri drag events carry a position** in physical pixels; divide by `devicePixelRatio`, then
+  `document.elementFromPoint` and `closest("[data-camera]")` find the clip slot under the drop.

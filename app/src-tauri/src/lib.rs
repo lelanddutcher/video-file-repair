@@ -28,6 +28,7 @@ use tauri::{Manager, WindowEvent};
 
 use commands::AppState;
 use job::JobHandle;
+use job::media::Media;
 
 /// Starts the app. Called from `main.rs`.
 pub fn run() {
@@ -35,6 +36,28 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        // Preview frames from the disk cache: `thumb://localhost/<key>/<i>` (macOS, Linux),
+        // `http://thumb.localhost/<key>/<i>` (Windows). See `job/media.rs`.
+        .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
+            let media = ctx.app_handle().state::<Media>().inner().clone();
+            let path = request.uri().path().to_string();
+            std::thread::spawn(move || {
+                let res = match media.serve(&path) {
+                    Some(jpeg) => tauri::http::Response::builder()
+                        .header("Content-Type", "image/jpeg")
+                        // The key changes when the file changes, so a frame never goes stale.
+                        .header("Cache-Control", "max-age=31536000, immutable")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(jpeg),
+                    None => tauri::http::Response::builder()
+                        .status(404)
+                        .body(Vec::new()),
+                };
+                if let Ok(r) = res {
+                    responder.respond(r);
+                }
+            });
+        })
         .setup(|app| {
             // Decode checks use the ffmpeg that ships next to the app (docs/dev/ffmpeg-bundling.md).
             engine::use_bundled_tools();
@@ -53,11 +76,19 @@ pub fn run() {
             let job_dir = std::env::var_os("FOOTAGEFIX_DEV_JOB_DIR")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| data.join("job"));
-            app.manage(JobHandle::start(
-                job_dir,
-                config.join("settings.json"),
-                fallback,
-            ));
+            let job = JobHandle::start(job_dir, config.join("settings.json"), fallback);
+            // Previews: in the cache folder; one worker only while repairs run.
+            let cache = std::env::var_os("FOOTAGEFIX_DEV_CACHE_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    paths
+                        .app_cache_dir()
+                        .unwrap_or_else(|_| std::env::temp_dir().join("FootageFix"))
+                        .join("previews")
+                });
+            let busy_job = job.clone();
+            app.manage(Media::start(cache, Box::new(move || busy_job.busy() > 0)));
+            app.manage(job);
             let window = app
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines a window labelled \"main\"");
@@ -90,6 +121,7 @@ pub fn run() {
             // job reopens paused next time.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
+                window.state::<Media>().shutdown();
                 let job = window.state::<JobHandle>().inner().clone();
                 if state.running() == 0 && job.busy() == 0 {
                     job.flush();
@@ -145,6 +177,14 @@ pub fn run() {
             job::commands::job_retry,
             job::commands::job_set_clip,
             job::commands::job_choose_clip,
+            job::commands::job_use_clip,
+            job::commands::job_retry_with_clip,
+            job::commands::thumbs_subscribe,
+            job::commands::thumbs_request,
+            job::commands::thumbs_cancel,
+            job::commands::file_waveform,
+            job::commands::reveal_many,
+            job::commands::dev_preview_stats,
             job::commands::job_clear,
             job::commands::job_export,
             job::commands::job_export_to,

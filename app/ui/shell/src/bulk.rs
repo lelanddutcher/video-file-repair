@@ -1,0 +1,86 @@
+//! The bulk bar: actions on several files picked with ⌘-click or ⇧-click, in both views.
+//! Retry, Retry with a clip, Show in Finder, Export selection, and Clear.
+
+use job_protocol::{ClipCheck, ExportFormat, FileId};
+use leptos::prelude::*;
+
+use crate::config::AppConfig;
+use crate::icons::{self, icon};
+use crate::model::thousands;
+use crate::store::Store;
+use crate::tauri;
+
+#[derive(serde::Serialize)]
+struct Ids {
+    ids: Vec<FileId>,
+}
+
+#[derive(serde::Serialize)]
+struct Export {
+    format: ExportFormat,
+    ids: Vec<FileId>,
+}
+
+#[component]
+pub fn Bulk() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let cfg = expect_context::<AppConfig>();
+    let n = Memo::new(move |_| store.picked.with(|p| p.len()));
+    let retry = move |_| {
+        let ids = store.chosen();
+        leptos::task::spawn_local(async move {
+            let r: Result<usize, String> = tauri::invoke("job_retry", &Ids { ids }).await;
+            match r {
+                Ok(0) => store.say("Nothing to repair again in the selection", false),
+                Ok(k) => store.say(format!("{} queued again", thousands(k)), true),
+                Err(e) => store.say(e, false),
+            }
+        });
+    };
+    let retry_clip = move |_| {
+        let ids = store.chosen();
+        leptos::task::spawn_local(async move {
+            let r: Result<Option<ClipCheck>, String> =
+                tauri::invoke("job_retry_with_clip", &Ids { ids }).await;
+            match r {
+                Ok(Some(c)) => store.say(c.why, c.ok),
+                Ok(None) => {}
+                Err(e) => store.say(e, false),
+            }
+        });
+    };
+    let reveal = move |_| {
+        tauri::fire(
+            "reveal_many",
+            Ids {
+                ids: store.chosen(),
+            },
+        )
+    };
+    let export = move |_| {
+        tauri::fire(
+            "job_export",
+            Export {
+                format: ExportFormat::Csv,
+                ids: store.chosen(),
+            },
+        )
+    };
+    view! {
+        <Show when=move || { n.get() > 1 }>
+            <div class="bulk" role="toolbar" aria-label="Selected files">
+                <b>{move || format!("{} selected", thousands(n.get()))}</b>
+                <button class="btn" on:click=retry title="Repair the selected files again">
+                    {icon(icons::RETRY, "")}"Retry"</button>
+                <button class="btn" on:click=retry_clip
+                    title="Choose a healthy clip from the same camera and repair the selected files with it">
+                    {icon(icons::CAM, "")}"Retry with a clip"</button>
+                <button class="btn" on:click=reveal>{icon(icons::REVEAL, "")}{cfg.reveal_label}</button>
+                <button class="btn" on:click=export title="Save a report of the selected files (CSV)">
+                    {icon(icons::DOWN, "")}"Export selection"</button>
+                <button class="xb" title="Clear the selection (Esc)"
+                    on:click=move |_| store.picked.set(Default::default())>{icon(icons::X, "")}</button>
+            </div>
+        </Show>
+    }
+}

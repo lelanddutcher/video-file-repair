@@ -40,6 +40,14 @@ struct Fmt {
     format: ExportFormat,
 }
 
+/// Turns preview frames and waveforms on or off (remembered on this computer).
+fn set_previews(store: Store, on: bool) {
+    store.previews.set(on);
+    if let Some(Ok(Some(s))) = web_sys::window().map(|w| w.local_storage()) {
+        let _ = s.set_item("previews", if on { "on" } else { "off" });
+    }
+}
+
 pub fn export(format: ExportFormat) {
     tauri::fire("job_export", Fmt { format });
 }
@@ -175,6 +183,19 @@ pub fn Header() -> impl IntoView {
                             }/>
                         {icon(icons::ROWS, "")}
                     </div>
+                    <button class="tgl pvt" class:on=move || store.previews.get()
+                        title="Preview frames and sound of repaired and healthy files (made for the rows on screen)"
+                        on:click=move |_| set_previews(store, !store.previews.get_untracked())>
+                        {icon(icons::FILM, "")}"Previews"
+                        <em>{move || {
+                            let n = d.counts.with(|c| c.previewable);
+                            if store.previews.get() {
+                                format!("{} / {}", thousands(store.thumbs_ready.get().min(n)), thousands(n))
+                            } else {
+                                "off".to_string()
+                            }
+                        }}</em>
+                    </button>
                 </Show>
                 <div class="search">{icon(icons::SEARCH, "")}
                     <input placeholder="Filter" node_ref=store.filter_input

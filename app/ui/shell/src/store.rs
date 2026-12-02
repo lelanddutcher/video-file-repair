@@ -11,13 +11,14 @@
 //!
 //! Every signal is a small `Copy` handle, so `Store` is `Copy` and goes into closures freely.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use job_protocol::{FileId, FileRow, JobEvent, JobView, Phase, Status};
 use leptos::html;
 use leptos::prelude::*;
 
 use crate::model::{self, Filter, GroupBy, Metrics, Sort, Zoom};
+use crate::thumbs::ThumbSlot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -68,6 +69,23 @@ pub struct Store {
     pub collapsed: RwSignal<HashSet<String>>,
     pub closed_folders: RwSignal<HashSet<String>>,
     pub selected: RwSignal<Option<FileId>>,
+    /// More files chosen with ⌘-click or ⇧-click, for the bulk actions. The inspector shows
+    /// `selected`.
+    pub picked: RwSignal<BTreeSet<FileId>>,
+    /// Preview frames and waveforms are on.
+    pub previews: RwSignal<bool>,
+    /// Preview frames by file (made lazily for rows on screen).
+    pub thumbs: StoredValue<HashMap<FileId, ThumbSlot>>,
+    /// Files whose frames are ready, for the "Previews 19 / 1,284" counter.
+    pub thumbs_ready: RwSignal<usize>,
+    /// A short message at the bottom of the window ("Used for Canon EOS R5"), and whether it
+    /// is good news.
+    pub flash: RwSignal<Option<(String, bool)>>,
+    /// The camera group whose clip slot a dragged file is over.
+    pub drop_target: RwSignal<Option<String>>,
+    /// The shell's owner: signals that outlive the component that made them (a row's preview
+    /// slot) are made under it, so they are not disposed when the row scrolls away.
+    pub owner: StoredValue<Option<Owner>, LocalStorage>,
     pub theme: RwSignal<Theme>,
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
@@ -78,6 +96,31 @@ pub struct Store {
     pub viewport: RwSignal<f64>,
     pub wall: NodeRef<html::Div>,
     pub filter_input: NodeRef<html::Input>,
+}
+
+/// The Strips' item heights: the wall at the smallest zoom (no band: the inspector shows the
+/// file), else rows with the band under the selected one.
+fn strips_metrics(z: Zoom, selected: Option<FileId>, width: f64) -> Metrics {
+    if z.wall() {
+        Metrics {
+            row_h: z.row_h(),
+            band: None,
+            cols: Zoom::wall_cols(width),
+        }
+    } else {
+        Metrics {
+            row_h: z.row_h(),
+            band: selected,
+            cols: 1,
+        }
+    }
+}
+
+fn stored_previews() -> bool {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item("previews").ok().flatten())
+        .is_none_or(|v| v != "off")
 }
 
 impl Store {
@@ -102,6 +145,13 @@ impl Store {
             collapsed: RwSignal::new(HashSet::new()),
             closed_folders: RwSignal::new(HashSet::new()),
             selected: RwSignal::new(None),
+            picked: RwSignal::new(BTreeSet::new()),
+            previews: RwSignal::new(stored_previews()),
+            thumbs: StoredValue::new(HashMap::new()),
+            thumbs_ready: RwSignal::new(0),
+            flash: RwSignal::new(None),
+            drop_target: RwSignal::new(None),
+            owner: StoredValue::new_local(Owner::current()),
             theme: RwSignal::new(theme),
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
@@ -169,6 +219,10 @@ impl Store {
                     match self.row(f.id) {
                         Some(s) => {
                             let old = s.get_untracked();
+                            if old.status != f.status {
+                                // A new result makes new frames (a new output file).
+                                crate::thumbs::forget(self, f.id);
+                            }
                             if old.status != f.status
                                 || old.camera != f.camera
                                 || old.seconds != f.seconds
@@ -222,10 +276,11 @@ impl Store {
     pub fn metrics(&self) -> Metrics {
         match self.view.get() {
             View::List => Metrics::LIST,
-            View::Strips => Metrics {
-                row_h: Zoom(self.zoom.get()).row_h(),
-                band: self.selected.get(),
-            },
+            View::Strips => strips_metrics(
+                Zoom(self.zoom.get()),
+                self.selected.get(),
+                self.wall_width.get(),
+            ),
         }
     }
 
@@ -233,11 +288,35 @@ impl Store {
     pub fn metrics_untracked(&self) -> Metrics {
         match self.view.get_untracked() {
             View::List => Metrics::LIST,
-            View::Strips => Metrics {
-                row_h: Zoom(self.zoom.get_untracked()).row_h(),
-                band: self.selected.get_untracked(),
-            },
+            View::Strips => strips_metrics(
+                Zoom(self.zoom.get_untracked()),
+                self.selected.get_untracked(),
+                self.wall_width.get_untracked(),
+            ),
         }
+    }
+
+    /// The files the bulk actions act on: the picked ones, else the selected one.
+    pub fn chosen(&self) -> Vec<FileId> {
+        let p = self.picked.get_untracked();
+        if p.is_empty() {
+            self.selected.get_untracked().into_iter().collect()
+        } else {
+            p.into_iter().collect()
+        }
+    }
+
+    /// A message at the bottom of the window for a few seconds.
+    pub fn say(&self, text: impl Into<String>, ok: bool) {
+        let text = text.into();
+        self.flash.set(Some((text.clone(), ok)));
+        let flash = self.flash;
+        leptos::task::spawn_local(async move {
+            crate::dev::sleep(6000).await;
+            if flash.with_untracked(|f| f.as_ref().is_some_and(|f| f.0 == text)) {
+                flash.set(None);
+            }
+        });
     }
 
     /// The sticky header above the items: the List's column header; the Strips have none.

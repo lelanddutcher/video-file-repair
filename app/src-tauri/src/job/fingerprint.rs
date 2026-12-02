@@ -145,7 +145,7 @@ fn tidy(name: &str) -> String {
 }
 
 /// A camera maker from the file name or the folders above it.
-fn from_names(path: &Path) -> Option<&'static str> {
+pub(crate) fn from_names(path: &Path) -> Option<&'static str> {
     let name = path.file_name()?.to_string_lossy().to_ascii_uppercase();
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) => (s, e),
@@ -174,6 +174,9 @@ fn from_names(path: &Path) -> Option<&'static str> {
     }
     if after("IMG_", 4) && ext == "MOV" {
         return Some("Apple device");
+    }
+    if after("DSC_", 4) && ext == "MOV" {
+        return Some("Nikon camera");
     }
     if ext == "INSV" || ext == "INSP" {
         return Some("Insta360 camera");

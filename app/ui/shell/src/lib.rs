@@ -16,8 +16,10 @@
 //! the signals; [`tauri`] is the bridge to Rust commands.
 
 mod band;
+mod bulk;
+mod clipslot;
 pub mod config;
-mod dev;
+pub(crate) mod dev;
 mod empty;
 mod footer;
 mod header;
@@ -30,15 +32,16 @@ mod rail;
 pub mod store;
 mod strips;
 pub mod tauri;
+pub mod thumbs;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use job_protocol::{FileId, JobEvent, Phase, Status};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 pub use config::AppConfig;
-use model::{Layout, build_layout};
+use model::{Layout, build_layout_with};
 use store::{Store, Theme, View};
 
 pub use model::Metrics;
@@ -54,6 +57,8 @@ pub struct Counts {
     pub folders: usize,
     pub bytes: u64,
     pub seconds: f64,
+    /// Files that can show preview frames (repaired, or healthy).
+    pub previewable: usize,
 }
 
 /// Values derived from the store, shared by the components.
@@ -118,18 +123,44 @@ fn Shell(config: AppConfig) -> impl IntoView {
     provide_context(config.clone());
     Effect::new(move |_| apply_theme(store.theme.get()));
 
+    // Camera groups whose clip slot shows although no file strictly needs a clip: a clip would
+    // help and the search found one, is looking, or one is in use.
+    let clip_groups = Memo::new(move |_| {
+        store.job.with(|j| {
+            j.clips
+                .iter()
+                .filter(|c| {
+                    c.helps > 0 && (c.suggested.is_some() || c.searching || c.clip.is_some())
+                })
+                .map(|c| c.camera.clone())
+                .collect::<BTreeSet<String>>()
+        })
+    });
     let layout = Memo::new(move |_| {
         store.epoch.track();
+        let clip_groups = clip_groups.get();
         let filter = store.filter();
         let sort = store.sort.get();
         let group = store.group.get();
         let collapsed = store.collapsed.get();
         let phase = store.phase();
-        let wells = matches!(phase, Phase::Ready | Phase::Scanning);
+        // A group's clip slot shows whenever files of it wait on a clip, also after repairs
+        // ("Retry with a clip").
+        let wells = phase != Phase::Repairing;
         let m = store.metrics();
         store.with_rows(|rows| {
             let v: Vec<_> = rows.collect();
-            build_layout(v.iter(), &filter, sort, group, &collapsed, phase, wells, m)
+            build_layout_with(
+                v.iter(),
+                &filter,
+                sort,
+                group,
+                &collapsed,
+                phase,
+                wells,
+                m,
+                &clip_groups,
+            )
         })
     });
     let counts = Memo::new(move |_| {
@@ -142,6 +173,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
             for r in rows {
                 c.all += 1;
                 c.bytes += r.size;
+                if thumbs::eligible(r.status) {
+                    c.previewable += 1;
+                }
                 c.seconds += r.seconds.unwrap_or(0.0);
                 *cams.entry(r.camera.clone()).or_default() += 1;
                 folders.insert(r.folder.clone());
@@ -167,26 +201,52 @@ fn Shell(config: AppConfig) -> impl IntoView {
     // The job stream.
     if tauri::available() {
         tauri::subscribe::<JobEvent>("job_subscribe", "onEvent", move |ev| store.apply(ev));
+        thumbs::subscribe(store);
         tauri::on_file_drop(
-            move |paths| {
+            move |paths, at| {
+                store.drop_target.set(None);
+                // One file dropped on a camera group's clip slot: check it and use it.
+                if let (Some(camera), [path]) = (clipslot::camera_at(at), paths.as_slice()) {
+                    clipslot::use_clip(store, camera, path.clone());
+                    return;
+                }
                 #[derive(serde::Serialize)]
                 struct A {
                     paths: Vec<String>,
                 }
                 tauri::fire("job_add_paths", A { paths });
             },
-            move |on| store.dragging.set(on),
+            move |on| {
+                store.dragging.set(on);
+                if !on {
+                    store.drop_target.set(None);
+                }
+            },
+            move |at| store.drop_target.set(clipslot::camera_at(Some(at))),
         );
         dev::autorun(store, layout);
     }
 
     // Keep the selection on a visible row; close the inspector when the row leaves the list.
+    // Picked rows that left the list are dropped too.
     Effect::new(move |_| {
         let l = layout.get();
         if let Some(sel) = store.selected.get_untracked()
             && !l.rows.contains(&sel)
         {
             store.selected.set(None);
+        }
+        if store.picked.with_untracked(|p| !p.is_empty()) {
+            let shown: BTreeSet<FileId> = l.rows.iter().copied().collect();
+            let keep: BTreeSet<FileId> = store
+                .picked
+                .get_untracked()
+                .intersection(&shown)
+                .copied()
+                .collect();
+            if store.picked.with_untracked(|p| *p != keep) {
+                store.picked.set(keep);
+            }
         }
     });
 
@@ -198,7 +258,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
     let single =
         Memo::new(move |_| store.ids.with(|i| i.len() == 1) && store.phase() != Phase::Scanning);
     view! {
-        <div class="app" class:dropzone-on=move || store.dragging.get()>
+        <div class="app" class:dropzone-on=move || store.dragging.get() && store.drop_target.get().is_none()>
             <header::TitleBar mac=mac/>
             {move || {
                 if empty.get() {
@@ -217,6 +277,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
                                 >
                                     <list::List/>
                                 </Show>
+                                <bulk::Bulk/>
                             </div>
                             <Show when=move || store.selected.get().is_some()>
                                 <aside class="insp"><inspector::Inspector/></aside>
@@ -226,8 +287,65 @@ fn Shell(config: AppConfig) -> impl IntoView {
                     }.into_any()
                 }
             }}
+            {move || store.flash.get().map(|(text, ok)| view! {
+                <div class="toast" class:bad=!ok role="status">{text}</div>
+            })}
         </div>
     }
+}
+
+/// A click on a row: plain selects one file (a second click closes it); ⌘-click (Ctrl-click)
+/// adds or removes a file; ⇧-click picks every row from the selected one to this one.
+pub fn click_row(store: Store, layout: Memo<Layout>, id: FileId, ev: &web_sys::MouseEvent) {
+    let add = ev.meta_key() || ev.ctrl_key();
+    if ev.shift_key()
+        && let Some(anchor) = store.selected.get_untracked()
+    {
+        let range: BTreeSet<FileId> = layout.with_untracked(|l| {
+            let a = l.rows.iter().position(|&r| r == anchor);
+            let b = l.rows.iter().position(|&r| r == id);
+            match (a, b) {
+                (Some(a), Some(b)) => l.rows[a.min(b)..=a.max(b)].iter().copied().collect(),
+                _ => [anchor, id].into_iter().collect(),
+            }
+        });
+        store.picked.update(|p| {
+            if !add {
+                p.clear();
+            }
+            p.extend(range);
+        });
+        return;
+    }
+    if add {
+        store.picked.update(|p| {
+            if p.is_empty()
+                && let Some(sel) = store.selected.get_untracked()
+            {
+                p.insert(sel);
+            }
+            if !p.remove(&id) {
+                p.insert(id);
+            }
+        });
+        if store.picked.with_untracked(|p| p.contains(&id)) {
+            store.selected.set(Some(id));
+        }
+        return;
+    }
+    if store.picked.with_untracked(|p| !p.is_empty()) {
+        store.picked.set(BTreeSet::new());
+        store.selected.set(Some(id));
+        return;
+    }
+    store
+        .selected
+        .update(|s| *s = if *s == Some(id) { None } else { Some(id) });
+}
+
+/// True when the row is selected or picked.
+pub fn is_chosen(store: Store, id: FileId) -> bool {
+    store.selected.get() == Some(id) || store.picked.with(|p| p.contains(&id))
 }
 
 /// "Unknown camera" and "Unknown · H.264 1920 × 1080 25p" go last in camera lists.
@@ -258,6 +376,8 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
                 }
             } else if store.settings_open.get_untracked() {
                 store.settings_open.set(false);
+            } else if store.picked.with_untracked(|p| !p.is_empty()) {
+                store.picked.set(BTreeSet::new());
             } else {
                 store.selected.set(None);
             }
