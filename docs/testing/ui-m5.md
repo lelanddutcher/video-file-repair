@@ -71,6 +71,27 @@ still run, unchecked and without previews.
 
 The 1024 × 700 synthetic run did not run: a CI gate held it until the time limit.
 
+## Windows
+
+The dev build `0.0.0-dev+163c0ce` (NSIS installer), on the Windows 11 build VM, at 2560 × 1440
+and a 1280 × 800 window. The installer ran silently (`/S`) and put the app, `ffmpeg.exe` and
+`ffprobe.exe` in the user's local app folder. The app was started in the signed-in desktop
+session by a one-off interactive scheduled task (ssh's session 0 has no desktop) with the dev
+autorun on a 15-file test folder (GoPro HERO6, iPhone 7, iPhone SE), and the harness took a
+screenshot at every M5 screen, light and dark.
+
+| Check | Result |
+|---|---|
+| Scan, read, repair | 15 files read in 5.6 s; 11 repaired in 13 s: 5 Recovered, 6 Partly, 4 Healthy |
+| Camera names | GoPro HERO6 Black 5, iPhone 7 5, iPhone SE (2nd generation) 5 |
+| Screens | All 32 screens drew as on macOS: strips, to scale, band, wall, compact, List, Settings |
+| Diagnosis and outcome | A damaged GoPro file reads "Cut off before saving" and "Damage mid-file" with the lost span |
+| Reveal button | Reads "Show in Explorer" |
+| Uninstall (`/S`) | Removes the app folder. WebView2's data folder stays, as with every Tauri app |
+
+Broke on Windows: Settings named the fallback folder "Movies/FootageFix"; the back-end already
+uses the Videos folder. Fixed: the label is "Videos\\FootageFix" on Windows.
+
 ## Screenshots
 
 Light and dark, at 1200 × 800 (the CI Mac's display is 1200 px wide, so 1280 × 800 is not
