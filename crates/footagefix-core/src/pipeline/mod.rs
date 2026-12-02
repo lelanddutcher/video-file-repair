@@ -11,6 +11,7 @@
 //! 4. The best candidate becomes the output; the others are deleted (or kept on request).
 //!    [`report::FixReport`] says what was recovered, what was lost and why.
 
+pub mod audiofit;
 pub mod generic;
 pub mod report;
 pub mod score;

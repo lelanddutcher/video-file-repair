@@ -311,9 +311,15 @@ impl Strategy for GenericScan {
         let codec = video_codec(&reference)?;
         let src = FileSource::open(&d.path)
             .map_err(|e| Error::io(format!("cannot open {}", d.path.display()), e))?;
-        let start = d
+        let mut start = d
             .payload_offset
             .ok_or_else(|| Error::Unsupported("no media data".into()))?;
+        // A bare payload (the file starts with media data, no header and no zeros): sound
+        // written before the first frame belongs to the recording too. iPhones write the
+        // first 2 s of sound there.
+        if d.container == Container::Headerless && d.head_zero_bytes == 0 && start <= 4 << 20 {
+            start = 0;
+        }
         let payload_end = d
             .mp4
             .as_ref()
@@ -361,6 +367,15 @@ impl Strategy for GenericScan {
             drop_unfinished_prores_frame(&src, &mut scan);
         }
         let mut notes = settings.notes.clone();
+        // Frames before the first keyframe refer to a picture that is gone (a damaged or
+        // missing start): they cannot be shown, and decoders report errors on them.
+        let lead_lost = drop_before_first_keyframe(&mut scan, &reference);
+        if lead_lost > 0 {
+            notes.push(format!(
+                "{lead_lost} frame(s) before the first keyframe were left out: they need the \
+                 lost picture before them"
+            ));
+        }
         // AAC frames of 44.1 and 48 kHz look alike: when no clip or profile said which, the
         // rate that makes the sound as long as the picture wins.
         if let Some(spec) = &settings.inband {
@@ -509,6 +524,10 @@ impl Strategy for GenericScan {
                 ));
             }
         }
+        for (_, m) in &built.audio.losses {
+            losses.push(Loss::new(None, m.clone()));
+        }
+        notes.extend(built.audio.notes.iter().cloned());
         if unassigned > 1 << 20 {
             losses.push(Loss::new(
                 None,
@@ -557,6 +576,39 @@ impl Strategy for GenericScan {
     }
 }
 
+/// Leaves out the video samples before the first keyframe, when there is one. Returns how
+/// many were left out.
+pub fn drop_before_first_keyframe(scan: &mut ScanOutput, reference: &Reference) -> usize {
+    let Some(vi) = reference
+        .tracks
+        .iter()
+        .position(|t| t.kind == TrackKind::Video)
+    else {
+        return 0;
+    };
+    let mut lead = 0usize;
+    let mut found = false;
+    for s in scan.samples.iter().filter(|s| s.track == vi) {
+        if s.keyframe {
+            found = true;
+            break;
+        }
+        lead += 1;
+    }
+    if !found || lead == 0 {
+        return 0;
+    }
+    let mut left = lead;
+    scan.samples.retain(|s| {
+        if left > 0 && s.track == vi {
+            left -= 1;
+            return false;
+        }
+        true
+    });
+    lead
+}
+
 /// The NAL unit configuration of the reference's video, `None` for ProRes and AV1.
 fn video_codec(reference: &Reference) -> Result<Option<VideoCodec>> {
     let vt = reference
@@ -590,7 +642,37 @@ pub fn write_rebuild<R: ReadAt + ?Sized>(
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(Built, writer::MoovSummary)> {
     let codec = video_codec(reference)?;
-    let built = build_output(reference, templates, codec.as_ref(), src, scan)?;
+    let mut built = build_output(reference, templates, codec.as_ref(), src, scan)?;
+    // Inserted silence: PCM zeros in one block after the copied payload, then silent AAC
+    // frames.
+    let silence = built
+        .plans
+        .iter()
+        .filter(|p| p.fixed_size > 0)
+        .map(TrackPlan::silence_bytes)
+        .max()
+        .unwrap_or(0);
+    let mut tail: Vec<u8> = Vec::new();
+    for p in built.plans.iter_mut() {
+        let t = &reference.tracks[p.ref_track];
+        let frame = t
+            .audio
+            .as_ref()
+            .and_then(|a| super::audiofit::silent_aac(a.channels));
+        for c in p.chunks.iter_mut() {
+            let n = c.samples as usize;
+            if c.silence {
+                if p.fixed_size > 0 {
+                    c.offset = built.copy_end;
+                } else if let Some(f) = frame {
+                    c.offset = built.copy_end + silence + tail.len() as u64;
+                    for _ in 0..n {
+                        tail.extend_from_slice(f);
+                    }
+                }
+            }
+        }
+    }
     // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
     // not its most common frame duration.
     let exact_video = exact_rate(&reference.tracks[built.video_index]);
@@ -613,14 +695,15 @@ pub fn write_rebuild<R: ReadAt + ?Sized>(
     let (moov, summary) = writer::build_moov_with(reference, &outputs, delta, mtime, opts)
         .map_err(Error::Unsupported)?;
     src.sequential_hint(true);
-    writer::write_file(
+    writer::write_file_with_tail(
         out,
         &reference.ftyp,
         &moov.to_bytes(),
         src,
         built.copy_start,
         built.copy_end,
-        0,
+        silence,
+        &tail,
         progress,
     )
     .inspect_err(|_| {
@@ -725,6 +808,8 @@ pub struct Built {
     pub copy_start: u64,
     pub copy_end: u64,
     pub damaged: u64,
+    /// How the sound was put in step with the picture.
+    pub audio: super::audiofit::AudioFit,
 }
 
 /// True for video codecs whose frames delimit themselves (ProRes, AV1): the scanner finds
@@ -782,43 +867,6 @@ fn drop_unfinished_prores_frame<R: ReadAt + ?Sized>(src: &R, scan: &mut ScanOutp
     scan.notes.push(
         "the last video frame was only partly written (its end is zeros) and was left out".into(),
     );
-}
-
-/// Cuts audio that would play past the end of the video. A writer that puts audio ahead of
-/// the frames (Adobe renders, AVFoundation) leaves up to a few seconds of sound with no
-/// picture when the recording is cut off. Only PCM and fixed-duration tracks are cut; a
-/// track keeps at least one sample.
-fn trim_audio_to(plans: &mut [TrackPlan], reference: &Reference, video_seconds: f64) {
-    for p in plans.iter_mut() {
-        let t = &reference.tracks[p.ref_track];
-        if !matches!(t.kind, TrackKind::PcmAudio | TrackKind::CompressedAudio)
-            || !p.steps.is_empty()
-            || t.timescale == 0
-        {
-            continue;
-        }
-        let per = t.sample_delta as f64 / t.timescale as f64;
-        if per <= 0.0 {
-            continue;
-        }
-        let keep = ((video_seconds / per).ceil() as u64).max(1);
-        if keep >= p.sample_count {
-            continue;
-        }
-        let mut left = keep;
-        p.chunks.retain_mut(|c| {
-            if left == 0 {
-                return false;
-            }
-            c.samples = c.samples.min(left.min(u32::MAX as u64) as u32);
-            left -= c.samples as u64;
-            true
-        });
-        if p.fixed_size == 0 {
-            p.sizes.truncate(keep as usize);
-        }
-        p.sample_count = keep;
-    }
 }
 
 pub fn self_delimiting(codec: FourCC) -> bool {
@@ -917,13 +965,16 @@ pub fn build_output<R: ReadAt + ?Sized>(
         .collect();
     let mut frames: Vec<FrameInfo> = Vec::with_capacity(vp.sample_count as usize);
     let mut damaged = 0u64;
+    let video_dur = {
+        let t = &reference.tracks[video_index];
+        let t = exact_rate(t).unwrap_or_else(|| t.clone());
+        t.mean_delta / t.timescale.max(1) as f64
+    };
+    let audio = super::audiofit::fit_audio(&mut plans, reference, video_index, video_dur);
+    let Some(vp) = plans.iter().find(|p| p.ref_track == video_index) else {
+        return Err(Error::Unsupported("no video plan".into()));
+    };
     let Some(codec) = codec else {
-        let video_seconds = {
-            let t = &reference.tracks[video_index];
-            vp.sample_count as f64 * t.mean_delta / t.timescale.max(1) as f64
-        };
-        let mut plans = plans;
-        trim_audio_to(&mut plans, reference, video_seconds);
         frames.extend(keyflags.iter().enumerate().map(|(i, &sync)| FrameInfo {
             sync,
             order: (0, i as i64),
@@ -936,6 +987,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
             copy_start,
             copy_end,
             damaged,
+            audio,
         });
     };
     let mut analyzer = FrameAnalyzer::new(codec.clone());
@@ -961,6 +1013,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
         copy_start,
         copy_end,
         damaged,
+        audio,
     })
 }
 
