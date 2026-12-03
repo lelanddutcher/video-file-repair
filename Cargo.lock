@@ -1114,6 +1114,7 @@ dependencies = [
  "footagefix-core",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

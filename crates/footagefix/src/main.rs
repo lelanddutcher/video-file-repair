@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 mod fix;
+mod private;
 mod scan;
 
 use clap::{Parser, Subcommand};
@@ -159,6 +160,14 @@ fn main() -> ExitCode {
             Ok(false) => return ExitCode::FAILURE,
             other => other.map(|_| ()),
         },
+        Command::Diagnose(args) if args.private => {
+            // Errors are reported inside, without paths.
+            return if private::run(&args, json) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
+        }
         Command::Diagnose(args) => fix::run_diagnose(&args, json),
         Command::Profiles { action } => match action.unwrap_or(ProfilesAction::List) {
             ProfilesAction::List => run_profiles_list(json),

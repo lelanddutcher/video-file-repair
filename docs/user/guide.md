@@ -257,6 +257,64 @@ footagefix clean            # list hidden unfinished files in the current folder
 footagefix clean ~/Movies --yes   # delete them
 ```
 
+## Private diagnosis
+
+Use private diagnosis when you want help with a broken file but do not want to share the file or
+its details. The report shows how the file is built. It does not show what the file holds.
+
+```sh
+footagefix diagnose --private CLIP0001.MP4
+footagefix diagnose --private ~/Desktop/broken-clips
+footagefix --json diagnose --private ~/Desktop/broken-clips
+```
+
+You can give one file or a folder. With a folder, FootageFix looks at each video file in it, the
+same files that `footagefix fix <folder>` repairs. Subfolders are not searched.
+
+### What the report shows
+
+- A short id for each file, for example `ee088d61`. The id is a hash of the file's path. It is
+  the same for one file during one run, and it changes in the next run.
+- The type of file (MP4, MOV, Canon `.DAT` and others) and its size in bytes.
+- The boxes at the top of the file, with their offsets and sizes, and which needed boxes
+  (`ftyp`, `moov`, `mdat`) are present or missing.
+- The tracks: codec code, sample counts, durations and timescales.
+- The codec settings: codec, profile, picture size, frame rate, chroma, bit depth, sample rate
+  and channels.
+- Where the usable data stops, as a byte offset and a percentage of the file.
+- The likely cause, in one fixed sentence.
+- Which repair methods apply.
+
+Add `--json` to get the same report as one JSON object.
+
+### What the report never shows
+
+- File names, folder names or paths.
+- Camera names, models or serial numbers.
+- Dates, times, location (GPS) or the name of the program that wrote the file.
+- Any other metadata value, and any picture or sound.
+
+Private diagnosis does not decode the video. It does not make thumbnails and does not read the
+sound. It never runs ffmpeg or ffprobe, even when they are installed. It only reads the file.
+
+Before you share a report, read it. Make sure that it contains nothing you want to keep
+private.
+
+### Repair as well
+
+```sh
+footagefix diagnose --private --repair ~/Desktop/broken-clips
+```
+
+With `--repair`, FootageFix also repairs each file. It writes the result as a new file next to
+the original, named `<name>_repaired.MP4`. It never changes the original. It never replaces a
+file that already exists: if the new name is taken, the report gives the error
+`output_exists` and the file is left alone. The repair does not use ffmpeg to check the
+result.
+
+The report gives only the id, the outcome, the repair method, the score and the numbers
+(frames, seconds, tracks). It gives no names and no paths.
+
 ## Recover a 0-byte or missing `.DAT`
 
 A `.DAT` of 0 bytes holds no video, and some cards show no `.DAT` at all after a cut. The

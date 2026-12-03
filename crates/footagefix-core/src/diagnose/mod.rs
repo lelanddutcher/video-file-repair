@@ -9,6 +9,7 @@
 
 pub mod datacheck;
 pub mod device;
+pub mod private;
 mod probe;
 
 use std::path::{Path, PathBuf};
@@ -144,6 +145,10 @@ pub struct TrackFact {
     pub offset_box: FourCC,
     /// "AAC, 2 ch, 48000 Hz" for sound tracks.
     pub audio: Option<String>,
+    /// Sound tracks: channels in the sample entry.
+    pub channels: Option<u16>,
+    /// Sound tracks: samples per second in the sample entry.
+    pub sample_rate: Option<u32>,
 }
 
 /// What the MP4/MOV box tree shows.
@@ -381,6 +386,9 @@ pub struct DiagnoseOptions {
     pub decode_check: bool,
     /// Check the data a complete index points to ([`datacheck`]).
     pub data_check: bool,
+    /// Read the file's structure only: do not look for ffmpeg, do not ask the system for the
+    /// processor name. Private diagnosis ([`private`]) uses it.
+    pub structure_only: bool,
 }
 
 impl Default for DiagnoseOptions {
@@ -388,6 +396,7 @@ impl Default for DiagnoseOptions {
         DiagnoseOptions {
             decode_check: true,
             data_check: true,
+            structure_only: false,
         }
     }
 }
@@ -460,7 +469,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         audio: None,
         payload: None,
         decode: DecodeSupport {
-            ffmpeg_found: crate::ffmpeg::ffmpeg_path().is_some(),
+            ffmpeg_found: !opts.structure_only && crate::ffmpeg::ffmpeg_path().is_some(),
             ..Default::default()
         },
         estimate: None,
@@ -637,7 +646,9 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     vendor_hits(&mut d, &head, &tail);
     video_and_audio(src, &mut d, &head);
     estimate(&mut d);
-    if opts.decode_check {
+    if opts.structure_only {
+        // No external programs: no ffmpeg, no processor name.
+    } else if opts.decode_check {
         decode_support(&mut d);
     } else {
         hardware_note(&mut d);
