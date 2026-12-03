@@ -506,4 +506,62 @@ mod tests {
             );
         }
     }
+
+    /// The layout rules, applied to each profile's own `repi` layout, must arrive at the
+    /// profile's own frame rate, or at least never rule it out. Issue #7: 12 frames per group
+    /// was read as 23.976p, which the 24.00p profile here already contradicted.
+    #[test]
+    fn layout_rules_agree_with_every_profile_rate() {
+        use crate::layout::{CANON_RATES, DatLayout, RateSource, StartTime, pcm_rate};
+        for p in bank() {
+            let rate = p.frame_rate();
+            assert!(
+                CANON_RATES.contains(&(rate.timescale, rate.frame_duration)),
+                "{}: {rate} is not a Canon rate",
+                p.id
+            );
+            let shape = |k: &[u8; 4]| p.shapes.iter().find(|s| s.kind.0 == *k);
+            let f = shape(b"vide").map_or(0, |s| s.typical_samples);
+            assert!(f > 0, "{}", p.id);
+            // Measured from PCM: exactly the profile's rate.
+            if let Some(pcm) = shape(b"lpcm") {
+                let bytes = if pcm.fixed_size > 0 && pcm.fixed_size <= 8 {
+                    pcm.fixed_size
+                } else {
+                    4
+                };
+                assert_eq!(pcm_rate(f, pcm, bytes), Some(rate), "{}", p.id);
+            }
+            // AAC: the typical count per interval fits the profile's rate within one frame.
+            if let Some(aac) = shape(b"aac ") {
+                let expected = f as f64 / rate.fps() * 48_000.0 / 1024.0;
+                assert!(
+                    (aac.typical_samples as f64 - expected).abs() < 1.0,
+                    "{}: {} AAC frames per group, expected {expected:.2}",
+                    p.id,
+                    aac.typical_samples
+                );
+            }
+            // Guessed from the group size: the profile's rate is among the candidates and is
+            // never ruled out.
+            let guess = DatLayout {
+                family: p.family,
+                frames_per_group: f,
+                frame_rate: Some(crate::layout::FrameRate::from_fps(f as f64 / 0.5005)),
+                frame_rate_source: RateSource::GroupSize,
+                frame_rate_tolerance: 0.001,
+                body_code: None,
+                body: None,
+                codec: None,
+                long_gop: None,
+                has_records: false,
+                pcm_streams: 0,
+                pcm_frame_bytes: 0,
+                shapes: p.shapes.clone(),
+                start: StartTime::default(),
+            };
+            assert!(guess.group_size_rates().contains(&rate), "{}", p.id);
+            assert!(guess.rate_fits(rate.fps()), "{}", p.id);
+        }
+    }
 }

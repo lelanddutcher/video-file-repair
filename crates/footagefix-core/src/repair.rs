@@ -779,6 +779,12 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
             check_reference(src, index, &lay, Reference::open(p)?, RefKind::User)?
         }
     };
+    // The clip that passed the checks says the exact rate; every later step uses it.
+    let found = lay.clone();
+    let lay = match crate::select::reference_rate(&checked.reference) {
+        Some(r) => lay.with_rate(r),
+        None => lay,
+    };
     let Checked {
         reference,
         mut mapping,
@@ -809,12 +815,26 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
             index.rejected_count
         ));
     }
-    if lay.frame_rate.is_some() && !lay.frame_rate_from_audio {
-        notes.push(
-            "the frame rate was inferred from the index group size (no PCM audio to measure \
-             against)"
-                .into(),
-        );
+    if let (Some(found_rate), Some(used)) = (found.frame_rate, lay.frame_rate) {
+        let used_text = format!("{}p", layout::fps_text(used.fps()));
+        match found.frame_rate_source {
+            layout::RateSource::GroupSize => notes.push(format!(
+                "the .DAT does not record its frame rate in a form DATfix can measure ({} frames \
+                 per index group fit {}); {used_text} from the chosen clip or built-in settings is used",
+                found.frames_per_group,
+                found.rate_text().unwrap_or_default()
+            )),
+            layout::RateSource::AacCount if found_rate != used => notes.push(format!(
+                "the frame rate measured from the AAC sound ({}p) is used at the exact \
+                 {used_text} of the chosen clip or built-in settings",
+                layout::fps_text(found_rate.fps())
+            )),
+            layout::RateSource::AacCount => notes.push(format!(
+                "the frame rate ({used_text}) was measured from the AAC sound and matches the \
+                 chosen clip or built-in settings"
+            )),
+            _ => {}
+        }
     }
 
     // Keep audio and video in sync across damaged regions.
@@ -1447,7 +1467,8 @@ mod tests {
             family: Family::B,
             frames_per_group: 30,
             frame_rate: None,
-            frame_rate_from_audio: false,
+            frame_rate_source: crate::layout::RateSource::GroupSize,
+            frame_rate_tolerance: 0.001,
             body_code: None,
             body: None,
             codec: None,
@@ -1459,6 +1480,7 @@ mod tests {
             start: StartTime {
                 name_local: None,
                 timecode_seconds,
+                timecode_counter: None,
             },
         }
     }

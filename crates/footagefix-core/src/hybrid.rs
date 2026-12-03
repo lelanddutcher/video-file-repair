@@ -105,7 +105,8 @@ fn aac_template<R: ReadAt + ?Sized>(
         ))
     })?;
     // AAC frames hold 1024 samples. At 48 kHz an interval of F video frames holds
-    // F / fps * 48000 / 1024 of them (23-24 per 0.5005 s on Canon bodies).
+    // F / fps * 48000 / 1024 of them (22-23 at 25p, 23-24 at 23.976p). The caller passes the
+    // reference clip's exact rate, so this check does not depend on a guessed rate.
     let per_interval = layout.shape(b"aac ").map_or(0, |s| s.typical_samples);
     if let (Some(rate), true) = (layout.frame_rate, per_interval > 0) {
         let expected = layout.frames_per_group as f64 / rate.fps() * 48_000.0 / 1024.0;
@@ -307,7 +308,8 @@ mod tests {
             family: Family::BPrime,
             frames_per_group: 30,
             frame_rate: None,
-            frame_rate_from_audio: false,
+            frame_rate_source: crate::layout::RateSource::GroupSize,
+            frame_rate_tolerance: 0.001,
             body_code: Some([0x00, 0x10, 0x42]), // EOS R5
             body: Some("Canon EOS R5"),
             codec: None,

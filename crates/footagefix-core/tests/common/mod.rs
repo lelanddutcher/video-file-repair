@@ -198,6 +198,47 @@ pub fn dat(intervals: usize, pcm_streams: usize) -> Vec<u8> {
     d
 }
 
+/// Builds a family B′ `.DAT` (timecode, AAC, video) like an R5 recording with AAC sound:
+/// `intervals` groups of 12 frames at `num / den` frames per second. Each interval holds the
+/// AAC frames (1024 samples at 48 kHz, first byte 0x21: stereo) that end inside it, so the
+/// count runs 22, 23, 22, 23 … at 25p and mostly 23 at 23.976p.
+pub fn aac_dat(intervals: usize, num: u64, den: u64) -> Vec<u8> {
+    canon_dat(intervals, 12, num, den, true)
+}
+
+/// Builds a `.DAT` of `intervals` groups of `f` frames at `num / den` frames per second:
+/// timecode, AAC and video when `aac` is set (family B′), else video only (family A).
+pub fn canon_dat(intervals: usize, f: usize, num: u64, den: u64, aac: bool) -> Vec<u8> {
+    let mut d = vec![
+        0, 0, 0, 0, b'm', b'd', b'a', b't', 0, 0, 0, 8, b'w', b'i', b'd', b'e',
+    ];
+    let aac_end = |i: u64| i * f as u64 * 48_000 * den / num / 1024;
+    for i in 0..intervals {
+        if aac {
+            let tc: Vec<Vec<u8>> = (0..f)
+                .map(|k| ((i * f + k) as u32).to_be_bytes().to_vec())
+                .collect();
+            d.extend(group(b"tmcd", 4, &tc));
+            let samples: Vec<Vec<u8>> = (aac_end(i as u64)..aac_end(i as u64 + 1))
+                .map(|k| vec![0x21, k as u8, 0x5a, 0xa5])
+                .collect();
+            d.extend(group(b"aac ", 0, &samples));
+        }
+        // GOPs of six run on across groups; only the very first frame is an IDR.
+        let frames: Vec<Vec<u8>> = (0..f)
+            .map(|k| {
+                let g = i * f + k;
+                let (t, lsb) = GOP[g % 6];
+                let n = g / 6;
+                let t = if n > 0 && t == 19 { 1 } else { t };
+                frame(t, (lsb + 6 * n as u32) % 256, 100 + 7 * (g % 6))
+            })
+            .collect();
+        d.extend(group(b"vide", 0, &frames));
+    }
+    d
+}
+
 fn full(version: u8, flags: u32) -> Vec<u8> {
     ((u32::from(version) << 24) | flags).to_be_bytes().to_vec()
 }
@@ -330,9 +371,27 @@ pub fn reference(pcm_tracks: usize, mdat_payload: &[u8]) -> Vec<u8> {
 
 /// Like [`reference`], with the video sample duration in 1/25000 s (1000 = 25 fps).
 pub fn reference_at(pcm_tracks: usize, mdat_payload: &[u8], video_delta: u32) -> Vec<u8> {
+    reference_rate(pcm_tracks, mdat_payload, 25000, video_delta)
+}
+
+/// Like [`reference`], with the video at `timescale / video_delta` frames per second
+/// (24000/1001 = 23.976p).
+pub fn reference_rate(
+    pcm_tracks: usize,
+    mdat_payload: &[u8],
+    timescale: u32,
+    video_delta: u32,
+) -> Vec<u8> {
     let mut children = vec![
         mvhd(1000),
-        trak(1, b"vide", 25000, (b"hvc1", video_entry()), video_delta, 0),
+        trak(
+            1,
+            b"vide",
+            timescale,
+            (b"hvc1", video_entry()),
+            video_delta,
+            0,
+        ),
     ];
     for i in 0..pcm_tracks {
         children.push(trak(
@@ -344,7 +403,15 @@ pub fn reference_at(pcm_tracks: usize, mdat_payload: &[u8], video_delta: u32) ->
             3,
         ));
     }
-    children.push(trak(9, b"tmcd", 25000, (b"tmcd", tmcd_entry()), 1000, 4));
+    // Canon's timecode track has one sample per video frame.
+    children.push(trak(
+        9,
+        b"tmcd",
+        timescale,
+        (b"tmcd", tmcd_entry()),
+        video_delta,
+        4,
+    ));
     // Mark the video as Long GOP like Canon's files.
     let v = children[1].find_mut(&[b"mdia", b"minf", b"stbl"]).unwrap();
     v.children_mut().push(tables::build_ctts(&[1000]));

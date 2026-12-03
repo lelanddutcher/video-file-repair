@@ -356,7 +356,12 @@ pub fn map_tracks(index: &DatIndex, reference: &Reference) -> Result<Mapping, Ve
 
     let shapes = index.shapes();
     check_group_durations(reference, &plans, &shapes, &mut reasons, &mut notes);
-    compare_shapes(reference, &shapes, &mut reasons, &mut notes);
+    compare_shapes(
+        reference.repi_shapes.as_deref(),
+        &shapes,
+        &mut reasons,
+        &mut notes,
+    );
 
     for (i, t) in reference.tracks.iter().enumerate() {
         if !plans.iter().any(|p| p.ref_track == i) {
@@ -379,12 +384,12 @@ pub fn map_tracks(index: &DatIndex, reference: &Reference) -> Result<Mapping, Ve
 /// A different number of samples per group, or a stream only one side has, means the clips
 /// were recorded in different modes.
 fn compare_shapes(
-    reference: &Reference,
+    theirs: Option<&[StreamShape]>,
     dat: &[StreamShape],
     reasons: &mut Vec<String>,
     notes: &mut Vec<String>,
 ) {
-    let Some(theirs) = &reference.repi_shapes else {
+    let Some(theirs) = theirs else {
         notes.push(
             "the reference has no Canon recovery index, so its recording mode could not be compared"
                 .into(),
@@ -395,7 +400,12 @@ fn compare_shapes(
         let Some(r) = theirs.iter().find(|r| r.kind == d.kind) else {
             continue; // handled by the track mapping
         };
-        if d.typical_samples > 0 && r.typical_samples > 0 && d.typical_samples != r.typical_samples
+        // AAC groups hold the frames that end inside them, so their count alternates (22 and
+        // 23 at 25p) and the most common count of a short clip can differ by one.
+        let slack = u32::from(d.kind.0 == *b"aac ");
+        if d.typical_samples > 0
+            && r.typical_samples > 0
+            && d.typical_samples.abs_diff(r.typical_samples) > slack
         {
             reasons.push(format!(
                 "the reference stores {} '{}' samples per index group but the .DAT stores {}: \
@@ -461,7 +471,10 @@ fn check_group_durations(
         };
         let span = n as f64 * rt.sample_seconds();
         compared = true;
-        if (span - video_span).abs() > frame * 1.01 {
+        // A group can be off by one sample of its own stream: one AAC frame (21.3 ms) is longer
+        // than one picture frame above 47 fps.
+        let limit = frame.max(rt.sample_seconds()) * 1.01;
+        if (span - video_span).abs() > limit {
             let real_fps = vn as f64 / span;
             reasons.push(format!(
                 "timing differs: in the .DAT, {vn} video frames span {span:.4} s of '{}' ({real_fps:.3} fps), \
@@ -488,6 +501,31 @@ fn check_group_durations(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shape(kind: &[u8; 4], n: u32) -> StreamShape {
+        StreamShape {
+            kind: FourCC::new(kind),
+            typical_samples: n,
+            fixed_size: 0,
+            align: 1,
+            streams: 1,
+        }
+    }
+
+    /// At 25p AAC groups alternate between 22 and 23 frames, so a short clip's most common
+    /// count can differ by one from the .DAT's. Video counts must still match exactly.
+    #[test]
+    fn aac_counts_may_differ_by_one() {
+        let clip = [shape(b"aac ", 22), shape(b"vide", 12)];
+        let check = |dat: &[StreamShape]| {
+            let (mut reasons, mut notes) = (Vec::new(), Vec::new());
+            compare_shapes(Some(&clip), dat, &mut reasons, &mut notes);
+            reasons
+        };
+        assert!(check(&[shape(b"aac ", 23), shape(b"vide", 12)]).is_empty());
+        assert_eq!(check(&[shape(b"aac ", 24), shape(b"vide", 12)]).len(), 1);
+        assert_eq!(check(&[shape(b"aac ", 22), shape(b"vide", 13)]).len(), 1);
+    }
 
     #[test]
     fn truncate_cuts_chunks() {

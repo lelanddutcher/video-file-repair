@@ -23,7 +23,7 @@ use crate::codec::{self, FrameAnalyzer, VideoCodec, verify_frame};
 use crate::error::{Error, Reason, Result};
 use crate::ffmpeg::ffmpeg_path;
 use crate::hybrid;
-use crate::layout::{DatLayout, fps_text, friendly_body};
+use crate::layout::{DatLayout, FrameRate, fps_text, friendly_body};
 use crate::mapping::{self, Mapping, TrackPlan};
 use crate::mp4::reference::{Reference, TrackKind};
 use crate::mp4::synth;
@@ -147,26 +147,27 @@ pub fn video_gate<R: ReadAt + ?Sized>(
         }
     }
     let ref_fps = vt.timescale as f64 / vt.sample_delta as f64;
-    if let Some(rate) = layout.frame_rate {
-        if !rate.matches(ref_fps) {
-            return Err(vec![Reason::new(
-                format!(
-                    "It was recorded at {} frames per second, but this .DAT was recorded at {}.",
-                    fps_text(ref_fps),
-                    fps_text(rate.fps())
-                ),
-                format!(
-                    "frame rate differs: the .DAT was recorded at {rate} ({} frames per 0.5 s \
-                     group{}), the clip at {ref_fps:.3}p",
-                    layout.frames_per_group,
-                    if layout.frame_rate_from_audio {
-                        ", measured against its audio"
-                    } else {
-                        ""
-                    }
-                ),
-            )]);
-        }
+    // A measured rate must agree. A rate guessed from the group size cannot tell 23.976p, 24p
+    // and 25p apart, so it only rules out clips whose interval cannot hold that many frames;
+    // the group sizes are compared below.
+    if let (Some(rate), false) = (layout.frame_rate, layout.rate_fits(ref_fps)) {
+        let dat_rate = if layout.rate_known() {
+            fps_text(rate.fps())
+        } else {
+            layout.rate_text().unwrap_or_default()
+        };
+        return Err(vec![Reason::new(
+            format!(
+                "It was recorded at {} frames per second, but this .DAT was recorded at {dat_rate}.",
+                fps_text(ref_fps),
+            ),
+            format!(
+                "frame rate differs: the .DAT was recorded at {dat_rate} ({} frames per index \
+                 group, {}), the clip at {ref_fps:.3}p",
+                layout.frames_per_group,
+                layout.rate_origin()
+            ),
+        )]);
     }
     if let Some(shapes) = &reference.repi_shapes {
         if let Some(v) = shapes.iter().find(|s| s.kind.0 == *b"vide") {
@@ -271,6 +272,15 @@ pub fn video_gate<R: ReadAt + ?Sized>(
     Ok((codec, notes))
 }
 
+/// The frame rate of a reference clip's video track.
+pub fn reference_rate(reference: &Reference) -> Option<FrameRate> {
+    let vt = reference.video_track()?;
+    (vt.timescale > 0 && vt.sample_delta > 0).then_some(FrameRate {
+        timescale: vt.timescale,
+        frame_duration: vt.sample_delta,
+    })
+}
+
 /// Checks a candidate: video gate, then the full track mapping, then a hybrid.
 pub fn check_reference<R: ReadAt + ?Sized>(
     src: &R,
@@ -302,6 +312,11 @@ pub fn check_reference<R: ReadAt + ?Sized>(
     let (codec, mut notes) = match video_gate(src, index, layout, &reference) {
         Ok(x) => x,
         Err(reasons) => return Err(rejected(&reference.path, reasons)),
+    };
+    // From here on the .DAT runs at the clip's exact rate (the gate checked that it fits).
+    let layout = &match reference_rate(&reference) {
+        Some(r) => layout.with_rate(r),
+        None => layout.clone(),
     };
     match mapping::map_tracks(index, &reference) {
         Ok(mapping) => Ok(Checked {
@@ -710,10 +725,7 @@ pub fn choose_profile_from<R: ReadAt + ?Sized>(
             Some(format!("other body ({})", p.body))
         } else if layout.codec.is_some_and(|c| c.to_string() != p.codec) {
             Some(format!("other codec ({})", p.codec))
-        } else if layout
-            .frame_rate
-            .is_some_and(|r| !r.matches(p.frame_rate().fps()))
-        {
+        } else if !layout.rate_fits(p.frame_rate().fps()) {
             Some(format!("other frame rate ({})", p.frame_rate()))
         } else {
             None

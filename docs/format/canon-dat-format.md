@@ -84,11 +84,42 @@ metadata record (section 6), which matches `modl` on every healthy file we check
 | **C′** XFVC + AAC | `XFVC XFVC mp42 iso2` | C80 | `tmcd×F`, `tdmt×F`, `aac ×23–24`, `vide×F` | none | 128 B × F |
 | **D** no index | `mp42 mp42 avc1 CAEP` | EOS R, M50 II, two unnamed avc1 bodies | no `repi` in mdat | — | — |
 
-F is the frame count of one interval. One interval is 0.5005 s (24024 audio samples at 48 kHz):
-F = 15 at 29.97p, 30 at 59.94p, 60 at 119.88p, 12 at 23.976p. The last group before a normal stop
-can be shorter (`R5-07.DAT` has a 16-frame group before its truncated tail).
+F is the frame count of one interval. An interval is a whole number of frames near half a second.
+Its length depends on the frame rate. It is **not** a constant 0.5005 s:
 
-Families B′, B″, C′ and D are **not** in the `.DAT` corpus. Their layout comes from healthy MP4s only.
+| Rate | F | Interval | Evidence |
+|---|---|---|---|
+| 23.976p | 12 | 0.5005 s | corpus, healthy R6 II clips |
+| 24.00p | 12 | 0.5000 s | healthy R5 clips; the R5 24.00p built-in profile |
+| 25.00p | 12 | 0.4800 s | issue #7 (R5, firmware 2.2.0, Full HD ALL-I, AAC) |
+| 29.97p | 15 | 0.5005 s | corpus |
+| 59.94p | 30 | 0.5005 s | corpus, healthy R5/R6 clips |
+| 119.88p | 60 | 0.5005 s | corpus |
+| 50p, 100p | unknown | — | no sample yet: 24/48 frames (0.48 s) or 25/50 (0.5 s) |
+
+The last group before a normal stop can be shorter (`R5-07.DAT` has a 16-frame group before its
+truncated tail).
+
+### Finding the frame rate
+
+So F alone does not give the rate: 12 frames fit 23.976p, 24p and 25p. A repair tool must measure
+the rate, or take it from a reference clip:
+
+1. **LPCM sound (families B and C).** The PCM samples of one interval give its length:
+   rate = F ÷ (samples ÷ 48000). Exact.
+2. **AAC sound (families B′, B″, C′).** Each AAC frame holds 1024 samples at 48 kHz. The camera puts
+   into each interval the AAC frames that end inside it, so the count per interval alternates
+   (22 and 23 at 25p, mostly 23 at 23.976p) while the running total tracks the picture to within
+   a frame or two. Over the whole file: rate = video frames ÷ (AAC frames × 1024 ÷ 48000). Over
+   20 intervals this tells 25p from 23.976p (4 % apart). Over about 1,000 intervals it tells
+   23.976p from 24p (0.1 % apart). Checked on cut copies of healthy R5 (24.00p), R6 II (23.976p)
+   and R6 (59.94p) AAC clips.
+3. **No sound (family A), or too little AAC.** The rate is unknown. F only narrows it down. DATfix
+   shows the candidates as an estimate, never turns away a clip because of the estimate, and takes
+   the exact rate from the clip whose group size matches.
+
+Families B″, C′ and D are **not** in the `.DAT` corpus. Their layout comes from healthy MP4s only.
+B′ is checked on cut copies of healthy clips (their `mdat`), not yet on a real interrupted recording.
 
 ## 5. Byte layout of one interval
 
@@ -143,7 +174,11 @@ and the record block is 3840 B.
   not the absolute offset. Proof: in `ABC33745.MP4` every video sample starts at offset ≡ 4 (mod 8).
 - Pad bytes are stale buffer data (for example `0004bbd926`), not zeros. Ignore them.
 - Families B″, C, C′: no padding.
-- `tmcd`, `lpcm`, `aac `, `tdmt` samples are never padded. The next `repi` follows the last sample directly.
+- `tmcd`, `lpcm`, `aac `, `tdmt` samples are never padded. In families A, B and C the next `repi`
+  follows the last sample directly.
+- Family B′ (AAC) aligns some group headers: 0 to 4 spare bytes come after the `aac ` group (and
+  sometimes after a short `tmcd` group) before the next `repi`. Seen on every healthy R5 and R6 AAC
+  clip checked. A tool must treat up to 7 spare bytes between groups as layout, not damage.
 
 The healthy MP4 handles the padding with one chunk per video sample (`stsc` = 1 sample per chunk).
 A repair tool must do the same for A/B/B′. For C it may use one chunk per group, like the camera.

@@ -929,7 +929,9 @@ fn video_and_audio<R: ReadAt + ?Sized>(src: &R, d: &mut Diagnosis, head: &[u8]) 
                     Some(c) if c == *b"avc1" => "H.264".into(),
                     _ => "unknown".into(),
                 },
-                fps: lay.frame_rate.map(|r| r.fps()),
+                // A rate guessed from the group size is not stated as a fact (issue #7 in
+                // DATfix: 12 frames per group can be 23.976p, 24p or 25p).
+                fps: lay.frame_rate.filter(|_| lay.rate_known()).map(|r| r.fps()),
                 in_band_parameter_sets: Some(false),
                 nal_length_size: Some(4),
                 ..Default::default()
