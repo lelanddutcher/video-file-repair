@@ -30,7 +30,16 @@ pub struct AudioFit {
     /// written.
     pub losses: Vec<(f64, f64, String)>,
     pub notes: Vec<String>,
+    /// Sound against picture length as found, before any change: the audio track that
+    /// differs most from the video.
+    pub raw: Option<crate::repair::RawLengths>,
 }
+
+/// Sound and picture of a scanned recording may end this far apart without a wrong rate:
+/// writers keep the sound up to about 2 s ahead of the picture (an iPhone keeps 1.5 to 2 s).
+const RAW_SLACK_SECONDS: f64 = 2.5;
+/// Plus this share of the length.
+const RAW_SLACK_SHARE: f64 = 0.01;
 
 /// A silent AAC-LC `raw_data_block()` for one or two channels (the frames HLS packagers
 /// insert for gaps). `None` for other layouts.
@@ -175,6 +184,36 @@ pub fn fit_audio(
     };
     let video_runs = plan_runs(vp);
     let video_seconds = vp.duration_units() as f64 * video_dur;
+    // Before anything is cut or padded: do sound and picture last about as long at this rate?
+    // A wrong frame rate shows here and nowhere after the fitting below.
+    fit.raw = plans
+        .iter()
+        .filter(|p| {
+            matches!(
+                reference.tracks[p.ref_track].kind,
+                TrackKind::PcmAudio | TrackKind::CompressedAudio
+            ) && p.steps.is_empty()
+        })
+        .filter_map(|p| {
+            let adur = sample_seconds(reference, p.ref_track);
+            (adur > 0.0 && video_dur > 0.0).then(|| crate::repair::RawLengths {
+                video_seconds,
+                audio_seconds: p.duration_units() as f64 * adur,
+                allowed_seconds: RAW_SLACK_SECONDS + video_seconds * RAW_SLACK_SHARE + adur,
+            })
+        })
+        .max_by(|a, b| {
+            (a.audio_seconds - a.video_seconds)
+                .abs()
+                .total_cmp(&(b.audio_seconds - b.video_seconds).abs())
+        });
+    if let Some(r) = fit.raw.as_ref().filter(|r| !r.agree()) {
+        fit.notes.push(format!(
+            "Frame rate uncertain: the sound found lasts {:.2} s but the picture {:.2} s at the \
+             rate used. The repaired file may play at the wrong speed.",
+            r.audio_seconds, r.video_seconds
+        ));
+    }
     let ref_video = ref_runs(reference, video_index);
     let ref_vdur = {
         let t = &reference.tracks[video_index];

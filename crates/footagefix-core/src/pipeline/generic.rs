@@ -699,6 +699,7 @@ impl Strategy for GenericScan {
                 media_bytes: Some(media_bytes),
                 covered_bytes: Some(covered_bytes.min(media_bytes)),
                 bitrate_seconds,
+                raw_lengths: built.audio.raw.clone(),
             },
             losses,
             dropped_bytes: unassigned,

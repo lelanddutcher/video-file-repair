@@ -153,6 +153,62 @@ pub struct TrackReport {
     pub trimmed_samples: u64,
 }
 
+/// The sound and picture lengths as found in the `.DAT`, before the sound is cut or padded to
+/// the picture. A real recording's sound and picture end within about one group of each other;
+/// a larger difference means the frame rate (or the sound settings) is wrong.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RawLengths {
+    pub video_seconds: f64,
+    /// The audio track that differs most from the video.
+    pub audio_seconds: f64,
+    /// The difference allowed: one group, 0.5 %, one audio sample and any held picture.
+    pub allowed_seconds: f64,
+}
+
+impl RawLengths {
+    pub fn agree(&self) -> bool {
+        (self.audio_seconds - self.video_seconds).abs() <= self.allowed_seconds
+    }
+}
+
+/// Compares the raw length of every audio track with the video, before [`fit_to_video`].
+/// `group_frames` is the video frames per group; `held_seconds` is the picture the timeline
+/// holds over damaged regions (compressed sound cannot be padded there).
+pub fn raw_lengths(
+    reference: &Reference,
+    plans: &[TrackPlan],
+    group_frames: u64,
+    held_seconds: f64,
+) -> Option<RawLengths> {
+    let vp = plans.iter().find(|p| p.repi_type.0 == *b"vide")?;
+    let vt = &reference.tracks[vp.ref_track];
+    let video_seconds = vp.duration_units() as f64 * vt.sample_seconds();
+    plans
+        .iter()
+        .filter(|p| {
+            matches!(
+                reference.tracks[p.ref_track].kind,
+                TrackKind::PcmAudio | TrackKind::CompressedAudio
+            )
+        })
+        .map(|p| {
+            let rt = &reference.tracks[p.ref_track];
+            RawLengths {
+                video_seconds,
+                audio_seconds: p.duration_units() as f64 * rt.sample_seconds(),
+                allowed_seconds: group_frames.max(1) as f64 * vt.sample_seconds()
+                    + video_seconds * 0.005
+                    + rt.sample_seconds()
+                    + held_seconds,
+            }
+        })
+        .max_by(|a, b| {
+            (a.audio_seconds - a.video_seconds)
+                .abs()
+                .total_cmp(&(b.audio_seconds - b.video_seconds).abs())
+        })
+}
+
 /// What a finished repair produced.
 #[derive(Clone, Debug, Serialize)]
 pub struct RepairReport {
@@ -202,6 +258,8 @@ pub struct RepairReport {
     /// Seconds of video lost to damaged or unreadable regions (the picture holds over them).
     pub lost_seconds: f64,
     pub notes: Vec<String>,
+    /// Sound against picture length before fitting, when the recording has sound.
+    pub raw_lengths: Option<RawLengths>,
 }
 
 /// Rate-limits progress events to about 200 per stage.
@@ -611,6 +669,8 @@ pub struct RepairPlan {
     pub layout: DatLayout,
     pub gaps: Vec<TimelineGap>,
     pub trimmed: Vec<u64>,
+    /// Sound against picture length before fitting.
+    pub raw_lengths: Option<RawLengths>,
     pub damaged: u64,
     pub notes: Vec<String>,
     pub created: Option<i64>,
@@ -850,6 +910,29 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
         }
     }
 
+    // Before the sound is fitted to the picture: do their lengths agree at this frame rate?
+    let held_seconds = tl.gaps.iter().map(|g| g.lost_frames as f64).sum::<f64>()
+        * reference.video_track().map_or(0.0, |t| t.sample_seconds());
+    let raw = raw_lengths(
+        &reference,
+        &mapping.plans,
+        u64::from(lay.frames_per_group),
+        held_seconds,
+    );
+    if let Some(r) = raw.as_ref().filter(|r| !r.agree()) {
+        let msg = format!(
+            "frame rate uncertain: the sound in the .DAT lasts {:.2} s but the picture lasts \
+             {:.2} s at {}; the output may play at the wrong speed. Check it against a clip \
+             recorded in the same mode",
+            r.audio_seconds,
+            r.video_seconds,
+            lay.rate_text().unwrap_or_else(|| "the chosen rate".into())
+        );
+        on_event(&Event::Note {
+            message: msg.clone(),
+        });
+        notes.push(msg);
+    }
     let trimmed = fit_to_video(&reference, &mut mapping.plans, &mut notes);
 
     let vplan = mapping.video().clone();
@@ -961,6 +1044,7 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
         profile,
         layout: lay,
         gaps: tl.gaps,
+        raw_lengths: raw,
         trimmed,
         damaged,
         notes,
@@ -1266,6 +1350,7 @@ pub fn repair_from<R: ReadAt>(
         unreadable_bytes,
         lost_seconds,
         notes: plan.notes,
+        raw_lengths: plan.raw_lengths,
     })
 }
 
