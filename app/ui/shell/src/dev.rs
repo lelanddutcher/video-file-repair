@@ -31,6 +31,8 @@
 //!   show it (`use-anyway`), press the button, and show the file again when its repair ends
 //!   (`use-anyway-done`).
 //! - `previewSoak`: a long preview session over a large folder (see `preview_soak`).
+//! - `players`: file names; each is selected in the List and shown with its inspector at the
+//!   Players section (`players-1`, …).
 
 use job_protocol::{ExportFormat, Phase, Status};
 use leptos::prelude::*;
@@ -69,6 +71,9 @@ struct JobRun {
     tour: bool,
     use_found: bool,
     use_anyway: bool,
+    /// File names to select one by one in the List, each shown with its inspector scrolled
+    /// to Players (`players-1`, `players-2`, …).
+    players: Vec<String>,
     /// A long preview session: scroll the Strips through every file, page by page, letting
     /// frames be made, then back to the top (`soak-top`). Reports image load errors.
     preview_soak: bool,
@@ -386,6 +391,36 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             report(serde_json::json!({ "screen": "previews-building",
                 "theme": store.theme.get_untracked().name() }));
             sleep(run.pause_ms.unwrap_or(2500)).await;
+        }
+    }
+    if !run.players.is_empty() {
+        store.view.set(View::List);
+        store.group.set(GroupBy::Flat);
+        sleep(800).await;
+        for (i, name) in run.players.iter().enumerate() {
+            let id = store.with_rows(|rows| {
+                let mut found = None;
+                for r in rows {
+                    if &r.name == name {
+                        found = Some(r.id);
+                        break;
+                    }
+                }
+                found
+            });
+            let Some(id) = id else {
+                report(serde_json::json!({ "players": format!("no file {name}") }));
+                continue;
+            };
+            crate::select_and_show(store, layout, id);
+            sleep(1200).await;
+            if let Some(el) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.query_selector(".ply").ok().flatten())
+            {
+                el.scroll_into_view_with_bool(false);
+            }
+            show(store, &run, &format!("players-{}", i + 1)).await;
         }
     }
     if run.tour {

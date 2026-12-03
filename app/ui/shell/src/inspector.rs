@@ -248,10 +248,46 @@ pub fn Inspector() -> impl IntoView {
             .iter()
             .map(|a| view! { <div class="hint">{a.hint.clone()}</div> })
             .collect_view();
+        // Each player family: a solid mark when measured on this computer, an outline when
+        // only expected from a rule.
+        let players = d
+            .players
+            .iter()
+            .map(|p| {
+                let color = match p.plays.as_str() {
+                    "yes" => "var(--c-full)",
+                    "issues" => "var(--c-partly)",
+                    "no" => "var(--c-failed)",
+                    _ => "var(--c-queued)",
+                };
+                let how = if p.measured {
+                    "Checked on this computer"
+                } else {
+                    "Expected, from published support lists"
+                };
+                view! {
+                    <div class="ply" class:rule=!p.measured title=how>
+                        <span class="pm" style=format!("--pc:{color}")></span>
+                        <span class="pt">{p.text.clone()}</span>
+                    </div>
+                }
+            })
+            .collect_view();
+        let repair = d.repair.as_deref().and_then(|r| match r {
+            "available" => Some("FootageFix can repair it."),
+            "needsClip" => {
+                Some("FootageFix can repair it with a healthy clip from the same camera.")
+            }
+            "notYet" => Some("FootageFix can't repair this kind of file yet."),
+            _ => None,
+        });
         Some(view! {
             <div class="sl">"Diagnosis"</div>
             <div class="dx">{tags}</div>
             <div class="lead">{d.headline.clone()}" "{d.explanation.clone()}</div>
+            {(!d.players.is_empty()).then(|| view! { <div class="sl">"Players"</div> })}
+            {players}
+            {repair.map(|r| view! { <div class="sl">"Repair"</div><div class="lead">{r}</div> })}
             {warnings}
             {error.map(|e| view! { <div class="sl">"Why it failed"</div><div class="err">{e}</div> })}
             {(!d.tracks.is_empty()).then(|| view! { <div class="sl">"Tracks"</div> })}

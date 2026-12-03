@@ -268,6 +268,10 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .kv{display:grid;grid-template-columns:92px 1fr;row-gap:6px;font:400 12px var(--font)}
 .kv dt{color:var(--tx3)}.kv dd{font:400 11.5px var(--mono);color:var(--tx)}
 .trk{display:flex;align-items:center;gap:9px;height:27px;border-bottom:1px solid var(--line);font:500 12px var(--font)}
+.ply{display:flex;align-items:flex-start;gap:9px;padding:5px 0;border-bottom:1px solid var(--line);font:500 12px/1.45 var(--font)}
+.ply .pm{flex:none;width:9px;height:9px;margin-top:4px;border-radius:50%;background:var(--pc);border:1.5px solid var(--pc)}
+.ply.rule .pm{background:transparent}
+.ply.rule .pt{color:var(--tx2)}
 .trk:last-child{border:0}
 .trk .tn{flex:1}.trk .tv{font:400 11px var(--mono);color:var(--tx3)}
 .trk svg{width:14px;height:14px}
