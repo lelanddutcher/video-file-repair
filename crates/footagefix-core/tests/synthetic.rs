@@ -1051,7 +1051,7 @@ fn the_pipeline_reports_clips_it_may_use_anyway() {
         pipeline::fix(&dat_path, &opts, &mut |_| {}).unwrap()
     };
     let r = run(false, "plain.MP4");
-    assert_eq!(r.use_anyway_clips(), [ntsc.clone()], "{:?}", r.attempts);
+    assert_eq!(r.use_anyway_clips(), std::slice::from_ref(&ntsc), "{:?}", r.attempts);
     let r = run(true, "forced.MP4");
     assert!(r.use_anyway_clips().is_empty(), "{:?}", r.attempts);
     assert!(
@@ -1073,7 +1073,7 @@ fn only_soft_checks_offer_a_clip() {
         path: p.clone(),
         reasons: vec![Reason::overridable("25", "rate")],
     };
-    assert_eq!(soft.use_anyway_clips(), [p.clone()]);
+    assert_eq!(soft.use_anyway_clips(), std::slice::from_ref(&p));
     let hard = Error::Incompatible {
         path: p.clone(),
         reasons: vec![
