@@ -365,6 +365,9 @@ pub struct Diagnosis {
     /// Filled by [`crate::pipeline::plan`]: which strategies apply and why.
     pub strategies: Vec<crate::pipeline::Planned>,
     pub notes: Vec<String>,
+    /// Which player families play the file, and how that is known (`playability`). Today
+    /// from the rule table only; the probes add measurements.
+    pub playability: crate::playability::Playability,
     pub elapsed_ms: u64,
     /// The parsed index, for strategies.
     #[serde(skip)]
@@ -496,6 +499,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         advice: Vec::new(),
         strategies: Vec::new(),
         notes: Vec::new(),
+        playability: Default::default(),
         elapsed_ms: 0,
         moov: None,
         ftyp: None,
@@ -675,6 +679,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         hardware_note(&mut d);
     }
     d.verdict = verdict(&d);
+    d.playability = crate::playability::from_rules(&crate::playability::Facts::of(&d));
     d.advice = advice(&d);
     d.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(d)

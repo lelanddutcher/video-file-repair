@@ -46,6 +46,7 @@ pub mod layout;
 pub mod mapping;
 pub mod mp4;
 pub mod pipeline;
+pub mod playability;
 pub mod profile;
 pub mod read_at;
 pub mod repair;

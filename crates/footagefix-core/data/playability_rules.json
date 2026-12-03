@@ -1,0 +1,5614 @@
+[
+ {
+  "id": "h264.8bit.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.8bit.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "container": [
+    "mp4",
+    "mov",
+    "fragmented_mp4"
+   ],
+   "video": [
+    "h264"
+   ],
+   "max_bit_depth": 8,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.high10.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.high10.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "min_bit_depth": 10,
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Resolve free on Windows decodes 8-bit H.264 only."
+ },
+ {
+  "id": "h264.422.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.422.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h264.422.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.422.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h264.422.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.422.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h264.422.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.422.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.422.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.422.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h264.422.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.422.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:2:2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.444.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.444.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h264.444.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h264.444.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.444.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.444.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h264.444.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.444.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.444.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h264.444.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h264.444.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "h264"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "needs_extension",
+  "detail": "HEVC Video Extensions"
+ },
+ {
+  "id": "hevc.hvc1.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "hevc.hvc1.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hvc1.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:0"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.hev1.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "reported",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "label",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "reported",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "reported",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "reported",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "label",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "label",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "reported",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.hev1.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hev1",
+    "dvhe"
+   ]
+  },
+  "confidence": "reported",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "label",
+  "note": "Apple players refuse the hev1 sample label; the same bytes labelled hvc1 play."
+ },
+ {
+  "id": "hevc.422.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "needs_extension",
+  "detail": "HEVC Video Extensions",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "not_smooth",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.422.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "label": [
+    "hvc1",
+    "dvh1"
+   ],
+   "chroma": [
+    "4:2:2"
+   ],
+   "min_bit_depth": 10
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Smooth playback needs a hardware decoder for 10-bit 4:2:2; sources disagree about the base M1."
+ },
+ {
+  "id": "hevc.444.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "hevc.444.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "hevc.444.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "hevc.444.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "hevc.444.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "hevc.444.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "hevc.444.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "hevc.444.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "hevc.444.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "hevc.444.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "hevc"
+   ],
+   "chroma": [
+    "4:4:4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "prores.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "prores.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "prores.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "prores.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "prores.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "prores.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "prores.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "prores.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "prores.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "prores.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "prores.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "prores.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "video": [
+    "prores"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "prores_raw.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "prores_raw.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "prores_raw"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Final Cut Pro only among Apple apps."
+ },
+ {
+  "id": "av1.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "needs_extension",
+  "detail": "AV1 Video Extension",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "av1.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "av1"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple decodes AV1 only with a hardware decoder (M3 and later, iPhone 15 Pro and later)."
+ },
+ {
+  "id": "vp9.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "vp9.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "needs_extension",
+  "detail": "VP9 Video Extensions"
+ },
+ {
+  "id": "vp9.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp9.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp9.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "vp9.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp9.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp9.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "vp9.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "vp9.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp9.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "vp9"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp8.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "vp8.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "vp8.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp8.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp8.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "vp8.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "vp8.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "vp8.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "vp8.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "vp8.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "vp8"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg4.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg4.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg4.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg4.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "mpeg4.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "mpeg4.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "mpeg4.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mpeg4.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mpeg4.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mpeg4.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "mpeg4"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mjpeg.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "mjpeg.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "mjpeg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec",
+  "note": "Motion JPEG 4:2:2 made by ffmpeg did not decode in AVFoundation."
+ },
+ {
+  "id": "dnxhd.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dnxhd.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dnxhd.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "dnxhd.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dnxhd.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dnxhd.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dnxhd.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "dnxhd.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "dnxhd.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dnxhd.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dnxhd.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "dnxhd"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "cineform.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "cineform.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "cineform.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "cineform.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "cineform.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "cineform.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "cineform.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "cineform.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "cineform.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "cineform.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "cineform.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "cineform"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dv.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "dv.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "dv.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "dv.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dv.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dv.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dv.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "dv.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "dv.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "dv.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "dv.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "dv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg2.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg2.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "needs_extension",
+  "detail": "MPEG-2 Video Extension"
+ },
+ {
+  "id": "mpeg2.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg2.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "mpeg2.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mpeg2.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "mpeg2.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mpeg2.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mpeg2.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mpeg2.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "mpeg2.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "mpeg2"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h263.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h263.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h263.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "h263.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h263.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h263.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "h263.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h263.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h263.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "h263.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "h263"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "canon_raw.apple",
+  "family": "apple",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.windows_media",
+  "family": "windows_media",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.chromium",
+  "family": "chromium",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.safari",
+  "family": "safari",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.firefox",
+  "family": "firefox",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "canon_raw.premiere",
+  "family": "premiere",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "canon_raw.ios",
+  "family": "ios",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.android",
+  "family": "android",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "codec"
+ },
+ {
+  "id": "canon_raw.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "video": [
+    "canon_raw"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mkv.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "mkv.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mkv.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mkv.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mkv.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "mkv.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mkv.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mkv.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "mkv.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "mkv.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "mkv.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "matroska"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "webm.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "webm.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "webm.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "webm.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "webm.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "webm.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "webm.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "webm.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "webm.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "webm.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "webm.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "web_m"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ts.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ts.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ts.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ts.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ts.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ts.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ts.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ts.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ts.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ts.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ts.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "mpeg_ts"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ps.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ps.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "needs_extension",
+  "detail": "MPEG-2 Video Extension"
+ },
+ {
+  "id": "ps.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ps.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ps.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ps.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ps.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ps.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ps.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ps.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ps.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "mpeg_ps"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "avi.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "avi.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "avi.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "avi.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "avi.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "avi.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "avi.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "avi.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "avi.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "avi.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "avi"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "mxf.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "mxf.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "mxf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes",
+  "note": "Apple apps open MXF only with the professional format readers (Final Cut Pro)."
+ },
+ {
+  "id": "asf.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "asf.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "asf.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "asf.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "asf.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "asf.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "asf.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "asf.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "asf.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "asf.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "asf.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "asf"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "flv.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "flv.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "flv"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ogg.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ogg.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ogg.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ogg.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ogg.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ogg.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ogg.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ogg.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "ogg.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "ogg.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "ogg.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "ogg"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "raw_es.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "raw_es.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "raw_h264",
+    "raw_hevc"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.apple",
+  "family": "apple",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.windows_media",
+  "family": "windows_media",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.chromium",
+  "family": "chromium",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.safari",
+  "family": "safari",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.firefox",
+  "family": "firefox",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.resolve_free",
+  "family": "resolve_free",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "r3d.premiere",
+  "family": "premiere",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://helpx.adobe.com/premiere/desktop/get-started/technical-requirements/supported-codecs-and-drivers-for-hardware-accelerated-decoding.html",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "r3d.ios",
+  "family": "ios",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-sg/125089",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.android",
+  "family": "android",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "no",
+  "reason": "container"
+ },
+ {
+  "id": "r3d.resolve_studio",
+  "family": "resolve_studio",
+  "when": {
+   "container": [
+    "r3d"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "audio.ac3.windows_media",
+  "family": "windows_media",
+  "when": {
+   "audio": [
+    "ac-3"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.ac3.chromium",
+  "family": "chromium",
+  "when": {
+   "audio": [
+    "ac-3"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.ac3.firefox",
+  "family": "firefox",
+  "when": {
+   "audio": [
+    "ac-3"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.eac3.windows_media",
+  "family": "windows_media",
+  "when": {
+   "audio": [
+    "ec-3"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "audio.eac3.chromium",
+  "family": "chromium",
+  "when": {
+   "audio": [
+    "ec-3"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.eac3.firefox",
+  "family": "firefox",
+  "when": {
+   "audio": [
+    "ec-3"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.opus.windows_media",
+  "family": "windows_media",
+  "when": {
+   "audio": [
+    "Opus"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.opus.safari",
+  "family": "safari",
+  "when": {
+   "audio": [
+    "Opus"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "audio.pcm.windows_media",
+  "family": "windows_media",
+  "when": {
+   "audio": [
+    "ipcm",
+    "lpcm",
+    "sowt",
+    "twos",
+    "in24",
+    "in32",
+    "fl32"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.pcm.chromium",
+  "family": "chromium",
+  "when": {
+   "audio": [
+    "ipcm",
+    "lpcm",
+    "sowt",
+    "twos",
+    "in24",
+    "in32",
+    "fl32"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "audio.pcm.firefox",
+  "family": "firefox",
+  "when": {
+   "audio": [
+    "ipcm",
+    "lpcm",
+    "sowt",
+    "twos",
+    "in24",
+    "in32",
+    "fl32"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "unknown"
+ },
+ {
+  "id": "audio.pcm.android",
+  "family": "android",
+  "when": {
+   "audio": [
+    "ipcm",
+    "lpcm",
+    "sowt",
+    "twos",
+    "in24",
+    "in32",
+    "fl32"
+   ]
+  },
+  "confidence": "uncertain",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.apac.apple",
+  "family": "apple",
+  "when": {
+   "audio": [
+    "apac"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ },
+ {
+  "id": "audio.apac.windows_media",
+  "family": "windows_media",
+  "when": {
+   "audio": [
+    "apac"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/supported-codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.apac.vlc_class",
+  "family": "vlc_class",
+  "when": {
+   "audio": [
+    "apac"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.videolan.org/vlc/features.html",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.apac.chromium",
+  "family": "chromium",
+  "when": {
+   "audio": [
+    "apac"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://www.chromium.org/audio-video/",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.apac.firefox",
+  "family": "firefox",
+  "when": {
+   "audio": [
+    "apac"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.apac.android",
+  "family": "android",
+  "when": {
+   "audio": [
+    "apac"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://developer.android.com/media/platform/supported-formats",
+  "checked": "2026-12-02",
+  "plays": "issue",
+  "issue": "no_sound"
+ },
+ {
+  "id": "audio.apac.apple_pro",
+  "family": "apple_pro",
+  "when": {
+   "audio": [
+    "apac"
+   ]
+  },
+  "confidence": "documented",
+  "source": "https://support.apple.com/en-us/106396",
+  "checked": "2026-12-02",
+  "plays": "yes"
+ }
+]
