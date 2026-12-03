@@ -234,7 +234,11 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             serde_json::json!({ "read": store.job.with_untracked(|j| j.scan.read), "ms": now() - t0 }),
         );
         show(store, &run, "ready").await;
-        if select_first(store, layout, &[Status::NeedsClip, Status::Ready]) {
+        if select_first(
+            store,
+            layout,
+            &[Status::Unread, Status::NeedsClip, Status::Ready],
+        ) {
             show(store, &run, "ready-inspector").await;
             store.selected.set(None);
         }
