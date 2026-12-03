@@ -164,7 +164,7 @@ pub struct Candidate {
     pub settings: Option<Box<settings::SettingsSource>>,
     /// Where each frame's length came from; `None` when the strategy does not say (Canon
     /// recordings, whose frames all last the same).
-    pub timing: Option<generic::FrameTiming>,
+    pub timing: Option<Box<generic::FrameTiming>>,
 }
 
 /// One input a strategy found inside another (a recording on a card image).

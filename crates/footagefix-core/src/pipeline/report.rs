@@ -347,7 +347,7 @@ impl FixReport {
         r.output = output;
         r.winner = Some(c.strategy);
         r.settings_source = c.settings.as_deref().cloned();
-        r.frame_timing = c.timing.clone();
+        r.frame_timing = c.timing.as_deref().cloned();
         r.repair = c.detail.clone();
         r.explain = s.explain.clone();
         r.recovered = Some(Recovered {

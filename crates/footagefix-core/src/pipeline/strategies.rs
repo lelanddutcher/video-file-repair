@@ -234,7 +234,7 @@ impl Strategy for Remux {
                 detail: "the file's index".into(),
                 description: "the file's own index".into(),
             })),
-            timing: Some(super::generic::FrameTiming::OwnIndex),
+            timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
         }))
     }
 }
@@ -369,7 +369,7 @@ fn trim_fragments(
             detail: "the file's index".into(),
             description: "the file's own index".into(),
         })),
-        timing: Some(super::generic::FrameTiming::OwnIndex),
+        timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
     }))
 }
 

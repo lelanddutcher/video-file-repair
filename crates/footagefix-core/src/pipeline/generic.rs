@@ -707,7 +707,7 @@ impl Strategy for GenericScan {
             detail: None,
             notes,
             settings: Some(Box::new(settings.source.clone())),
-            timing: Some(built.frame_timing.clone()),
+            timing: Some(Box::new(built.frame_timing.clone())),
         }))
     }
 }
