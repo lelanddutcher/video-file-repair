@@ -487,7 +487,7 @@ pub struct DetailAction {
 }
 
 /// Shortens every file path in `text` for a public report: the home folder becomes `~`, and a
-/// longer path keeps only its last folder and the file name (`…/Video/0D8A6061.MP4`). People
+/// longer path keeps only its last folder and the file name (`…/Video/MVI_0002.MP4`). People
 /// paste "Copy details" into public issues; their user name and client folders stay out.
 ///
 /// A path starts with `/`, `~/` or a drive letter (`C:\`) after a space, a quote, a bracket or
@@ -685,24 +685,24 @@ mod tests {
 
     #[test]
     fn copy_details_keep_no_home_or_client_folders() {
-        let home = Some("/Users/mathew");
-        let text = "/Users/mathew/Desktop/Retreat_Girona/Day2/Afternoon/Video/0D8A6063.DAT\n\
-                    Output: /Users/mathew/Desktop/Retreat_Girona/Day2/Video/0D8A6063_repaired (2).mp4\n\
-                    /Users/mathew/Desktop/Retreat_Girona/Video/0D8A6061.MP4: frame rate differs\n\
+        let home = Some("/Users/alex");
+        let text = "/Users/alex/Desktop/Client_Shoot/Day2/Afternoon/Video/MVI_0001.DAT\n\
+                    Output: /Users/alex/Desktop/Client_Shoot/Day2/Video/MVI_0001_repaired (2).mp4\n\
+                    /Users/alex/Desktop/Client_Shoot/Video/MVI_0002.MP4: frame rate differs\n\
                     the clip at 25.000p (12 frames per 0.5 s group); type mp42//mp42/mp41, 1/25000\n\
-                    no clip in C:\\Users\\mathew\\Videos\\Client X\\clip.MP4 fits\n\
+                    no clip in C:\\Users\\alex\\Videos\\Client X\\clip.MP4 fits\n\
                     see ~/Movies";
         let r = redact_paths(text, home);
-        assert!(!r.contains("mathew"), "{r}");
-        assert!(!r.contains("Retreat_Girona"), "{r}");
+        assert!(!r.contains("alex"), "{r}");
+        assert!(!r.contains("Client_Shoot"), "{r}");
         assert!(!r.contains("Videos"), "{r}");
-        assert!(r.contains("…/Video/0D8A6063.DAT"), "{r}");
+        assert!(r.contains("…/Video/MVI_0001.DAT"), "{r}");
         assert!(
-            r.contains("Output: …/Video/0D8A6063_repaired (2).mp4"),
+            r.contains("Output: …/Video/MVI_0001_repaired (2).mp4"),
             "{r}"
         );
         assert!(
-            r.contains("…/Video/0D8A6061.MP4: frame rate differs"),
+            r.contains("…/Video/MVI_0002.MP4: frame rate differs"),
             "{r}"
         );
         assert!(r.contains("mp42//mp42/mp41, 1/25000"), "{r}");
