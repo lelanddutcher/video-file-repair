@@ -159,7 +159,7 @@ fn fragment_headers_give_each_frame_its_own_length() {
     assert_eq!(r.winner, Some(StrategyId::GenericScan), "{:?}", r.summary);
     assert_eq!(
         r.frame_timing,
-        Some(FrameTiming::Fragments {
+        Some(FrameTiming::Headers {
             frames: 180,
             of: 180
         }),

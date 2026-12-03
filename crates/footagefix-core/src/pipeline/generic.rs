@@ -961,9 +961,11 @@ pub fn exact_rate(t: &RefTrack) -> Option<RefTrack> {
 pub enum FrameTiming {
     /// The file's own sample table (a remux keeps it).
     OwnIndex,
-    /// Fragment headers (`moof`) the camera wrote into the media data: `frames` of the `of`
-    /// rebuilt frames are listed there with their own duration.
-    Fragments { frames: u64, of: u64 },
+    /// Headers the file still holds outside the lost index: an iPhone's provisional movie
+    /// header (`hoov`) and fragment headers (`moof`) in the media data, or a whole `moov` the
+    /// scan stepped over. `frames` of the `of` rebuilt frames are listed there with their own
+    /// duration.
+    Headers { frames: u64, of: u64 },
     /// No record of each frame's length survived: every frame was given the same length.
     /// `fps` is that rate; `clip_varies` is true when the healthy clip itself varies its
     /// frame length, so this recording probably did too.
@@ -1399,7 +1401,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
             Some((ticks, listed)) => {
                 vp.ticks = ticks;
                 vp.steps.clear();
-                FrameTiming::Fragments {
+                FrameTiming::Headers {
                     frames: listed,
                     of: locations.len() as u64,
                 }
@@ -1504,7 +1506,7 @@ mod tests {
         let s = c.sentence().unwrap();
         assert!(s.starts_with("Frame timing is estimated"), "{s}");
         assert!(s.contains("29.97"), "{s}");
-        let m = FrameTiming::Fragments { frames: 9, of: 10 };
+        let m = FrameTiming::Headers { frames: 9, of: 10 };
         assert!(!m.estimated() && m.sentence().is_none());
     }
 

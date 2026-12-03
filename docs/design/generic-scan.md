@@ -161,11 +161,13 @@ the start and the end still agree.
 The rebuild (`generic::build_output`) uses each frame's own length when the file still holds
 it, and says so in the report (`FixReport::frame_timing`):
 
-1. **Headers in the media data.** iPhones write a provisional movie header (`hoov`, with the
-   sample tables so far and the fragment defaults in `mvex/trex`) and a fragment header
-   (`moof`) every few seconds while they record. `generic::fragment_durations` looks for them
-   where the scan found no sample. It reads the `hoov` as a `moov` and each `moof` with the
-   `trex` defaults, and keys each listed sample by its file offset and size.
+1. **Headers the file still holds** (`FrameTiming::Headers`). iPhones write a provisional
+   movie header (`hoov`, with the sample tables so far and the fragment defaults in
+   `mvex/trex`) and a fragment header (`moof`) every few seconds while they record. A copy
+   whose first bytes were wiped can also keep its whole `moov`, which the scan steps over.
+   `generic::fragment_durations` looks for these boxes where the scan found no sample. It
+   reads a `hoov` or `moov` with `remux::read_tracks` and each `moof` with the `trex` defaults,
+   and keys each listed sample by its file offset and size.
 2. A frame whose offset and size match a listed sample takes its duration
    (`generic::video_ticks`); a frame not listed takes the clip's frame length. The durations
    are used only when at least half the frames are listed, and when the short frames (the
@@ -177,8 +179,16 @@ it, and says so in the report (`FixReport::frame_timing`):
    adds that the clip itself varies its frame length when it does (`reference_varies`).
 
 Measured on an iPhone 14 Pro Max copy with no index (7 min 48 s, 14,063 frames): all 14,063
-frame lengths equal the original's, with no drift. Before this change, the same file was
-rebuilt at a constant 29.997 fps.
+frame lengths and presentation times equal the original's, with no drift. Before this change,
+the same file was rebuilt at a constant 29.997 fps. On 172 cut-off lab cases, 14 rebuilds take
+their frame lengths from headers, 120 are marked estimated and 22 keep their own index; the
+outcome counts and the every-frame, clean-decode and A/V shares did not change. ffmpeg's `null`
+muxer reports "non monotonically increasing dts" once on that iPhone file. It reports the same
+on the healthy original, whose frames really last 19, 20 or 21 ticks.
+
+With frames of different lengths, a reordered frame's composition offset is the decode time
+of the slot it is shown in, minus its own (`writer::composition_ticks`), not a number of frames
+times one length; the edit list skips the decode time of the shifted frames.
 
 A remux keeps the file's own sample table (`FrameTiming::OwnIndex`). The Canon engine does
 not report a frame timing: Canon cameras record a constant rate.
