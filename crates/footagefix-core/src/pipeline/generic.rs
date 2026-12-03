@@ -13,6 +13,7 @@
 //!
 //! [`GenericScan`] then writes `ftyp + moov + mdat` with the existing MP4 writer.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -706,6 +707,7 @@ impl Strategy for GenericScan {
             detail: None,
             notes,
             settings: Some(Box::new(settings.source.clone())),
+            timing: Some(built.frame_timing.clone()),
         }))
     }
 }
@@ -867,9 +869,14 @@ pub fn write_rebuild<R: ReadAt + ?Sized>(
             }
         }
     }
-    // Every rebuilt frame gets the same duration; give it the reference's mean frame rate,
-    // not its most common frame duration.
-    let exact_video = exact_rate(&reference.tracks[built.video_index]);
+    // Without per-frame durations every rebuilt frame gets the same duration; give it the
+    // reference's mean frame rate, not its most common frame duration. Per-frame durations
+    // are in the reference's own timescale, which must then stay.
+    let per_frame = built
+        .plans
+        .iter()
+        .any(|p| p.ref_track == built.video_index && !p.ticks.is_empty());
+    let exact_video = exact_rate(&reference.tracks[built.video_index]).filter(|_| !per_frame);
     let outputs: Vec<TrackOutput> = built
         .plans
         .iter()
@@ -944,6 +951,217 @@ pub fn exact_rate(t: &RefTrack) -> Option<RefTrack> {
     None
 }
 
+// ---------------------------------------------------------------------------------------------
+// Frame timing from the recording's own fragment headers
+// ---------------------------------------------------------------------------------------------
+
+/// How long each frame of a rebuilt file lasts, and where that came from.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum FrameTiming {
+    /// The file's own sample table (a remux keeps it).
+    OwnIndex,
+    /// Fragment headers (`moof`) the camera wrote into the media data: `frames` of the `of`
+    /// rebuilt frames are listed there with their own duration.
+    Fragments { frames: u64, of: u64 },
+    /// No record of each frame's length survived: every frame was given the same length.
+    /// `fps` is that rate; `clip_varies` is true when the healthy clip itself varies its
+    /// frame length, so this recording probably did too.
+    Constant { fps: f64, clip_varies: bool },
+}
+
+impl FrameTiming {
+    /// True when the frame timing is an estimate, not read from the recording.
+    pub fn estimated(&self) -> bool {
+        matches!(self, FrameTiming::Constant { .. })
+    }
+
+    /// One plain sentence for the report and the app, when the timing is estimated.
+    pub fn sentence(&self) -> Option<String> {
+        match self {
+            FrameTiming::Constant { fps, clip_varies } => Some(format!(
+                "Frame timing is estimated: no record of each frame's length survived, so every \
+                 frame was given the same length ({} fps). {}",
+                crate::layout::fps_text(*fps),
+                if *clip_varies {
+                    "The healthy clip varies its frame length, so this recording probably did \
+                     too: check that the sound stays in step with the picture."
+                } else {
+                    "Phones and screen recorders vary frame length; if this one did, the sound \
+                     can drift from the picture."
+                }
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// True when the reference track's frames really vary in length: its mean frame duration
+/// differs from its most common one and is no standard rate that a writer reaches by mixing two
+/// durations (see [`exact_rate`]).
+pub fn reference_varies(t: &RefTrack) -> bool {
+    let d = t.sample_delta as f64;
+    d > 0.0 && (t.mean_delta - d).abs() > d * 1e-4 && exact_rate(t).is_none()
+}
+
+/// Bytes of one `moof` or provisional `hoov` read at most.
+const MOOF_MAX: u64 = 4 << 20;
+
+/// Per-sample timing that headers inside the media data give, keyed by the sample's file
+/// offset: `(size, duration)`, with `None` for a sample listed without a duration.
+///
+/// iPhones write two kinds while they record, so that a recording cut short can be
+/// recovered: a provisional movie header (`hoov`, with the sample tables of the recording so
+/// far and the fragment defaults) and fragment headers (`moof`) every few seconds, each listing
+/// the following samples' sizes and, where a frame's length differs from the default, its
+/// duration.
+///
+/// The headers are looked for where no sample was found: before each sample that follows a
+/// gap. `free` and `skip` boxes are stepped over.
+pub fn fragment_durations<R: ReadAt + ?Sized>(
+    src: &R,
+    scan: &ScanOutput,
+) -> HashMap<u64, (u32, Option<u32>)> {
+    let mut starts: Vec<u64> = Vec::new();
+    let mut prev_end = 0u64;
+    for s in &scan.samples {
+        if s.offset >= prev_end + 24 {
+            starts.push(prev_end);
+        }
+        prev_end = prev_end.max(s.offset + s.size as u64);
+    }
+    starts.extend(scan.unassigned.iter().map(|r| r.start));
+    starts.sort_unstable();
+    starts.dedup();
+    let (mut moofs, mut movies) = (Vec::new(), Vec::new());
+    for start in starts {
+        let mut pos = start;
+        for _ in 0..8 {
+            let Ok(h) = src.read_vec(pos, 16) else { break };
+            if h.len() < 16 {
+                break;
+            }
+            let size = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+            if !(24..MOOF_MAX).contains(&size) && !matches!(&h[4..8], b"free" | b"skip") {
+                break;
+            }
+            match &h[4..8] {
+                b"moof" if &h[12..16] == b"mfhd" => {
+                    if let Ok(body) = src.read_vec(pos + 8, (size - 8) as usize) {
+                        moofs.push((pos, body));
+                    }
+                }
+                b"hoov" | b"moov" if &h[12..16] == b"mvhd" => {
+                    if let Ok(body) = src.read_vec(pos, size as usize) {
+                        movies.push(body);
+                    }
+                }
+                b"free" | b"skip" if (8..MOOF_MAX).contains(&size) => {}
+                _ => break,
+            }
+            pos += size;
+        }
+    }
+    let mut out = HashMap::new();
+    let mut defaults = Vec::new();
+    for mut m in movies {
+        // Parse a provisional `hoov` as the `moov` it stands for.
+        m[4..8].copy_from_slice(b"moov");
+        let Ok(mut tree) = crate::mp4::atom::parse_atoms(&m) else {
+            continue;
+        };
+        let Some(moov) = tree.pop() else { continue };
+        defaults.extend(crate::mp4::fragment::trex_defaults(&moov));
+        for t in crate::mp4::remux::read_tracks(&moov, src.size())
+            .into_iter()
+            .flatten()
+        {
+            for ((&o, &size), &d) in t.offsets.iter().zip(&t.sizes).zip(&t.durations) {
+                out.insert(o, (size, Some(d).filter(|&d| d > 0)));
+            }
+        }
+    }
+    for (pos, body) in moofs {
+        add_moof(&mut out, pos, &body, &defaults);
+    }
+    out
+}
+
+fn add_moof(
+    out: &mut HashMap<u64, (u32, Option<u32>)>,
+    moof: u64,
+    body: &[u8],
+    defaults: &crate::mp4::fragment::TrackDefaults,
+) {
+    use crate::mp4::fragment;
+    let Ok(trafs) = fragment::parse_moof(body, defaults) else {
+        return;
+    };
+    for tf in trafs {
+        // With no base offset given, data offsets count from the moof (ISO/IEC 14496-12
+        // 8.8.7.1; iPhones also set default-base-is-moof).
+        let base = tf.base_offset.unwrap_or(moof);
+        let mut next = base;
+        for run in &tf.runs {
+            let mut off = match run.data_offset {
+                Some(d) => (base as i64 + d as i64).max(0) as u64,
+                None => next,
+            };
+            for smp in &run.samples {
+                // parse_moof fills a missing duration from tfhd or trex, 0 when neither has one.
+                out.insert(off, (smp.size, Some(smp.duration).filter(|&d| d > 0)));
+                off += smp.size as u64;
+            }
+            next = off;
+        }
+    }
+}
+
+/// The video track's per-frame durations from fragment headers ([`fragment_durations`]), in
+/// the track timescale, for frames at `locations` (offset, size) in decode order. A frame the
+/// headers do not list, or list without a duration, gets `default`. `None` when fewer than
+/// half the frames are listed, or when the listed durations do not fit the reference's frame
+/// length (another timescale or another rate).
+pub fn video_ticks(
+    frags: &HashMap<u64, (u32, Option<u32>)>,
+    locations: &[(u64, u32)],
+    default: u32,
+) -> Option<(Vec<u32>, u64)> {
+    if frags.is_empty() || locations.is_empty() || default == 0 {
+        return None;
+    }
+    let mut listed = 0u64;
+    let mut explicit: Vec<u32> = Vec::new();
+    let ticks: Vec<u32> = locations
+        .iter()
+        .map(|(o, s)| match frags.get(o) {
+            Some((size, d)) if size == s => {
+                listed += 1;
+                if let Some(d) = d {
+                    explicit.push(*d);
+                }
+                d.unwrap_or(default)
+            }
+            _ => default,
+        })
+        .collect();
+    if listed * 2 < locations.len() as u64 {
+        return None;
+    }
+    if !explicit.is_empty() {
+        // The short frames say the timescale and the rate: dropped frames make others
+        // longer, never shorter. Their length must be within a quarter of the clip's
+        // (iPhones mix 19, 20 and 21 ticks). A recording at twice the clip's rate, or in
+        // another timescale, is left alone.
+        explicit.sort_unstable();
+        let short = explicit[explicit.len() / 10] as f64;
+        if !(0.75..=1.5).contains(&(short / default as f64)) {
+            return None;
+        }
+    }
+    Some((ticks, listed))
+}
+
 /// Bytes read at most to count zero bytes in unassigned data; larger ranges are sampled.
 const ZERO_SAMPLE_BUDGET: u64 = 64 << 20;
 
@@ -1004,6 +1222,8 @@ pub struct Built {
     pub damaged: u64,
     /// How the sound was put in step with the picture.
     pub audio: super::audiofit::AudioFit,
+    /// Where each frame's length came from.
+    pub frame_timing: FrameTiming,
 }
 
 /// True for video codecs whose frames delimit themselves (ProRes, AV1): the scanner finds
@@ -1144,6 +1364,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
             sizes,
             sample_count: count,
             steps,
+            ticks: Vec::new(),
         });
     }
     let Some(vp) = plans.iter().find(|p| p.ref_track == video_index) else {
@@ -1164,6 +1385,35 @@ pub fn build_output<R: ReadAt + ?Sized>(
         let t = exact_rate(t).unwrap_or_else(|| t.clone());
         t.mean_delta / t.timescale.max(1) as f64
     };
+    // Each frame's own length, when the recording's fragment headers survived; else every
+    // frame gets the clip's mean length, and the result says the timing is estimated.
+    let frame_timing = {
+        let vt = &reference.tracks[video_index];
+        let frags = fragment_durations(src, scan);
+        let vp = plans
+            .iter_mut()
+            .find(|p| p.ref_track == video_index)
+            .expect("checked above");
+        let locations: Vec<(u64, u32)> = vp.sample_locations().collect();
+        match video_ticks(&frags, &locations, vt.sample_delta) {
+            Some((ticks, listed)) => {
+                vp.ticks = ticks;
+                vp.steps.clear();
+                FrameTiming::Fragments {
+                    frames: listed,
+                    of: locations.len() as u64,
+                }
+            }
+            None => FrameTiming::Constant {
+                fps: if video_dur > 0.0 {
+                    1.0 / video_dur
+                } else {
+                    0.0
+                },
+                clip_varies: reference_varies(vt),
+            },
+        }
+    };
     let audio = super::audiofit::fit_audio(&mut plans, reference, video_index, video_dur);
     let Some(vp) = plans.iter().find(|p| p.ref_track == video_index) else {
         return Err(Error::Unsupported("no video plan".into()));
@@ -1182,6 +1432,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
             copy_end,
             damaged,
             audio,
+            frame_timing,
         });
     };
     let mut analyzer = FrameAnalyzer::new(codec.clone());
@@ -1215,12 +1466,47 @@ pub fn build_output<R: ReadAt + ?Sized>(
         copy_end,
         damaged,
         audio,
+        frame_timing,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_ticks_take_listed_lengths_and_refuse_a_foreign_timescale() {
+        let locs: Vec<(u64, u32)> = (0..4).map(|i| (i * 100, 50)).collect();
+        let mut f = HashMap::new();
+        f.insert(0, (50, None));
+        f.insert(100, (50, Some(40)));
+        f.insert(200, (50, Some(20)));
+        // The last frame is not listed: it gets the clip's length.
+        let (t, listed) = video_ticks(&f, &locs, 20).unwrap();
+        assert_eq!((t, listed), (vec![20, 40, 20, 20], 3));
+        // A size that differs is another sample.
+        f.insert(200, (51, Some(20)));
+        f.insert(300, (49, Some(20)));
+        assert!(video_ticks(&f, &locs, 20).is_none(), "under half listed");
+        // Durations in another timescale (1001 vs 20 ticks) are not used.
+        let g: HashMap<u64, (u32, Option<u32>)> =
+            locs.iter().map(|&(o, s)| (o, (s, Some(1001)))).collect();
+        assert!(video_ticks(&g, &locs, 20).is_none());
+    }
+
+    #[test]
+    fn an_estimate_says_so_and_a_measurement_does_not() {
+        let c = FrameTiming::Constant {
+            fps: 30000.0 / 1001.0,
+            clip_varies: true,
+        };
+        assert!(c.estimated());
+        let s = c.sentence().unwrap();
+        assert!(s.starts_with("Frame timing is estimated"), "{s}");
+        assert!(s.contains("29.97"), "{s}");
+        let m = FrameTiming::Fragments { frames: 9, of: 10 };
+        assert!(!m.estimated() && m.sentence().is_none());
+    }
 
     fn vs(offset: u64) -> ScannedSample {
         ScannedSample {

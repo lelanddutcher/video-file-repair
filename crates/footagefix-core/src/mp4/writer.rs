@@ -40,7 +40,7 @@ pub struct TrackOutput<'a> {
 impl TrackOutput<'_> {
     /// Duration in the track's media timescale.
     pub fn media_duration(&self) -> u64 {
-        self.plan.duration_units() * self.ref_track.sample_delta as u64
+        self.plan.duration_ticks(self.ref_track.sample_delta)
     }
 }
 
@@ -426,7 +426,16 @@ fn build_stbl(stsd: Atom, t: &TrackOutput, offset_delta: i64) -> Result<Vec<Atom
     let count =
         u32::try_from(plan.sample_count).map_err(|_| "too many samples for one MP4 track")?;
     let delta = t.ref_track.sample_delta;
-    let stts = if plan.steps.is_empty() {
+    let stts = if !plan.ticks.is_empty() {
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for &d in &plan.ticks {
+            match runs.last_mut() {
+                Some((n, last)) if *last == d && *n < u32::MAX => *n += 1,
+                _ => runs.push((1, d)),
+            }
+        }
+        tables::build_stts(&runs)
+    } else if plan.steps.is_empty() {
         tables::build_stts_constant(plan.sample_count, delta)
     } else {
         let mut runs: Vec<(u32, u32)> = Vec::new();

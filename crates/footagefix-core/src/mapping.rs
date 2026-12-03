@@ -61,9 +61,24 @@ pub struct TrackPlan {
     /// their place in time.
     #[serde(skip)]
     pub steps: Vec<u32>,
+    /// Duration of each sample in the track's timescale, when the recording itself said how
+    /// long each frame lasted (fragment headers of a variable-frame-rate phone recording).
+    /// When set it replaces `steps` and the track's constant sample duration.
+    #[serde(skip)]
+    pub ticks: Vec<u32>,
 }
 
 impl TrackPlan {
+    /// Total duration in the track's timescale, for a track whose constant sample duration is
+    /// `sample_delta` (used only when [`TrackPlan::ticks`] is empty).
+    pub fn duration_ticks(&self, sample_delta: u32) -> u64 {
+        if self.ticks.is_empty() {
+            self.duration_units() * sample_delta as u64
+        } else {
+            self.ticks.iter().map(|&t| t as u64).sum()
+        }
+    }
+
     /// Total duration in units of the track's sample duration.
     pub fn duration_units(&self) -> u64 {
         if self.steps.is_empty() {
@@ -126,6 +141,7 @@ impl TrackPlan {
         if self.fixed_size == 0 {
             self.sizes.truncate(keep as usize);
         }
+        self.ticks.truncate(keep as usize);
         self.steps.truncate(keep as usize);
         if let Some(last) = self.steps.last_mut() {
             *last = 1;
@@ -308,6 +324,7 @@ pub fn map_tracks(index: &DatIndex, reference: &Reference) -> Result<Mapping, Ve
                 sizes: Vec::new(),
                 sample_count: 0,
                 steps: Vec::new(),
+                ticks: Vec::new(),
             });
             plans.len() - 1
         });
@@ -537,6 +554,7 @@ mod tests {
             sizes: vec![10, 20, 30, 40],
             sample_count: 4,
             steps: Vec::new(),
+            ticks: Vec::new(),
         };
         assert_eq!(
             p.sample_locations().collect::<Vec<_>>(),

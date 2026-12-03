@@ -165,6 +165,8 @@ pub struct FixReport {
     pub winner: Option<StrategyId>,
     /// Where the winner's codec settings came from.
     pub settings_source: Option<super::settings::SettingsSource>,
+    /// Where the winner's frame lengths came from ([`super::generic::FrameTiming`]).
+    pub frame_timing: Option<super::generic::FrameTiming>,
     pub attempts: Vec<Attempt>,
     pub recovered: Option<Recovered>,
     pub lost: Vec<Loss>,
@@ -209,6 +211,7 @@ impl FixReport {
             output: None,
             winner: None,
             settings_source: None,
+            frame_timing: None,
             attempts: Vec::new(),
             recovered: None,
             lost: Vec::new(),
@@ -344,6 +347,7 @@ impl FixReport {
         r.output = output;
         r.winner = Some(c.strategy);
         r.settings_source = c.settings.as_deref().cloned();
+        r.frame_timing = c.timing.clone();
         r.repair = c.detail.clone();
         r.explain = s.explain.clone();
         r.recovered = Some(Recovered {
@@ -406,6 +410,9 @@ impl FixReport {
             )
         });
         r.summary.extend(r.lost.iter().map(|l| l.message.clone()));
+        if let Some(t) = r.frame_timing.as_ref().and_then(|t| t.sentence()) {
+            r.summary.push(t);
+        }
         r.summary.push(format!(
             "Method: {} ({}).",
             c.strategy.describe(),

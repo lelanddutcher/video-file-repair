@@ -122,6 +122,8 @@ pub fn Inspector() -> impl IntoView {
             s
         });
         let explain = o.as_ref().map(|o| o.explain.clone()).unwrap_or_default();
+        // The frame lengths are an estimate (no record of them survived): say so.
+        let timing = o.as_ref().and_then(|o| o.timing.clone()).filter(|_| st.is_outcome());
         let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
         let range = o.as_ref().and_then(|o| {
             let rec = o.recovered_seconds?;
@@ -150,6 +152,7 @@ pub fn Inspector() -> impl IntoView {
                         {(skipped > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{format!("{skipped:.1} s skipped")}</em> })}
                     </div>
                 })}
+                {timing.map(|t| view! { <p class="tnote">{t}</p> })}
                 {lost.into_iter().filter(|l| l.from.is_some() && !l.audio_only).take(3).map(|l| {
                     let cut = l.kind == job_protocol::LossKind::Cutoff;
                     let what = if cut { "not saved" } else { "lost" };

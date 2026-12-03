@@ -435,6 +435,10 @@ pub struct Outcome {
     pub summary: Vec<String>,
     /// For a failure: title, message and next step, one per line.
     pub error: Option<String>,
+    /// Set when the frame timing is an estimate (every frame was given the same length): one
+    /// sentence that says so. `None` when the timing came from the recording.
+    #[serde(default)]
+    pub timing: Option<String>,
 }
 
 /// Everything the inspector shows about one file. Asked for when a row is selected.
