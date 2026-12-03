@@ -160,7 +160,14 @@ fn parse_trun(b: &[u8], dd: u32, ds: u32) -> Result<Run, String> {
     let vf = r.u32()?;
     let flags = vf & 0xff_ffff;
     let count = r.u32()?;
-    if count > MAX_RUN || count as usize > b.len() {
+    // Each sample takes 4 bytes per field the flags list. A run whose samples all use the
+    // defaults (iPhones write one for a metadata track) lists none, and its count is bounded
+    // only by MAX_RUN.
+    let per_sample = 4 * [S_DURATION, S_SIZE, S_FLAGS, S_CTO]
+        .iter()
+        .filter(|&&f| flags & f != 0)
+        .count();
+    if count > MAX_RUN || count as usize * per_sample > b.len() {
         return Err("trun lists implausibly many samples".into());
     }
     let mut run = Run {
@@ -762,5 +769,29 @@ mod tests {
         .unwrap();
         assert_eq!(plan.copy_end, second as u64);
         assert_eq!(plan.fragments_kept, 1);
+    }
+}
+
+#[cfg(test)]
+mod default_run_tests {
+    use super::*;
+
+    /// A run whose samples all take the defaults has no per-sample bytes; its count may exceed
+    /// the box's length (iPhones write such runs for a metadata track).
+    #[test]
+    fn a_run_of_default_samples_is_read() {
+        let mut b = Vec::new();
+        b.extend_from_slice(&DATA_OFFSET.to_be_bytes());
+        b.extend_from_slice(&600u32.to_be_bytes());
+        b.extend_from_slice(&64i32.to_be_bytes());
+        let run = parse_trun(&b, 20, 8).unwrap();
+        assert_eq!(run.samples.len(), 600);
+        assert_eq!(run.samples[0].duration, 20);
+        // With a per-sample size the bytes must be there.
+        let mut b = Vec::new();
+        b.extend_from_slice(&(DATA_OFFSET | S_SIZE).to_be_bytes());
+        b.extend_from_slice(&600u32.to_be_bytes());
+        b.extend_from_slice(&64i32.to_be_bytes());
+        assert!(parse_trun(&b, 20, 8).is_err());
     }
 }

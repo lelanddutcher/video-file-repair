@@ -150,14 +150,57 @@ reference for video.
   (`codec::hevc::PocTracker`, `codec::avc::PocTracker`). H.264 `pic_order_cnt_type` 1 is not
   supported: then `pts_hint` is empty and a note says so.
 
-### 4.6 The end of the data
+### 4.6 How long each frame lasts
+
+A file with no index has lost its sample table, and with it the length of each frame. Phones
+and screen recorders do not give every frame the same length: an iPhone lowers its rate in low
+light, and a screen recorder writes a frame only when the screen changes. A rebuild that gives
+every frame the same length then lets the sound drift from the picture inside the clip, while
+the start and the end still agree.
+
+The rebuild (`generic::build_output`) uses each frame's own length when the file still holds
+it, and says so in the report (`FixReport::frame_timing`):
+
+1. **Headers the file still holds** (`FrameTiming::Headers`). iPhones write a provisional
+   movie header (`hoov`, with the sample tables so far and the fragment defaults in
+   `mvex/trex`) and a fragment header (`moof`) every few seconds while they record. A copy
+   whose first bytes were wiped can also keep its whole `moov`, which the scan steps over.
+   `generic::fragment_durations` looks for these boxes where the scan found no sample. It
+   reads a `hoov` or `moov` with `remux::read_tracks` and each `moof` with the `trex` defaults,
+   and keys each listed sample by its file offset and size.
+2. A frame whose offset and size match a listed sample takes its duration
+   (`generic::video_ticks`); a frame not listed takes the clip's frame length. The durations
+   are used only when at least half the frames are listed, and when the short frames (the
+   10th percentile) are within 0.75 to 1.5 times the clip's frame length. Otherwise the
+   headers are in another timescale or another rate. The output keeps the clip's timescale,
+   and `stts` lists each frame's length (`TrackPlan::ticks`).
+3. **Otherwise** every frame gets the clip's mean frame length (`exact_rate`). The report
+   says the timing is estimated (`FrameTiming::Constant`), and so does the app's inspector. It
+   adds that the clip itself varies its frame length when it does (`reference_varies`).
+
+Measured on an iPhone 14 Pro Max copy with no index (7 min 48 s, 14,063 frames): all 14,063
+frame lengths and presentation times equal the original's, with no drift. Before this change,
+the same file was rebuilt at a constant 29.997 fps. On 172 cut-off lab cases, 14 rebuilds take
+their frame lengths from headers, 120 are marked estimated and 22 keep their own index; the
+outcome counts and the every-frame, clean-decode and A/V shares did not change. ffmpeg's `null`
+muxer reports "non monotonically increasing dts" once on that iPhone file. It reports the same
+on the healthy original, whose frames really last 19, 20 or 21 ticks.
+
+With frames of different lengths, a reordered frame's composition offset is the decode time
+of the slot it is shown in, minus its own (`writer::composition_ticks`), not a number of frames
+times one length; the edit list skips the decode time of the shifted frames.
+
+A remux keeps the file's own sample table (`FrameTiming::OwnIndex`). The Canon engine does
+not report a frame timing: Canon cameras record a constant rate.
+
+### 4.7 The end of the data
 
 When the last unit runs past the end, the frame it belongs to is incomplete and dropped. A
 long "length" near the end proves nothing by itself (any byte near the end can look like the
 start of a long unit), so the data counts as cut inside a frame only when the cut unit's header
 checks as the first slice of a frame, or as another slice of the current frame.
 
-### 4.7 Video whose frames delimit themselves: ProRes and AV1
+### 4.8 Video whose frames delimit themselves: ProRes and AV1
 
 `scan/framed.rs` walks these codecs. The scan loop treats them like the NAL unit walker: the
 same frame-start probe, the same score thresholds (3 at a structural position, 4 in a blind
@@ -475,7 +518,11 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
   recordings with several PCM tracks give no PCM; metadata with variable sizes and no
   signature is not found.
 - Fragmented MP4 (`moof`) is a different repair (`mp4/fragment.rs`, through `remux`); the
-  scanner skips `moof` boxes it meets in the data.
+  scanner skips `moof` boxes it meets in the data. The rebuild reads them only for frame
+  lengths (section 4.6).
+- Frame lengths survive only in headers inside the media data (iPhone). Other phones, screen
+  recorders and Macs keep none in the data, so their rebuilds use a constant rate and are
+  marked as estimated.
 - Audio codecs with no known structure (ALAC, MP3 in MP4, ...) are not scanned; their bytes
   can end up next to AAC chunks.
 - Canon family B without a layout: stale buffer copies of a frame start, a few KiB before the

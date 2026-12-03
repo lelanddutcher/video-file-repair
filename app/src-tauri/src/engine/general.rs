@@ -266,6 +266,8 @@ pub struct FixOutcome {
     /// Clips a check that can be wrong turned away (frame rate, recording mode, padding): the
     /// person may repair with one anyway ("Use this clip anyway").
     pub use_anyway: Vec<PathBuf>,
+    /// One sentence when the frame timing is estimated (every frame given the same length).
+    pub timing_note: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -988,6 +990,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         .collect();
     let details = serde_json::to_string_pretty(r).unwrap_or_default();
     let use_anyway = r.use_anyway_clips();
+    let timing_note = r.frame_timing.as_ref().and_then(|t| t.sentence());
     let headline = r.summary.first().cloned().unwrap_or_default();
 
     match r.result {
@@ -1009,6 +1012,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 error: None,
                 details,
                 use_anyway,
+                timing_note: None,
             };
         }
         FixResult::Failed | FixResult::Collection if r.output.is_none() => {
@@ -1080,6 +1084,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 error: Some(err),
                 details,
                 use_anyway,
+                timing_note: None,
             };
         }
         _ => {}
@@ -1145,6 +1150,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         error: None,
         details,
         use_anyway,
+        timing_note,
     }
 }
 

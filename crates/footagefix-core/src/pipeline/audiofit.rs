@@ -183,7 +183,10 @@ pub fn fit_audio(
         return fit;
     };
     let video_runs = plan_runs(vp);
-    let video_seconds = vp.duration_units() as f64 * video_dur;
+    let video_seconds = match reference.tracks[video_index].timescale {
+        ts if !vp.ticks.is_empty() && ts > 0 => vp.duration_ticks(0) as f64 / ts as f64,
+        _ => vp.duration_units() as f64 * video_dur,
+    };
     // Before anything is cut or padded: do sound and picture last about as long at this rate?
     // A wrong frame rate shows here and nowhere after the fitting below.
     fit.raw = plans
@@ -310,6 +313,7 @@ mod tests {
             },
             sample_count: n,
             steps: Vec::new(),
+            ticks: Vec::new(),
         }
     }
 

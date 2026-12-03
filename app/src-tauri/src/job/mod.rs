@@ -1425,6 +1425,7 @@ impl JobHandle {
                     attempts: Vec::new(),
                     summary: Vec::new(),
                     error: Some(format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
+                    timing: None,
                 });
             }
             Ok(o) => {
@@ -2296,6 +2297,7 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
             .error
             .as_ref()
             .map(|e| format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
+        timing: o.timing_note.clone(),
     });
     detail.technical = o.details.clone();
     reconcile_diagnosis(o, detail);
@@ -2502,6 +2504,7 @@ mod tests {
             error: None,
             details: String::new(),
             use_anyway: Vec::new(),
+            timing_note: None,
         };
         let mut d = blank_detail(&rec(1, Status::Partly));
         d.tags = vec!["Cut off before saving".into(), "A clip helps".into()];
@@ -2655,7 +2658,30 @@ mod tests {
             error: None,
             details: String::new(),
             use_anyway,
+            timing_note: None,
         }
+    }
+
+    /// An estimated frame timing reaches the inspector as one sentence; a measured one does
+    /// not.
+    #[test]
+    fn estimated_timing_reaches_the_inspector() {
+        let mut f = rec(0, Status::Repairing);
+        let mut d = blank_detail(&f);
+        let mut o = failed_outcome(Vec::new());
+        o.result = "repaired";
+        o.quality = Some(crate::engine::general::Quality {
+            level: "full",
+            label: "Fully recovered".into(),
+            note: None,
+        });
+        o.timing_note = Some("Frame timing is estimated: …".into());
+        apply_outcome(&mut f, &o, &mut d);
+        let out = d.outcome.as_ref().unwrap();
+        assert_eq!(out.timing.as_deref(), Some("Frame timing is estimated: …"));
+        o.timing_note = None;
+        apply_outcome(&mut f, &o, &mut d);
+        assert_eq!(d.outcome.unwrap().timing, None);
     }
 
     /// A repair that failed because the frame-rate check turned clips away offers them; a

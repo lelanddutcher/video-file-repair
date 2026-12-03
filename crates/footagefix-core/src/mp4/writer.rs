@@ -40,7 +40,7 @@ pub struct TrackOutput<'a> {
 impl TrackOutput<'_> {
     /// Duration in the track's media timescale.
     pub fn media_duration(&self) -> u64 {
-        self.plan.duration_units() * self.ref_track.sample_delta as u64
+        self.plan.duration_ticks(self.ref_track.sample_delta)
     }
 }
 
@@ -359,7 +359,11 @@ fn build_trak(
     // rebuilt video tables, never from the reference: a Long-GOP reference's one-frame shift on
     // an All-Intra .DAT would hide the first frame and drop the last.
     let media_time = match t.video {
-        Some(v) => v.shift_frames as i64 * t.ref_track.sample_delta as i64,
+        Some(v) => decode_time(
+            &t.plan.ticks,
+            v.shift_frames as usize,
+            t.ref_track.sample_delta,
+        ) as i64,
         None => t.ref_track.edit_media_time.unwrap_or(0),
     };
     let needs_edit = trak.child(b"edts").is_some() || media_time != 0;
@@ -420,13 +424,55 @@ fn build_trak(
     Ok((trak, track_duration))
 }
 
+/// Decode time of sample `k` in track ticks: the sum of the first `k` durations, with
+/// `delta` for every sample past the listed ones (and for all when `ticks` is empty).
+fn decode_time(ticks: &[u32], k: usize, delta: u32) -> u64 {
+    let listed = k.min(ticks.len());
+    ticks[..listed].iter().map(|&t| t as u64).sum::<u64>() + (k - listed) as u64 * delta as u64
+}
+
+/// Composition offsets in ticks from offsets in frames. A frame shown `c` places after its
+/// decode slot is presented at the decode time of slot `i + c`: with frames of different
+/// lengths that is not `c` frame lengths later, and using it would give two frames the same
+/// presentation time.
+fn composition_ticks(frames: &[u32], ticks: &[u32], delta: u32) -> Vec<u32> {
+    if ticks.is_empty() {
+        return frames.iter().map(|&c| c * delta).collect();
+    }
+    let mut at = Vec::with_capacity(ticks.len() + 1);
+    let mut t = 0u64;
+    at.push(0u64);
+    for &d in ticks {
+        t += d as u64;
+        at.push(t);
+    }
+    let time = |k: usize| match at.get(k) {
+        Some(&v) => v,
+        None => t + (k + 1 - at.len()) as u64 * delta as u64,
+    };
+    frames
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| (time(i + c as usize) - time(i)).min(u32::MAX as u64) as u32)
+        .collect()
+}
+
 /// Builds the children of a new `stbl`.
 fn build_stbl(stsd: Atom, t: &TrackOutput, offset_delta: i64) -> Result<Vec<Atom>, String> {
     let plan = t.plan;
     let count =
         u32::try_from(plan.sample_count).map_err(|_| "too many samples for one MP4 track")?;
     let delta = t.ref_track.sample_delta;
-    let stts = if plan.steps.is_empty() {
+    let stts = if !plan.ticks.is_empty() {
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for &d in &plan.ticks {
+            match runs.last_mut() {
+                Some((n, last)) if *last == d && *n < u32::MAX => *n += 1,
+                _ => runs.push((1, d)),
+            }
+        }
+        tables::build_stts(&runs)
+    } else if plan.steps.is_empty() {
         tables::build_stts_constant(plan.sample_count, delta)
     } else {
         let mut runs: Vec<(u32, u32)> = Vec::new();
@@ -446,7 +492,7 @@ fn build_stbl(stsd: Atom, t: &TrackOutput, offset_delta: i64) -> Result<Vec<Atom
         }
         if v.reordered || t.ref_track.has_ctts {
             let delta = t.ref_track.sample_delta;
-            let offsets: Vec<u32> = v.composition.iter().map(|&c| c * delta).collect();
+            let offsets = composition_ticks(&v.composition, &plan.ticks, delta);
             out.push(tables::build_ctts(&offsets));
         }
     }
@@ -579,5 +625,31 @@ mod tests {
         let json = serde_json::to_string(&Rotation::R180).unwrap();
         assert_eq!(json, "180");
         assert!(serde_json::from_str::<Rotation>("45").is_err());
+    }
+}
+
+#[cfg(test)]
+mod composition_tests {
+    use super::*;
+
+    /// With frames of 20, 21 and 19 ticks, a frame shown one place later is presented at the
+    /// next frame's decode time, so no two frames share a presentation time.
+    #[test]
+    fn offsets_follow_the_real_decode_times() {
+        let ticks = [20, 21, 19, 20];
+        // Decode order I P B B (display I B B P): offsets in frames 1, 3, 0, 0 after the
+        // one-frame shift.
+        let frames = [1, 3, 0, 0];
+        let o = composition_ticks(&frames, &ticks, 20);
+        assert_eq!(o, vec![20, 60, 0, 0]);
+        let dts = [0u64, 20, 41, 60];
+        let mut pts: Vec<u64> = dts.iter().zip(&o).map(|(d, &c)| d + c as u64).collect();
+        pts.sort_unstable();
+        pts.dedup();
+        assert_eq!(pts.len(), 4);
+        // Constant length: frames times the length.
+        assert_eq!(composition_ticks(&frames, &[], 20), vec![20, 60, 0, 0]);
+        assert_eq!(decode_time(&ticks, 2, 20), 41);
+        assert_eq!(decode_time(&ticks, 6, 20), 120);
     }
 }

@@ -275,6 +275,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .log{font:400 11px/1.65 var(--mono);color:var(--tx2);white-space:pre-wrap;background:var(--well);border-radius:7px;padding:10px 11px}
 .log b{color:var(--c-partly);font-weight:500}
 .acts{display:flex;gap:7px;flex-wrap:wrap;margin-top:14px}
+.res .tnote{font:400 11.5px/1.45 var(--font);color:var(--tx2);margin:6px 0 0}
 .acts+.hint,.hint+.hint{font:400 11.5px/1.45 var(--font);color:var(--tx2);margin-top:8px}
 .btn{height:30px;padding:0 12px;border-radius:7px;background:var(--raised);box-shadow:0 0 0 1px var(--line2),0 1px 1px rgba(0,0,0,.05);font:500 12px var(--font);display:inline-flex;align-items:center;gap:7px;cursor:pointer;white-space:nowrap;color:var(--tx)}
 .btn:hover{background:var(--ac-soft)}
