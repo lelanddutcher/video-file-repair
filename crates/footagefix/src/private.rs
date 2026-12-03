@@ -1,13 +1,16 @@
 //! `footagefix diagnose --private`: the structure of a file or folder, safe to share.
 //!
 //! Files are named by a short hash. No path, name or metadata value is printed, and ffmpeg is
-//! turned off for the whole run. See `footagefix_core::diagnose::private`.
+//! turned off for the whole run. Only the paths the user gave are read: never the current
+//! folder, the folders next to the input or the card root. See
+//! `footagefix_core::diagnose::private`.
 
 use std::path::{Path, PathBuf};
 
-use footagefix_core::diagnose::private::{FileIds, PrivateDiagnosis, PrivateRepair};
+use footagefix_core::diagnose::private::{CAMERA_BRAND, FileIds, PrivateDiagnosis, PrivateRepair};
 use footagefix_core::diagnose::{DiagnoseOptions, MoovState};
 use footagefix_core::pipeline::{self, DecodeMode, FixOptions, FixResult, ScoreOptions};
+use footagefix_core::repair::ReferenceSource;
 use serde::Serialize;
 
 use crate::fix::DiagnoseArgs;
@@ -36,6 +39,7 @@ pub fn run(args: &DiagnoseArgs, json: bool) -> bool {
             return false;
         }
     };
+    let reference = reference_for(&args.input);
     let opts = DiagnoseOptions {
         decode_check: false,
         data_check: true,
@@ -51,15 +55,21 @@ pub fn run(args: &DiagnoseArgs, json: bool) -> bool {
             diagnosis: None,
             repair: None,
         };
-        match pipeline::diagnose_and_plan_with(f, None, &opts) {
-            Ok(d) => e.diagnosis = Some(PrivateDiagnosis::from_diagnosis(&d, id.clone())),
+        match pipeline::diagnose_and_plan_with(f, Some(reference.clone()), &opts) {
+            Ok(d) => {
+                let mut p = PrivateDiagnosis::from_diagnosis(&d, id.clone());
+                if args.strict {
+                    p.strict();
+                }
+                e.diagnosis = Some(p);
+            }
             Err(err) => {
                 ok = false;
                 e.error = Some(err.user_message().kind);
             }
         }
         if args.repair && e.diagnosis.is_some() {
-            let r = repair(f, id, &ids);
+            let r = repair(f, id, &ids, &reference);
             ok &= r.result != FixResult::Failed;
             e.repair = Some(r);
         }
@@ -71,12 +81,24 @@ pub fn run(args: &DiagnoseArgs, json: bool) -> bool {
     if json {
         emit_json(&serde_json::json!({
             "event": "result",
-            "private": { "files": entries, "repair": args.repair },
+            "private": { "files": entries, "repair": args.repair, "strict": args.strict },
         }));
     } else if files.is_empty() {
         println!("No video files found.");
     }
     ok
+}
+
+/// Where the repair methods may look for a healthy clip's settings: only inside the paths the
+/// user gave. A folder lends its own clips; a single file uses its own data and the built-in
+/// profiles. Never [`ReferenceSource::Auto`]: it reads the file's folder (the current folder
+/// for a bare file name), the folders next to it and the card root.
+fn reference_for(input: &Path) -> ReferenceSource {
+    if input.is_dir() {
+        ReferenceSource::Dir(input.to_path_buf())
+    } else {
+        ReferenceSource::Builtin
+    }
 }
 
 /// The files to look at: the input, or the video files in the input folder.
@@ -103,9 +125,10 @@ fn report_error(code: &'static str, json: bool) {
 }
 
 /// Repairs `f` into `<name>_repaired.MP4` next to it. Never replaces a file; never decodes.
-fn repair(f: &Path, id: String, ids: &FileIds) -> PrivateRepair {
+fn repair(f: &Path, id: String, ids: &FileIds, reference: &ReferenceSource) -> PrivateRepair {
     let opts = FixOptions {
         out_dir: Some(footagefix_core::volume::parent_dir(f)),
+        reference: Some(reference.clone()),
         overwrite: false,
         score: ScoreOptions {
             decode: DecodeMode::Off,
@@ -208,9 +231,9 @@ fn print_diagnosis(d: &PrivateDiagnosis) {
             list(&i.present),
             list(&i.missing)
         );
-        if let Some(b) = i.major_brand {
-            let compat: Vec<String> = i.compatible_brands.iter().map(|b| b.to_string()).collect();
-            println!("  brand: '{b}' (compatible: {})", compat.join(", "));
+        if let Some(b) = &i.major_brand {
+            let compat: Vec<String> = i.compatible_brands.iter().map(|b| brand(b)).collect();
+            println!("  brand: {} (compatible: {})", brand(b), compat.join(", "));
         }
         if let Some(m) = &i.mdat {
             println!(
@@ -397,6 +420,15 @@ fn print_repair(r: &PrivateRepair, depth: usize) {
     for c in &r.children {
         println!("{pad}  recording {}", c.id);
         print_repair(c, depth + 2);
+    }
+}
+
+/// A brand code in quotes (`'isom'`); the strict-mode label as it is.
+fn brand(b: &str) -> String {
+    if b == CAMERA_BRAND {
+        b.to_string()
+    } else {
+        format!("'{b}'")
     }
 }
 

@@ -3,7 +3,8 @@
 //! The files carry distinctive names, a distinctive folder name, distinctive metadata
 //! (encoder, title, location) and a distinctive string in the media data. None of them may
 //! appear in the text or JSON output. A fake ffmpeg and ffprobe record every call, and the
-//! private runs must not call them.
+//! private runs must not call them. The fakes are shell scripts on Unix and `.cmd` files on
+//! Windows, so every test runs on both.
 
 #[path = "../../footagefix-core/tests/common/mod.rs"]
 mod common;
@@ -11,6 +12,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use footagefix_core::diagnose::private::CAMERA_BRAND;
 use footagefix_core::mp4::atom::{self, Atom};
 
 const FOLDER: &str = "Private-Folder-Qx7";
@@ -115,20 +117,26 @@ impl Fixture {
     }
 
     /// Runs the CLI with the fake ffmpeg and ffprobe first on `PATH` and named by the
-    /// `FOOTAGEFIX_*` variables.
+    /// `FOOTAGEFIX_*` variables (which win over `PATH`, so every lookup finds a fake).
     fn run(&self, args: &[&str]) -> Output {
-        let path = format!(
-            "{}:{}",
-            self.bin.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        Command::new(env!("CARGO_BIN_EXE_footagefix"))
-            .args(args)
-            .env("PATH", path)
-            .env("FOOTAGEFIX_FFMPEG", self.bin.join("ffmpeg"))
-            .env("FOOTAGEFIX_FFPROBE", self.bin.join("ffprobe"))
-            .output()
-            .unwrap()
+        self.run_in(args, None)
+    }
+
+    /// [`Fixture::run`] with the current folder set to `cwd`.
+    fn run_in(&self, args: &[&str], cwd: Option<&Path>) -> Output {
+        let mut dirs = vec![self.bin.clone()];
+        dirs.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_footagefix"));
+        c.args(args)
+            .env("PATH", std::env::join_paths(dirs).unwrap())
+            .env("FOOTAGEFIX_FFMPEG", fake_tool(&self.bin, "ffmpeg"))
+            .env("FOOTAGEFIX_FFPROBE", fake_tool(&self.bin, "ffprobe"));
+        if let Some(d) = cwd {
+            c.current_dir(d);
+        }
+        c.output().unwrap()
     }
 
     fn ffmpeg_called(&self) -> bool {
@@ -155,6 +163,10 @@ impl Fixture {
             assert!(!text.contains(s.as_str()), "output leaks {s:?}:\n{text}");
         }
         assert!(!text.contains('/'), "output has a path separator:\n{text}");
+        assert!(
+            !text.contains(std::path::MAIN_SEPARATOR_STR),
+            "output has a path separator:\n{text}"
+        );
     }
 }
 
@@ -164,22 +176,40 @@ fn read_only(p: &Path) {
     std::fs::set_permissions(p, perm).unwrap();
 }
 
-#[cfg(unix)]
-fn fake_tools(bin: &Path, marker: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    for name in ["ffmpeg", "ffprobe"] {
-        let p = bin.join(name);
-        std::fs::write(
-            &p,
-            format!("#!/bin/sh\necho {name} >> '{}'\nexit 1\n", marker.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+/// The fake `name` in `bin`: a shell script on Unix, a `.cmd` file on Windows.
+fn fake_tool(bin: &Path, name: &str) -> PathBuf {
+    if cfg!(windows) {
+        bin.join(format!("{name}.cmd"))
+    } else {
+        bin.join(name)
     }
 }
 
-#[cfg(not(unix))]
-fn fake_tools(_: &Path, _: &Path) {}
+/// Writes a fake ffmpeg and ffprobe that append their name to `marker` and fail.
+fn fake_tools(bin: &Path, marker: &Path) {
+    for name in ["ffmpeg", "ffprobe"] {
+        let p = fake_tool(bin, name);
+        #[cfg(windows)]
+        std::fs::write(
+            &p,
+            format!(
+                "@echo off\r\necho {name}>>\"{}\"\r\nexit /b 1\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(
+                &p,
+                format!("#!/bin/sh\necho {name} >> '{}'\nexit 1\n", marker.display()),
+            )
+            .unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+}
 
 fn json_of(out: &Output) -> serde_json::Value {
     let text = String::from_utf8_lossy(&out.stdout);
@@ -193,7 +223,6 @@ fn is_id(s: &str) -> bool {
 
 /// The fixture is real: a normal diagnosis reads the metadata (so a leak would show) and
 /// calls the fake ffmpeg (so a call would be seen).
-#[cfg(unix)]
 #[test]
 fn fixture_metadata_and_fake_ffmpeg_are_seen_without_private() {
     let f = Fixture::new();
@@ -337,4 +366,101 @@ fn repair_needs_private() {
             .join("SECRET_Wedding_Smith_0001_repaired.MP4")
             .exists()
     );
+}
+
+/// The state of `strategy` in the private JSON of the first file.
+fn strategy_state(out: &Output, strategy: &str) -> String {
+    let v = json_of(out);
+    let file = &v["private"]["files"][0];
+    file["diagnosis"]["strategies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["strategy"] == strategy)
+        .unwrap_or_else(|| panic!("no {strategy} in {file}"))["state"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Private mode reads only the paths it was given. A `.DAT` given alone, by a bare name, from
+/// the folder that holds it next to a healthy clip: the clip in that (current) folder must not
+/// lend its settings, so the Canon method that needs a clip does not run. Given the folder
+/// itself, the clip is used (`private_repair_writes_a_new_file_and_never_replaces_one`).
+#[test]
+fn private_reads_only_the_given_paths_never_the_current_folder() {
+    let f = Fixture::new();
+    let cwd = f.folder.parent().unwrap().join("cwd-only");
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::write(cwd.join(DAT), common::dat(3, 2)).unwrap();
+    std::fs::write(cwd.join(CLIP), clip_with_metadata()).unwrap();
+
+    let out = f.run_in(
+        &["--json", "diagnose", "--private", "--repair", DAT],
+        Some(&cwd),
+    );
+    f.assert_private(&out);
+    assert_eq!(
+        strategy_state(&out, "canon_repi"),
+        "not_applicable",
+        "the clip in the current folder was offered"
+    );
+    let v = json_of(&out);
+    let r = &v["private"]["files"][0]["repair"];
+    assert_ne!(
+        r["winner"], "canon_repi",
+        "the clip in the current folder was read: {r}"
+    );
+    assert!(!f.ffmpeg_called());
+}
+
+/// `--strict` replaces a camera maker's brand code with a family label and keeps the
+/// standard codes; without it, the code is shown because it chooses the repair method.
+#[test]
+fn strict_hides_camera_brand_codes() {
+    let f = Fixture::new();
+    let clip = f.folder.join(CLIP);
+    let plain = f.run(&["--json", "diagnose", "--private", clip.to_str().unwrap()]);
+    assert!(plain.status.success(), "{plain:?}");
+    let v = json_of(&plain);
+    let major = v["private"]["files"][0]["diagnosis"]["index"]["major_brand"].clone();
+    // The synthetic clip's brands: XFVC (a maker's code), then the standard mp42 and iso2.
+    assert_eq!(major, "XFVC");
+    assert_eq!(v["private"]["strict"], false);
+
+    let strict = f.run(&[
+        "--json",
+        "diagnose",
+        "--private",
+        "--strict",
+        clip.to_str().unwrap(),
+    ]);
+    assert!(strict.status.success(), "{strict:?}");
+    f.assert_private(&strict);
+    assert!(!String::from_utf8_lossy(&strict.stdout).contains("XFVC"));
+    let v = json_of(&strict);
+    assert_eq!(v["private"]["strict"], true);
+    let i = &v["private"]["files"][0]["diagnosis"]["index"];
+    assert_eq!(i["major_brand"], CAMERA_BRAND, "{i}");
+    assert_eq!(
+        i["compatible_brands"],
+        serde_json::json!([CAMERA_BRAND, "mp42", "iso2"]),
+        "{i}"
+    );
+
+    let text = f.run(&["diagnose", "--private", "--strict", clip.to_str().unwrap()]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        text.contains("brand: camera brand code present (compatible: camera brand code present, 'mp42', 'iso2')"),
+        "{text}"
+    );
+    assert!(!text.contains("XFVC"), "{text}");
+    assert!(!f.ffmpeg_called());
+}
+
+#[test]
+fn strict_needs_private() {
+    let f = Fixture::new();
+    let out = f.run(&["diagnose", "--strict", f.folder_arg()]);
+    assert!(!out.status.success());
 }

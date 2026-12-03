@@ -9,6 +9,10 @@
 //! location, encoder strings, the Canon recording name and body code, and the plain-language
 //! verdict (which names the file and the camera). Its sentences come from fixed text.
 //!
+//! It keeps the `ftyp` brand codes (for example `XAVC` or `CAEP`), because they choose the
+//! repair method. [`PrivateDiagnosis::strict`] replaces each code that is not a standard brand
+//! with [`CAMERA_BRAND`], for users who do not want to show the camera maker.
+//!
 //! [`PrivateRepair`] does the same for a repair: outcome, method and numbers, no paths.
 //!
 //! Diagnose with [`DiagnoseOptions::structure_only`] so that no external program runs.
@@ -66,8 +70,10 @@ pub struct ValidData {
 /// The index (`moov`) and the box tree of an MP4 or MOV.
 #[derive(Clone, Debug, Serialize)]
 pub struct PrivateIndex {
-    pub major_brand: Option<FourCC>,
-    pub compatible_brands: Vec<FourCC>,
+    /// The `ftyp` major brand: a four-character code, or [`CAMERA_BRAND`] in strict mode.
+    pub major_brand: Option<String>,
+    /// The `ftyp` compatible brands, the same way.
+    pub compatible_brands: Vec<String>,
     pub moov: MoovState,
     pub moov_offset: Option<u64>,
     pub moov_size: Option<u64>,
@@ -200,8 +206,8 @@ impl PrivateDiagnosis {
             };
             let damaged = m.data_check.as_ref().filter(|c| c.is_damaged());
             PrivateIndex {
-                major_brand: m.major_brand,
-                compatible_brands: m.compatible_brands.clone(),
+                major_brand: m.major_brand.map(|b| b.to_string()),
+                compatible_brands: m.compatible_brands.iter().map(|b| b.to_string()).collect(),
                 moov: m.moov,
                 moov_offset: m.moov_offset,
                 moov_size: m
@@ -297,12 +303,48 @@ impl PrivateDiagnosis {
         }
     }
 
+    /// Strict mode: replaces each brand code that is not a standard brand ([`STANDARD_BRANDS`])
+    /// with [`CAMERA_BRAND`]. A camera maker's code (`CAEP` Canon, `XAVC` Sony, ...) names the
+    /// maker; the standard codes (`isom`, `mp42`, `qt  `, ...) name only the file format.
+    pub fn strict(&mut self) {
+        let Some(i) = &mut self.index else { return };
+        if let Some(b) = &mut i.major_brand {
+            *b = strict_brand(b);
+        }
+        let mut seen = Vec::new();
+        for b in i.compatible_brands.drain(..) {
+            let b = strict_brand(&b);
+            if !seen.contains(&b) {
+                seen.push(b);
+            }
+        }
+        i.compatible_brands = seen;
+    }
+
     /// The methods that apply, first to run first.
     pub fn applicable(&self) -> impl Iterator<Item = StrategyId> + '_ {
         self.strategies
             .iter()
             .filter(|s| s.state == "applicable")
             .map(|s| s.strategy)
+    }
+}
+
+/// What strict mode prints in place of a camera maker's brand code.
+pub const CAMERA_BRAND: &str = "camera brand code present";
+
+/// Brand codes that name a file format or codec family, not a maker. Strict mode keeps them.
+pub const STANDARD_BRANDS: [&str; 33] = [
+    "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "iso7", "iso8", "iso9", "mp41", "mp42", "mp71",
+    "avc1", "hvc1", "hev1", "av01", "qt  ", "M4V ", "M4VH", "M4VP", "M4A ", "3gp4", "3gp5", "3gp6",
+    "3gp7", "3g2a", "dash", "msdh", "msix", "cmfc", "cmf2", "mif1", "msf1",
+];
+
+fn strict_brand(code: &str) -> String {
+    if code == CAMERA_BRAND || STANDARD_BRANDS.contains(&code) {
+        code.to_string()
+    } else {
+        CAMERA_BRAND.to_string()
     }
 }
 
@@ -533,5 +575,69 @@ mod tests {
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(a, ids.id(Path::new("/nowhere/a.mp4")));
         assert_ne!(a, b);
+    }
+
+    fn with_brands(major: &str, compatible: &[&str]) -> PrivateDiagnosis {
+        PrivateDiagnosis {
+            id: "00000000".into(),
+            file_size: 0,
+            container: Container::Mp4,
+            verdict: VerdictKind::NotAVideo,
+            cause: "",
+            valid_data: ValidData {
+                end: 0,
+                fraction: 0.0,
+                basis: "",
+            },
+            head_zero_bytes: 0,
+            tail_zero_bytes: 0,
+            payload_offset: None,
+            boxes: Vec::new(),
+            box_count: 0,
+            ends_inside_box: false,
+            trailing_bytes: 0,
+            index: Some(PrivateIndex {
+                major_brand: Some(major.into()),
+                compatible_brands: compatible.iter().map(|s| s.to_string()).collect(),
+                moov: MoovState::Absent,
+                moov_offset: None,
+                moov_size: None,
+                moov_after_mdat: false,
+                moov_error: None,
+                mdat: None,
+                fragmented: false,
+                fragments: 0,
+                last_fragment_complete: false,
+                chunk_offsets: None,
+                offsets_wrapped: false,
+                samples_past_end: 0,
+                damaged_samples: None,
+                first_damaged_offset: None,
+                present: Vec::new(),
+                missing: Vec::new(),
+            }),
+            tracks: Vec::new(),
+            video: None,
+            audio: None,
+            canon: None,
+            expected: None,
+            strategies: Vec::new(),
+        }
+    }
+
+    /// Strict mode hides the makers' codes and keeps the standard ones.
+    #[test]
+    fn strict_replaces_camera_brand_codes_only() {
+        let mut d = with_brands("XAVC", &["XAVC", "mp42", "CAEP", "iso2"]);
+        d.strict();
+        let i = d.index.unwrap();
+        assert_eq!(i.major_brand.as_deref(), Some(CAMERA_BRAND));
+        assert_eq!(i.compatible_brands, [CAMERA_BRAND, "mp42", "iso2"]);
+
+        let mut d = with_brands("qt  ", &["qt  "]);
+        d.strict();
+        let i = d.index.unwrap();
+        assert_eq!(i.major_brand.as_deref(), Some("qt  "));
+        assert_eq!(i.compatible_brands, ["qt  "]);
     }
 }

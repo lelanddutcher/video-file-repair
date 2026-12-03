@@ -24,7 +24,7 @@ two strategies inside the pipeline. The input is never opened for writing.
 | Module (`crates/footagefix-core/src/`) | Holds |
 |---|---|
 | `diagnose/` | `Diagnosis` and `diagnose()`: container, vendor, bitstream, decode check, verdict, advice. |
-| `diagnose/private.rs` | `PrivateDiagnosis` and `PrivateRepair` for `footagefix diagnose --private`: structure and numbers only, files named by a keyed hash. Diagnose with `DiagnoseOptions::structure_only`; the CLI also calls `ffmpeg::disable()`. |
+| `diagnose/private.rs` | `PrivateDiagnosis` and `PrivateRepair` for `footagefix diagnose --private`: structure and numbers only, files named by a keyed hash. Diagnose with `DiagnoseOptions::structure_only`; the CLI also calls `ffmpeg::disable()`. The CLI passes `ReferenceSource::Dir(<folder given>)` or `Builtin` (one file), never `Auto`, so only the given paths are read. `PrivateDiagnosis::strict` (`--strict`) replaces makers' `ftyp` brand codes with a family label. |
 | `pipeline/mod.rs` | `Strategy` trait, `Applicability`, `Candidate`, `PipelineEvent`, the runner `fix()`. |
 | `pipeline/tests.rs` | Runner tests with fake strategies. |
 | `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
