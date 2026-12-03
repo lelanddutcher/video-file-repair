@@ -132,6 +132,9 @@ pub struct Expectation {
     pub covered_bytes: Option<u64>,
     /// Seconds that `media_bytes` hold at the reference clip's data rate.
     pub bitrate_seconds: Option<f64>,
+    /// Sound against picture length before the sound was fitted to the picture. After
+    /// fitting they agree by construction, so only these show a wrong frame rate.
+    pub raw_lengths: Option<crate::repair::RawLengths>,
 }
 
 impl Expectation {

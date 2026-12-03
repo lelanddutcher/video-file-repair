@@ -564,8 +564,22 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
         .iter()
         .filter(|a| (a.seconds - video_seconds).abs() <= frame + packet_slack(a) + 1e-6)
         .count();
-    let sync_ok = in_sync == audio.len();
-    if audio.is_empty() {
+    // After fitting, sound and picture agree by construction; the raw lengths show a wrong
+    // frame rate.
+    let raw_off = expected.raw_lengths.as_ref().filter(|r| !r.agree());
+    let sync_ok = in_sync == audio.len() && raw_off.is_none();
+    if let Some(r) = raw_off {
+        part(
+            "sync",
+            0.0,
+            100,
+            format!(
+                "before fitting, the sound lasted {:.2} s and the picture {:.2} s: the frame rate \
+                 may be wrong",
+                r.audio_seconds, r.video_seconds
+            ),
+        );
+    } else if audio.is_empty() {
         part("sync", 100.0, 100, "no audio track".into());
     } else {
         let worst = audio
@@ -725,6 +739,28 @@ mod tests {
         assert!(s.passed_gates);
         assert!(s.complete);
         assert_eq!(s.total, 1000);
+    }
+
+    /// Sound and picture fitted to each other still lose the sync points when their raw
+    /// lengths disagreed: that is how a wrong frame rate shows (DATfix issue #7).
+    #[test]
+    fn raw_length_mismatch_costs_the_sync_points() {
+        let mut e = exp(300);
+        e.raw_lengths = Some(crate::repair::RawLengths {
+            video_seconds: 10.0,
+            audio_seconds: 5.0,
+            allowed_seconds: 2.6,
+        });
+        let s = score(&clean(300), &e, None);
+        assert!(!s.complete);
+        assert_eq!(s.total, 900);
+        assert!(
+            s.explain
+                .iter()
+                .any(|l| l.contains("frame rate may be wrong"))
+        );
+        e.raw_lengths.as_mut().unwrap().audio_seconds = 9.0;
+        assert_eq!(score(&clean(300), &e, None).total, 1000);
     }
 
     #[test]

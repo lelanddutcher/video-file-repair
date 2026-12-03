@@ -995,6 +995,8 @@ fn a_clip_turned_away_on_the_rate_can_be_used_anyway() {
         "{:?}",
         r.notes
     );
+    assert!(!r.raw_lengths.clone().unwrap().agree());
+    assert!(r.notes.iter().any(|n| n.contains("frame rate uncertain")));
 }
 
 /// Clips next to the .DAT that were all turned away: the error says so, instead of asking for

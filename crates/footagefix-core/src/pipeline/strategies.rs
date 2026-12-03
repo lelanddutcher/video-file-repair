@@ -489,6 +489,7 @@ fn run_canon(
             frames: Some(frames),
             seconds: (fps > 0.0).then(|| frames as f64 / fps),
             basis: "complete video frames in Canon's recovery index".into(),
+            raw_lengths: report.raw_lengths.clone(),
             ..Default::default()
         },
         losses,
