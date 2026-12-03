@@ -224,7 +224,15 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             )?,
             "export-json",
         ))
-        .separator()
+        .separator();
+    // Settings live in the app menu on macOS, and in File on Windows.
+    let file = if mac {
+        file
+    } else {
+        file.item(&item(app, "settings", "Settings…", Some("Ctrl+,"))?)
+            .separator()
+    };
+    let file = file
         .item(&PredefinedMenuItem::close_window(
             app,
             Some("Close Window"),

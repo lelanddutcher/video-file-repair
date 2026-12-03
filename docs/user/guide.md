@@ -43,6 +43,26 @@ Windows). Changes are saved at once.
   The check asks GitHub for the list of versions; nothing about you or your files is sent. You
   choose whether to install. On macOS, **Check for Updates…** is also in the FootageFix menu.
 
+### The walkthrough
+
+The first time a folder is ready, a short walkthrough points at four things: the Strips, the
+switch to the List, the inspector and the **Repair** button. Press **Next** to go on, or **Skip
+tour** (or Esc) to close it. It does not start by itself again. To see it again, choose
+**Help → Show Walkthrough**.
+
+### Menus
+
+| Menu | Items |
+|---|---|
+| File | Open Folder…, Open Recent, Add Files…, Show Output in Finder (Explorer), Export Report as CSV… or JSON…, Settings… (Windows; on macOS it is in the FootageFix menu), Close Window |
+| Edit | Select All, Copy Details (the selected file's details, for a bug report), Find… |
+| View | Strips, List, Denser Rows, Roomier Rows, Theme, Show or Hide Sidebar, Show or Hide Inspector, Actual Size, Zoom In, Zoom Out |
+| Job | Repair All, Pause (Resume), Stop, Retry Failed |
+| Help | Show Walkthrough, FootageFix User Guide, Report an Issue…, Check for Updates… |
+
+Items that cannot act now are grey. For example, **Pause** works only while repairs run.
+**Retry Failed** also reads again the files that could not be read.
+
 ### Keyboard
 
 | Key | Does |
@@ -50,14 +70,26 @@ Windows). Changes are saved at once.
 | ↑ ↓ | Select the next or previous file (on the barcode wall, ← → too) |
 | Page Up, Page Down, Home, End | Jump |
 | Space | Play the selected repaired file |
-| Esc | Close the settings, the picked files, then the details |
+| Esc | Close the walkthrough, the settings, the picked files, then the details |
+| ⌘O | Open a folder |
+| ⇧⌘O | Add files |
+| ⌥⌘R | Show the output in Finder |
+| ⌘E, ⇧⌘E | Export the report as CSV, as JSON |
+| ⌘W | Close the window |
+| ⌘A | Pick every file shown (in a text field: select its text) |
+| ⇧⌘C | Copy the selected file's details |
 | ⌘F | Filter |
 | ⌘1, ⌘2 | Strips, List |
+| ⌥⌘=, ⌥⌘− | Denser or roomier rows in the Strips |
+| ⌃⌘S | Show or hide the sidebar (Ctrl+Alt+S on Windows) |
+| ⌥⌘I | Show or hide the inspector |
+| ⌘=, ⌘−, ⌘0 | Zoom the window in, out, back to actual size |
 | ⌘R | Repair every ready file |
+| ⌥⌘P | Pause or resume |
 | ⌘. | Stop |
-| ⌘A | Pick every file shown |
-| ⌘+, ⌘− | Zoom the Strips |
-| ⌘, | Settings |
+| ⇧⌘R | Retry the failed files |
+| ⇧⌘/ | The user guide (F1 on Windows) |
+| ⌘, | Settings (Ctrl+, on Windows: File → Settings…) |
 
 On Windows, use Ctrl instead of ⌘. Screen readers hear each file's name, outcome, length, loss
 and camera, and when a job starts, pauses and ends. The outcome icons differ in shape as well as
