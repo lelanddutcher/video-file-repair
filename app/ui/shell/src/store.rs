@@ -79,6 +79,9 @@ pub struct Store {
     pub to_scale: RwSignal<bool>,
     /// The text screen readers hear (an `aria-live` region).
     pub live: RwSignal<String>,
+    /// Bumped when the web view may have dropped what its canvases showed (its GPU process
+    /// restarted, the window came back from hiding or sleep). Every canvas redraws.
+    pub repaint: RwSignal<u32>,
     /// Preview frames by file (made lazily for rows on screen).
     pub thumbs: StoredValue<HashMap<FileId, ThumbSlot>>,
     /// Files whose frames are ready, for the "Previews 19 / 1,284" counter.
@@ -178,6 +181,7 @@ impl Store {
             previews: RwSignal::new(stored_previews()),
             to_scale: RwSignal::new(stored_flag("toScale", false)),
             live: RwSignal::new(String::new()),
+            repaint: RwSignal::new(0),
             thumbs: StoredValue::new(HashMap::new()),
             thumbs_ready: RwSignal::new(0),
             flash: RwSignal::new(None),

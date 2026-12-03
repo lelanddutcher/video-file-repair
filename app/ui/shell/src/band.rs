@@ -149,6 +149,7 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
     Effect::new(move |_| {
         let _ = store.wall_width.get();
         let _ = store.theme.get();
+        let _ = store.repaint.get();
         let Some(c) = wave_canvas.get() else { return };
         wave.with(|w| {
             row.with(|r| {

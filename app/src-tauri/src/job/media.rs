@@ -756,7 +756,9 @@ impl Media {
             return None;
         }
         let i: usize = i.parse().ok()?;
-        let b = std::fs::read(self.0.cache.path(&format!("{key}.thm"))).ok()?;
+        // Read through the cache so frames on screen count as used: a long session over a big
+        // folder must not drop the sets the person is looking at first.
+        let b = self.0.cache.get(&format!("{key}.thm"))?;
         frame_of(&b, i).map(<[u8]>::to_vec)
     }
 }
@@ -810,6 +812,27 @@ mod tests {
         // A reopened cache reads its files back.
         let again = Cache::open(t.path().to_path_buf(), 1000);
         assert_eq!(again.total(), c.total());
+    }
+
+    #[test]
+    fn frames_on_screen_stay_in_the_cache() {
+        let t = tempfile::tempdir().unwrap();
+        let m = Media::start(t.path().to_path_buf(), Box::new(|| false));
+        // Room for about three sets (below the lowest limit a person can set).
+        m.0.cache
+            .cap
+            .store(1000, std::sync::atomic::Ordering::Relaxed);
+        let set = pack_frames(1.0, &[(0.5, vec![7u8; 280])]);
+        let key = "00000000000000aa";
+        m.0.cache.put(&format!("{key}.thm"), &set).unwrap();
+        for i in 0..6 {
+            std::thread::sleep(Duration::from_millis(15));
+            // The page shows the first set's frame again as new sets arrive.
+            assert!(m.serve(&format!("/{key}/0")).is_some(), "step {i}");
+            m.0.cache.put(&format!("{i}.thm"), &[0u8; 300]).unwrap();
+        }
+        assert_eq!(m.serve(&format!("{key}/0")), Some(vec![7u8; 280]));
+        assert!(m.0.cache.get("0.thm").is_none(), "an unused set goes");
     }
 
     #[test]

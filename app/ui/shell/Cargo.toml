@@ -26,6 +26,7 @@ version = "0.3"
 features = [
   "CanvasPattern",
   "CanvasRenderingContext2d",
+  "ImageData",
   "Clipboard",
   "CssStyleDeclaration",
   "Document",

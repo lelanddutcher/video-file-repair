@@ -12,6 +12,9 @@
 //!   a counter of loaded images, which the row's drawing effect reads.
 //! - **keeps decoded images** in a small least-recently-used cache ([`MAX_IMAGES`]), so memory
 //!   stays bounded however far the person scrolls.
+//! - **asks again when frames are gone.** If an image fails to load (the back-end's cache
+//!   dropped the set), the file's slot goes back to waiting, so the row asks for frames again
+//!   and the back-end makes them anew. A file is asked again at most [`MAX_RETRIES`] times in a row.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -27,6 +30,9 @@ use crate::tauri;
 
 /// Decoded frames kept at most: about 30 MB at 160 × 90.
 const MAX_IMAGES: usize = 900;
+
+/// Times a file's frames are asked for again after its images failed to load.
+const MAX_RETRIES: u8 = 2;
 
 /// A file's frames on the page.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -107,6 +113,12 @@ struct Pending {
 }
 
 thread_local! {
+    /// Images that failed to load (their frames were gone from the back-end's cache).
+    static IMAGE_ERRORS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The shell's store, for the image error handler.
+    static STORE: std::cell::Cell<Option<Store>> = const { std::cell::Cell::new(None) };
+    /// Frame sets (by key) whose images failed, and retries per file.
+    static FAILED: RefCell<Retries> = RefCell::new(Retries::default());
     static PENDING: RefCell<Pending> = RefCell::new(Pending::default());
     static IMAGES: RefCell<(HashMap<String, HtmlImageElement>, VecDeque<String>)> =
         RefCell::new((HashMap::new(), VecDeque::new()));
@@ -114,10 +126,13 @@ thread_local! {
 
 /// Starts the frame stream from the back-end.
 pub fn subscribe(store: Store) {
+    STORE.with(|s| s.set(Some(store)));
     tauri::subscribe::<ThumbEvent>("thumbs_subscribe", "onEvent", move |ev| match ev {
         ThumbEvent::Ready { set } => {
             let id = set.id;
             PENDING.with(|p| p.borrow_mut().asked.remove(&id));
+            // A set made again may fail again later; each new answer can be retried.
+            FAILED.with(|f| f.borrow_mut().answered(&set.key));
             let s = slot(&store, id);
             if !s.state.with_untracked(|t| matches!(t, Thumb::Ready(_))) {
                 store.thumbs_ready.update(|n| *n += 1);
@@ -210,7 +225,7 @@ pub fn url(key: &str, i: usize) -> String {
 
 /// The decoded image of frame `i`, made (and loading) on first use. `loaded` is bumped when it
 /// finishes loading.
-pub fn image(key: &str, i: usize, loaded: RwSignal<u32>) -> Option<HtmlImageElement> {
+pub fn image(id: FileId, key: &str, i: usize, loaded: RwSignal<u32>) -> Option<HtmlImageElement> {
     let u = url(key, i);
     IMAGES.with(|c| {
         let mut c = c.borrow_mut();
@@ -224,9 +239,24 @@ pub fn image(key: &str, i: usize, loaded: RwSignal<u32>) -> Option<HtmlImageElem
         }
         let img = HtmlImageElement::new().ok()?;
         let done = Closure::once_into_js(move || {
+            // Frames that load show the set is whole again: its retries start over.
+            FAILED.with(|f| f.borrow_mut().loaded(id));
             loaded.try_update(|n| *n += 1);
         });
         img.set_onload(Some(done.unchecked_ref()));
+        let (k, url) = (key.to_string(), u.clone());
+        let failed = Closure::once_into_js(move || {
+            IMAGE_ERRORS.with(|e| e.set(e.get() + 1));
+            IMAGES.with(|c| {
+                let mut c = c.borrow_mut();
+                c.0.remove(&url);
+                c.1.retain(|x| *x != url);
+            });
+            if let Some(store) = STORE.with(|s| s.get()) {
+                image_failed(store, id, k);
+            }
+        });
+        img.set_onerror(Some(failed.unchecked_ref()));
         img.set_src(&u);
         c.0.insert(u.clone(), img.clone());
         c.1.push_back(u);
@@ -239,7 +269,84 @@ pub fn image(key: &str, i: usize, loaded: RwSignal<u32>) -> Option<HtmlImageElem
     })
 }
 
+/// One of a file's images failed to load: its frames are gone from the back-end's cache.
+/// The file's slot goes back to waiting (the row on screen asks again), once per set, and at
+/// most [`MAX_RETRIES`] times per file; after that the row keeps its plain bar.
+pub fn image_failed(store: Store, id: FileId, key: String) {
+    match FAILED.with(|f| f.borrow_mut().failed(id, key)) {
+        Some(true) => forget(&store, id),
+        Some(false) => {
+            forget(&store, id);
+            slot(&store, id).state.set(Thumb::None);
+        }
+        None => {}
+    }
+}
+
+/// When to ask again for a file whose images failed to load.
+#[derive(Default)]
+struct Retries {
+    /// Sets (by key) that failed and were not answered again yet.
+    failed: std::collections::HashSet<String>,
+    /// Failures in a row per file.
+    tries: HashMap<FileId, u8>,
+}
+
+impl Retries {
+    /// An image of set `key` failed. `None`: this set's failure was handled already (its other
+    /// images fail too). `Some(true)`: ask again. `Some(false)`: give up on the file.
+    fn failed(&mut self, id: FileId, key: String) -> Option<bool> {
+        if !self.failed.insert(key) {
+            return None;
+        }
+        let n = self.tries.entry(id).or_insert(0);
+        *n += 1;
+        Some(*n <= MAX_RETRIES)
+    }
+
+    /// The back-end answered with set `key` again: a later failure of it counts anew.
+    fn answered(&mut self, key: &str) {
+        self.failed.remove(key);
+    }
+
+    /// One of the file's images loaded: its failures in a row start over.
+    fn loaded(&mut self, id: FileId) {
+        self.tries.remove(&id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_set_is_asked_again_then_given_up() {
+        let mut r = Retries::default();
+        let id: FileId = 7;
+        assert_eq!(r.failed(id, "a".into()), Some(true));
+        // The set's other frames fail too: handled once.
+        assert_eq!(r.failed(id, "a".into()), None);
+        r.answered("a");
+        assert_eq!(r.failed(id, "a".into()), Some(true));
+        r.answered("a");
+        assert_eq!(
+            r.failed(id, "a".into()),
+            Some(false),
+            "a file that keeps failing stops"
+        );
+        // Frames that load reset the count: a later eviction is retried again.
+        r.loaded(id);
+        r.answered("a");
+        assert_eq!(r.failed(id, "a".into()), Some(true));
+    }
+}
+
 /// Images decoded now (for the measurements).
 pub fn images_held() -> usize {
     IMAGES.with(|c| c.borrow().0.len())
+}
+
+/// Images that failed to load since the page started (for the measurements).
+pub fn image_errors() -> u32 {
+    IMAGE_ERRORS.with(|e| e.get())
 }

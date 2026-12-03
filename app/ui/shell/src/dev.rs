@@ -27,6 +27,7 @@
 //! - `useAnyway`: after the repair, select the first file that offers "Use this clip anyway",
 //!   show it (`use-anyway`), press the button, and show the file again when its repair ends
 //!   (`use-anyway-done`).
+//! - `previewSoak`: a long preview session over a large folder (see `preview_soak`).
 
 use job_protocol::{ExportFormat, Phase, Status};
 use leptos::prelude::*;
@@ -56,6 +57,11 @@ struct JobRun {
     m5: bool,
     use_found: bool,
     use_anyway: bool,
+    /// A long preview session: scroll the Strips through every file, page by page, letting
+    /// frames be made, then back to the top (`soak-top`). Reports image load errors.
+    preview_soak: bool,
+    /// Passes up and down the list in `previewSoak` (default 20).
+    soak_passes: Option<u32>,
     /// Clips to give camera groups, in order, as a drop on the slot does (`job_use_clip`);
     /// each answer is reported and shown.
     use_clips: Vec<UseClip>,
@@ -325,6 +331,9 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
     }
     if run.use_anyway {
         use_anyway_screens(store, layout, &run).await;
+    }
+    if run.preview_soak {
+        preview_soak(store, &run).await;
     }
     for (path, format) in [
         (&run.export_csv, ExportFormat::Csv),
@@ -847,6 +856,70 @@ async fn synthetic(store: Store, s: Synthetic) {
         ..JobRun::default()
     };
     show(store, &run, "synthetic-wall").await;
+}
+
+/// See [`JobRun::preview_soak`].
+async fn preview_soak(store: Store, run: &JobRun) {
+    let phase = || store.job.with_untracked(|j| j.phase);
+    until(|| phase() != Phase::Empty && phase() != Phase::Scanning).await;
+    store.group.set(GroupBy::Flat);
+    store.previews.set(true);
+    sleep(1500).await;
+    let Some(wall) = store.wall.get_untracked() else {
+        report(serde_json::json!({ "soak": "no list" }));
+        return;
+    };
+    let t0 = now();
+    wait_thumbs(store, 30_000.0).await;
+    show(store, run, "soak-start").await;
+    let page = wall.client_height().max(200);
+    let mut y = 0;
+    while y < wall.scroll_height() - wall.client_height() {
+        y += page;
+        wall.set_scroll_top(y);
+        store.scroll_top.set(wall.scroll_top() as f64);
+        wait_thumbs(store, 30_000.0).await;
+    }
+    // A long session: many passes up and down, as a person browsing a big folder does.
+    let passes = run.soak_passes.unwrap_or(20);
+    for pass in 0..passes {
+        let total = (wall.scroll_height() - wall.client_height()).max(1);
+        for k in 0..=60 {
+            let p = k as f64 / 60.0;
+            let y = if pass % 2 == 0 { 1.0 - p } else { p } * total as f64;
+            wall.set_scroll_top(y as i32);
+            store.scroll_top.set(wall.scroll_top() as f64);
+            sleep(60).await;
+        }
+        if pass % 5 == 4 {
+            report(serde_json::json!({ "soakPass": pass + 1,
+                "image_errors": crate::thumbs::image_errors(),
+                "no_context": crate::strips::no_context(),
+                "images_held": crate::thumbs::images_held() }));
+        }
+    }
+    report(serde_json::json!({ "soakBottom": {
+        "ms": now() - t0, "thumbs_ready": store.thumbs_ready.get_untracked(),
+        "images_held": crate::thumbs::images_held(), "image_errors": crate::thumbs::image_errors() } }));
+    wall.set_scroll_top(0);
+    store.scroll_top.set(0.0);
+    wait_thumbs(store, 30_000.0).await;
+    sleep(2000).await;
+    preview_stats("soak").await;
+    report(serde_json::json!({ "soakTop": {
+        "thumbs_ready": store.thumbs_ready.get_untracked(),
+        "images_held": crate::thumbs::images_held(), "image_errors": crate::thumbs::image_errors(),
+        "no_context": crate::strips::no_context() } }));
+    show(store, run, "soak-top").await;
+    // The driving script restarts the web view's GPU process when it reads this line
+    // (canvases can lose their pixels then); the page is shown again after.
+    report(serde_json::json!({ "killGpu": true }));
+    sleep(10_000).await;
+    report(
+        serde_json::json!({ "afterGpu": { "no_context": crate::strips::no_context(),
+        "lost": crate::repaint::lost(), "image_errors": crate::thumbs::image_errors() } }),
+    );
+    show(store, run, "after-gpu").await;
 }
 
 /// Scrolls the current view top to bottom and back, timing each step.
