@@ -683,6 +683,30 @@ mod tests {
         assert_eq!(s.preview_cache_mb, 500);
     }
 
+    /// "Use this clip anyway" travels as a detail action: camelCase JSON both ways, and a
+    /// detail saved before actions existed still loads, with none.
+    #[test]
+    fn detail_actions_round_trip_and_old_details_load() {
+        let a = DetailAction {
+            action: "use_clip_anyway:0".into(),
+            label: "Use this clip anyway".into(),
+            hint: "Every frame is still checked.".into(),
+        };
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["action"], "use_clip_anyway:0");
+        assert_eq!(serde_json::from_value::<DetailAction>(v).unwrap(), a);
+
+        let old = r#"{"id":3,"path":"A001.DAT","headline":"","explanation":"","format":"",
+            "tags":[],"tracks":[],"warnings":[],"methods":[],"clip":null,"output":null,
+            "outputNotice":null,"outcome":null,"log":[],"technical":""}"#;
+        let mut d: FileDetail = serde_json::from_str(old).unwrap();
+        assert!(d.actions.is_empty());
+        assert_eq!(d.copy_text, None);
+        d.actions.push(a.clone());
+        let back: FileDetail = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back.actions, [a]);
+    }
+
     #[test]
     fn copy_details_keep_no_home_or_client_folders() {
         let home = Some("/Users/alex");

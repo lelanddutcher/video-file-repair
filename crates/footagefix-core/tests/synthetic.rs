@@ -1023,3 +1023,95 @@ fn rejected_neighbours_are_named_in_the_error() {
     assert_eq!(m.title, "None of your clips passed FootageFix's check");
     assert!(m.next_step.contains("use it anyway"), "{}", m.next_step);
 }
+
+/// The pipeline (the app's path) records clips turned away only by the rate check on the
+/// failed attempt, so the app can offer "Use this clip anyway"; with the override the same
+/// path repairs with the clip and offers nothing.
+#[test]
+fn the_pipeline_reports_clips_it_may_use_anyway() {
+    use footagefix_core::pipeline::{self, FixOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &common::aac_dat(40, 25, 1));
+    let ntsc = dir.path().join("ntsc.MP4");
+    write(
+        &ntsc,
+        &common::reference_rate(0, &common::aac_dat(4, 24_000, 1001)[16..], 24_000, 1001),
+    );
+    let run = |force: bool, out: &str| {
+        let opts = FixOptions {
+            output: Some(dir.path().join(out)),
+            reference: Some(ReferenceSource::File(ntsc.clone())),
+            repair: RepairOptions {
+                force_reference: force,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        pipeline::fix(&dat_path, &opts, &mut |_| {}).unwrap()
+    };
+    let r = run(false, "plain.MP4");
+    assert_eq!(
+        r.use_anyway_clips(),
+        std::slice::from_ref(&ntsc),
+        "{:?}",
+        r.attempts
+    );
+    let r = run(true, "forced.MP4");
+    assert!(r.use_anyway_clips().is_empty(), "{:?}", r.attempts);
+    assert!(
+        r.attempts.iter().any(|a| matches!(
+            a.state,
+            footagefix_core::pipeline::report::AttemptState::Scored { .. }
+        )),
+        "{:?}",
+        r.attempts
+    );
+}
+
+/// A codec mismatch is never overridable: nothing is offered.
+#[test]
+fn only_soft_checks_offer_a_clip() {
+    use footagefix_core::error::Reason;
+    let p = std::path::PathBuf::from("a.MP4");
+    let soft = Error::Incompatible {
+        path: p.clone(),
+        reasons: vec![Reason::overridable("25", "rate")],
+    };
+    assert_eq!(soft.use_anyway_clips(), std::slice::from_ref(&p));
+    let hard = Error::Incompatible {
+        path: p.clone(),
+        reasons: vec![
+            Reason::overridable("25", "rate"),
+            Reason::new("H.264", "codec differs"),
+        ],
+    };
+    assert!(hard.use_anyway_clips().is_empty());
+    let none = Error::NoReference {
+        dir: ".".into(),
+        tried: vec![
+            (p.clone(), Reason::overridable("25", "rate")),
+            ("b.MP4".into(), Reason::new("H.264", "codec")),
+        ],
+    };
+    assert_eq!(none.use_anyway_clips(), [p]);
+}
+
+/// Writes the "Use this clip anyway" sample into the folder `FOOTAGEFIX_WRITE_USE_ANYWAY`: a
+/// synthetic 25p `.DAT` with AAC sound and, beside it, a 23.976p clip that the frame-rate check
+/// turns away. For a scripted app run (`FOOTAGEFIX_DEV_AUTORUN` with `useAnyway`). Run with
+/// `--ignored`.
+#[test]
+#[ignore]
+fn write_use_anyway_sample() {
+    let Some(dir) = std::env::var_os("FOOTAGEFIX_WRITE_USE_ANYWAY") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&dir.join("A001.DAT"), &common::aac_dat(40, 25, 1));
+    write(
+        &dir.join("A002.MP4"),
+        &common::reference_rate(0, &common::aac_dat(4, 24_000, 1001)[16..], 24_000, 1001),
+    );
+}

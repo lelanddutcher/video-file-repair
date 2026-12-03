@@ -24,6 +24,9 @@
 //! - `m5`: the M5 screens (`m5_screens`); every run also reports the camera groups and their
 //!   file counts at the end (`{"cameras": {…}}`);
 //! - `useFound`: press "Use" on every clip the search found, before the repair.
+//! - `useAnyway`: after the repair, select the first file that offers "Use this clip anyway",
+//!   show it (`use-anyway`), press the button, and show the file again when its repair ends
+//!   (`use-anyway-done`).
 
 use job_protocol::{ExportFormat, Phase, Status};
 use leptos::prelude::*;
@@ -52,6 +55,7 @@ struct JobRun {
     /// camera), the List with the inspector, the Settings sheet, keyboard focus.
     m5: bool,
     use_found: bool,
+    use_anyway: bool,
     /// Clips to give camera groups, in order, as a drop on the slot does (`job_use_clip`);
     /// each answer is reported and shown.
     use_clips: Vec<UseClip>,
@@ -319,6 +323,9 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
             }
         }
     }
+    if run.use_anyway {
+        use_anyway_screens(store, layout, &run).await;
+    }
     for (path, format) in [
         (&run.export_csv, ExportFormat::Csv),
         (&run.export_json, ExportFormat::Json),
@@ -356,6 +363,76 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
     });
     report(serde_json::json!({ "cameras": cameras }));
     report(serde_json::json!({ "final": counts }));
+}
+
+/// "Use this clip anyway": find a file that offers it, press it, and show the result.
+async fn use_anyway_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {
+    #[derive(Serialize)]
+    struct Id {
+        id: job_protocol::FileId,
+    }
+    #[derive(Serialize)]
+    struct Action {
+        id: job_protocol::FileId,
+        action: String,
+    }
+    let phase = || store.job.with_untracked(|j| j.phase);
+    store.group.set(GroupBy::Flat);
+    let ids: Vec<job_protocol::FileId> = layout.with_untracked(|l| l.rows.clone());
+    let mut found = None;
+    for id in ids {
+        let d: Option<job_protocol::FileDetail> = tauri::invoke("file_detail", &Id { id })
+            .await
+            .unwrap_or(None);
+        if let Some(a) = d.and_then(|d| d.actions.into_iter().next()) {
+            found = Some((id, a));
+            break;
+        }
+    }
+    let Some((id, a)) = found else {
+        report(serde_json::json!({ "useAnyway": "no file offers it" }));
+        return;
+    };
+    crate::select_and_show(store, layout, id);
+    sleep(1500).await;
+    // The button sits under the diagnosis: bring it into the inspector's view.
+    if let Some(b) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".acts .btn[title]").ok().flatten())
+    {
+        b.scroll_into_view_with_bool(false);
+    }
+    report(serde_json::json!({ "useAnyway": { "label": a.label, "action": a.action } }));
+    show(store, run, "use-anyway").await;
+    let ok: Result<bool, String> = tauri::invoke(
+        "job_action",
+        &Action {
+            id,
+            action: a.action.clone(),
+        },
+    )
+    .await;
+    report(serde_json::json!({ "pressed": ok.as_ref().ok(), "error": ok.as_ref().err() }));
+    until(|| phase() == Phase::Repairing).await;
+    until(|| phase() != Phase::Repairing).await;
+    crate::select_and_show(store, layout, id);
+    sleep(2500).await;
+    if let Some(b) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".acts").ok().flatten())
+    {
+        b.scroll_into_view_with_bool(false);
+    }
+    let d: Option<job_protocol::FileDetail> = tauri::invoke("file_detail", &Id { id })
+        .await
+        .unwrap_or(None);
+    report(
+        serde_json::json!({ "afterUseAnyway": d.map(|d| serde_json::json!({
+        "clip": d.clip.map(|c| c.rsplit('/').next().unwrap_or_default().to_string()),
+        "outcome": d.outcome.map(|o| o.label), "actions": d.actions.len(),
+        "log": d.log.iter().rev().take(8).cloned().collect::<Vec<_>>() })) }),
+    );
+    show(store, run, "use-anyway-done").await;
 }
 
 /// The M5 screens (see the module notes).

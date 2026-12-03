@@ -99,6 +99,10 @@ pub enum AttemptState {
     Failed {
         reason: String,
         detail: String,
+        /// Clips turned away only by checks that can be wrong ([`Error::use_anyway_clips`]):
+        /// the person may repair with one anyway.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        use_anyway: Vec<PathBuf>,
     },
     Scored {
         score: Box<Score>,
@@ -181,6 +185,22 @@ pub struct FixReport {
 }
 
 impl FixReport {
+    /// Every clip an attempt turned away only by checks that can be wrong, first seen first,
+    /// without repeats ("Use this clip anyway").
+    pub fn use_anyway_clips(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for a in &self.attempts {
+            if let AttemptState::Failed { use_anyway, .. } = &a.state {
+                for p in use_anyway {
+                    if !out.contains(p) {
+                        out.push(p.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn base(input: &Path, result: FixResult) -> Self {
         FixReport {
             input: input.to_path_buf(),

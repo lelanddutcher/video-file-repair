@@ -163,6 +163,13 @@ To choose yourself:
 A clip you choose always wins over the built-in settings. If only its video fits, FootageFix uses its
 video settings and rebuilds the audio and timecode tracks. It tells you when it does this.
 
+Sometimes FootageFix turns a clip away because its frame rate or recording mode seems to differ
+from the `.DAT`. That check can be wrong, for example when FootageFix had to guess the `.DAT`'s
+frame rate. When a repair fails for that reason, the file's details show **Use this clip
+anyway**. Press it only if you know the clip was recorded on the same camera in the same mode.
+FootageFix still checks every frame against the clip. On the command line, add `--use-anyway`
+to `--reference <clip.MP4>`.
+
 ### 3. Save and repair
 
 By default the repaired video goes next to the `.DAT`, named `<name>_repaired.mp4`. FootageFix never
@@ -219,6 +226,7 @@ first tries the clips in the `.DAT`'s own folder, then its built-in settings.
 |---|---|
 | `--reference <clip.MP4>` | Use this healthy clip from the same camera. It always wins over the built-in settings. |
 | `--reference-dir <folder>` | Search this folder, 3 levels deep, for a matching camera-original clip. Re-encoded files are skipped. |
+| `--use-anyway` | With `--reference`: use the clip even when the frame-rate or recording-mode check turns it away. Every frame is still checked. |
 | `--builtin` | Use the built-in settings only. |
 | `-o, --output <file>` | Where to write the MP4. |
 | `--force` | Replace the output file if it exists. |

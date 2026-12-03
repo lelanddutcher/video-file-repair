@@ -190,6 +190,7 @@ pub fn run() {
             job::commands::job_resume,
             job::commands::job_stop,
             job::commands::job_retry,
+            job::commands::job_action,
             job::commands::job_set_clip,
             job::commands::job_choose_clip,
             job::commands::job_use_clip,

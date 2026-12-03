@@ -36,8 +36,9 @@ use std::time::{Duration, Instant};
 
 use footagefix_core::pipeline::LossKind;
 use job_protocol::{
-    Attempt, ClipCheck, ClipSlot, FileDetail, FileId, FileRow, JobEvent, JobView, Lost, MethodPlan,
-    Outcome, OutputMode, Phase, RepairView, ScanView, Settings, Span, Status, Track,
+    Attempt, ClipCheck, ClipSlot, DetailAction, FileDetail, FileId, FileRow, JobEvent, JobView,
+    Lost, MethodPlan, Outcome, OutputMode, Phase, RepairView, ScanView, Settings, Span, Status,
+    Track,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -107,9 +108,31 @@ pub struct FileRec {
     /// ([`fingerprint::adopt_by_signature`]).
     #[serde(default)]
     pub job_camera: Option<String>,
+    /// Clips the last repair turned away only by checks that can be wrong (frame rate,
+    /// recording mode, padding). The inspector offers each with "Use this clip anyway".
+    #[serde(default)]
+    pub use_anyway: Vec<PathBuf>,
+    /// The person pressed "Use this clip anyway": repairs use this clip with the override, as
+    /// the CLI's `--use-anyway` does. Saved with the job, so a reopened job keeps it.
+    #[serde(default)]
+    pub forced_clip: Option<PathBuf>,
 }
 
 impl FileRec {
+    /// Sets the clip a repair uses: a clip the person chose to use anyway, else the camera
+    /// group's clip, else the one the diagnosis found. Returns true when the repair must use
+    /// it with the override ("Use this clip anyway").
+    fn choose_repair_clip(&mut self, group_clip: Option<PathBuf>) -> bool {
+        if let Some(c) = &self.forced_clip {
+            self.clip = Some(c.clone());
+            return true;
+        }
+        if group_clip.is_some() {
+            self.clip = group_clip;
+        }
+        false
+    }
+
     /// A clip is wanted for this file now: it cannot be repaired without one, or a clip would
     /// help and the file is not repaired yet, or its repair failed or came back in part.
     fn wants_clip(&self) -> bool {
@@ -451,6 +474,8 @@ impl Job {
                 sibling_camera: None,
                 signature: None,
                 job_camera: None,
+                use_anyway: Vec::new(),
+                forced_clip: None,
             },
         );
         self.diag_q.push_back(id);
@@ -1164,7 +1189,7 @@ impl JobHandle {
     fn repair_worker(&self, index: usize) {
         priority::lower_this_thread();
         loop {
-            let (id, input, clip, size, planned, cancel, started_gen) = {
+            let (id, input, clip, force, size, planned, cancel, started_gen) = {
                 let mut j = self.lock();
                 loop {
                     if self.0.shutdown.load(Ordering::Relaxed) {
@@ -1195,15 +1220,14 @@ impl JobHandle {
                             };
                             let f = j.files.get_mut(&id).expect("checked above");
                             f.row.line = "Repairing".into();
-                            if cam_clip.is_some() {
-                                f.clip = cam_clip;
-                            }
+                            let force = f.choose_repair_clip(cam_clip);
                             j.view_dirty = true;
                             let f = &j.files[&id];
                             break (
                                 id,
                                 f.path.clone(),
                                 f.clip.clone(),
+                                force,
                                 f.row.size,
                                 f.planned.max(1),
                                 cancel,
@@ -1219,6 +1243,7 @@ impl JobHandle {
                 id,
                 &input,
                 clip.as_deref(),
+                force,
                 size,
                 planned,
                 cancel,
@@ -1235,6 +1260,7 @@ impl JobHandle {
         id: FileId,
         input: &Path,
         clip: Option<&Path>,
+        force: bool,
         size: u64,
         planned: u32,
         cancel: Arc<AtomicBool>,
@@ -1242,6 +1268,13 @@ impl JobHandle {
     ) {
         let t0 = Instant::now();
         let mut log = vec![format!("{}  Repair started", stamp(t0))];
+        if let (true, Some(c)) = (force, clip) {
+            log.push(format!(
+                "{}  Using {} anyway, as asked",
+                stamp(t0),
+                file_name(c)
+            ));
+        }
         let settings = self.lock().settings.clone();
         let plan = {
             let promised = self.0.promised.lock().unwrap_or_else(|e| e.into_inner());
@@ -1286,7 +1319,7 @@ impl JobHandle {
         let mut started = 0u32;
         let mut last = Instant::now() - PROGRESS_INTERVAL;
         let mut shown = 0.0f32;
-        let result = general::fix_file(input, clip, &plan.path, cancel, false, &mut |p| {
+        let result = general::fix_file(input, clip, force, &plan.path, cancel, false, &mut |p| {
             let mut frac = None;
             match &p {
                 FixProgress::MethodStarted { label, .. } => {
@@ -1376,6 +1409,7 @@ impl JobHandle {
                 f.row.status = Status::Failed;
                 f.row.progress = 0.0;
                 f.row.line = e.title.clone();
+                f.use_anyway.clear();
                 f.row.note = None;
                 f.output = None;
                 detail.outcome = Some(Outcome {
@@ -1451,6 +1485,9 @@ impl JobHandle {
                 j.set_status(id, Status::Reading);
                 if let Some(f) = j.files.get_mut(&id) {
                     f.row.line = "Reading the file with the clip".into();
+                    // The group's new clip replaces one used anyway.
+                    f.forced_clip = None;
+                    f.use_anyway.clear();
                 }
                 if queue && adding {
                     j.queue_when_read.insert(id);
@@ -1516,8 +1553,56 @@ impl JobHandle {
         let mut d = persist::load_detail(&self.0.dir, id).unwrap_or_else(|| blank_detail(f));
         d.output = f.output.as_ref().map(|p| p.display().to_string());
         d.output_notice = f.output_notice.clone();
+        d.actions = use_anyway_actions(f);
         d.copy_text = Some(copy_text(&d));
         Some(d)
+    }
+
+    /// Runs a back-end action from the inspector ([`FileDetail::actions`]). Returns false
+    /// when the action does not apply to the file (any more).
+    ///
+    /// `use_clip_anyway:<n>` repairs the file again with the `n`th clip of
+    /// [`FileRec::use_anyway`], with the override the CLI's `--use-anyway` sets. The choice is
+    /// saved with the job ([`FileRec::forced_clip`]).
+    pub fn action(&self, id: FileId, action: &str) -> bool {
+        let ok = {
+            let mut j = self.lock();
+            if j.synthetic {
+                return false;
+            }
+            let Some(f) = j.files.get_mut(&id) else {
+                return false;
+            };
+            let clip = action
+                .strip_prefix(USE_CLIP_ANYWAY)
+                .and_then(|n| n.strip_prefix(':'))
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| f.use_anyway.get(n).cloned());
+            let finished = matches!(
+                f.row.status,
+                Status::Failed | Status::Partly | Status::Recovered | Status::NeedsClip
+            );
+            match clip {
+                Some(c) if finished => {
+                    f.forced_clip = Some(c.clone());
+                    f.clip = Some(c);
+                    f.use_anyway.clear();
+                    j.paused = false;
+                    j.enqueue(&[id]);
+                    if let Some(f) = j.files.get_mut(&id) {
+                        f.row.line = "Waiting to repair with the clip, as asked".into();
+                    }
+                    j.touch(id);
+                    j.save_dirty = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if ok {
+            self.0.work.notify_all();
+        }
+        ok
     }
 
     /// The repaired file and its length, for preview frames.
@@ -1760,6 +1845,8 @@ impl JobHandle {
                     sibling_camera: None,
                     signature: None,
                     job_camera: None,
+                    use_anyway: Vec::new(),
+                    forced_clip: None,
                 };
                 j.files.insert(i, rec);
             }
@@ -2212,6 +2299,57 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
     });
     detail.technical = o.details.clone();
     reconcile_diagnosis(o, detail);
+    // Offer clips a check that can be wrong turned away, only when the result is not whole,
+    // and never the clip already used anyway.
+    f.use_anyway = if matches!(f.row.status, Status::Failed | Status::Partly) {
+        o.use_anyway
+            .iter()
+            .filter(|c| f.forced_clip.as_ref() != Some(*c))
+            .take(MAX_USE_ANYWAY)
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+}
+
+/// The inspector action that repairs with a clip a check turned away; the clip's index in
+/// [`FileRec::use_anyway`] follows a colon.
+const USE_CLIP_ANYWAY: &str = "use_clip_anyway";
+/// At most this many clips are offered.
+const MAX_USE_ANYWAY: usize = 3;
+
+/// "Use this clip anyway" buttons for a file, one per clip a check that can be wrong turned
+/// away ([`FileRec::use_anyway`]).
+fn use_anyway_actions(f: &FileRec) -> Vec<DetailAction> {
+    let one = f.use_anyway.len() == 1;
+    f.use_anyway
+        .iter()
+        .enumerate()
+        .map(|(n, c)| {
+            let name = file_name(c);
+            DetailAction {
+                action: format!("{USE_CLIP_ANYWAY}:{n}"),
+                label: if one {
+                    "Use this clip anyway".into()
+                } else {
+                    format!("Use {name} anyway")
+                },
+                hint: format!(
+                    "FootageFix turned {name} away on its frame rate or recording mode, and that \
+                     check can be wrong. Use it only if you know it was recorded on the same \
+                     camera in the same mode. Every frame is still checked against it, and the \
+                     result says if the sound and picture lengths disagree."
+                ),
+            }
+        })
+        .collect()
+}
+
+/// A file's name for the screen, without its folders.
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into())
 }
 
 /// Damage the quick read cannot see. The diagnosis reads the file's structure in about a
@@ -2363,6 +2501,7 @@ mod tests {
             summary: Vec::new(),
             error: None,
             details: String::new(),
+            use_anyway: Vec::new(),
         };
         let mut d = blank_detail(&rec(1, Status::Partly));
         d.tags = vec!["Cut off before saving".into(), "A clip helps".into()];
@@ -2410,6 +2549,8 @@ mod tests {
             sibling_camera: None,
             signature: None,
             job_camera: None,
+            use_anyway: Vec::new(),
+            forced_clip: None,
         }
     }
 
@@ -2479,6 +2620,124 @@ mod tests {
         assert!(!work.exists(), "the work folder is deleted");
         assert!(keep.exists(), "the original stays");
         assert_eq!(j.next_id, 4);
+    }
+
+    fn handle(j: Job, dir: PathBuf) -> JobHandle {
+        JobHandle(Arc::new(Shared {
+            job: Mutex::new(j),
+            work: Condvar::new(),
+            channel: Mutex::new(None),
+            dir,
+            settings_file: PathBuf::new(),
+            fallback: PathBuf::new(),
+            promised: Mutex::new(HashSet::new()),
+            shutdown: AtomicBool::new(false),
+            busy: AtomicUsize::new(0),
+            os_hook: Mutex::new(None),
+        }))
+    }
+
+    fn failed_outcome(use_anyway: Vec<PathBuf>) -> FixOutcome {
+        FixOutcome {
+            result: "failed",
+            output: None,
+            quality: None,
+            headline: String::new(),
+            recovered_seconds: None,
+            expected_seconds: None,
+            video_frames: None,
+            lost: Vec::new(),
+            left_out: Vec::new(),
+            decode_errors: None,
+            previews: Vec::new(),
+            attempts: Vec::new(),
+            summary: Vec::new(),
+            error: None,
+            details: String::new(),
+            use_anyway,
+        }
+    }
+
+    /// A repair that failed because the frame-rate check turned clips away offers them; a
+    /// clip already used anyway is not offered again, and a whole result offers nothing.
+    #[test]
+    fn a_failed_repair_offers_the_clips_a_soft_check_turned_away() {
+        let (a, b) = (PathBuf::from("/x/A001.MP4"), PathBuf::from("/x/A002.MP4"));
+        let mut f = rec(0, Status::Repairing);
+        let mut d = blank_detail(&f);
+        apply_outcome(&mut f, &failed_outcome(vec![a.clone(), b.clone()]), &mut d);
+        assert_eq!(f.row.status, Status::Failed);
+        assert_eq!(f.use_anyway, [a.clone(), b.clone()]);
+        let acts = use_anyway_actions(&f);
+        assert_eq!(acts.len(), 2);
+        assert_eq!(acts[1].action, "use_clip_anyway:1");
+        assert_eq!(acts[1].label, "Use A002.MP4 anyway");
+        assert!(!acts[0].hint.contains("/x/"), "{}", acts[0].hint);
+
+        f.forced_clip = Some(a.clone());
+        apply_outcome(&mut f, &failed_outcome(vec![a.clone(), b.clone()]), &mut d);
+        assert_eq!(f.use_anyway, std::slice::from_ref(&b));
+        assert_eq!(use_anyway_actions(&f)[0].label, "Use this clip anyway");
+
+        let mut o = failed_outcome(vec![b]);
+        o.result = "repaired";
+        o.quality = Some(crate::engine::general::Quality {
+            level: "full",
+            label: "Fully recovered".into(),
+            note: None,
+        });
+        apply_outcome(&mut f, &o, &mut d);
+        assert_eq!(f.row.status, Status::Recovered);
+        assert!(f.use_anyway.is_empty());
+    }
+
+    /// Pressing "Use this clip anyway" queues the file with the override; the choice is saved
+    /// with the job, so after a crash the repair still uses that clip with the override, even
+    /// when its camera group has another clip.
+    #[test]
+    fn use_clip_anyway_queues_the_file_and_survives_a_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = PathBuf::from("/x/A002.MP4");
+        let mut j = Job::default();
+        let mut f = rec(0, Status::Failed);
+        f.use_anyway = vec![PathBuf::from("/x/A001.MP4"), clip.clone()];
+        j.files.insert(0, f);
+        j.files.insert(1, rec(1, Status::Recovered));
+        let h = handle(j, dir.path().to_path_buf());
+
+        let d = h.detail(0).unwrap();
+        assert_eq!(d.actions.len(), 2);
+        assert!(h.detail(1).unwrap().actions.is_empty());
+        assert!(!h.action(0, "use_clip_anyway:7"));
+        assert!(!h.action(0, "retry"));
+        assert!(!h.action(1, "use_clip_anyway:0"));
+        assert!(h.action(0, "use_clip_anyway:1"));
+        assert!(!h.action(0, "use_clip_anyway:1"), "offered once");
+        {
+            let j = h.lock();
+            let f = &j.files[&0];
+            assert_eq!(f.row.status, Status::Waiting);
+            assert_eq!(f.forced_clip.as_ref(), Some(&clip));
+            assert!(f.use_anyway.is_empty());
+            assert_eq!(j.repair_q.iter().copied().collect::<Vec<_>>(), [0]);
+        }
+        assert!(h.detail(0).unwrap().actions.is_empty());
+
+        // The app dies before the repair starts; the job file is read back.
+        let bytes = save_bytes(&h.lock());
+        let saved: persist::Saved = serde_json::from_slice(&bytes).unwrap();
+        let mut j = Job::default();
+        restore(&mut j, saved);
+        assert_eq!(j.repair_q.iter().copied().collect::<Vec<_>>(), [0]);
+        let f = j.files.get_mut(&0).unwrap();
+        assert_eq!(f.forced_clip.as_ref(), Some(&clip));
+        assert!(f.choose_repair_clip(Some(PathBuf::from("/x/GROUP.MP4"))));
+        assert_eq!(f.clip.as_ref(), Some(&clip));
+
+        // Without the override the group's clip is used, without force.
+        let mut g = rec(2, Status::Waiting);
+        assert!(!g.choose_repair_clip(Some(PathBuf::from("/x/GROUP.MP4"))));
+        assert_eq!(g.clip, Some(PathBuf::from("/x/GROUP.MP4")));
     }
 
     #[test]

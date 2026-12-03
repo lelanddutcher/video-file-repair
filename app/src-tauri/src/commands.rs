@@ -382,13 +382,21 @@ pub async fn fix_file(
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
     background(move || {
-        general::fix_file(&input, clip.as_deref(), &output, cancel, true, &mut |p| {
-            let step = matches!(p, FixProgress::Step { .. });
-            let _ = progress.send(p);
-            if let Some(d) = slow.filter(|_| step) {
-                std::thread::sleep(d);
-            }
-        })
+        general::fix_file(
+            &input,
+            clip.as_deref(),
+            false,
+            &output,
+            cancel,
+            true,
+            &mut |p| {
+                let step = matches!(p, FixProgress::Step { .. });
+                let _ = progress.send(p);
+                if let Some(d) = slow.filter(|_| step) {
+                    std::thread::sleep(d);
+                }
+            },
+        )
     })
     .await
 }
