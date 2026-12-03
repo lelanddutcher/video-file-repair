@@ -109,9 +109,6 @@ pub fn List() -> impl IntoView {
                     }
                 />
             </div>
-            <Show when=move || d.layout.with(|l| l.items.is_empty()) && d.counts.with(|c| c.all > 0)>
-                <div class="nores">"No files match the filters."</div>
-            </Show>
         </div>
         <Minimap/>
     }

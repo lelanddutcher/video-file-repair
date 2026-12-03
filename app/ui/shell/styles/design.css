@@ -437,3 +437,28 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .act-n{font:500 11px var(--mono);color:var(--tx2)}
 .act-cur{font:400 11px var(--mono);color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 @media (prefers-reduced-motion:reduce){.act-track i.busy{animation:none;width:100%;opacity:.4}}
+/* how it works, on the first screen (empty.rs) */
+.empty{grid-template-rows:1fr auto 1fr}
+.empty .dz{grid-row:2}
+.how{grid-row:3;align-self:start;list-style:none;counter-reset:how;display:grid;grid-template-columns:repeat(3,1fr);gap:14px;width:min(760px,92%);margin-top:22px;position:relative}
+.how li{counter-increment:how;background:var(--panel);border-radius:12px;padding:14px 16px 15px;box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;gap:4px}
+.how li::before{content:counter(how);width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--ac-soft);color:var(--ac-tx);font:600 12px var(--font);margin-bottom:4px}
+.how b{font:600 13px var(--font);color:var(--tx)}
+.how span{font:400 12px/1.4 var(--font);color:var(--tx2)}
+
+/* the list's empty state when filters hide every file */
+.nomatch{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--tx2);font:400 12.5px var(--font);pointer-events:none}
+.nomatch svg{width:26px;height:26px;color:var(--tx3)}
+.nomatch b{font:600 15px var(--font);color:var(--tx)}
+.nomatch .btn{pointer-events:auto;margin-top:6px}
+
+/* the walkthrough (tour.rs) */
+.tour{position:fixed;inset:0;z-index:80;pointer-events:none}
+.tour-ring{position:fixed;border-radius:10px;box-shadow:0 0 0 2px var(--ac),0 0 0 9999px rgba(10,12,16,.38);transition:all .2s ease}
+.tour-note{position:fixed;pointer-events:auto;background:var(--raised);color:var(--tx);border-radius:12px;padding:14px 16px 12px;box-shadow:var(--sh),0 0 0 1px var(--line2);display:flex;flex-direction:column;gap:5px}
+.tour-note b{font:600 14px var(--font)}
+.tour-note p{font:400 12.5px/1.45 var(--font);color:var(--tx2)}
+.tour-step{font:500 10.5px var(--mono);color:var(--tx3);letter-spacing:.04em}
+.tour-btns{display:flex;gap:6px;margin-top:8px;align-items:center}
+.tour-btns .sp{flex:1}
+@media (prefers-reduced-motion:reduce){.tour-ring{transition:none}}

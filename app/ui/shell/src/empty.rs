@@ -1,9 +1,13 @@
-//! The empty state: the drop card, with "Choose folder" and "Choose files".
+//! The empty states: the first screen (the drop card, with "Choose folder…" and "Choose
+//! files…", and three steps that say how it works), and [`NoMatch`], shown in the list when
+//! a filter hides every file.
 
 use leptos::prelude::*;
 
+use crate::Derived;
 use crate::config::AppConfig;
 use crate::icons::{self, icon};
+use crate::store::Store;
 use crate::tauri;
 
 #[derive(serde::Serialize)]
@@ -36,14 +40,45 @@ pub fn Empty() -> impl IntoView {
                 <div class="tg2">{cfg.drop_line}</div>
                 <div class="film"><div class="tr a"></div><div class="ctr">{icon(icons::DOWN, "")}"Drop here"</div><div class="tr b"></div></div>
                 <div class="btns">
-                    <button class="btn pri lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: true })>"Choose folder"</button>
-                    <button class="btn lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: false })>"Choose files"</button>
+                    <button class="btn pri lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: true })>"Choose folder…"</button>
+                    <button class="btn lg" on:click=move |_| tauri::fire("job_choose", Choose { folders: false })>"Choose files…"</button>
                 </div>
                 <div class="bad">
                     <span>{icon(icons::SHIELD, "")}"Originals untouched"</span>
                     <span>{icon(icons::LOCK, "")}"Nothing uploaded"</span>
                 </div>
             </div>
+            <ol class="how" aria-label="How it works">
+                <li><b>"Drop the folder"</b><span>"A card, a folder or single files. Nothing is changed and nothing leaves this computer."</span></li>
+                <li><b>"Repair"</b><span>"Every method that applies is tried. The best result is kept as a new file."</span></li>
+                <li><b>"See what was lost"</b><span>"Each file shows what came back and marks what could not be read."</span></li>
+            </ol>
         </div>
+    }
+}
+
+/// Shown over the list when the job has files but the filters hide all of them.
+#[component]
+pub fn NoMatch() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let d = expect_context::<Derived>();
+    let none = move || d.layout.with(|l| l.rows.is_empty()) && d.counts.with(|c| c.all > 0);
+    let clear = move |_| {
+        store.status_filter.set(None);
+        store.query.set(String::new());
+        store.camera_filter.set(None);
+        store.folder_filter.set(None);
+    };
+    move || {
+        none().then(|| {
+            view! {
+                <div class="nomatch" role="status">
+                    {icon(icons::LIST, "")}
+                    <b>"No files match"</b>
+                    <span>"The filters hide every file in this job."</span>
+                    <button class="btn" on:click=clear>"Clear filters"</button>
+                </div>
+            }
+        })
     }
 }
