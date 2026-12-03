@@ -867,7 +867,12 @@ fn describe(dat: &Path, r: &InspectReport) -> DatSummary {
         camera_known: r.camera.is_some(),
         contents: parts.join(", "),
         estimated_seconds: r.estimated_seconds,
-        frame_rate: r.estimated_fps.map(layout::fps_text),
+        // A rate guessed from the group size alone is not shown: 12 frames per group can be
+        // 23.98p, 24p or 25p.
+        frame_rate: match &r.layout {
+            Some(l) if !l.rate_known() => None,
+            _ => r.estimated_fps.map(layout::fps_text),
+        },
         video_frames: r.video_frames,
         cut_off: r.truncation.is_some(),
     }

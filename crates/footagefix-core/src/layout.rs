@@ -3,14 +3,15 @@
 //! The `repi` index, the per-frame records and the frames themselves reveal:
 //!
 //! - the **family** (spec section 4): which streams are indexed and how;
-//! - the **frame rate**: one interval of groups is 0.5005 s, so the frames per video group
-//!   (and the PCM bytes per interval) give the rate;
+//! - the **frame rate**: measured from the PCM bytes per interval, or from the total AAC
+//!   frames against the total video frames. Without either, the frames per video group only
+//!   narrow it down (12 frames is 23.976p, 24p or 25p), and [`RateSource::GroupSize`] says so;
 //! - the **body**: bytes 1–3 of every 128-byte per-frame record are a body code;
 //! - the **codec** and **GOP** structure, from the NAL headers of the first frames;
 //! - the **start time**, from the timecode counter and the Canon file name.
 //!
 //! This is enough to pick decoder settings from the built-in profile bank and to refuse a
-//! reference recorded at another frame rate.
+//! reference recorded at another frame rate, when the rate was measured.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,56 @@ pub const RECORD_SIZE: u64 = 128;
 pub const AUDIO_RATE: u32 = 48_000;
 /// Offset of the 7-bit frame counter inside a per-frame record.
 const RECORD_COUNTER: usize = 0x54;
+/// Spare bytes allowed before a `repi` header. Real AAC recordings (family B′) align some
+/// group headers to 4 or 8 bytes, so up to 7 bytes between groups are layout, not damage.
+pub const ALIGN_SLACK: u64 = 7;
+/// Audio samples in one AAC frame.
+const AAC_FRAME_SAMPLES: f64 = 1024.0;
+/// AAC frames needed before their count is trusted as a frame-rate measurement (about 8.5 s).
+const MIN_AAC_FRAMES: u64 = 400;
+/// AAC frames by which one unbroken run of intervals may be off: the encoder may hold a few
+/// frames back at the start and the end.
+const AAC_SLACK_PER_RUN: f64 = 4.0;
+/// Shortest and longest interval (seconds) of a Canon recording. 12 frames last 0.5005 s at
+/// 23.976p, 0.5 s at 24p and 0.48 s at 25p.
+const INTERVAL_SECONDS: std::ops::RangeInclusive<f64> = 0.45..=0.55;
+
+/// Frame rates Canon bodies record, as `timescale / frame_duration`.
+pub const CANON_RATES: [(u32, u32); 17] = [
+    (24_000, 1001),
+    (24_000, 1000),
+    (25_000, 1000),
+    (30_000, 1001),
+    (30_000, 1000),
+    (50_000, 1000),
+    (60_000, 1001),
+    (60_000, 1000),
+    (100_000, 1000),
+    (120_000, 1001),
+    (120_000, 1000),
+    (150_000, 1000),
+    (180_000, 1001),
+    (180_000, 1000),
+    (200_000, 1000),
+    (240_000, 1001),
+    (240_000, 1000),
+];
+
+/// How the frame rate in a [`DatLayout`] was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateSource {
+    /// Measured: video frames per interval against the PCM samples of that interval. Exact.
+    Pcm,
+    /// Measured: all video frames against all AAC frames (1024 samples each at 48 kHz).
+    /// Precise to [`DatLayout::frame_rate_tolerance`].
+    AacCount,
+    /// Not measured: the frames per group at the NTSC interval of 0.5005 s. Several rates
+    /// share a group size, so this is only a placeholder until a reference clip says more.
+    GroupSize,
+    /// Taken from the reference clip that passed the checks.
+    Reference,
+}
 
 /// Body codes from the per-frame records (spec section 6) and the names Canon writes in `modl`.
 pub const BODIES: [([u8; 3], &str); 5] = [
@@ -163,18 +214,23 @@ pub struct StartTime {
     pub name_local: Option<i64>,
     /// Time of day from the first timecode sample, in seconds after local midnight.
     pub timecode_seconds: Option<f64>,
+    /// The first timecode sample as read (frames since local midnight), kept so the time can
+    /// be worked out again when the frame rate changes.
+    #[serde(skip)]
+    pub timecode_counter: Option<u32>,
 }
 
 /// Everything [`analyze`] found.
 #[derive(Clone, Debug, Serialize)]
 pub struct DatLayout {
     pub family: Family,
-    /// Frames in a full video group (one 0.5005 s interval).
+    /// Frames in a full video group (one interval of about half a second).
     pub frames_per_group: u32,
     pub frame_rate: Option<FrameRate>,
-    /// True when the rate was measured against the PCM audio; false when it was inferred from
-    /// the group size alone (assuming an NTSC rate).
-    pub frame_rate_from_audio: bool,
+    /// How `frame_rate` was found. Only a measured rate may turn a reference clip away.
+    pub frame_rate_source: RateSource,
+    /// Relative precision of `frame_rate` (0.001 = 0.1 %).
+    pub frame_rate_tolerance: f64,
     #[serde(serialize_with = "ser_code")]
     pub body_code: Option<[u8; 3]>,
     pub body: Option<&'static str>,
@@ -218,6 +274,93 @@ impl DatLayout {
         (self.family != Family::Unknown).then(|| self.family.brand())
     }
 
+    /// True when the frame rate was measured or came from a reference clip, not guessed.
+    pub fn rate_known(&self) -> bool {
+        self.frame_rate.is_some() && self.frame_rate_source != RateSource::GroupSize
+    }
+
+    /// The Canon rates whose interval fits the group size (12 frames: 23.976, 24 and 25).
+    pub fn group_size_rates(&self) -> Vec<FrameRate> {
+        if self.frames_per_group == 0 {
+            return Vec::new();
+        }
+        CANON_RATES
+            .iter()
+            .map(|&(timescale, frame_duration)| FrameRate {
+                timescale,
+                frame_duration,
+            })
+            .filter(|r| INTERVAL_SECONDS.contains(&(self.frames_per_group as f64 / r.fps())))
+            .collect()
+    }
+
+    /// True when a clip recorded at `fps` can share this recording's frame rate. A measured
+    /// rate must agree within its precision. A rate guessed from the group size only rules
+    /// out clips whose interval could not hold that many frames; the caller then compares
+    /// the group sizes themselves.
+    pub fn rate_fits(&self, fps: f64) -> bool {
+        let Some(rate) = self.frame_rate else {
+            return true;
+        };
+        if self.frame_rate_source == RateSource::GroupSize {
+            return self.frames_per_group == 0
+                || INTERVAL_SECONDS.contains(&(self.frames_per_group as f64 / fps));
+        }
+        (rate.fps() - fps).abs() <= rate.fps() * self.frame_rate_tolerance.max(0.001)
+    }
+
+    /// This layout at the exact rate of the reference clip that passed the checks. The time of
+    /// day from the timecode is worked out again at that rate.
+    pub fn with_rate(&self, rate: FrameRate) -> DatLayout {
+        let mut out = self.clone();
+        out.frame_rate = Some(rate);
+        out.frame_rate_source = RateSource::Reference;
+        out.frame_rate_tolerance = 0.001;
+        if let Some(c) = out.start.timecode_counter {
+            out.start.timecode_seconds = Some(c as f64 / rate.fps());
+        }
+        out
+    }
+
+    /// The frame rate as people write it: `25p`, or `23.98p, 24p or 25p (estimated)` when only
+    /// the group size is known.
+    pub fn rate_text(&self) -> Option<String> {
+        let rate = self.frame_rate?;
+        if self.frame_rate_source == RateSource::GroupSize {
+            let all: Vec<String> = self
+                .group_size_rates()
+                .iter()
+                .map(|r| format!("{}p", fps_text(r.fps())))
+                .collect();
+            if all.len() > 1 {
+                let (last, rest) = all.split_last().expect("two or more");
+                return Some(format!("{} or {last} (estimated)", rest.join(", ")));
+            }
+        }
+        let estimated = if self.rate_known() {
+            ""
+        } else {
+            " (estimated)"
+        };
+        Some(format!("{}p{estimated}", fps_text(rate.fps())))
+    }
+
+    /// How the frame rate was found, for technical messages.
+    pub fn rate_origin(&self) -> String {
+        match self.frame_rate_source {
+            RateSource::Pcm => "measured against its PCM audio".into(),
+            RateSource::AacCount => format!(
+                "measured from its AAC sound frames, to within {:.2} %",
+                self.frame_rate_tolerance.max(0.001) * 100.0
+            ),
+            RateSource::GroupSize => format!(
+                "not measured: {} frames per index group fit several rates",
+                self.frames_per_group
+            ),
+            RateSource::Reference => "taken from the reference clip".into(),
+        }
+    }
+
     /// Plain summary such as `Canon EOS R5 Mark II, HEVC video at 119.88p`.
     pub fn describe_plain(&self) -> String {
         let body = self.camera().unwrap_or_else(|| "Canon camera".into());
@@ -226,8 +369,8 @@ impl DatLayout {
             Some(c) if c == *b"avc1" => "H.264 video",
             _ => "video",
         };
-        match self.frame_rate {
-            Some(r) => format!("{body}, {codec} at {}p", fps_text(r.fps())),
+        match self.rate_text() {
+            Some(r) => format!("{body}, {codec} at {r}"),
             None => format!("{body}, {codec}"),
         }
     }
@@ -240,9 +383,11 @@ impl DatLayout {
             Some(c) if c == *b"avc1" => "H.264",
             _ => "unknown codec",
         };
-        let rate = self
-            .frame_rate
-            .map_or("unknown frame rate".to_string(), |r| r.to_string());
+        let rate = match (self.frame_rate, self.frame_rate_source) {
+            (None, _) => "unknown frame rate".to_string(),
+            (Some(_), RateSource::GroupSize) => self.rate_text().unwrap_or_default(),
+            (Some(r), _) => r.to_string(),
+        };
         let gop = match self.long_gop {
             Some(true) => " Long GOP",
             Some(false) => " All-Intra",
@@ -386,20 +531,6 @@ pub fn analyze<R: ReadAt + ?Sized>(src: &R, index: &DatIndex, name: &str) -> Dat
     let video = shapes.iter().find(|s| s.kind.0 == *b"vide");
     let frames_per_group = video.map_or(0, |v| v.typical_samples);
 
-    // Frame rate: frames per group against the audio of one interval, else 0.5005 s.
-    let mut frame_rate_from_audio = false;
-    let fps = match pcm {
-        Some(p) if frames_per_group > 0 && p.typical_samples > 0 => {
-            let bytes = p.typical_samples as f64 * p.fixed_size.max(1) as f64;
-            let span = bytes / pcm_frame_bytes as f64 / AUDIO_RATE as f64;
-            frame_rate_from_audio = true;
-            Some(frames_per_group as f64 / span)
-        }
-        _ if frames_per_group > 0 => Some(frames_per_group as f64 / 0.5005),
-        _ => None,
-    };
-    let frame_rate = fps.map(FrameRate::from_fps);
-
     let first_video = index
         .groups
         .iter()
@@ -409,23 +540,42 @@ pub fn analyze<R: ReadAt + ?Sized>(src: &R, index: &DatIndex, name: &str) -> Dat
         .iter()
         .find(|g| g.kind.0 == *b"vide" && g.complete == g.declared);
     let records = full_video.and_then(|g| records_of(src, g));
+
+    // Frame rate: frames per group against the PCM audio of one interval; else all video
+    // frames against all AAC frames; else a guess from the group size at 0.5005 s.
+    let measured = match pcm {
+        Some(p) => {
+            pcm_rate(frames_per_group, p, pcm_frame_bytes).map(|r| (r, RateSource::Pcm, 0.001))
+        }
+        None if has(b"aac ") => aac_rate(index, frames_per_group, records.is_some())
+            .map(|(r, tol)| (r, RateSource::AacCount, tol)),
+        None => None,
+    };
+    let (frame_rate, frame_rate_source, frame_rate_tolerance) = match measured {
+        Some((r, s, t)) => (Some(r), s, t),
+        None if frames_per_group > 0 => (
+            Some(FrameRate::from_fps(frames_per_group as f64 / 0.5005)),
+            RateSource::GroupSize,
+            0.001,
+        ),
+        None => (None, RateSource::GroupSize, 0.001),
+    };
     let body_code = records.as_ref().map(|r| [r[1], r[2], r[3]]);
     let (codec, long_gop) = match first_video.and_then(|g| guess_codec(src, g)) {
         Some((c, l)) => (Some(c), Some(l)),
         None => (None, None),
     };
 
-    let timecode_seconds = index
-        .groups
-        .iter()
-        .find_map(|g| tmcd_counter(src, g))
+    let timecode_counter = index.groups.iter().find_map(|g| tmcd_counter(src, g));
+    let timecode_seconds = timecode_counter
         .zip(frame_rate)
         .map(|(c, r)| c as f64 / r.fps());
     DatLayout {
         family,
         frames_per_group,
         frame_rate,
-        frame_rate_from_audio,
+        frame_rate_source,
+        frame_rate_tolerance,
         body_code,
         body: body_code.and_then(body_name),
         codec,
@@ -437,8 +587,108 @@ pub fn analyze<R: ReadAt + ?Sized>(src: &R, index: &DatIndex, name: &str) -> Dat
         start: StartTime {
             name_local: time_from_name(name),
             timecode_seconds,
+            timecode_counter,
         },
     }
+}
+
+/// The Canon rate within `tolerance` (relative) of `fps`, the nearest one first.
+pub fn nearest_canon_rate(fps: f64, tolerance: f64) -> Option<FrameRate> {
+    CANON_RATES
+        .iter()
+        .map(|&(timescale, frame_duration)| FrameRate {
+            timescale,
+            frame_duration,
+        })
+        .filter(|r| (r.fps() - fps).abs() <= r.fps() * tolerance)
+        .min_by(|a, b| (a.fps() - fps).abs().total_cmp(&(b.fps() - fps).abs()))
+}
+
+/// Measures the frame rate from the PCM sound of one interval: the frames per group against
+/// the time its PCM samples cover. A result that is no Canon rate within 0.2 % means the PCM
+/// layout was misread (for example 24-bit taken for 16-bit), so it counts as not measured.
+pub fn pcm_rate(
+    frames_per_group: u32,
+    pcm: &StreamShape,
+    pcm_frame_bytes: u32,
+) -> Option<FrameRate> {
+    if frames_per_group == 0 || pcm.typical_samples == 0 || pcm_frame_bytes == 0 {
+        return None;
+    }
+    let bytes = pcm.typical_samples as f64 * pcm.fixed_size.max(1) as f64;
+    let span = bytes / pcm_frame_bytes as f64 / AUDIO_RATE as f64;
+    nearest_canon_rate(frames_per_group as f64 / span, 0.002)
+}
+
+/// Measures the frame rate from the AAC sound: all video frames against all AAC frames
+/// (1024 samples each at 48 kHz) over the intervals where both are whole. Returns the nearest
+/// Canon rate and the relative precision, or `None` when there is too little sound to tell
+/// 25p from 23.976p or the count fits no Canon rate.
+///
+/// Over 1,000 intervals the count is precise to about 0.02 %, enough to tell 23.976p from
+/// 24p. Over 20 intervals it still tells 25p from 23.976p (4 % apart).
+pub fn aac_rate(
+    index: &DatIndex,
+    frames_per_group: u32,
+    has_records: bool,
+) -> Option<(FrameRate, f64)> {
+    if frames_per_group == 0 {
+        return None;
+    }
+    let groups = &index.groups;
+    let (mut video, mut aac, mut runs) = (0u64, 0u64, 0u32);
+    let mut in_run = false;
+    let mut pending: Option<u32> = None;
+    for (gi, g) in groups.iter().enumerate() {
+        // A gap, a skipped header or a cut group between two groups ends a run.
+        if gi > 0 {
+            let prev = &groups[gi - 1];
+            let records = if prev.kind.0 == *b"vide" && has_records {
+                RECORD_SIZE * prev.declared as u64
+            } else {
+                0
+            };
+            let skipped = index
+                .rejected_headers
+                .iter()
+                .any(|&r| r > prev.header_offset && r < g.header_offset);
+            let expected = prev.declared_end() + records;
+            if !(expected..=expected + ALIGN_SLACK).contains(&g.header_offset)
+                || skipped
+                || prev.complete < prev.declared
+            {
+                in_run = false;
+                pending = None;
+            }
+        }
+        match &g.kind.0 {
+            b"aac " => {
+                if pending.is_some() {
+                    in_run = false;
+                }
+                pending = (g.complete == g.declared).then_some(g.declared);
+            }
+            b"vide" => match pending.take() {
+                Some(a) if g.complete == g.declared && g.declared == frames_per_group => {
+                    aac += a as u64;
+                    video += g.declared as u64;
+                    if !in_run {
+                        runs += 1;
+                        in_run = true;
+                    }
+                }
+                _ => in_run = false,
+            },
+            _ => {}
+        }
+    }
+    if aac < MIN_AAC_FRAMES {
+        return None;
+    }
+    let seconds = aac as f64 * AAC_FRAME_SAMPLES / AUDIO_RATE as f64;
+    let fps = video as f64 / seconds;
+    let tolerance = (AAC_SLACK_PER_RUN * (runs as f64 + 1.0) / aac as f64).max(0.001);
+    nearest_canon_rate(fps, tolerance).map(|r| (r, tolerance))
 }
 
 #[cfg(test)]

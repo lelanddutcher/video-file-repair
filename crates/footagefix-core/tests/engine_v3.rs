@@ -252,7 +252,8 @@ fn hybrid_builds_aac_settings_from_the_first_frame() {
     // 0x21: a channel pair element (stereo).
     write(&dat, &aac_dat(3, 0x21));
     let reference = dir.path().join("ref.MP4");
-    // Without PCM the rate comes from the group size: 6 frames per 0.5005 s = 11.988 fps.
+    // Too little AAC to measure the rate: it is guessed from the group size, and a guess never
+    // turns the clip away. The output runs at the clip's rate.
     write(
         &reference,
         &common::reference_at(0, &common::dat(2, 0)[16..], 2085),

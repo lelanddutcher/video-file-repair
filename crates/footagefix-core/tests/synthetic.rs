@@ -667,3 +667,283 @@ fn write_fuzz_seeds() {
         write(&dir.join(format!("codec_headers/frame{i}.bin")), &f);
     }
 }
+
+// Issue #7: an EOS R5 recording at 25p with AAC sound. Without PCM audio the old code guessed
+// 23.976p from the 12 frames per group and turned the camera's own 25p clips away.
+
+/// The `.DAT`'s layout, as the repair sees it.
+fn aac_layout(dat: &[u8], dir: &Path) -> footagefix_core::layout::DatLayout {
+    use footagefix_core::read_at::FileSource;
+    use footagefix_core::{layout, repi};
+    let path = dir.join("layout.DAT");
+    write(&path, dat);
+    let src = FileSource::open(&path).unwrap();
+    let index = repi::walk(&src, &mut |_| true).unwrap();
+    layout::analyze(&src, &index, "layout.DAT")
+}
+
+/// Checks the video and AAC tracks of a repaired file run at `timescale / delta`.
+fn assert_runs_at(out: &Path, report: &repair::RepairReport, timescale: u32, delta: u32) {
+    let parsed = Reference::open(out).unwrap();
+    let video = parsed.video_track().unwrap();
+    assert_eq!((video.timescale, video.sample_delta), (timescale, delta));
+    assert_eq!(video.sample_count, report.video_frames);
+    let fps = timescale as f64 / delta as f64;
+    let video_seconds = report.video_frames as f64 / fps;
+    let aac = report
+        .tracks
+        .iter()
+        .find(|t| t.codec.0 == *b"mp4a")
+        .expect("an AAC track");
+    // AGENTS.md: audio duration equals video duration within one frame.
+    assert!(
+        (aac.duration_seconds - video_seconds).abs() <= 1.0 / fps,
+        "audio {} s, video {video_seconds} s",
+        aac.duration_seconds
+    );
+}
+
+#[test]
+fn aac_25p_is_measured_and_its_25p_clip_is_accepted() {
+    use footagefix_core::layout::RateSource;
+    let dir = tempfile::tempdir().unwrap();
+    // 40 intervals of 12 frames at 25p: 480 frames, 900 AAC frames.
+    let dat = common::aac_dat(40, 25, 1);
+    let lay = aac_layout(&dat, dir.path());
+    assert_eq!(lay.frames_per_group, 12);
+    assert_eq!(lay.frame_rate_source, RateSource::AacCount);
+    let r = lay.frame_rate.unwrap();
+    assert_eq!((r.timescale, r.frame_duration), (25_000, 1000));
+    assert!(lay.describe().contains("25.000p"), "{}", lay.describe());
+
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &dat);
+    let ref_path = dir.path().join("ref.MP4");
+    write(
+        &ref_path,
+        &common::reference_rate(0, &common::aac_dat(4, 25, 1)[16..], 25_000, 1000),
+    );
+    let out = dir.path().join("out.MP4");
+    let report = repair(&dat_path, &ref_path, &out).unwrap();
+    assert_eq!(report.video_frames, 480);
+    assert_runs_at(&out, &report, 25_000, 1000);
+    assert!(
+        report.notes.iter().any(|n| n.contains("AAC sound")),
+        "{:?}",
+        report.notes
+    );
+
+    // A measured 25p recording still turns a 23.976p clip away, with the measured rate.
+    let ntsc = dir.path().join("ntsc.MP4");
+    write(
+        &ntsc,
+        &common::reference_rate(0, &common::aac_dat(4, 24_000, 1001)[16..], 24_000, 1001),
+    );
+    match repair(&dat_path, &ntsc, &dir.path().join("no.MP4")) {
+        Err(Error::Incompatible { reasons, .. }) => {
+            let r = &reasons[0];
+            assert!(r.detail.contains("frame rate differs"), "{r:?}");
+            assert!(r.detail.contains("AAC"), "{r:?}");
+            assert!(r.user.contains("recorded at 25"), "{r:?}");
+        }
+        other => panic!("expected Incompatible, got {other:?}"),
+    }
+}
+
+#[test]
+fn aac_23_976p_still_works() {
+    use footagefix_core::layout::RateSource;
+    let dir = tempfile::tempdir().unwrap();
+    let dat = common::aac_dat(40, 24_000, 1001);
+    let lay = aac_layout(&dat, dir.path());
+    assert_eq!(lay.frame_rate_source, RateSource::AacCount);
+    let r = lay.frame_rate.unwrap();
+    assert_eq!((r.timescale, r.frame_duration), (24_000, 1001));
+
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &dat);
+    let ref_path = dir.path().join("ref.MP4");
+    write(
+        &ref_path,
+        &common::reference_rate(0, &common::aac_dat(4, 24_000, 1001)[16..], 24_000, 1001),
+    );
+    let out = dir.path().join("out.MP4");
+    let report = repair(&dat_path, &ref_path, &out).unwrap();
+    assert_runs_at(&out, &report, 24_000, 1001);
+
+    // The 25p clip is turned away: 23.976p was measured, not guessed.
+    let pal = dir.path().join("pal.MP4");
+    write(
+        &pal,
+        &common::reference_rate(0, &common::aac_dat(4, 25, 1)[16..], 25_000, 1000),
+    );
+    let e = repair(&dat_path, &pal, &dir.path().join("no.MP4")).unwrap_err();
+    assert!(matches!(e, Error::Incompatible { .. }), "{e}");
+}
+
+#[test]
+fn aac_too_short_to_measure_takes_the_clip_rate() {
+    use footagefix_core::layout::RateSource;
+    let dir = tempfile::tempdir().unwrap();
+    // 6 intervals hold 135 AAC frames: too few to tell 25p from 23.976p.
+    let dat = common::aac_dat(6, 25, 1);
+    let lay = aac_layout(&dat, dir.path());
+    assert_eq!(lay.frame_rate_source, RateSource::GroupSize);
+    assert!(!lay.rate_known());
+    assert_eq!(
+        lay.rate_text().as_deref(),
+        Some("23.98p, 24p or 25p (estimated)")
+    );
+    assert!(
+        lay.describe_plain()
+            .ends_with("at 23.98p, 24p or 25p (estimated)")
+    );
+
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &dat);
+    // The camera's own 25p clip (same 12-frame groups) is accepted and sets the rate.
+    let ref_path = dir.path().join("ref.MP4");
+    write(
+        &ref_path,
+        &common::reference_rate(0, &common::aac_dat(4, 25, 1)[16..], 25_000, 1000),
+    );
+    let out = dir.path().join("out.MP4");
+    let report = repair(&dat_path, &ref_path, &out).unwrap();
+    assert_runs_at(&out, &report, 25_000, 1000);
+    assert!(
+        report.notes.iter().any(|n| n.contains("can measure")),
+        "{:?}",
+        report.notes
+    );
+
+    // A 50p clip cannot hold 12 frames per half second, and a clip stored in groups of 24
+    // was recorded in another mode: both are still turned away.
+    let fast = dir.path().join("fast.MP4");
+    write(
+        &fast,
+        &common::reference_rate(0, &common::aac_dat(4, 25, 1)[16..], 50_000, 1000),
+    );
+    match repair(&dat_path, &fast, &dir.path().join("no.MP4")) {
+        Err(Error::Incompatible { reasons, .. }) => {
+            assert!(
+                reasons[0].detail.contains("frame rate differs"),
+                "{reasons:?}"
+            );
+            assert!(
+                reasons[0].user.contains("23.98p, 24p or 25p"),
+                "{reasons:?}"
+            );
+        }
+        other => panic!("expected Incompatible, got {other:?}"),
+    }
+}
+
+#[test]
+fn aac_rate_without_a_reference() {
+    use footagefix_core::read_at::FileSource;
+    use footagefix_core::{inspect, profile, repi, select};
+    let dir = tempfile::tempdir().unwrap();
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &common::aac_dat(40, 25, 1));
+
+    // Inspect reports the measured rate and the duration that follows from it.
+    let report = inspect::inspect(&dat_path, &mut |_| {}).unwrap();
+    assert_eq!(report.estimated_fps, Some(25.0));
+    assert_eq!(report.estimated_seconds, Some(480.0 / 25.0));
+
+    // The profile bank: a 25p profile fits, a 23.976p one is not even tried.
+    let ref_path = dir.path().join("ref.MP4");
+    write(
+        &ref_path,
+        &common::reference_rate(0, &common::aac_dat(4, 25, 1)[16..], 25_000, 1000),
+    );
+    let pal = profile::harvest(&ref_path).unwrap();
+    let mut ntsc = pal.clone();
+    ntsc.id = "ntsc".into();
+    ntsc.timescale = 24_000;
+    ntsc.frame_duration = 1001;
+
+    let src = FileSource::open(&dat_path).unwrap();
+    let index = repi::walk(&src, &mut |_| true).unwrap();
+    let lay = footagefix_core::layout::analyze(&src, &index, "clip.DAT");
+    let c = select::choose_profile_from(
+        &src,
+        &index,
+        &lay,
+        &[ntsc.clone(), pal.clone()],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(c.label.contains(&pal.id), "{}", c.label);
+    let Err(e) = select::choose_profile_from(&src, &index, &lay, &[ntsc.clone()], &mut |_| {})
+    else {
+        panic!("a 23.976p profile was accepted for a measured 25p recording");
+    };
+    assert!(e.to_string().contains("other frame rate"), "{e}");
+
+    // A recording too short to measure accepts either profile, like a reference clip.
+    let short = dir.path().join("short.DAT");
+    write(&short, &common::aac_dat(6, 25, 1));
+    let src = FileSource::open(&short).unwrap();
+    let index = repi::walk(&src, &mut |_| true).unwrap();
+    let lay = footagefix_core::layout::analyze(&src, &index, "short.DAT");
+    select::choose_profile_from(&src, &index, &lay, &[pal], &mut |_| {}).unwrap();
+}
+
+/// Every Canon rate with AAC sound and with no sound, each repaired with a clip of its own
+/// rate. With AAC the rate must be measured exactly; with no sound it is a guess that must
+/// never turn the right clip away.
+#[test]
+fn rate_and_sound_matrix() {
+    use footagefix_core::layout::RateSource;
+    // (timescale, frame duration, frames per group)
+    let rates: [(u32, u32, usize); 8] = [
+        (24_000, 1001, 12),
+        (24_000, 1000, 12),
+        (25_000, 1000, 12),
+        (30_000, 1001, 15),
+        (50_000, 1000, 24),
+        (60_000, 1001, 30),
+        (100_000, 1000, 48),
+        (120_000, 1001, 60),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (ts, fd, f) in rates {
+        for aac in [true, false] {
+            let cell = format!("{ts}/{fd} {}", if aac { "AAC" } else { "no sound" });
+            // 200 intervals: about 100 s, enough to tell 23.976 from 24 and 119.88 from 120.
+            let dat = common::canon_dat(200, f, ts as u64, fd as u64, aac);
+            let lay = aac_layout(&dat, dir.path());
+            let want = footagefix_core::layout::FrameRate {
+                timescale: ts,
+                frame_duration: fd,
+            };
+            if aac {
+                assert_eq!(lay.frame_rate_source, RateSource::AacCount, "{cell}");
+                assert_eq!(lay.frame_rate, Some(want), "{cell}");
+            } else {
+                assert_eq!(lay.frame_rate_source, RateSource::GroupSize, "{cell}");
+                assert!(lay.group_size_rates().contains(&want), "{cell}");
+            }
+            let dat_path = dir.path().join("matrix.DAT");
+            write(&dat_path, &dat);
+            let ref_path = dir.path().join("matrix.MP4");
+            let payload = common::canon_dat(4, f, ts as u64, fd as u64, aac);
+            write(
+                &ref_path,
+                &common::reference_rate(0, &payload[16..], ts, fd),
+            );
+            let out = dir.path().join("matrix_out.MP4");
+            let _ = std::fs::remove_file(&out);
+            let report =
+                repair(&dat_path, &ref_path, &out).unwrap_or_else(|e| panic!("{cell}: {e}"));
+            assert_eq!(report.video_frames, 200 * f as u64, "{cell}");
+            let parsed = Reference::open(&out).unwrap();
+            let v = parsed.video_track().unwrap();
+            assert_eq!((v.timescale, v.sample_delta), (ts, fd), "{cell}");
+            if aac {
+                assert_runs_at(&out, &report, ts, fd);
+            }
+        }
+    }
+}

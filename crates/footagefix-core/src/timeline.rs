@@ -1,6 +1,6 @@
 //! Keeping audio and video in sync across damaged regions.
 //!
-//! A Canon `.DAT` is a sequence of *intervals*, one every 0.5005 s. Each interval holds a
+//! A Canon `.DAT` is a sequence of *intervals* of F frames (about half a second). Each holds a
 //! group per stream: timecode, metadata, audio, then video. When a region of the file is
 //! damaged (zeroed blocks, a bad sector), the walker skips to the next valid `repi` header and
 //! whole intervals can be lost. Without care, everything after the damage would play early:
@@ -94,7 +94,10 @@ pub fn build<R: ReadAt + ?Sized>(src: &R, index: &DatIndex, layout: &DatLayout) 
                 .any(|&r| r > prev.header_offset && r < g.header_offset);
             // A group cut short in the middle of the file (unreadable samples) is damage too.
             let cut = prev.complete < prev.declared;
-            if g.header_offset != expected || rejected || cut {
+            // Real AAC recordings align some group headers to 4 or 8 bytes: up to 7 spare
+            // bytes are layout, not damage.
+            let aligned = (expected..=expected + layout::ALIGN_SLACK).contains(&g.header_offset);
+            if !aligned || rejected || cut {
                 g.header_offset.saturating_sub(prev.complete_end()).max(1)
             } else {
                 0
