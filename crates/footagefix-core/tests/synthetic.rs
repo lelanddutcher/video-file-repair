@@ -1051,7 +1051,12 @@ fn the_pipeline_reports_clips_it_may_use_anyway() {
         pipeline::fix(&dat_path, &opts, &mut |_| {}).unwrap()
     };
     let r = run(false, "plain.MP4");
-    assert_eq!(r.use_anyway_clips(), std::slice::from_ref(&ntsc), "{:?}", r.attempts);
+    assert_eq!(
+        r.use_anyway_clips(),
+        std::slice::from_ref(&ntsc),
+        "{:?}",
+        r.attempts
+    );
     let r = run(true, "forced.MP4");
     assert!(r.use_anyway_clips().is_empty(), "{:?}", r.attempts);
     assert!(
