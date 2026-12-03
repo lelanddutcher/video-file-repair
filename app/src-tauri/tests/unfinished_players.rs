@@ -6,7 +6,6 @@
 //! its index removed). The MP4 tests are skipped when no ffmpeg is found.
 
 #[path = "../../../crates/footagefix-core/tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 
 use std::path::Path;
