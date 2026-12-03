@@ -340,8 +340,18 @@ pub fn planning_context(reference: Option<ReferenceSource>) -> Context {
 
 /// Diagnoses `path` and lists which strategies apply.
 pub fn diagnose_and_plan(path: &Path, reference: Option<ReferenceSource>) -> Result<Diagnosis> {
-    let mut d = diagnose::diagnose(path)?;
-    let ctx = planning_context(reference);
+    diagnose_and_plan_with(path, reference, &diagnose::DiagnoseOptions::default())
+}
+
+/// [`diagnose_and_plan`] with diagnosis options (structure only, for private diagnosis).
+pub fn diagnose_and_plan_with(
+    path: &Path,
+    reference: Option<ReferenceSource>,
+    opts: &diagnose::DiagnoseOptions,
+) -> Result<Diagnosis> {
+    let mut d = diagnose::diagnose_with(path, opts)?;
+    let mut ctx = planning_context(reference);
+    ctx.decode = !opts.structure_only;
     d.strategies = plan(&d, &ctx, &default_strategies());
     Ok(d)
 }
@@ -373,11 +383,9 @@ pub fn fix(
     fix_with(input, opts, &strategies, events)
 }
 
-fn fix_folder(
-    dir: &Path,
-    opts: &FixOptions,
-    events: &mut dyn FnMut(&PipelineEvent),
-) -> Result<FixReport> {
+/// The video files directly in `dir` (not in subfolders), sorted. Hidden files are left out.
+/// `fix <folder>` repairs these.
+pub fn video_files_in(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| Error::io(format!("cannot read the folder {}", dir.display()), e))?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -391,6 +399,15 @@ fn fix_folder(
         })
         .collect();
     files.sort();
+    Ok(files)
+}
+
+fn fix_folder(
+    dir: &Path,
+    opts: &FixOptions,
+    events: &mut dyn FnMut(&PipelineEvent),
+) -> Result<FixReport> {
+    let files = video_files_in(dir)?;
     let strategies = default_strategies();
     let mut children = Vec::new();
     for f in files {

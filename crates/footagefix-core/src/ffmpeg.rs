@@ -57,8 +57,25 @@ pub fn bundled_dir() -> Option<&'static Path> {
     BUNDLED_DIR.get().map(PathBuf::as_path)
 }
 
-/// `ffmpeg`, by the lookup order in the module docs.
+static DISABLED: AtomicBool = AtomicBool::new(false);
+
+/// Turns ffmpeg and ffprobe off for the rest of the process: every lookup returns `None`, so
+/// nothing runs them. Private diagnosis (`footagefix diagnose --private`) calls it first.
+/// It cannot be undone.
+pub fn disable() {
+    DISABLED.store(true, Ordering::Relaxed);
+}
+
+/// True after [`disable`].
+pub fn disabled() -> bool {
+    DISABLED.load(Ordering::Relaxed)
+}
+
+/// `ffmpeg`, by the lookup order in the module docs. `None` after [`disable`].
 pub fn find_ffmpeg() -> Option<Tool> {
+    if disabled() {
+        return None;
+    }
     locate(
         "ffmpeg",
         std::env::var_os(FFMPEG_ENV),
@@ -67,8 +84,11 @@ pub fn find_ffmpeg() -> Option<Tool> {
     )
 }
 
-/// `ffprobe`, by the lookup order in the module docs.
+/// `ffprobe`, by the lookup order in the module docs. `None` after [`disable`].
 pub fn find_ffprobe() -> Option<Tool> {
+    if disabled() {
+        return None;
+    }
     locate(
         "ffprobe",
         std::env::var_os(FFPROBE_ENV),

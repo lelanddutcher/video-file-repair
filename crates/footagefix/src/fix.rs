@@ -15,8 +15,18 @@ use crate::{clear_progress_line, emit_json, hms, parse_rotation};
 
 #[derive(Args)]
 pub struct DiagnoseArgs {
-    /// The file, card image or device. It is only read.
+    /// The file, card image or device (with --private, also a folder). It is only read.
     pub input: PathBuf,
+    /// Report the structure only, safe to share: files are named by a short hash, and no
+    /// names, paths or metadata values (camera, serial, dates, location, encoder) are printed.
+    /// Nothing is decoded and ffmpeg is never run. Accepts a folder of videos.
+    #[arg(long)]
+    pub private: bool,
+    /// With --private: also repair each file into a new file next to it
+    /// (<name>_repaired.MP4). The original is only read, and an existing file is never
+    /// replaced. The report gives only the hash, the outcome and the numbers.
+    #[arg(long, requires = "private")]
+    pub repair: bool,
 }
 
 #[derive(Args)]

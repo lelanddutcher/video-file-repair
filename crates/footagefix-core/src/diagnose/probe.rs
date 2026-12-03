@@ -280,6 +280,7 @@ fn read_moov(moov: &Atom, len: u64, f: &mut Mp4Facts) {
 fn track_fact(moov: &Atom, t: &TrackTables, within: usize) -> super::TrackFact {
     let trak = &moov.children()[t.moov_index];
     let entry = sample_entry(trak);
+    let sound = t.handler.0 == *b"soun";
     super::TrackFact {
         track_id: t.track_id,
         handler: t.handler,
@@ -292,7 +293,16 @@ fn track_fact(moov: &Atom, t: &TrackTables, within: usize) -> super::TrackFact {
         sample_duration: most_common(&t.durations),
         offset_box: t.offset_box,
         audio: entry.as_deref().and_then(|e| audio_summary(t.codec, e)),
+        channels: sound.then(|| entry_u16(entry.as_deref(), 24)).flatten(),
+        sample_rate: sound
+            .then(|| entry_u16(entry.as_deref(), 32).map(u32::from))
+            .flatten(),
     }
+}
+
+/// A big-endian `u16` at `at` in a sample entry.
+fn entry_u16(entry: Option<&[u8]>, at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(entry?.get(at..at + 2)?.try_into().ok()?))
 }
 
 fn most_common(v: &[u32]) -> Option<u32> {

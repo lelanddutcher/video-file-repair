@@ -1,0 +1,533 @@
+//! Private diagnosis: the structure of a file, and nothing about what it holds.
+//!
+//! A [`PrivateDiagnosis`] is safe to paste into a public bug report. It names the file by a
+//! short hash ([`FileIds`]), never by its path. It copies only structural numbers and
+//! technical codec parameters out of a [`Diagnosis`]: container type, boxes with their sizes
+//! and offsets, track sample counts, codec, picture size, frame rate, sample rate and channels.
+//!
+//! It leaves out every metadata value: camera and device names, serial numbers, dates,
+//! location, encoder strings, the Canon recording name and body code, and the plain-language
+//! verdict (which names the file and the camera). Its sentences come from fixed text.
+//!
+//! [`PrivateRepair`] does the same for a repair: outcome, method and numbers, no paths.
+//!
+//! Diagnose with [`DiagnoseOptions::structure_only`] so that no external program runs.
+
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
+use std::path::Path;
+
+use serde::Serialize;
+
+use super::{BoxFact, Container, Diagnosis, MdatFact, MoovState, VerdictKind};
+use crate::fourcc::FourCC;
+use crate::pipeline::{Applicability, AttemptState, FixReport, FixResult, LossKind, StrategyId};
+
+/// Short ids for files: the first 8 hex digits of a keyed hash of the file's full path.
+///
+/// The key is random for each [`FileIds`], so an id cannot be traced back to a name by
+/// hashing guesses. The same file gets the same id within one run.
+pub struct FileIds {
+    key: RandomState,
+}
+
+impl Default for FileIds {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FileIds {
+    pub fn new() -> Self {
+        FileIds {
+            key: RandomState::new(),
+        }
+    }
+
+    /// The id of `path`. Two spellings of one file give the same id.
+    pub fn id(&self, path: &Path) -> String {
+        let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let h = self.key.hash_one(full.as_os_str());
+        format!("{:08x}", h >> 32)
+    }
+}
+
+/// Where the usable data in the file stops.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ValidData {
+    /// Byte offset of the end of the usable data.
+    pub end: u64,
+    /// `end` divided by the file size (0..=1).
+    pub fraction: f64,
+    /// What the offset is, in fixed words.
+    pub basis: &'static str,
+}
+
+/// The index (`moov`) and the box tree of an MP4 or MOV.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateIndex {
+    pub major_brand: Option<FourCC>,
+    pub compatible_brands: Vec<FourCC>,
+    pub moov: MoovState,
+    pub moov_offset: Option<u64>,
+    pub moov_size: Option<u64>,
+    pub moov_after_mdat: bool,
+    /// Why the index cannot be read (parser text, no metadata).
+    pub moov_error: Option<String>,
+    pub mdat: Option<MdatFact>,
+    pub fragmented: bool,
+    pub fragments: u64,
+    pub last_fragment_complete: bool,
+    /// `stco`, `co64` or `mixed`.
+    pub chunk_offsets: Option<String>,
+    pub offsets_wrapped: bool,
+    pub samples_past_end: u64,
+    /// Samples the data check found damaged.
+    pub damaged_samples: Option<u64>,
+    /// Offset of the first damaged sample.
+    pub first_damaged_offset: Option<u64>,
+    /// Boxes present among the ones a playable file needs.
+    pub present: Vec<&'static str>,
+    /// Boxes missing among the ones a playable file needs.
+    pub missing: Vec<&'static str>,
+}
+
+/// One track in the index.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateTrack {
+    pub track_id: u32,
+    pub handler: FourCC,
+    pub codec: FourCC,
+    pub samples: u64,
+    pub samples_in_file: u64,
+    pub seconds: f64,
+    pub seconds_in_file: f64,
+    pub timescale: u32,
+    pub sample_duration: Option<u32>,
+    pub offset_box: FourCC,
+    pub channels: Option<u16>,
+    pub sample_rate: Option<u32>,
+}
+
+/// Video codec parameters.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateVideo {
+    pub codec: String,
+    pub profile: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub fps: Option<f64>,
+    pub chroma: Option<String>,
+    pub bit_depth: Option<u32>,
+    pub nal_length_size: Option<u8>,
+    pub in_band_parameter_sets: Option<bool>,
+}
+
+/// The Canon recovery index (`repi`), sampled.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateCanon {
+    pub payload_start: u64,
+    pub groups_sampled: usize,
+    pub walked_to_end: bool,
+    pub fps: Option<f64>,
+    pub byte_rate: Option<f64>,
+    /// Streams in the first interval (`tmcd lpcm vide`).
+    pub pattern: Vec<FourCC>,
+}
+
+/// The length a full recovery should have.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateEstimate {
+    pub seconds: f64,
+    pub frames: Option<u64>,
+}
+
+/// One repair method and whether it applies.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateStrategy {
+    pub strategy: StrategyId,
+    /// `applicable`, `needs_reference` or `not_applicable`.
+    pub state: &'static str,
+    /// What the method does (fixed text).
+    pub method: &'static str,
+}
+
+/// The structure of one file, with no names and no metadata values.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateDiagnosis {
+    /// [`FileIds::id`] of the file.
+    pub id: String,
+    pub file_size: u64,
+    pub container: Container,
+    pub verdict: VerdictKind,
+    /// The likely cause, in fixed words.
+    pub cause: &'static str,
+    pub valid_data: ValidData,
+    pub head_zero_bytes: u64,
+    pub tail_zero_bytes: u64,
+    /// Where the media data starts, when there is no usable index.
+    pub payload_offset: Option<u64>,
+    /// The first top-level boxes (at most 24).
+    pub boxes: Vec<BoxFact>,
+    pub box_count: u64,
+    /// The last box claims more bytes than the file has.
+    pub ends_inside_box: bool,
+    pub trailing_bytes: u64,
+    pub index: Option<PrivateIndex>,
+    pub tracks: Vec<PrivateTrack>,
+    pub video: Option<PrivateVideo>,
+    /// Sound format: codec, sample size, channels, sample rate.
+    pub audio: Option<String>,
+    pub canon: Option<PrivateCanon>,
+    pub expected: Option<PrivateEstimate>,
+    pub strategies: Vec<PrivateStrategy>,
+}
+
+/// Boxes a playable MP4 or MOV needs at the top level.
+const NEEDED: [&str; 3] = ["ftyp", "moov", "mdat"];
+
+impl PrivateDiagnosis {
+    /// Copies the structural facts of `d`. `id` names the file.
+    pub fn from_diagnosis(d: &Diagnosis, id: String) -> Self {
+        let m = d.mp4.as_ref();
+        let index = m.map(|m| {
+            let listed = |k: &str| m.boxes.iter().any(|b| b.kind.0[..] == *k.as_bytes());
+            let has = |k: &str| match k {
+                "moov" => m.moov != MoovState::Absent,
+                "mdat" => m.mdat.is_some() || listed("mdat"),
+                "ftyp" => m.major_brand.is_some() || listed("ftyp"),
+                _ => listed(k),
+            };
+            let damaged = m.data_check.as_ref().filter(|c| c.is_damaged());
+            PrivateIndex {
+                major_brand: m.major_brand,
+                compatible_brands: m.compatible_brands.clone(),
+                moov: m.moov,
+                moov_offset: m.moov_offset,
+                moov_size: m
+                    .boxes
+                    .iter()
+                    .find(|b| b.kind.0 == *b"moov")
+                    .map(|b| b.size),
+                moov_after_mdat: m.moov_after_mdat,
+                moov_error: m.moov_error.clone(),
+                mdat: m.mdat.clone(),
+                fragmented: m.fragmented,
+                fragments: m.fragments,
+                last_fragment_complete: m.last_fragment_complete,
+                chunk_offsets: m.chunk_offsets.clone(),
+                offsets_wrapped: m.offsets_wrapped,
+                samples_past_end: m.samples_past_end,
+                damaged_samples: damaged.map(|c| c.damaged_samples),
+                first_damaged_offset: damaged
+                    .and_then(|c| c.spans.iter().map(|s| s.start_offset).min()),
+                present: NEEDED.iter().copied().filter(|k| has(k)).collect(),
+                missing: NEEDED.iter().copied().filter(|k| !has(k)).collect(),
+            }
+        });
+        PrivateDiagnosis {
+            id,
+            file_size: d.file_size,
+            container: d.container,
+            verdict: d.verdict.kind,
+            cause: cause(d),
+            valid_data: valid_data(d),
+            head_zero_bytes: d.head_zero_bytes,
+            tail_zero_bytes: d.tail_zero_bytes,
+            payload_offset: d.payload_offset,
+            boxes: m.map(|m| m.boxes.clone()).unwrap_or_default(),
+            box_count: m.map_or(0, |m| m.box_count),
+            ends_inside_box: m.is_some_and(|m| m.ends_inside_box),
+            trailing_bytes: m.map_or(0, |m| m.trailing_bytes),
+            index,
+            tracks: m
+                .map(|m| {
+                    m.tracks
+                        .iter()
+                        .map(|t| PrivateTrack {
+                            track_id: t.track_id,
+                            handler: t.handler,
+                            codec: t.codec,
+                            samples: t.samples,
+                            samples_in_file: t.samples_in_file,
+                            seconds: t.seconds,
+                            seconds_in_file: t.seconds_in_file,
+                            timescale: t.timescale,
+                            sample_duration: t.sample_duration,
+                            offset_box: t.offset_box,
+                            channels: t.channels,
+                            sample_rate: t.sample_rate,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            video: d.video.as_ref().map(|v| PrivateVideo {
+                codec: v.codec.clone(),
+                profile: v.profile.clone(),
+                width: v.width,
+                height: v.height,
+                fps: v.fps,
+                chroma: v.chroma.clone(),
+                bit_depth: v.bit_depth,
+                nal_length_size: v.nal_length_size,
+                in_band_parameter_sets: v.in_band_parameter_sets,
+            }),
+            audio: d.audio.clone(),
+            canon: d.canon.as_ref().map(|c| PrivateCanon {
+                payload_start: c.payload_start,
+                groups_sampled: c.groups_sampled,
+                walked_to_end: c.walked_to_end,
+                fps: c.fps,
+                byte_rate: c.byte_rate,
+                pattern: c.pattern.clone(),
+            }),
+            expected: d.estimate.as_ref().map(|e| PrivateEstimate {
+                seconds: e.seconds,
+                frames: e.frames,
+            }),
+            strategies: d
+                .strategies
+                .iter()
+                .map(|p| PrivateStrategy {
+                    strategy: p.strategy,
+                    state: state_name(&p.applicability),
+                    method: p.strategy.describe(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The methods that apply, first to run first.
+    pub fn applicable(&self) -> impl Iterator<Item = StrategyId> + '_ {
+        self.strategies
+            .iter()
+            .filter(|s| s.state == "applicable")
+            .map(|s| s.strategy)
+    }
+}
+
+fn state_name(a: &Applicability) -> &'static str {
+    match a {
+        Applicability::Applicable { .. } => "applicable",
+        Applicability::NeedsReference { .. } => "needs_reference",
+        Applicability::NotApplicable { .. } => "not_applicable",
+    }
+}
+
+/// The likely cause, from the structure only.
+fn cause(d: &Diagnosis) -> &'static str {
+    use VerdictKind as K;
+    let m = d.mp4.as_ref();
+    match d.verdict.kind {
+        K::Healthy => "The structure is complete. Nothing needs repair.",
+        K::HealthyButHard => {
+            "The structure is complete. The video format is hard to decode on some computers."
+        }
+        K::MissingIndex if d.canon.is_some() => {
+            "The recording stopped before the camera wrote the index (moov). The Canon recovery \
+             index (repi) is in the file."
+        }
+        K::MissingIndex if d.container == Container::Headerless => {
+            "The file header and the index are missing. Media data starts without them."
+        }
+        K::MissingIndex if m.is_some_and(|m| m.moov == MoovState::Truncated) => {
+            "The file was cut off inside its index (moov)."
+        }
+        K::MissingIndex if m.is_some_and(|m| m.fragmented) => {
+            "The header (moov) of a fragmented file is missing. The fragments are in the file."
+        }
+        K::MissingIndex => {
+            "The recording stopped before the index (moov) was written. The media data is in \
+             the file."
+        }
+        K::Truncated if m.is_some_and(|m| m.fragmented) => {
+            "The file was cut off inside its last fragment."
+        }
+        K::Truncated => "The file ends before the data its index lists. The end was cut off.",
+        K::DamagedIndex if m.is_some_and(|m| m.offsets_wrapped) => {
+            "The file is larger than 4 GiB, but its index uses 32-bit offsets."
+        }
+        K::DamagedIndex => "The index (moov) is in the file but cannot be read.",
+        K::DamagedData => "The index is complete, but some samples point to damaged data.",
+        K::Empty => "The file holds no recorded data (no bytes, or only zeros).",
+        K::NotAVideo => "The file is not a video file that FootageFix recognizes.",
+        K::CardImage => "The input is a memory card or disk image.",
+        K::Unsupported => "FootageFix cannot check or repair this format yet.",
+    }
+}
+
+/// Where the usable data stops.
+fn valid_data(d: &Diagnosis) -> ValidData {
+    let size = d.file_size;
+    let data_end = size.saturating_sub(d.tail_zero_bytes);
+    let (end, basis) = match d.mp4.as_ref() {
+        Some(m) if m.moov == MoovState::Truncated && m.moov_offset.is_some() => (
+            m.moov_offset.unwrap_or(data_end),
+            "the start of the cut-off index (moov)",
+        ),
+        Some(m) if m.data_check.as_ref().is_some_and(|c| c.is_damaged()) => {
+            let first = m
+                .data_check
+                .as_ref()
+                .and_then(|c| c.spans.iter().map(|s| s.start_offset).min());
+            match first {
+                Some(o) => (o, "the first damaged sample"),
+                None => (data_end, "the last byte that is not zero"),
+            }
+        }
+        Some(m)
+            if m.fragmented
+                && !m.last_fragment_complete
+                && m.box_count as usize <= m.boxes.len() =>
+        {
+            let last_moof = m.boxes.iter().rposition(|b| b.kind.0 == *b"moof");
+            match last_moof {
+                Some(i) => (m.boxes[i].offset, "the start of the cut-off last fragment"),
+                None => (data_end, "the last byte that is not zero"),
+            }
+        }
+        _ if d.tail_zero_bytes > 0 => (data_end, "the last byte that is not zero"),
+        Some(m) if m.ends_inside_box => (
+            size,
+            "the end of the file, inside the last box: the file was cut short",
+        ),
+        _ => (size, "the end of the file"),
+    };
+    ValidData {
+        end,
+        fraction: if size > 0 {
+            (end as f64 / size as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        basis,
+    }
+}
+
+/// What a private repair reports about one candidate method.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateAttempt {
+    pub strategy: StrategyId,
+    /// `skipped`, `failed`, `scored` or `expanded`.
+    pub state: &'static str,
+    pub score: Option<u32>,
+}
+
+/// One thing that is not in the output.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateLoss {
+    pub kind: LossKind,
+    pub seconds: Option<f64>,
+}
+
+/// The result of a repair, with no names, paths or content.
+#[derive(Clone, Debug, Serialize)]
+pub struct PrivateRepair {
+    pub id: String,
+    pub result: FixResult,
+    /// A new file was written next to the original.
+    pub written: bool,
+    pub winner: Option<StrategyId>,
+    pub score: Option<u32>,
+    pub complete: Option<bool>,
+    pub video_frames: Option<u64>,
+    pub seconds: Option<f64>,
+    pub tracks: Option<usize>,
+    pub lost: Vec<PrivateLoss>,
+    pub attempts: Vec<PrivateAttempt>,
+    /// A stable error code when the file could not be processed (`output_exists`, ...).
+    pub error: Option<&'static str>,
+    /// Recordings found inside a card image.
+    pub children: Vec<PrivateRepair>,
+}
+
+impl PrivateRepair {
+    /// Copies the numbers of `r`. `ids` names `r.input` and any recordings found in it.
+    pub fn from_report(r: &FixReport, ids: &FileIds) -> Self {
+        let winner = r
+            .attempts
+            .iter()
+            .find(|a| a.winner)
+            .and_then(|a| match &a.state {
+                AttemptState::Scored { score } => Some(score.as_ref()),
+                _ => None,
+            });
+        PrivateRepair {
+            id: ids.id(&r.input),
+            result: r.result,
+            written: r.output.is_some(),
+            winner: r.winner,
+            score: winner.map(|s| s.total),
+            complete: winner.map(|s| s.complete),
+            video_frames: r.recovered.as_ref().map(|x| x.video_frames),
+            seconds: r.recovered.as_ref().map(|x| x.seconds),
+            tracks: r.recovered.as_ref().map(|x| x.tracks),
+            lost: r
+                .lost
+                .iter()
+                .map(|l| PrivateLoss {
+                    kind: l.kind,
+                    seconds: l.seconds,
+                })
+                .collect(),
+            attempts: r
+                .attempts
+                .iter()
+                .map(|a| {
+                    let (state, score) = match &a.state {
+                        AttemptState::Skipped { .. } => ("skipped", None),
+                        AttemptState::Failed { .. } => ("failed", None),
+                        AttemptState::Scored { score } => ("scored", Some(score.total)),
+                        AttemptState::Expanded { .. } => ("expanded", None),
+                    };
+                    PrivateAttempt {
+                        strategy: a.strategy,
+                        state,
+                        score,
+                    }
+                })
+                .collect(),
+            error: r.error.as_ref().map(|_| "error"),
+            children: r
+                .children
+                .iter()
+                .map(|c| PrivateRepair::from_report(c, ids))
+                .collect(),
+        }
+    }
+
+    /// A file that could not be processed: only its id and the error code.
+    pub fn failed(id: String, code: &'static str) -> Self {
+        PrivateRepair {
+            id,
+            result: FixResult::Failed,
+            written: false,
+            winner: None,
+            score: None,
+            complete: None,
+            video_frames: None,
+            seconds: None,
+            tracks: None,
+            lost: Vec::new(),
+            attempts: Vec::new(),
+            error: Some(code),
+            children: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_short_stable_and_differ() {
+        let ids = FileIds::new();
+        let a = ids.id(Path::new("/nowhere/a.mp4"));
+        let b = ids.id(Path::new("/nowhere/b.mp4"));
+        assert_eq!(a.len(), 8);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(a, ids.id(Path::new("/nowhere/a.mp4")));
+        assert_ne!(a, b);
+    }
+}

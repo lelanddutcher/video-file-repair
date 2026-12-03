@@ -132,6 +132,7 @@ rebuilt. Details: [the scanner](docs/design/generic-scan.md).
 
 ```sh
 footagefix diagnose broken.MP4                       # what the file is and what is wrong (reads only)
+footagefix diagnose --private ./clips               # structure only, safe to share: no names or metadata
 footagefix fix broken.MP4 --reference healthy.MP4    # writes broken_repaired.MP4 in the current folder
 footagefix fix broken.MP4 --reference-dir ./card     # search a folder for a matching healthy clip
 footagefix fix ./card --out-dir ./repaired           # every video in a folder
