@@ -110,8 +110,31 @@ fn hatch(ctx: &CanvasRenderingContext2d, color: &str, bg: &str, dpr: f64) -> Opt
     Some(p)
 }
 
+/// Drops the hatch patterns: their small canvases lose their pixels with the others.
+pub fn forget_patterns() {
+    PATTERNS.with(|m| m.borrow_mut().clear());
+}
+
 fn ctx2d(c: &HtmlCanvasElement) -> Option<CanvasRenderingContext2d> {
-    c.get_context("2d").ok()??.dyn_into().ok()
+    let ctx = c
+        .get_context("2d")
+        .ok()
+        .flatten()
+        .and_then(|x| x.dyn_into().ok());
+    if ctx.is_none() {
+        NO_CONTEXT.with(|n| n.set(n.get() + 1));
+    }
+    ctx
+}
+
+thread_local! {
+    /// Canvases the web view gave no drawing context (its canvas memory was used up).
+    static NO_CONTEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Canvases that could not be drawn since the page started (for the measurements).
+pub fn no_context() -> u32 {
+    NO_CONTEXT.with(|n| n.get())
 }
 
 /// Preview frames to draw on a strip, and the counter their images bump when they load.
@@ -236,7 +259,8 @@ pub fn draw_strip(
         if let Some(f) = &frames {
             // Preview frames, each cropped to its tile, with a hairline between tiles.
             for &(x, tw, i) in &tiles {
-                if let Some(img) = i.and_then(|i| thumbs::image(&f.set.key, i, f.loaded)) {
+                if let Some(img) = i.and_then(|i| thumbs::image(f.set.id, &f.set.key, i, f.loaded))
+                {
                     draw_cover(&ctx, &img, x, 0.0, tw, h);
                 }
             }
@@ -478,6 +502,7 @@ fn StripRow(id: FileId) -> impl IntoView {
     Effect::new(move |_| {
         let z = Zoom(store.zoom.get());
         let _ = store.wall_width.get();
+        let _ = store.repaint.get();
         let _ = slot.loaded.get();
         // 0: the strip fills the row at its own scale.
         let longest = if store.to_scale.get() {
@@ -604,6 +629,7 @@ fn WallBlock(ids: Vec<FileId>, cols: usize, pitch: f64) -> impl IntoView {
     let rows = StoredValue::new(rows);
     Effect::new(move |_| {
         let _ = store.wall_width.get();
+        let _ = store.repaint.get();
         let longest = sc.longest.get();
         let sel = store.selected.get();
         let picked = store.picked.get();

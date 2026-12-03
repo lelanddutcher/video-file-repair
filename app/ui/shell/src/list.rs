@@ -213,6 +213,7 @@ pub(crate) fn Minimap() -> impl IntoView {
     Effect::new(move |_| {
         let _ = store.theme.get();
         let _ = store.viewport.get();
+        let _ = store.repaint.get();
         let head = store.head_h();
         let row_h = store.metrics().row_h;
         let Some(c) = canvas.get() else { return };

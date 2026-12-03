@@ -29,6 +29,7 @@ mod inspector;
 mod list;
 pub mod model;
 mod rail;
+mod repaint;
 mod settings;
 pub mod store;
 mod strips;
@@ -203,6 +204,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
     if tauri::available() {
         tauri::subscribe::<JobEvent>("job_subscribe", "onEvent", move |ev| store.apply(ev));
         thumbs::subscribe(store);
+        repaint::watch(store);
         tauri::on_file_drop(
             move |paths, at| {
                 store.drop_target.set(None);
