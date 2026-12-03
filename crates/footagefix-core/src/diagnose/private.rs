@@ -344,6 +344,10 @@ fn cause(d: &Diagnosis) -> &'static str {
             "The file was cut off inside its last fragment."
         }
         K::Truncated => "The file ends before the data its index lists. The end was cut off.",
+        K::MinorFault => {
+            "The file ends less than a second before the data its index lists. It plays to its \
+             end."
+        }
         K::DamagedIndex if m.is_some_and(|m| m.offsets_wrapped) => {
             "The file is larger than 4 GiB, but its index uses 32-bit offsets."
         }

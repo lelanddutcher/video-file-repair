@@ -153,9 +153,23 @@ ASF/WMV, Matroska/WebM). For a container FootageFix cannot repair (MKV, MXF, AVI
 FLV, Ogg), a clean result makes the file `Healthy`; damage, or a cut end, keeps it
 `Unsupported` with the reason. MP4 and MOV keep their own checks above.
 
+**Minor faults.** A file whose index lists samples past its end is `Truncated`, unless every
+track lost less than one second (`MINOR_SECONDS`) and the last-seconds decode put out pictures:
+then it is `MinorFault`. It plays to its end; a repair stays on offer. A track other than video
+that cannot be read (no sample-size table, for example) goes to `Mp4Facts.skipped_tracks` and a
+note; players skip such a track, so it does not damage the index. An unreadable video track
+still does. The largest index read is 1 GiB.
+
+**Download names.** A browser names an unfinished download `clip.mp4.part` (or `.crdownload`,
+`.download`, `.partial`, `.opdownload`). The diagnosis judges the extension under the suffix
+and keeps the suffix in `Diagnosis.download_suffix`. A complete file says to rename it. The
+app's folder walk keeps such names when the extension under the suffix is a video extension,
+and also keeps `.ts`, `.m2t`, `.wmv`, `.asf`, `.flv`, `.f4v`, `.mpeg`, `.m2v`, `.ogv`, `.mod`,
+`.tod` and `.dv`.
+
 `Verdict.kind`: `Healthy`, `HealthyButHard` (plays elsewhere; this computer may not decode it,
-for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `DamagedIndex`, `Empty`,
-`NotAVideo`, `CardImage`, `Unsupported`.
+for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `MinorFault`, `DamagedIndex`,
+`Empty`, `NotAVideo`, `CardImage`, `Unsupported`.
 
 Advice comes only from the research doc (§1–§4): Sony pro "Restore Media" (in camera, before
 offload), Panasonic "Video Repair" (MOV/ProRes only), GoPro SOS, DJI power-cycle with the card

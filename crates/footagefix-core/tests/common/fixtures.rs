@@ -28,6 +28,8 @@ pub enum Edit {
     ZeroMdat(f64, f64),
     /// Rename every box of the first kind to the second.
     RenameBox([u8; 4], [u8; 4]),
+    /// Renames only the last box of this type inside the index (the last track's table).
+    RenameLastInMoov([u8; 4], [u8; 4]),
 }
 
 /// How to make one test file.
@@ -150,9 +152,20 @@ pub const RECIPES: &[Recipe] = &[
         Edit::CutTail(600),
     ),
     edit(
+        "cut_faststart_60pct.mp4.part",
+        "h264_aac_faststart.mp4",
+        Edit::CutAt(0.6),
+    ),
+    edit("complete.mp4.part", "h264_aac_faststart.mp4", Edit::None),
+    edit(
         "no_stss.mp4",
         "h264_aac_faststart.mp4",
         Edit::RenameBox(*b"stss", *b"skip"),
+    ),
+    edit(
+        "unreadable_sound_track.mp4",
+        "h264_aac_faststart.mp4",
+        Edit::RenameLastInMoov(*b"stsz", *b"skip"),
     ),
 ];
 
@@ -220,8 +233,11 @@ pub fn make(name: &str) -> Option<PathBuf> {
         return Some(out);
     }
     let rc = recipe(name);
-    // Make into a temporary name, then rename: tests run in parallel.
-    let tmp = dir.join(format!(".{}.{}", std::process::id(), name));
+    // Make into a temporary name, then rename: tests run in parallel, in several processes
+    // and in several threads of one process.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{}-{n}.{}", std::process::id(), name));
     if let Some(src) = rc.from {
         let b = std::fs::read(make(src)?).ok()?;
         std::fs::write(&tmp, apply(b, rc.edit)).ok()?;
@@ -301,6 +317,16 @@ pub fn apply(mut b: Vec<u8>, e: Edit) -> Vec<u8> {
                     let z = (pos + hl + (pay as f64 * to) as usize).min(b.len());
                     b[a..z].fill(0);
                 }
+            }
+            b
+        }
+        Edit::RenameLastInMoov(from, to) => {
+            let (_, at, size, _) = boxes(&b)
+                .into_iter()
+                .find(|x| &x.0 == b"moov")
+                .expect("a moov");
+            if let Some(i) = b[at..at + size].windows(4).rposition(|w| w == from) {
+                b[at + i..at + i + 4].copy_from_slice(&to);
             }
             b
         }
