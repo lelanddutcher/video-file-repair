@@ -340,6 +340,7 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
             VerdictKind::HealthyButHard => "Healthy, hard to play",
             VerdictKind::MissingIndex => "Cut off before saving",
             VerdictKind::Truncated => "Incomplete copy",
+            VerdictKind::MinorFault => "Plays, minor fault",
             VerdictKind::DamagedIndex => "Bad index",
             VerdictKind::DamagedData => "Damage mid-file",
             VerdictKind::Empty => "Empty file",
@@ -636,6 +637,7 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
                         VerdictKind::MissingIndex => {
                             format!("This recording was cut off before {what} finished saving it.")
                         }
+                        VerdictKind::MinorFault => d.verdict.message.clone(),
                         VerdictKind::Truncated => "This file is incomplete: it stops before the \
                                                    end of the recording, often because a copy \
                                                    or download stopped early."
@@ -654,6 +656,10 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
                     "The recording is not in this file, so there is nothing to rebuild.".to_string()
                 } else if can_repair {
                     match kind {
+                        VerdictKind::MinorFault => "It plays as it is in the players checked. A \
+                                                    repair is optional: it rebuilds the index so \
+                                                    it ends where the data ends."
+                            .to_string(),
                         VerdictKind::DamagedData => "FootageFix can make a copy that skips the \
                                                      damaged part and keeps the sound in sync."
                             .to_string(),
@@ -1133,10 +1139,12 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
     let mut q = quality(recovered, expected, &lost, &left_out, decode_errors, score);
     // A copy or download that stopped early: the camera did save the end, just not into this
     // file. Say so instead of "never saved".
-    let copy_cut = r
-        .diagnosis
-        .as_ref()
-        .is_some_and(|d| d.verdict.kind == VerdictKind::Truncated);
+    let copy_cut = r.diagnosis.as_ref().is_some_and(|d| {
+        matches!(
+            d.verdict.kind,
+            VerdictKind::Truncated | VerdictKind::MinorFault
+        )
+    });
     if copy_cut {
         q.label = q.label.replace("never saved", "not in this file");
         q.note = q.note.map(|n| n.replace("never saved", "not in this file"));

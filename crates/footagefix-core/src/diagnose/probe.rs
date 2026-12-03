@@ -12,8 +12,9 @@ use crate::read_at::ReadAt;
 
 use super::{Container, MoovState, Mp4Facts, VideoFacts};
 
-/// Largest `moov` the diagnosis loads.
-const MAX_MOOV: u64 = 64 << 20;
+/// Largest `moov` the diagnosis loads. A recording of many hours with several tracks can pass
+/// 64 MiB; 1 GiB is far beyond any camera's index and still guards the memory.
+const MAX_MOOV: u64 = 1 << 30;
 /// Most top-level boxes listed (a fragmented file can have tens of thousands).
 const MAX_BOXES: usize = 200_000;
 
@@ -273,7 +274,12 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
 /// Reads tracks, offsets and writer strings from a parsed `moov`.
 fn read_moov(moov: &Atom, len: u64, f: &mut Mp4Facts) {
     let mut chunk_boxes = Vec::new();
-    for t in remux::read_tracks(moov, len) {
+    let traks: Vec<&Atom> = moov
+        .children()
+        .iter()
+        .filter(|a| a.kind.0 == *b"trak")
+        .collect();
+    for (i, t) in remux::read_tracks(moov, len).into_iter().enumerate() {
         match t {
             Ok(t) => {
                 let within = t.samples_within(len);
@@ -283,7 +289,20 @@ fn read_moov(moov: &Atom, len: u64, f: &mut Mp4Facts) {
                 f.tracks.push(track_fact(moov, &t, within));
             }
             Err(e) => {
-                f.moov_error.get_or_insert(e);
+                // Players skip a track they cannot read. Only an unreadable video track (or
+                // one whose kind is not known) damages the index.
+                let handler = traks
+                    .get(i)
+                    .and_then(|t| t.find(&[b"mdia", b"hdlr"]))
+                    .and_then(Atom::payload)
+                    .and_then(|p| p.get(8..12))
+                    .map(FourCC::from_slice);
+                match handler {
+                    Some(h) if h.0 != *b"vide" => f.skipped_tracks.push(format!("{h}: {e}")),
+                    _ => {
+                        f.moov_error.get_or_insert(e);
+                    }
+                }
             }
         }
     }

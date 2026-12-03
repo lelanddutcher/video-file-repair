@@ -187,6 +187,8 @@ pub struct Mp4Facts {
     pub offsets_wrapped: bool,
     /// Samples the index lists beyond the end of the file.
     pub samples_past_end: u64,
+    /// Tracks other than video that could not be read (`soun: no stsz`). Players skip them.
+    pub skipped_tracks: Vec<String>,
     /// Encoder or writer string (`©too`).
     pub writer: Option<String>,
     /// What the data the index points to looks like (complete, unfragmented index only).
@@ -285,6 +287,9 @@ pub struct DecodeSupport {
     pub vlc: Option<crate::playability::FamilyResult>,
     /// The streams ffprobe found.
     pub streams: Option<crate::playability::vlc::Streams>,
+    /// Video frames the last-seconds decode put out (`None`: it did not run or could not
+    /// tell). More than zero means the last pictures play.
+    pub last_frames: Option<u64>,
     /// The processor, when known (`Apple M1 Pro`).
     pub machine: Option<String>,
     /// A note about hardware decoding, for example for 10-bit 4:2:2 HEVC.
@@ -313,6 +318,9 @@ pub enum VerdictKind {
     MissingIndex,
     /// The file ends before the data its index lists.
     Truncated,
+    /// The file plays to its end, but less than a second of it is missing there (a copy that
+    /// stopped at the last block). A repair is still on offer.
+    MinorFault,
     /// The index is there but wrong.
     DamagedIndex,
     /// The index is fine but the picture does not decode.
@@ -346,6 +354,8 @@ pub struct Diagnosis {
     pub path: PathBuf,
     pub file_size: u64,
     pub extension: Option<String>,
+    /// A browser's unfinished-download suffix (`part`, `crdownload`) after the real extension.
+    pub download_suffix: Option<String>,
     pub container: Container,
     pub mp4: Option<Mp4Facts>,
     pub canon: Option<CanonFacts>,
@@ -473,13 +483,27 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     } else {
         Vec::new()
     };
-    let extension = path
+    // An unfinished download keeps its real extension under the browser's suffix
+    // (`clip.mp4.part`): judge the extension under it.
+    let outer = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let download_suffix = outer
+        .clone()
+        .filter(|e| DOWNLOAD_SUFFIXES.contains(&e.as_str()));
+    let extension = match &download_suffix {
+        Some(_) => path
+            .file_stem()
+            .map(Path::new)
+            .and_then(Path::extension)
+            .map(|e| e.to_string_lossy().to_ascii_lowercase()),
+        None => outer,
+    };
     let mut d = Diagnosis {
         path: path.to_path_buf(),
         file_size: len,
         extension: extension.clone(),
+        download_suffix,
         container: Container::Unknown,
         mp4: None,
         canon: None,
@@ -557,6 +581,11 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
                     facts.data_check = Some(datacheck::check(src, m, &tracks, len));
                 }
             }
+        }
+        for t in &facts.skipped_tracks {
+            d.notes.push(format!(
+                "One track other than video could not be read ({t}). Players skip it."
+            ));
         }
         d.moov = moov;
         d.ftyp = ftyp;
@@ -684,6 +713,20 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         hardware_note(&mut d);
     }
     d.verdict = verdict(&d);
+    if let Some(s) = &d.download_suffix {
+        let real = d.extension.as_deref().unwrap_or("video");
+        if d.is_healthy() {
+            d.verdict.message.push_str(&format!(
+                " It is complete, but it has an unfinished-download name (.{s}): rename it to \
+                 end in .{real} and every player will open it."
+            ));
+        } else {
+            d.notes.push(format!(
+                "The name ends in .{s}, which a browser adds to a download that has not \
+                 finished."
+            ));
+        }
+    }
     d.playability = crate::playability::from_rules(&crate::playability::Facts::of(&d));
     if let Some(r) = d.decode.vlc.clone() {
         d.playability.set(r);
@@ -1171,6 +1214,13 @@ fn vlc_check(d: &mut Diagnosis) {
             Some(Ok(s)) => Some(s.clone()),
             _ => None,
         };
+        d.decode.last_frames = c
+            .tail
+            .as_ref()
+            .filter(|t| {
+                t.stopped.is_none() && t.class != Some(crate::ffmpeg::LineClass::CannotCheck)
+            })
+            .and_then(|t| t.frames);
         d.decode.vlc = Some(c.result());
     }
 }
@@ -1211,6 +1261,19 @@ fn checked_container_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
                  these files yet."
             ),
         ),
+        Plays::WithIssues { issues }
+            if issues
+                .iter()
+                .any(|i| matches!(i, crate::playability::Issue::NoPicture)) =>
+        {
+            v(
+                K::Unsupported,
+                format!(
+                    "{name} is {what}, but FFmpeg finds no picture stream it knows in it, only \
+                     sound or data. FootageFix cannot check or repair its picture."
+                ),
+            )
+        }
         Plays::WithIssues { .. } => v(
             K::Unsupported,
             format!(
@@ -1228,6 +1291,21 @@ fn article(word: &str) -> &'static str {
         // "an MXF video", "an MPEG transport stream", "an R3D file"
         Some('m' | 'f') if word.chars().nth(1).is_some_and(|c| c.is_ascii_uppercase()) => "an",
         _ => "a",
+    }
+}
+
+/// Below this much missing at the end, a file that still plays has a minor fault.
+const MINOR_SECONDS: f64 = 1.0;
+
+/// Extensions browsers add to an unfinished download.
+const DOWNLOAD_SUFFIXES: [&str; 5] = ["part", "crdownload", "download", "partial", "opdownload"];
+
+/// Seconds for small amounts: "0.02 s".
+fn secs_fine(s: f64) -> String {
+    if s < 0.1 {
+        format!("{:.2} s", s.max(0.01))
+    } else {
+        format!("{s:.1} s")
     }
 }
 
@@ -1429,6 +1507,35 @@ fn verdict(d: &Diagnosis) -> Verdict {
                     .video_track()
                     .map(|t| t.seconds - t.seconds_in_file)
                     .unwrap_or(0.0);
+                // The most any track lost: sound can end after the last picture.
+                let lost_any = m
+                    .tracks
+                    .iter()
+                    .map(|t| t.seconds - t.seconds_in_file)
+                    .fold(0.0_f64, f64::max);
+                let start_damaged = d.decode.vlc.as_ref().is_some_and(|r| {
+                    matches!(&r.plays, crate::playability::Plays::No { reason } if reason.is_damage())
+                });
+                if lost_any < MINOR_SECONDS
+                    && d.decode.last_frames.is_some_and(|n| n > 0)
+                    && !start_damaged
+                {
+                    let part = if lost < 0.001 {
+                        "sound"
+                    } else {
+                        "video and sound"
+                    };
+                    return v(
+                        K::MinorFault,
+                        format!(
+                            "This {what} plays to its end. Only the last {} of {part} is missing \
+                             (its index lists {} samples past the end of the file). A repair can \
+                             tidy the end, but it is optional.",
+                            secs_fine(lost_any),
+                            m.samples_past_end,
+                        ),
+                    );
+                }
                 return v(
                     K::Truncated,
                     format!(

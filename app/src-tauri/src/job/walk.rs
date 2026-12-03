@@ -27,10 +27,14 @@ use std::time::{Duration, Instant};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
 /// Extensions of files a folder walk keeps (lower case).
-const VIDEO_EXTENSIONS: [&str; 20] = [
+const VIDEO_EXTENSIONS: [&str; 32] = [
     "mp4", "mov", "m4v", "dat", "insv", "360", "3gp", "mts", "m2ts", "mxf", "avi", "rsv", "mdt",
-    "braw", "crm", "r3d", "mkv", "webm", "mpg", "vob",
+    "braw", "crm", "r3d", "mkv", "webm", "mpg", "vob", "ts", "m2t", "wmv", "asf", "flv", "f4v",
+    "mpeg", "m2v", "ogv", "mod", "tod", "dv",
 ];
+/// Suffixes browsers add to an unfinished download (`clip.mp4.part`). A file with one is kept
+/// when the extension under it is a video extension.
+const DOWNLOAD_SUFFIXES: [&str; 5] = ["part", "crdownload", "download", "partial", "opdownload"];
 /// Folder names that never hold a camera's own recordings.
 const SKIP_DIRS: [&str; 8] = [
     "$RECYCLE.BIN",
@@ -96,10 +100,16 @@ pub fn is_video_name(name: &str) -> bool {
     if name.starts_with('.') || is_our_output(name) {
         return false;
     }
-    let ext = name
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default();
+    let ext_of = |n: &str| {
+        n.rsplit_once('.')
+            .map(|(stem, e)| (stem.to_string(), e.to_ascii_lowercase()))
+    };
+    let Some((stem, ext)) = ext_of(name) else {
+        return false;
+    };
+    if DOWNLOAD_SUFFIXES.contains(&ext.as_str()) {
+        return ext_of(&stem).is_some_and(|(_, e)| VIDEO_EXTENSIONS.contains(&e.as_str()));
+    }
     VIDEO_EXTENSIONS.contains(&ext.as_str())
 }
 
@@ -217,6 +227,29 @@ pub fn walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_leftovers_and_more_containers_are_kept() {
+        for n in [
+            "clip.mp4.part",
+            "clip.MOV.crdownload",
+            "a.webm.download",
+            "show.wmv",
+            "rec.ts",
+            "old.flv",
+            "tape.dv",
+        ] {
+            assert!(is_video_name(n), "{n}");
+        }
+        for n in [
+            "notes.txt.part",
+            "setup.part",
+            "photo.jpg.crdownload",
+            "song.mp3",
+        ] {
+            assert!(!is_video_name(n), "{n}");
+        }
+    }
 
     #[test]
     fn our_outputs_are_recognised() {
