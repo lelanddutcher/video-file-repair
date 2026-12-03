@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Repair a Corrupted MP4 or MOV Video File, Free | FootageFix</title>
+<meta name="description" content="Corrupted MP4 will not open, or ffmpeg says moov atom not found? FootageFix rebuilds the missing index with no re-encoding. Free for Mac and Windows.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site/style.css">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="FootageFix: repair a corrupted MP4 or MOV video file">
+<meta property="og:description" content="Free, open-source repair for broken camera video. Rebuilds the missing index with no re-encoding. Nothing uploaded, original never changed.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="FootageFix: repair a corrupted MP4 or MOV video file">
+<meta name="twitter:description" content="Free, open-source repair for broken camera video. Rebuilds the missing index with no re-encoding. Nothing uploaded, original never changed.">
+<meta name="twitter:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta name="twitter:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "FootageFix",
+  "description": "Repairs broken camera video: MP4 and MOV files with a missing or cut-short index, and Canon .DAT files. Rebuilds the index with no re-encoding. Runs locally and uploads nothing.",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "macOS, Windows",
+  "url": "https://lelanddutcher.github.io/video-file-repair/",
+  "downloadUrl": "https://github.com/lelanddutcher/video-file-repair/releases/latest",
+  "image": "https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "author": {
+    "@type": "Person",
+    "name": "Leland Dutcher"
+  },
+  "codeRepository": "https://github.com/lelanddutcher/video-file-repair"
+}
+</script>
+<script type="application/ld+json" id="faq-ld">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How do I fix a corrupted MP4 file that will not open?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "If the recording or the copy was cut off, the file's index is missing or incomplete, and that is what FootageFix repairs. Drop the file into FootageFix and press Repair. If it asks, choose a healthy clip from the same camera, recorded with the same settings. FootageFix writes a new, playable file next to the broken one."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What does \"moov atom not found\" mean?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The moov atom is the index of an MP4 or MOV file: where every frame starts, how long it is and which frames are keyframes. A camera writes it when recording stops. If the recording was cut off, the index was never written, and ffmpeg reports \"moov atom not found\". The video is still in the file. FootageFix rebuilds the index and writes a new file."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is FootageFix a free video repair tool?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. FootageFix is free and open source under the MIT license, with no trial, watermark or file-size limit."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How is FootageFix different from untrunc?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Both rebuild the index from a healthy clip's settings, and untrunc pioneered it. FootageFix checks each frame strictly instead of guessing sample sizes, reads Canon's recovery index for every track, tries several methods, scores each result with ffmpeg, and reports what was lost."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does repairing a video re-encode it or lower the quality?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. FootageFix copies the video and audio bytes as they are. It only rebuilds the index."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does FootageFix upload my video or change the original file?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. FootageFix runs on your computer and never uploads your files. The app's only network request is a check for a new version, and repairs work offline. It only reads the broken file and always writes a new one."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why does FootageFix ask for a healthy clip from the same camera?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "A file without an index has lost the codec settings a decoder needs to start and the layout of its tracks. A healthy clip from the same camera, recorded with the same resolution, frame rate, codec and audio settings, has both. FootageFix uses only its settings. None of its video goes into the result."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I repair a corrupted video from a GoPro, a DJI drone or an iPhone?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Usually, if the codec is H.264 or HEVC. One real interrupted DJI recording was repaired with every video frame. GoPro and iPhone clips repair in lab tests on copies damaged on purpose, but no real broken file of those kinds has been tested yet. Check the supported formats table first."
+      }
+    }
+  ]
+}
+</script>
+<script src="site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><img src="site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="#formats">Formats</a> <a href="#faq">FAQ</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>Repair a corrupted MP4 or MOV video file</h1>
+  <p class="lead">A camera, phone or drone leaves a corrupted video file when a recording is cut off: the battery died, the card was pulled, the app crashed or a copy stopped early. The video is still in the file, but its index is missing, so no player or editor can open it. FootageFix is a free, open-source video repair tool for Mac and Windows. It rebuilds the index and writes a new file you can play and edit, with no re-encoding and nothing uploaded.</p>
+  <div class="cta">
+    <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
+    <p id="dl-note" class="note">Free. For macOS (signed and notarized) and Windows. <a href="https://github.com/lelanddutcher/video-file-repair/releases/latest">All downloads</a>, including the <code>footagefix</code> command-line tool.</p>
+    <p class="note">The Windows installer is not code-signed yet. If SmartScreen warns about an unknown publisher, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+  </div>
+  <p class="facts">Verified on real broken files: Canon <code>.DAT</code>, an MP4 cut short, and ProRes. GoPro, iPhone and Sony clips repair in lab tests and still need real samples. <a href="#formats">See every format</a>.</p>
+</section>
+
+<section>
+  <h2>What breaks in a corrupted MP4 file</h2>
+  <p>A camera writes video in two parts. The media (the frames and the audio) is written while it records. The index, called the <code>moov</code> atom, says where every frame starts, how long it is and which frames are keyframes. The camera writes it when recording stops. If the recording is cut off, the index is missing or incomplete.</p>
+  <p>FootageFix rebuilds the index and writes a new file. It copies the video and audio bytes unchanged, so there is no quality loss. It runs on your computer and never changes the original file.</p>
+</section>
+
+<section id="moov">
+  <h2>What "moov atom not found" means</h2>
+  <p>ffmpeg prints <code>moov atom not found</code> when an MP4 or MOV file has no index. No player or editor can open such a file. Renaming it does not help, because renaming does not write the index.</p>
+  <p>FootageFix finds every frame and audio packet in the data and rebuilds the <code>moov</code> atom. For that it needs one healthy clip from the same camera, recorded with the same resolution, frame rate, codec and audio settings. It uses only the settings of that clip. None of its video goes into the result.</p>
+</section>
+
+<section>
+  <h2>How to fix a corrupted video file</h2>
+  <ol class="steps">
+    <li><strong>Drop the broken video into FootageFix.</strong> You can also drop a folder. FootageFix only reads the file and says what is wrong in one sentence.</li>
+    <li><strong>Choose a healthy clip if it asks.</strong> Any short clip that plays, from the same camera with the same settings. If one is next to the broken file, FootageFix uses it by itself.</li>
+    <li><strong>Press Repair.</strong> The new file is saved next to the broken one as <code>&lt;name&gt;_repaired.MP4</code>, with preview frames and a report of anything that was lost.</li>
+  </ol>
+  <p>FootageFix tries every repair method that applies, checks each result with ffmpeg (decode, duration, frame count, audio sync, keyframes) and keeps the best one. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md">Read the full user guide</a>.</p>
+  <p>The same repair from the command line:</p>
+  <pre><code>footagefix diagnose broken.MP4
+footagefix fix broken.MP4 --reference healthy.MP4</code></pre>
+  <p>Is it a Canon <code>.DAT</code> file? FootageFix repairs those too. <a href="https://lelanddutcher.github.io/dat-file-repair/">DATfix</a> is the smaller, Canon-only app that FootageFix grew out of.</p>
+</section>
+
+<section id="formats">
+  <h2>Supported formats for MP4 repair and MOV repair</h2>
+  <p><strong>Works</strong> means real broken files of that kind were repaired and passed every check: frame count, a clean full decode, audio and video the same length, and a look at the frames. <strong>Partial</strong> means some real files were repaired, with a loss, an error or a file that did not repair. <strong>Needs community samples</strong> means we have no real broken file of that kind. Most of these repair in the lab, on copies of real camera clips damaged on purpose, but a lab copy is not proof.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Format</th><th>Status</th><th>Evidence</th></tr></thead>
+    <tbody>
+      <tr><td>Canon <code>.DAT</code>: EOS R5 Mark II, EOS R5, EOS R3</td><td class="status">Works</td><td>36 real files, 273 GB. 72 of 72 repairs passed.</td></tr>
+      <tr><td>MP4 or MOV cut short (the end of the file is missing)</td><td class="status">Works</td><td>1 real file repaired with a perfect score. Lab: cut copies of iPhone, Canon, Panasonic and Sony clips repair to every frame still in the file.</td></tr>
+      <tr><td>ProRes <code>.mov</code> without an index</td><td class="status">Works</td><td>4 real broken files pass every check.</td></tr>
+      <tr><td>DJI drones and Osmo cameras</td><td class="status">Partial</td><td>1 real interrupted recording repaired: every video frame, but its audio ends 0.5 s before the video.</td></tr>
+      <tr><td>Insta360 <code>.insv</code></td><td class="status">Partial</td><td>2 real interrupted files repaired, with AAC audio decode errors.</td></tr>
+      <tr><td>AV1 <code>.mp4</code> without an index</td><td class="status">Partial</td><td>1 real unfinished encode repaired. A second is not.</td></tr>
+      <tr><td>Unfinished H.264 or HEVC renders from screen recorders and editors</td><td class="status">Partial</td><td>2 real files: one repaired, one recovered all its frames but with decode errors.</td></tr>
+      <tr><td>iPhone and iPad (Camera app, H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Lab: copies of 30+ iPhone modes with the index removed recover every video frame.</td></tr>
+      <tr><td>GoPro (HERO6 and similar, H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Lab: copies with the index removed recover every video frame.</td></tr>
+      <tr><td>Sony XAVC S and HS (<code>.MP4</code>)</td><td class="status">Needs community samples</td><td>Lab: copies of A7 IV, A7R V and FX3 clips with the index removed recover every video frame.</td></tr>
+      <tr><td>Canon <code>.DAT</code>: R6, R6 Mark II, C70, C80</td><td class="status">Needs community samples</td><td>Same recovery index as the verified cameras. No real broken file yet.</td></tr>
+      <tr><td>Nikon and Fujifilm (H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Not run in this release.</td></tr>
+      <tr><td>Sony <code>.RSV</code>, Panasonic <code>.MDT</code></td><td class="status">Needs community samples</td><td>Not tested.</td></tr>
+      <tr><td>Blackmagic <code>.braw</code></td><td class="status">Needs community samples</td><td>BRAW frames are not scanned yet.</td></tr>
+      <tr><td>MXF, ProRes RAW, VP9</td><td class="status">Not supported yet</td><td>FootageFix says so instead of guessing.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><a href="https://github.com/lelanddutcher/video-file-repair#supported-formats">Full table with every detail</a>. Have a broken file from a format that needs samples? <a href="https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml">Send a sample</a>: the broken file plus one healthy clip from the same camera.</p>
+</section>
+
+<section id="untrunc">
+  <h2>FootageFix and untrunc</h2>
+  <p><a href="https://github.com/anthwlock/untrunc">untrunc</a> is the open-source tool that pioneered this kind of repair. It showed that an index can be rebuilt from a healthy clip. FootageFix checks each frame strictly instead of guessing sample sizes, reads Canon's recovery index for every track, tries several methods, scores each result with ffmpeg, and reports what was lost.</p>
+</section>
+
+<section id="faq">
+  <h2>Questions</h2>
+  <div class="faq">
+    <h3>How do I fix a corrupted MP4 file that will not open?</h3>
+    <p>If the recording or the copy was cut off, the file's index is missing or incomplete, and that is what FootageFix repairs. Drop the file into FootageFix and press Repair. If it asks, choose a healthy clip from the same camera, recorded with the same settings. FootageFix writes a new, playable file next to the broken one.</p>
+    <h3>What does "moov atom not found" mean?</h3>
+    <p>The moov atom is the index of an MP4 or MOV file: where every frame starts, how long it is and which frames are keyframes. A camera writes it when recording stops. If the recording was cut off, the index was never written, and ffmpeg reports "moov atom not found". The video is still in the file. FootageFix rebuilds the index and writes a new file.</p>
+    <h3>Is FootageFix a free video repair tool?</h3>
+    <p>Yes. FootageFix is free and open source under the MIT license, with no trial, watermark or file-size limit.</p>
+    <h3>How is FootageFix different from untrunc?</h3>
+    <p>Both rebuild the index from a healthy clip's settings, and untrunc pioneered it. FootageFix checks each frame strictly instead of guessing sample sizes, reads Canon's recovery index for every track, tries several methods, scores each result with ffmpeg, and reports what was lost.</p>
+    <h3>Does repairing a video re-encode it or lower the quality?</h3>
+    <p>No. FootageFix copies the video and audio bytes as they are. It only rebuilds the index.</p>
+    <h3>Does FootageFix upload my video or change the original file?</h3>
+    <p>No. FootageFix runs on your computer and never uploads your files. The app's only network request is a check for a new version, and repairs work offline. It only reads the broken file and always writes a new one.</p>
+    <h3>Why does FootageFix ask for a healthy clip from the same camera?</h3>
+    <p>A file without an index has lost the codec settings a decoder needs to start and the layout of its tracks. A healthy clip from the same camera, recorded with the same resolution, frame rate, codec and audio settings, has both. FootageFix uses only its settings. None of its video goes into the result.</p>
+    <h3>Can I repair a corrupted video from a GoPro, a DJI drone or an iPhone?</h3>
+    <p>Usually, if the codec is H.264 or HEVC. One real interrupted DJI recording was repaired with every video frame. GoPro and iPhone clips repair in lab tests on copies damaged on purpose, but no real broken file of those kinds has been tested yet. Check the supported formats table first.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics. The download button asks GitHub's public API for the newest release.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon or Fujifilm. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>
