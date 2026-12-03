@@ -2676,7 +2676,7 @@ mod tests {
 
         f.forced_clip = Some(a.clone());
         apply_outcome(&mut f, &failed_outcome(vec![a.clone(), b.clone()]), &mut d);
-        assert_eq!(f.use_anyway, [b.clone()]);
+        assert_eq!(f.use_anyway, std::slice::from_ref(&b));
         assert_eq!(use_anyway_actions(&f)[0].label, "Use this clip anyway");
 
         let mut o = failed_outcome(vec![b]);
