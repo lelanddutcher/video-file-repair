@@ -403,6 +403,13 @@ fn print_report(r: &FixReport, depth: usize) {
         FixResult::Repaired => {
             if let Some(o) = &r.output {
                 println!("{pad}Repaired: {}", o.display());
+                // The repaired file, checked in the players this computer can measure.
+                for p in footagefix_core::playability::measure(o) {
+                    println!(
+                        "{pad}  player: {}",
+                        footagefix_core::playability::decision::sentence(&p)
+                    );
+                }
             }
         }
         FixResult::NothingToRepair => println!("{pad}Nothing to repair."),

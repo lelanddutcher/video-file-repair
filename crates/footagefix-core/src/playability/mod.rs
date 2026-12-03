@@ -349,6 +349,18 @@ fn audio_label(codec: &str) -> &str {
     }
 }
 
+/// Measures the players this computer can check on a file (the VLC-class check, and the
+/// Apple or Windows check): for a repaired file, where no diagnosis is made.
+pub fn measure(path: &std::path::Path) -> Vec<FamilyResult> {
+    let vlc = vlc::check(path).map(|c| c.result());
+    let mut out: Vec<FamilyResult> = vlc.iter().cloned().collect();
+    if let Some([a, b]) = apple::check(path, None, vlc.as_ref()) {
+        out.extend([a, b]);
+    }
+    out.extend(media_foundation::check(path, vlc.as_ref()));
+    out
+}
+
 /// The rule results for every family.
 pub fn from_rules(f: &Facts) -> Playability {
     let table = rules::table();

@@ -342,6 +342,65 @@ pub struct DecodeCheck {
     pub class: Option<LineClass>,
     /// The first line of the deciding class, for the report.
     pub deciding_line: Option<String>,
+    /// Lines that mean damage, or that nobody has sorted yet ([`classify_line`]). Harmless
+    /// lines and "cannot check" lines are not counted. The scorer counts these.
+    pub damage: u32,
+    /// Where those lines came from, in seconds of the file, merged: about half a second either
+    /// side of the decoder's position when it printed them.
+    pub spans: Vec<(f64, f64)>,
+}
+
+/// Keys ffmpeg's `-progress` output writes, one `key=value` per line.
+fn is_progress_line(l: &str) -> bool {
+    l.split_once('=').is_some_and(|(k, v)| {
+        !k.is_empty()
+            && k.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            && !v.contains(' ')
+    })
+}
+
+/// Reads stderr with `-progress pipe:2` mixed in: the error lines, each with the decoder's
+/// position (seconds) when it was printed, and the last frame count.
+fn progress_and_errors(text: &str) -> (Vec<(f64, String)>, Option<u64>) {
+    let mut at = 0.0;
+    let mut frames = None;
+    let mut errors = Vec::new();
+    for l in text.lines().filter(|l| !l.trim().is_empty()) {
+        if is_progress_line(l) {
+            let (k, v) = l.split_once('=').unwrap_or_default();
+            match k {
+                "out_time_us" | "out_time_ms" => {
+                    if let Ok(us) = v.parse::<i64>() {
+                        at = (us.max(0) as f64) / 1e6;
+                    }
+                }
+                "frame" => frames = v.parse().ok(),
+                _ => {}
+            }
+        } else {
+            errors.push((at, l.to_string()));
+        }
+    }
+    (errors, frames)
+}
+
+/// The damage lines and their merged time spans.
+fn damage_spans(errors: &[(f64, String)]) -> (u32, Vec<(f64, f64)>) {
+    let mut n = 0;
+    let mut spans: Vec<(f64, f64)> = Vec::new();
+    for (t, l) in errors {
+        if !matches!(classify_line(l), LineClass::Damage | LineClass::Unknown) {
+            continue;
+        }
+        n += 1;
+        let (a, b) = ((t - 0.5).max(0.0), t + 0.5);
+        match spans.last_mut() {
+            Some(s) if a <= s.1 => s.1 = s.1.max(b),
+            _ => spans.push((a, b)),
+        }
+    }
+    (n, spans)
 }
 
 fn classify_output(out: &Output) -> (Option<LineClass>, Option<String>) {
@@ -355,15 +414,6 @@ fn classify_output(out: &Output) -> (Option<LineClass>, Option<String>) {
             .map(|l| l.to_string())
     });
     (class, line)
-}
-
-/// The last `frame=` value of `-progress` output.
-fn progress_frames(out: &Output) -> Option<u64> {
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| l.strip_prefix("frame="))
-        .filter_map(|v| v.trim().parse().ok())
-        .next_back()
 }
 
 fn count_errors(out: &Output) -> (u32, Option<String>) {
@@ -414,6 +464,8 @@ pub fn first_frame_within(path: &Path, timeout: Duration) -> Option<DecodeCheck>
         frames: None,
         class,
         deciding_line,
+        damage: 0,
+        spans: Vec::new(),
     })
 }
 
@@ -475,27 +527,52 @@ fn decode_check_with(
     let audio_map: &[&str] = if audio { &["-map", "0:a?"] } else { &[] };
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if full || size <= FULL_DECODE_LIMIT || duration <= 10.0 {
+        // Progress into the same stream as the errors, so each error has a position.
         let out = run_until(
             ffmpeg_cmd(&ffmpeg)
+                .args(["-stats_period", "0.25"])
                 .arg("-i")
                 .arg(path)
                 .args(["-map", "0:v?"])
                 .args(audio_map)
-                .args(["-nostats", "-progress", "pipe:1"])
+                .args(["-nostats", "-progress", "pipe:2"])
                 .args(["-f", "null", "-"]),
             Duration::from_secs(4 * 3600),
             cancel,
         );
-        let frames = out.as_ref().ok().and_then(progress_frames);
-        let mut c = check_from(out, DecodeCoverage::Full);
-        c.frames = frames;
-        return Some(c);
+        let Ok(o) = out else {
+            return Some(check_from(out, DecodeCoverage::Full));
+        };
+        let text = String::from_utf8_lossy(&o.stderr).to_string();
+        let (errors, frames) = progress_and_errors(&text);
+        let lines: Vec<&str> = errors.iter().map(|(_, l)| l.as_str()).collect();
+        let class = classify_lines(lines.iter().copied());
+        let deciding_line = class.and_then(|c| {
+            lines
+                .iter()
+                .find(|l| classify_line(l) == c)
+                .map(|l| l.to_string())
+        });
+        let (damage, spans) = damage_spans(&errors);
+        return Some(DecodeCheck {
+            coverage: DecodeCoverage::Full,
+            errors: lines.len() as u32,
+            first_error: lines.first().map(|l| l.to_string()),
+            open_failed: !o.status.success() && !lines.is_empty(),
+            frames,
+            class,
+            deciding_line,
+            damage,
+            spans,
+        });
     }
     let mut errors = 0;
     let mut first_error = None;
     let mut open_failed = false;
     let mut class: Option<LineClass> = None;
     let mut deciding_line = None;
+    let mut damage = 0;
+    let mut spans = Vec::new();
     let starts = [
         duration * 0.1,
         duration * 0.5,
@@ -517,6 +594,11 @@ fn decode_check_with(
         let stopped = matches!(&out, Err(e) if e == CANCELLED);
         let c = check_from(out, DecodeCoverage::Sampled);
         errors += c.errors;
+        // A sampled piece has no positions inside it: its whole range is the span.
+        if c.damage > 0 {
+            damage += c.damage;
+            spans.push((start, start + 2.0));
+        }
         if rank(c.class) > rank(class) {
             class = c.class;
             deciding_line = c.deciding_line.clone();
@@ -537,6 +619,8 @@ fn decode_check_with(
         frames: None,
         class,
         deciding_line,
+        damage,
+        spans,
     })
 }
 
@@ -555,6 +639,13 @@ fn check_from(out: Result<Output, String>, coverage: DecodeCoverage) -> DecodeCh
         Ok(o) => {
             let (errors, first_error) = count_errors(&o);
             let (class, deciding_line) = classify_output(&o);
+            let text = String::from_utf8_lossy(&o.stderr).to_string();
+            let lines: Vec<(f64, String)> = text
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| (0.0, l.to_string()))
+                .collect();
+            let (damage, _) = damage_spans(&lines);
             DecodeCheck {
                 coverage,
                 errors,
@@ -563,6 +654,8 @@ fn check_from(out: Result<Output, String>, coverage: DecodeCoverage) -> DecodeCh
                 frames: None,
                 class,
                 deciding_line,
+                damage,
+                spans: Vec::new(),
             }
         }
         // The check did not run to the end (a time limit, or ffmpeg did not start).
@@ -574,7 +667,34 @@ fn check_from(out: Result<Output, String>, coverage: DecodeCoverage) -> DecodeCh
             frames: None,
             class: Some(LineClass::CannotCheck),
             deciding_line: Some(e),
+            damage: 0,
+            spans: Vec::new(),
         },
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn errors_get_the_position_where_they_were_printed() {
+        let text = "frame=30\nout_time_us=1000000\nprogress=continue\n\
+                    [h264 @ 0x1] Invalid NAL unit size (0 > 903).\n\
+                    [h264 @ 0x1] error while decoding MB 3 4, bytestream -5\n\
+                    frame=60\nout_time_us=2000000\nprogress=continue\n\
+                    [mov,mp4 @ 0x2] stream 1, offset 0x5: partial file\n\
+                    frame=90\nout_time_us=3000000\nprogress=end\n";
+        let (errors, frames) = progress_and_errors(text);
+        assert_eq!(frames, Some(90));
+        assert_eq!(errors.len(), 3);
+        assert_eq!(errors[0].0, 1.0);
+        let (n, spans) = damage_spans(&errors);
+        assert_eq!(n, 3);
+        assert_eq!(spans, vec![(0.5, 2.5)]);
+        // A harmless line has no span.
+        let (n, spans) = damage_spans(&[(4.0, "[mp4 @ 0x3] Non-monotonic DTS".into())]);
+        assert_eq!((n, spans.len()), (0, 0));
     }
 }
 

@@ -47,6 +47,9 @@ A repair counts only when all of these pass:
 2. `ffmpeg -v error -i out.mp4 -f null -` prints nothing.
 3. Audio duration equals video duration within one frame.
 4. A frame from the middle and the last GOP is extracted and looked at.
+5. The repaired file plays in the native player check of the system that made it
+   (`footagefix diagnose out.mp4` shows `player: Plays in QuickTime Player` on macOS, or
+   Windows Media Player on Windows; see `docs/design/playability.md`).
 
 `footagefix fix` runs checks 1–3 itself and scores every candidate out of 1000
 (`docs/design/pipeline.md` §5).

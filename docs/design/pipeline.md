@@ -337,7 +337,7 @@ Points (max 1000):
 |---|---|
 | 400 | Recovered video duration ÷ expected duration (below). ≥ 98 % counts as full. |
 | 200 | Video frames ÷ frames the index promised (or the expected duration × frame rate). More frames than promised also loses points; frames the decoder does not output (full decode, `-progress` count) count as missing. |
-| 250 | Decode errors: `ffmpeg -v error -f null -` over the whole file when it is under 2 GB, else 3 × 2 s samples (10 %, 50 %, 90 %) and the last 2 s. 0 errors = 250; unchecked = 125 for every candidate. |
+| 250 | Decode damage: `ffmpeg -v error -f null -` over the whole file when it is under 2 GB, else 3 × 2 s samples (10 %, 50 %, 90 %) and the last 2 s. Only lines that mean damage (or that nobody has sorted yet, `ffmpeg::classify_line`) count; harmless lines do not. Each counted line has a place in the file (the decoder's position from `-progress`, merged into `DecodeCheck.spans`). 0 = 250, 20 or more = 0. Damage only in the last second, with every picture decoded, is an end that stops early, not damage. Unchecked, or a candidate this ffmpeg has no decoder for, = 125 (not a rejection). |
 | 100 | Every audio track's duration within one video frame of the video. Compressed audio (AAC) may run up to 3 packets longer (encoder priming and the last packet's padding: a healthy iPhone file's AAC table is 44 ms longer than its video); priming that the edit list skips is subtracted first. |
 | 50  | First video sample is a keyframe and no two keyframes are more than 10 s apart. |
 
