@@ -947,3 +947,77 @@ fn rate_and_sound_matrix() {
         }
     }
 }
+
+/// "Use this clip anyway": a clip turned away only by the rate check can be forced. The repair
+/// then runs at the clip's rate and says so.
+#[test]
+fn a_clip_turned_away_on_the_rate_can_be_used_anyway() {
+    let dir = tempfile::tempdir().unwrap();
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &common::aac_dat(40, 25, 1));
+    let ntsc = dir.path().join("ntsc.MP4");
+    write(
+        &ntsc,
+        &common::reference_rate(0, &common::aac_dat(4, 24_000, 1001)[16..], 24_000, 1001),
+    );
+    // Without the override: turned away, and the message offers the override.
+    let e = repair(&dat_path, &ntsc, &dir.path().join("no.MP4")).unwrap_err();
+    let Error::Incompatible { reasons, .. } = &e else {
+        panic!("{e}");
+    };
+    assert!(reasons.iter().all(|r| r.overridable), "{reasons:?}");
+    assert!(e.user_message().next_step.contains("use it anyway"));
+
+    // With it: repaired at the clip's rate, with a note and a raw-length warning.
+    let out = dir.path().join("forced.MP4");
+    let opts = RepairOptions {
+        force_reference: true,
+        ..Default::default()
+    };
+    let r = repair::repair(
+        &dat_path,
+        &ReferenceSource::File(ntsc.clone()),
+        &out,
+        &opts,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        Reference::open(&out)
+            .unwrap()
+            .video_track()
+            .unwrap()
+            .timescale,
+        24_000
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains("used anyway")),
+        "{:?}",
+        r.notes
+    );
+}
+
+/// Clips next to the .DAT that were all turned away: the error says so, instead of asking for
+/// a healthy clip the person already has (issue #7).
+#[test]
+fn rejected_neighbours_are_named_in_the_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let dat_path = dir.path().join("clip.DAT");
+    write(&dat_path, &common::aac_dat(40, 25, 1));
+    write(
+        &dir.path().join("ntsc.MP4"),
+        &common::reference_rate(0, &common::aac_dat(4, 24_000, 1001)[16..], 24_000, 1001),
+    );
+    let e = repair::repair(
+        &dat_path,
+        &ReferenceSource::Auto,
+        &dir.path().join("out.MP4"),
+        &RepairOptions::default(),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(matches!(e, Error::NoReference { .. }), "{e}");
+    let m = e.user_message();
+    assert_eq!(m.title, "None of your clips passed FootageFix's check");
+    assert!(m.next_step.contains("use it anyway"), "{}", m.next_step);
+}

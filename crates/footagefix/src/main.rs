@@ -73,6 +73,11 @@ enum Command {
         /// Use the built-in profiles only; do not look for clips next to the .DAT.
         #[arg(long)]
         builtin: bool,
+        /// Canon: use the --reference clip even when the frame-rate or recording-mode check
+        /// turns it away. Use it when you know the clip was recorded in the same mode. Every
+        /// frame is still checked, and the score drops if sound and picture lengths disagree.
+        #[arg(long, requires = "reference")]
+        use_anyway: bool,
         /// Output file. Default: <DAT name>_repaired.MP4 in the current folder.
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -169,6 +174,7 @@ fn main() -> ExitCode {
             reference,
             reference_dir,
             builtin,
+            use_anyway,
             output,
             force,
             stop_on_read_error,
@@ -187,6 +193,7 @@ fn main() -> ExitCode {
                 stop_on_read_error,
                 keep_reference_metadata,
                 rotation: rotate,
+                force_reference: use_anyway,
                 ..Default::default()
             };
             run_repair(&dat, &source, &output, &opts, json)
