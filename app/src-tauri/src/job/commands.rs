@@ -29,7 +29,8 @@ pub fn job_subscribe(job: State<'_, JobHandle>, on_event: Channel<JobEvent>) {
 
 /// Adds dropped files and folders.
 #[tauri::command]
-pub fn job_add_paths(job: State<'_, JobHandle>, paths: Vec<PathBuf>) {
+pub fn job_add_paths(app: AppHandle, job: State<'_, JobHandle>, paths: Vec<PathBuf>) {
+    crate::menu::remember(&app, &paths);
     job.add_paths(paths);
 }
 
@@ -40,22 +41,12 @@ pub async fn job_choose(
     job: State<'_, JobHandle>,
     folders: bool,
 ) -> Result<usize, String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        let d = app.dialog().file();
-        let got = if folders {
-            d.set_title("Choose folders to repair")
-                .blocking_pick_folders()
-        } else {
-            d.set_title("Choose videos to repair").blocking_pick_files()
-        };
-        got.unwrap_or_default()
-            .into_iter()
-            .filter_map(|p| p.into_path().ok())
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(err)?;
+    let a = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || crate::menu::choose(&a, folders))
+        .await
+        .map_err(err)?;
     let n = picked.len();
+    crate::menu::remember(&app, &picked);
     job.add_paths(picked);
     Ok(n)
 }

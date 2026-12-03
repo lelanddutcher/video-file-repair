@@ -27,6 +27,7 @@ mod hero;
 pub mod icons;
 mod inspector;
 mod list;
+pub mod menu;
 pub mod model;
 mod progress;
 mod rail;
@@ -257,6 +258,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
 
     keyboard(store, layout);
     tour::offer(store);
+    if tauri::available() {
+        menu::watch(store, layout);
+    }
     announce(store);
 
     let mac = config::is_mac();
@@ -276,7 +280,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
                     view! {
                         <section class="hdr"><header::Header/></section>
                         <div class="main">
-                            <aside class="rail"><rail::Rail/></aside>
+                            <Show when=move || !store.rail_hidden.get()>
+                                <aside class="rail"><rail::Rail/></aside>
+                            </Show>
                             <div class="wallwrap">
                                 <Show
                                     when=move || store.view.get() == View::List
@@ -380,6 +386,10 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
             .is_some();
         let cmd = ev.meta_key() || ev.ctrl_key();
+        // The app's menu bar owns the ⌘ (Ctrl) shortcuts when there is one (`menu.rs`).
+        if cmd && menu::native() {
+            return;
+        }
         if cmd && key == "f" {
             ev.prevent_default();
             if let Some(i) = store.filter_input.get_untracked() {
