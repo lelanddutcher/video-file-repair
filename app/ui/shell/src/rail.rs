@@ -5,8 +5,8 @@ use leptos::prelude::*;
 
 use crate::Derived;
 use crate::config::AppConfig;
-use crate::icons::{self, icon};
-use crate::model::{folder_tree, thousands};
+use crate::icons;
+use crate::model::{CAMERA_GROUP, TreeLine, camera_tree, folder_tree, thousands};
 use crate::store::Store;
 
 #[component]
@@ -16,25 +16,27 @@ pub fn Rail() -> impl IntoView {
     let d = expect_context::<Derived>();
 
     let cameras = move || {
+        let closed = store.closed_cameras.get();
         d.counts
-            .get()
-            .cameras
+            .with(|c| camera_tree(&c.cameras, &closed))
             .into_iter()
-            .map(|(name, n)| {
-                let key = name.clone();
-                let on = {
-                    let key = key.clone();
-                    move || store.camera_filter.get().as_deref() == Some(key.as_str())
+            .map(|line| {
+                let group = line.key.strip_prefix(CAMERA_GROUP).map(str::to_string);
+                let open = {
+                    let g = group.clone();
+                    move || {
+                        g.as_ref()
+                            .is_none_or(|g| !store.closed_cameras.get().contains(g))
+                    }
                 };
                 view! {
-                    <div class="ri" class:on=on on:click=move |_| {
-                        store.camera_filter.update(|c| {
-                            *c = if c.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) }
+                    <Line line=line icon=icons::CAM open=open toggle=group.map(|g| move || {
+                        store.closed_cameras.update(|c| {
+                            if !c.remove(&g) {
+                                c.insert(g.clone());
+                            }
                         })
-                    }>
-                        {icon(icons::CAM, "f")}<span class="nm" title=name.clone()>{name.clone()}</span>
-                        <span class="n">{thousands(n)}</span>
-                    </div>
+                    }) filter=store.camera_filter/>
                 }
             })
             .collect_view()
@@ -53,52 +55,75 @@ pub fn Rail() -> impl IntoView {
         tree.get()
             .into_iter()
             .map(|line| {
-                let key = line.key.clone();
-                let k2 = key.clone();
-                let k3 = key.clone();
-                let on = move || store.folder_filter.get().as_deref() == Some(k2.as_str());
-                let open = move || !store.closed_folders.get().contains(&k3);
-                let chevron = line.has_children.then(|| {
-                    let k = key.clone();
-                    view! {
-                        <span on:click=move |ev| {
-                            ev.stop_propagation();
-                            store.closed_folders.update(|c| {
-                                if !c.remove(&k) {
-                                    c.insert(k.clone());
-                                }
-                            });
-                        }>
-                            <svg class="i chv" class:o=open viewBox="0 0 16 16" inner_html=icons::CHEV></svg>
-                        </span>
-                    }
+                let k = line.key.clone();
+                let open = {
+                    let k = k.clone();
+                    move || !store.closed_folders.get().contains(&k)
+                };
+                let toggle = line.has_children.then_some(move || {
+                    store.closed_folders.update(|c| {
+                        if !c.remove(&k) {
+                            c.insert(k.clone());
+                        }
+                    })
                 });
-                let pad = format!("padding-left:{}px", 8 + line.depth * 13);
-                view! {
-                    <div class="ri" class:on=on style=pad on:click=move |_| {
-                        store.folder_filter.update(|f| {
-                            *f = if f.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) }
-                        })
-                    }>
-                        {match chevron {
-                            Some(c) => c.into_any(),
-                            None => view! { <span style="width:12px;flex:none"></span> }.into_any(),
-                        }}
-                        {icon(icons::FOLDER, "f")}
-                        <span class="nm" title=line.key.clone()>{line.label.clone()}</span>
-                        <span class="n">{thousands(line.count)}</span>
-                    </div>
-                }
+                view! { <Line line=line icon=icons::FOLDER open=open toggle=toggle filter=store.folder_filter/> }
             })
             .collect_view()
     };
 
     view! {
         {cfg.cameras.then(|| view! {
-            <div class="rlab">"Cameras"<em>{move || d.counts.get().cameras.len()}</em></div>
+            <div class="rlab">"Cameras"<em>{move || d.counts.with(|c| c.cameras.len())}</em></div>
             {cameras}
         })}
         <div class="rlab" style="margin-top:6px">"Folders"<em>{move || thousands(d.counts.get().folders)}</em></div>
         {folders}
+    }
+}
+
+/// One line of the rail: a camera, a camera group or a folder. A click filters the list on
+/// its key (a second click clears it); a line with children has an arrow that opens and
+/// closes them.
+#[component]
+fn Line<O, T>(
+    line: TreeLine,
+    icon: &'static str,
+    open: O,
+    toggle: Option<T>,
+    filter: RwSignal<Option<String>>,
+) -> impl IntoView
+where
+    O: Fn() -> bool + Send + Sync + 'static,
+    T: Fn() + Send + Sync + 'static,
+{
+    let key = line.key.clone();
+    let k2 = key.clone();
+    let on = move || filter.get().as_deref() == Some(k2.as_str());
+    let chevron = match toggle {
+        Some(t) => view! {
+            <span class="tw" role="button" aria-label="Show or hide" on:click=move |ev| {
+                ev.stop_propagation();
+                t();
+            }>
+                <svg class="i chv" class:o=open viewBox="0 0 16 16" inner_html=icons::CHEV></svg>
+            </span>
+        }
+        .into_any(),
+        None => view! { <span style="width:12px;flex:none"></span> }.into_any(),
+    };
+    let pad = format!("padding-left:{}px", 8 + line.depth * 13);
+    let title = line.key.trim_start_matches(CAMERA_GROUP).to_string();
+    view! {
+        <div class="ri" class:on=on style=pad on:click=move |_| {
+            filter.update(|f| {
+                *f = if f.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) }
+            })
+        }>
+            {chevron}
+            {icons::icon(icon, "f")}
+            <span class="nm" title=title>{line.label.clone()}</span>
+            <span class="n">{thousands(line.count)}</span>
+        </div>
     }
 }

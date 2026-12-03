@@ -431,8 +431,14 @@ impl Filter {
         if self.status.is_some_and(|s| s != r.status) {
             return false;
         }
-        if self.camera.as_ref().is_some_and(|c| *c != r.camera) {
-            return false;
+        if let Some(c) = &self.camera {
+            let hit = match c.strip_prefix(CAMERA_GROUP) {
+                Some(group) => camera_group(&r.camera) == group,
+                None => *c == r.camera,
+            };
+            if !hit {
+                return false;
+            }
         }
         if let Some(f) = &self.folder
             && !(r.folder == *f || r.folder.starts_with(&format!("{f}/")))
@@ -821,6 +827,86 @@ pub struct TreeLine {
     pub depth: usize,
     pub count: usize,
     pub has_children: bool,
+}
+
+/// Starts a camera filter that picks a whole group of the rail ("Canon", "Unknown camera")
+/// rather than one camera. A control character, so no camera name can start with it.
+pub const CAMERA_GROUP: char = '\u{1f}';
+
+/// The rail group a camera belongs to: every unknown camera goes under "Unknown camera";
+/// a known one under its maker (the first word of its name).
+pub fn camera_group(camera: &str) -> &str {
+    if crate::is_unknown(camera) {
+        "Unknown camera"
+    } else {
+        camera.split_whitespace().next().unwrap_or(camera)
+    }
+}
+
+/// The rail's camera list, as tree lines. Cameras of one maker are grouped under it when
+/// there are two or more; every unknown camera is grouped under one "Unknown camera" line.
+/// A group line's key is [`CAMERA_GROUP`] then the group's name. Lines under a group in
+/// `closed` (by group name) are hidden. `cameras` comes largest first, unknown last.
+pub fn camera_tree(cameras: &[(String, usize)], closed: &HashSet<String>) -> Vec<TreeLine> {
+    let mut groups: Vec<(&str, Vec<&(String, usize)>)> = Vec::new();
+    for c in cameras {
+        let g = camera_group(&c.0);
+        match groups.iter_mut().find(|(k, _)| *k == g) {
+            Some((_, v)) => v.push(c),
+            None => groups.push((g, vec![c])),
+        }
+    }
+    let total = |v: &Vec<&(String, usize)>| v.iter().map(|c| c.1).sum::<usize>();
+    groups.sort_by(|a, b| {
+        crate::is_unknown(a.0)
+            .cmp(&crate::is_unknown(b.0))
+            .then(total(&b.1).cmp(&total(&a.1)))
+            .then(a.0.cmp(b.0))
+    });
+    let mut out = Vec::new();
+    for (g, members) in groups {
+        let only_plain = members.len() == 1 && (!crate::is_unknown(g) || members[0].0 == g);
+        if only_plain {
+            let (name, n) = members[0];
+            out.push(TreeLine {
+                key: name.clone(),
+                label: name.clone(),
+                depth: 0,
+                count: *n,
+                has_children: false,
+            });
+            continue;
+        }
+        out.push(TreeLine {
+            key: format!("{CAMERA_GROUP}{g}"),
+            label: g.to_string(),
+            depth: 0,
+            count: total(&members),
+            has_children: true,
+        });
+        if closed.contains(g) {
+            continue;
+        }
+        for (name, n) in members {
+            // "Canon EOS R5" under "Canon" reads "EOS R5"; "Unknown · H.264 …" reads "H.264 …".
+            let prefix = if crate::is_unknown(g) { "Unknown" } else { g };
+            let label = Some(name.as_str())
+                .filter(|n| *n != g)
+                .and_then(|n| n.strip_prefix(prefix))
+                .map(|l| l.trim_start_matches([' ', '·']).trim())
+                .filter(|l| !l.is_empty())
+                .unwrap_or(name)
+                .to_string();
+            out.push(TreeLine {
+                key: name.clone(),
+                label,
+                depth: 1,
+                count: *n,
+                has_children: false,
+            });
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -1371,6 +1457,62 @@ mod tests {
         assert!(r.len() < 30);
         let r = visible(&l, l.total, 560.0, 0.0);
         assert!(r.end == 2000);
+    }
+
+    #[test]
+    fn cameras_group_by_maker_and_unknowns_go_under_one_line() {
+        let cams: Vec<(String, usize)> = [
+            ("Canon EOS R5", 40),
+            ("Sony ILCE-7M4", 30),
+            ("Canon EOS R6", 20),
+            ("Unknown · H.264 1920 × 1080 25p", 5),
+            ("Unknown camera", 3),
+        ]
+        .into_iter()
+        .map(|(n, c)| (n.to_string(), c))
+        .collect();
+        let t = camera_tree(&cams, &HashSet::new());
+        let lines: Vec<(&str, usize, usize, bool)> = t
+            .iter()
+            .map(|l| (l.label.as_str(), l.depth, l.count, l.has_children))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("Canon", 0, 60, true),
+                ("EOS R5", 1, 40, false),
+                ("EOS R6", 1, 20, false),
+                ("Sony ILCE-7M4", 0, 30, false),
+                ("Unknown camera", 0, 8, true),
+                ("H.264 1920 × 1080 25p", 1, 5, false),
+                ("Unknown camera", 1, 3, false),
+            ]
+        );
+        // A closed group hides its cameras; its line stays.
+        let closed: HashSet<String> = ["Canon".to_string()].into_iter().collect();
+        let t = camera_tree(&cams, &closed);
+        assert_eq!(t.len(), 5);
+        assert!(t[0].has_children && t[1].label == "Sony ILCE-7M4");
+        // A group's filter picks every camera in it, and only those.
+        let f = Filter {
+            camera: Some(t[0].key.clone()),
+            ..Filter::default()
+        };
+        let mut r = row(1, "C0001.MP4", "card", Status::Ready);
+        r.camera = "Canon EOS R6".into();
+        assert!(f.matches(&r));
+        r.camera = "Sony ILCE-7M4".into();
+        assert!(!f.matches(&r));
+        let u = Filter {
+            camera: Some(format!("{CAMERA_GROUP}Unknown camera")),
+            ..Filter::default()
+        };
+        r.camera = "Unknown · HEVC 3840 × 2160 30p".into();
+        assert!(u.matches(&r));
+        // One unknown camera alone still sits under the "Unknown camera" line.
+        let one = vec![("Unknown · HEVC".to_string(), 2)];
+        let t = camera_tree(&one, &HashSet::new());
+        assert_eq!((t.len(), t[0].label.as_str()), (2, "Unknown camera"));
     }
 
     #[test]
