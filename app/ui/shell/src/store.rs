@@ -103,6 +103,8 @@ pub struct Store {
     pub thumb_demo: RwSignal<Option<&'static str>>,
     /// Preview frames being made now (the progress bar).
     pub preview_work: RwSignal<Option<crate::thumbs::PreviewWork>>,
+    /// The sidebar (cameras and folders) is hidden: View → Show or Hide Sidebar.
+    pub rail_hidden: RwSignal<bool>,
     /// The walkthrough's current coach mark (`tour.rs`), or `None`.
     pub tour: RwSignal<Option<usize>>,
     pub notice_hidden: RwSignal<bool>,
@@ -201,6 +203,7 @@ impl Store {
             settings_open: RwSignal::new(false),
             thumb_demo: RwSignal::new(None),
             preview_work: RwSignal::new(None),
+            rail_hidden: RwSignal::new(stored_flag("railHidden", false)),
             tour: RwSignal::new(None),
             notice_hidden: RwSignal::new(false),
             scroll_top: RwSignal::new(0.0),
