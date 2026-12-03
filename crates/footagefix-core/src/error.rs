@@ -261,6 +261,26 @@ pub enum Error {
 }
 
 impl Error {
+    /// The clips this error turned away only with checks that can be wrong about a real clip
+    /// (frame rate, recording mode, padding; [`Reason::overridable`]). The person may use one
+    /// anyway ("Use this clip anyway"). Empty when any other check, for example the codec or
+    /// a frame header, turned a clip away.
+    pub fn use_anyway_clips(&self) -> Vec<PathBuf> {
+        match self {
+            Error::Incompatible { path, reasons }
+                if !reasons.is_empty() && reasons.iter().all(|r| r.overridable) =>
+            {
+                vec![path.clone()]
+            }
+            Error::NoReference { tried, .. } => tried
+                .iter()
+                .filter(|(_, r)| r.overridable)
+                .map(|(p, _)| p.clone())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Wraps an I/O error with a short description of what was being done.
     pub fn io(context: impl Into<String>, source: std::io::Error) -> Self {
         Error::Io {

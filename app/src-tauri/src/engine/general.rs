@@ -263,6 +263,9 @@ pub struct FixOutcome {
     pub error: Option<AppError>,
     /// The whole engine report, for "Copy details".
     pub details: String,
+    /// Clips a check that can be wrong turned away (frame rate, recording mode, padding): the
+    /// person may repair with one anyway ("Use this clip anyway").
+    pub use_anyway: Vec<PathBuf>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -379,6 +382,24 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
         video,
         mode,
     })
+}
+
+/// File names for a sentence: "A001.MP4", "A001.MP4 and A002.MP4", "A001.MP4, A002.MP4 and
+/// 2 more".
+fn names(paths: &[PathBuf]) -> String {
+    let n: Vec<String> = paths
+        .iter()
+        .map(|p| {
+            p.file_name()
+                .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into())
+        })
+        .collect();
+    match n.len() {
+        0 => String::new(),
+        1 => n[0].clone(),
+        2 | 3 => format!("{} and {}", n[..n.len() - 1].join(", "), n[n.len() - 1]),
+        k => format!("{}, {} and {} more", n[0], n[1], k - 2),
+    }
 }
 
 /// Plain name of a method.
@@ -790,9 +811,13 @@ fn preflight(input: &Path, output: &Path) -> AppResult<()> {
 /// Repairs one file. Blocks until done; call it from a background thread. `cancel` stops the
 /// repair; the pipeline deletes everything it wrote. `want_previews` extracts two preview
 /// frames after the repair (the job queue skips them and makes them when the inspector asks).
+/// `force` uses `clip` even when a frame-rate, recording-mode or padding check turns it away
+/// ("Use this clip anyway", the CLI's `--use-anyway`); the frame checks still apply.
+#[allow(clippy::too_many_arguments)]
 pub fn fix_file(
     input: &Path,
     clip: Option<&Path>,
+    force: bool,
     output: &Path,
     cancel: Arc<AtomicBool>,
     want_previews: bool,
@@ -805,6 +830,10 @@ pub fn fix_file(
         reference: clip.map(|c| ReferenceSource::File(c.to_path_buf())),
         overwrite: false,
         cancel: Some(cancel.clone()),
+        repair: footagefix_core::repair::RepairOptions {
+            force_reference: force && clip.is_some(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let report = pipeline::fix(input, &opts, &mut |ev| forward(ev, on_progress))
@@ -958,6 +987,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         })
         .collect();
     let details = serde_json::to_string_pretty(r).unwrap_or_default();
+    let use_anyway = r.use_anyway_clips();
     let headline = r.summary.first().cloned().unwrap_or_default();
 
     match r.result {
@@ -978,6 +1008,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 summary: r.summary.clone(),
                 error: None,
                 details,
+                use_anyway,
             };
         }
         FixResult::Failed | FixResult::Collection if r.output.is_none() => {
@@ -1015,6 +1046,20 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                  settings, choose it and try again. Otherwise, you can offer this file as a \
                  sample so a later version can repair it.",
             );
+            if !use_anyway.is_empty() {
+                // The person has clips; a check that can be wrong turned them away. Do not ask
+                // for "a healthy clip" again (DATfix issue #7).
+                err.title = "None of your clips passed FootageFix's check".into();
+                err.message = format!(
+                    "FootageFix turned away {} on its frame-rate or recording-mode check, and \
+                     that check can be wrong. Nothing was saved, and your file was not changed.",
+                    names(&use_anyway)
+                );
+                err.next_step = "If you know the clip was recorded on the same camera in the \
+                     same mode, press Use this clip anyway. FootageFix still checks every frame \
+                     against it. Please also report this, so FootageFix can learn this mode."
+                    .into();
+            }
             err.reasons = reasons;
             err.details = details.clone();
             err.link = Some(SAMPLES_ISSUE_URL.to_string());
@@ -1034,6 +1079,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 summary: r.summary.clone(),
                 error: Some(err),
                 details,
+                use_anyway,
             };
         }
         _ => {}
@@ -1098,6 +1144,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         summary: r.summary.clone(),
         error: None,
         details,
+        use_anyway,
     }
 }
 

@@ -91,6 +91,12 @@ pub fn job_retry(job: State<'_, JobHandle>, ids: Vec<FileId>) -> usize {
     job.retry(&ids)
 }
 
+/// Runs an inspector action the back-end offered for a file ("Use this clip anyway").
+#[tauri::command]
+pub fn job_action(job: State<'_, JobHandle>, id: FileId, action: String) -> bool {
+    job.action(id, &action)
+}
+
 /// Sets a camera group's healthy clip. `clip` null clears it.
 #[tauri::command]
 pub fn job_set_clip(job: State<'_, JobHandle>, camera: String, clip: Option<PathBuf>) {

@@ -90,6 +90,7 @@ settings and the folder "Show in Finder" opens.
 | `job_set_clip(camera, clip)` | Uses a clip for a camera group (the slot's "Use"). Files of the group that need or want one are read again with it; failed files, and files a clip helps that came back in part, repair again |
 | `job_use_clip(camera, path)`, `job_choose_clip(camera)` | Checks a dropped or chosen clip against the group and uses it only when it fits; returns `ClipCheck { ok, why }` |
 | `job_retry_with_clip(ids)` | Asks for one clip, checks it against each camera group of the chosen files, uses it where it fits and repairs those files again |
+| `job_action(id, action)` | Runs a button the inspector offers for one file (`FileDetail::actions`). Today only `use_clip_anyway:<n>`: see "Use this clip anyway" below |
 | `job_clear` | A new, empty job (refused while repairs run) |
 | `job_export(format, ids?)`, `job_export_to(format, path, ids?)` | CSV or JSON report of every file, or of the chosen ones, written by the back-end |
 | `file_detail(id)`, `file_previews(id)` | The inspector; its two frames are made on request, after the repair |
@@ -124,7 +125,9 @@ At start-up the app reopens a saved job:
 - files that were repairing go back to the queue, and their partial output and hidden work
   folder are deleted;
 - if any file is queued, the job opens **paused** with a notice, so a file that crashes the app
-  cannot crash it again at once. Resume continues.
+  cannot crash it again at once. Resume continues;
+- a clip the person chose to use anyway (`FileRec::forced_clip`) is kept, so the resumed repair
+  still uses it with the override.
 
 "New job" deletes the saved job. Closing the window during repairs cancels them, puts them back in
 the queue and saves, so the next start resumes.
@@ -187,3 +190,22 @@ in `job/clips.rs`:
 
 The engine's coverage test cannot tell two picture sizes of one codec apart (their frames read
 alike); the mode check covers that only when the broken files' mode is known.
+
+### Use this clip anyway
+
+Some of the Canon engine's clip checks can be wrong about a real clip: the frame rate (it can
+be a guess), the recording mode (frames per index group) and the frame padding. They are
+**overridable** (`Reason::overridable`). The codec, GOP and per-frame header checks are not.
+
+When a repair ends **Failed** or **Partly** and an attempt turned clips away with overridable
+checks only (`AttemptState::Failed::use_anyway`, collected by `FixReport::use_anyway_clips`),
+the file keeps those clips (`FileRec::use_anyway`, at most 3). The inspector shows one button per
+clip, "Use this clip anyway", with the reason it may be wrong. Pressing it (`job_action`):
+
+1. sets `FileRec::forced_clip` to that clip and queues the file;
+2. the repair uses that clip with `RepairOptions::force_reference`, the same option as the CLI's
+   `--use-anyway`, before the camera group's clip;
+3. every frame is still checked against the clip, and the score drops when sound and picture
+   lengths disagree.
+
+A new clip for the group (`job_set_clip`) replaces a forced one.

@@ -148,6 +148,8 @@ mod tests {
             sibling_camera: None,
             signature: None,
             job_camera: None,
+            use_anyway: Vec::new(),
+            forced_clip: None,
         }
     }
 

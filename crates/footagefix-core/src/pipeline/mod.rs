@@ -646,6 +646,7 @@ fn run(
                     AttemptState::Failed {
                         reason,
                         detail: e.to_string(),
+                        use_anyway: e.use_anyway_clips(),
                     },
                 ));
             }
