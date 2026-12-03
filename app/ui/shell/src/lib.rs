@@ -28,6 +28,7 @@ pub mod icons;
 mod inspector;
 mod list;
 pub mod model;
+mod progress;
 mod rail;
 mod repaint;
 mod settings;
@@ -291,6 +292,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
                     }.into_any()
                 }
             }}
+            <progress::Bar/>
             {move || store.flash.get().map(|(text, ok)| view! {
                 <div class="toast" class:bad=!ok role="status">{text}</div>
             })}

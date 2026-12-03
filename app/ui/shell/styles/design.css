@@ -426,3 +426,14 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro
   .tools{gap:6px}.search{width:104px}
 }
 
+
+/* the progress bar at the bottom of the window (progress.rs) */
+.act{flex:none;display:flex;align-items:center;gap:10px;height:24px;padding:0 14px;background:var(--panel);border-top:1px solid var(--line);font:500 11.5px var(--font);color:var(--tx2);position:relative}
+.act-track{position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--line);overflow:hidden}
+.act-track i{position:absolute;left:0;top:0;bottom:0;background:var(--ac);transition:width .25s}
+.act-track i.busy{width:30%;animation:act-busy 1.3s ease-in-out infinite}
+@keyframes act-busy{from{left:-30%}to{left:100%}}
+.act-ph{color:var(--tx);font-weight:600}
+.act-n{font:500 11px var(--mono);color:var(--tx2)}
+.act-cur{font:400 11px var(--mono);color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+@media (prefers-reduced-motion:reduce){.act-track i.busy{animation:none;width:100%;opacity:.4}}

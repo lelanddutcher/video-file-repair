@@ -25,6 +25,7 @@
 //!   file counts at the end (`{"cameras": {…}}`);
 //! - `useFound`: press "Use" on every clip the search found, before the repair.
 //! - `scrollThumb`: the scrollbar thumb at rest, hovered and dragged.
+//! - `previewProgress`: the progress bar while preview frames are made.
 //! - `useAnyway`: after the repair, select the first file that offers "Use this clip anyway",
 //!   show it (`use-anyway`), press the button, and show the file again when its repair ends
 //!   (`use-anyway-done`).
@@ -59,6 +60,9 @@ struct JobRun {
     /// The scrollbar thumb half-way down the list, at rest, hovered and dragged
     /// (`thumb-rest`, `thumb-hover`, `thumb-drag`).
     scroll_thumb: bool,
+    /// The progress bar while preview frames are made: scrolls to the middle of the list and
+    /// shows `previews-building` as soon as frames are being made.
+    preview_progress: bool,
     use_found: bool,
     use_anyway: bool,
     /// A long preview session: scroll the Strips through every file, page by page, letting
@@ -339,6 +343,36 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
     }
     if run.use_anyway {
         use_anyway_screens(store, layout, &run).await;
+    }
+    if run.preview_progress {
+        store.previews.set(true);
+        // Each theme at a new place in the list, so frames are being made when it is shown.
+        let themes = if run.themes.is_empty() {
+            vec![String::new()]
+        } else {
+            run.themes.clone()
+        };
+        for (k, t) in themes.iter().enumerate() {
+            match t.as_str() {
+                "dark" => store.theme.set(Theme::Dark),
+                "light" => store.theme.set(Theme::Light),
+                _ => {}
+            }
+            if let Some(w) = store.wall.get_untracked() {
+                let f = (k as f64 + 1.0) / (themes.len() as f64 + 1.0);
+                w.set_scroll_top(((w.scroll_height() - w.client_height()) as f64 * f) as i32);
+                store.scroll_top.set(w.scroll_top() as f64);
+            }
+            until(|| {
+                store
+                    .preview_work
+                    .with_untracked(|w| w.is_some_and(|w| w.current.is_some() && w.done > 2))
+            })
+            .await;
+            report(serde_json::json!({ "screen": "previews-building",
+                "theme": store.theme.get_untracked().name() }));
+            sleep(run.pause_ms.unwrap_or(2500)).await;
+        }
     }
     if run.preview_soak {
         preview_soak(store, &run).await;

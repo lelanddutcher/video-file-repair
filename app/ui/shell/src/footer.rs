@@ -37,19 +37,9 @@ pub fn Footer() -> impl IntoView {
         match j.phase {
             Phase::Empty => ().into_any(),
             Phase::Scanning => {
-                let frac = if j.scan.found > 0 {
-                    j.scan.read as f64 / j.scan.found as f64
-                } else {
-                    0.0
-                };
+                // The phase, counts and file are on the progress bar below (`progress.rs`).
                 view! {
-                    <div class="prog">
-                        <span class="pn">{if j.scan.walked { "Reading" } else { "Scanning" }}</span>
-                        <span class="pn" style="color:var(--tx3);min-width:170px;max-width:320px;overflow:hidden;text-overflow:ellipsis">{j.scan.current.clone()}</span>
-                        <div class="pb" role="progressbar" aria-label="Reading files" aria-valuemin="0" aria-valuemax="100"
-                            aria-valuenow=((frac * 100.0).floor()).to_string()><i style=format!("width:{}%", frac * 100.0)></i></div>
-                        <span class="pn">{thousands(j.scan.read as usize)}" "<span>{format!("/ {}", thousands(j.scan.found as usize))}</span></span>
-                    </div>
+                    <div class="sp"></div>
                     <button class="btn" on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>"Cancel"</button>
                     <button class="btn pri lg" disabled=true>"Repair all"</button>
                 }

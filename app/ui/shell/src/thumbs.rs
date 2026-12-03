@@ -138,12 +138,64 @@ pub fn subscribe(store: Store) {
                 store.thumbs_ready.update(|n| *n += 1);
             }
             s.state.set(Thumb::Ready(set));
+            answered(store, id);
         }
         ThumbEvent::None { id } => {
             PENDING.with(|p| p.borrow_mut().asked.remove(&id));
             slot(&store, id).state.set(Thumb::None);
+            answered(store, id);
+        }
+        ThumbEvent::Working { id } => {
+            store.preview_work.update(|w| {
+                if let Some(w) = w {
+                    w.current = Some(id);
+                }
+            });
         }
     });
+}
+
+/// Frames being made now, for the progress bar: files answered and asked in this burst, and
+/// the file a worker is on. `None` when nothing is waiting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PreviewWork {
+    pub done: usize,
+    pub total: usize,
+    pub current: Option<FileId>,
+}
+
+impl PreviewWork {
+    /// Files were asked for (`want`) and dropped (`drop`); `left` are asked and not answered.
+    /// `None` once nothing is left: the burst is over.
+    pub fn asked(w: Option<Self>, want: usize, drop: usize, left: usize) -> Option<Self> {
+        if left == 0 {
+            return None;
+        }
+        let mut x = w.unwrap_or_default();
+        x.total = (x.total + want).saturating_sub(drop).max(x.done + left);
+        Some(x)
+    }
+
+    /// File `id` was answered; `left` are still asked.
+    pub fn answered(w: Option<Self>, id: FileId, left: usize) -> Option<Self> {
+        let mut x = w?;
+        if left == 0 {
+            return None;
+        }
+        x.done = (x.done + 1).min(x.total);
+        if x.current == Some(id) {
+            x.current = None;
+        }
+        Some(x)
+    }
+}
+
+/// Counts an answer for the progress bar.
+fn answered(store: Store, id: FileId) {
+    let left = PENDING.with(|p| p.borrow().asked.len());
+    store
+        .preview_work
+        .update(|w| *w = PreviewWork::answered(*w, id, left));
 }
 
 /// A row with frames to show is on screen.
@@ -201,6 +253,12 @@ fn schedule() {
         #[derive(serde::Serialize)]
         struct Ids {
             ids: Vec<FileId>,
+        }
+        let left = PENDING.with(|p| p.borrow().asked.len());
+        if let Some(store) = STORE.with(|s| s.get()) {
+            store
+                .preview_work
+                .update(|w| *w = PreviewWork::asked(*w, want.len(), drop.len(), left));
         }
         if !drop.is_empty() {
             tauri::fire("thumbs_cancel", Ids { ids: drop });
@@ -318,6 +376,33 @@ impl Retries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_progress_counts_a_burst_and_ends_with_it() {
+        let w = PreviewWork::asked(None, 10, 0, 10);
+        assert_eq!(w.map(|w| (w.done, w.total)), Some((0, 10)));
+        let mut w = w.map(|w| PreviewWork {
+            current: Some(3),
+            ..w
+        });
+        w = PreviewWork::answered(w, 3, 9);
+        assert_eq!(
+            w,
+            Some(PreviewWork {
+                done: 1,
+                total: 10,
+                current: None
+            })
+        );
+        // Rows scrolled away are dropped; new rows add to the total.
+        w = PreviewWork::asked(w, 4, 5, 8);
+        assert_eq!(w.map(|w| (w.done, w.total)), Some((1, 9)));
+        assert_eq!(
+            PreviewWork::answered(w, 5, 0),
+            None,
+            "the last answer hides the bar"
+        );
+    }
 
     #[test]
     fn a_failed_set_is_asked_again_then_given_up() {
