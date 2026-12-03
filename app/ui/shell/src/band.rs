@@ -351,7 +351,7 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
                 .collect_view();
             let pending = matches!(
                 st,
-                Status::Ready | Status::Reading | Status::Waiting | Status::NeedsClip
+                Status::Ready | Status::Reading | Status::Unread | Status::Waiting | Status::NeedsClip
             );
             let progress = (st == Status::Repairing).then(|| {
                 let p = (r.progress as f64).clamp(0.0, 1.0);

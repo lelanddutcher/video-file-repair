@@ -17,14 +17,16 @@ Status: built for M1 of the "Strips + List" interface (2026-12-02).
 
 ```
 dropped / found ─▶ Reading ─▶ Ready ─────────▶ Waiting ─▶ Repairing ─▶ Recovered
-                        │       NeedsClip ──┘ (with a clip)             ├▶ Partly
-                        │       Unsupported                             └▶ Failed
-                        └▶ Healthy
+                 ▲      │       NeedsClip ──┘ (with a clip)             ├▶ Partly
+                 │      │       Unsupported                             └▶ Failed
+                 │      ├▶ Healthy
+                 └──────┴▶ Not read (drive did not answer; read again later)
 ```
 
 | Status | Meaning | Set by |
 |---|---|---|
 | Reading | Found; the diagnosis has not finished | the walk, or a new clip |
+| Not read | The drive did not give the file's bytes (it timed out, the volume was unmounted, no permission). Not a verdict: it holds no phase back, is read again by itself up to 3 times when the file can be reached (every 30 s), and with Read again or Retry | the diagnosis |
 | Ready | Diagnosed and repairable | the diagnosis |
 | Needs clip | Repairable only with a healthy clip from the same camera | the diagnosis |
 | Unsupported | A format or damage FootageFix cannot repair yet, an empty file, not a video | the diagnosis |
@@ -34,6 +36,11 @@ dropped / found ─▶ Reading ─▶ Ready ─────────▶ Waiti
 | Recovered | Everything the file holds came back. A recording that stopped before it was saved adds a note to the row ("ends early · last 3.3 s never saved") | the repair |
 | Partly | Recorded data inside the file is lost: a damaged stretch, a track left out, frames that do not decode | the repair |
 | Failed | The repair produced nothing | the repair |
+
+A file being read never shows a verdict: the inspector of a Reading file shows no saved
+detail (an earlier read, or an earlier job's file with that id), and ids keep counting after
+New job. A first-frame decode check that times out on a busy computer says nothing (it used
+to read as "does not decode").
 
 The score out of 1000 is shown only in the inspector, never in the list. It rates what is in the
 repaired file (frames that decode, sound in step, keyframes), so time that was never saved does

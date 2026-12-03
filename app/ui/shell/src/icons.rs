@@ -17,6 +17,8 @@ pub const NEEDS: &str =
     r#"<rect x="2" y="3.5" width="12" height="9" rx="2"/><path d="M8 6.2v3.6M6.2 8h3.6"/>"#;
 pub const READY: &str =
     r#"<circle cx="8" cy="8" r="6.2"/><path d="M6.7 5.6l3.5 2.4-3.5 2.4z" fill="currentColor"/>"#;
+/// Not read yet: a dashed circle with a pause (the drive did not answer).
+pub const UNREAD: &str = r#"<circle cx="8" cy="8" r="6.2" stroke-dasharray="1.6 2.2"/><path d="M6.6 5.8v4.4M9.4 5.8v4.4"/>"#;
 pub const QUEUED: &str = r#"<circle cx="8" cy="8" r="6.2" stroke-dasharray="1.6 2.2"/>"#;
 pub const ACTIVE: &str = r#"<path d="M8 1.8a6.2 6.2 0 0 1 6.2 6.2" stroke-width="2"/><circle cx="8" cy="8" r="6.2" opacity=".25"/>"#;
 pub const HEALTHY: &str = r#"<circle cx="8" cy="8" r="6.2"/><path d="M5.2 8.2l2 2 3.6-4"/>"#;
@@ -54,6 +56,7 @@ pub fn icon(paths: &'static str, class: &'static str) -> impl IntoView {
 pub fn status_icon(s: Status) -> &'static str {
     match s {
         Status::Reading => ACTIVE,
+        Status::Unread => UNREAD,
         Status::Ready => READY,
         Status::NeedsClip => NEEDS,
         Status::Unsupported => UNSUP,
@@ -70,6 +73,7 @@ pub fn status_icon(s: Status) -> &'static str {
 pub fn status_color(s: Status) -> &'static str {
     match s {
         Status::Reading => "var(--c-probing)",
+        Status::Unread => "var(--c-queued)",
         Status::Ready => "var(--c-ready)",
         Status::NeedsClip => "var(--c-needs)",
         Status::Unsupported => "var(--c-unsup)",

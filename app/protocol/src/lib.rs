@@ -26,6 +26,10 @@ pub type FileId = u32;
 pub enum Status {
     /// Found; the diagnosis has not finished.
     Reading,
+    /// Not read: the disk or network share did not answer, or the file was not there (a
+    /// drive that went to sleep or was unmounted). Not a verdict: it is read again when the
+    /// file can be reached, or with "Read again".
+    Unread,
     /// Diagnosed and repairable.
     Ready,
     /// Repairable only with a healthy clip from the same camera.
@@ -47,8 +51,9 @@ pub enum Status {
 }
 
 impl Status {
-    pub const ALL: [Status; 10] = [
+    pub const ALL: [Status; 11] = [
         Status::Reading,
+        Status::Unread,
         Status::Ready,
         Status::NeedsClip,
         Status::Unsupported,
@@ -64,6 +69,7 @@ impl Status {
     pub fn label(self) -> &'static str {
         match self {
             Status::Reading => "Reading",
+            Status::Unread => "Not read",
             Status::Ready => "Ready",
             Status::NeedsClip => "Needs clip",
             Status::Unsupported => "Unsupported",
@@ -88,7 +94,8 @@ impl Status {
             Status::Ready => 6,
             Status::Waiting => 7,
             Status::Healthy => 8,
-            Status::Reading => 9,
+            Status::Unread => 9,
+            Status::Reading => 10,
         }
     }
 

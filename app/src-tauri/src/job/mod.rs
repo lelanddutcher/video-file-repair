@@ -116,6 +116,9 @@ pub struct FileRec {
     /// the CLI's `--use-anyway` does. Saved with the job, so a reopened job keeps it.
     #[serde(default)]
     pub forced_clip: Option<PathBuf>,
+    /// Times a "Not read" file was read again by itself ([`JobHandle::reread_unread`]).
+    #[serde(default)]
+    pub read_tries: u8,
 }
 
 impl FileRec {
@@ -476,6 +479,7 @@ impl Job {
                 job_camera: None,
                 use_anyway: Vec::new(),
                 forced_clip: None,
+                read_tries: 0,
             },
         );
         self.diag_q.push_back(id);
@@ -519,6 +523,24 @@ impl Job {
             self.view_dirty = true;
         }
         ids.len()
+    }
+
+    /// Puts a "Not read" file back in the reading queue. `by_hand` ("Read again") starts its
+    /// count of automatic re-reads over.
+    fn read_again(&mut self, id: FileId, by_hand: bool) {
+        let Some(f) = self.files.get_mut(&id) else {
+            return;
+        };
+        if f.row.status != Status::Unread {
+            return;
+        }
+        f.read_tries = if by_hand { 0 } else { f.read_tries + 1 };
+        f.row.line = "Reading the file".into();
+        f.row.note = None;
+        self.set_status(id, Status::Reading);
+        self.diag_q.push_back(id);
+        self.view_dirty = true;
+        self.save_dirty = true;
     }
 
     /// Finishes one file of the run. `counted` is false for a file taken out of the run.
@@ -658,6 +680,17 @@ impl JobHandle {
             .name("job-events".into())
             .spawn(move || e.emitter())
             .expect("spawn the event thread");
+        let r = h.clone();
+        std::thread::Builder::new()
+            .name("job-reread".into())
+            .spawn(move || {
+                priority::lower_this_thread();
+                while !r.0.shutdown.load(Ordering::Relaxed) {
+                    std::thread::sleep(REREAD_INTERVAL);
+                    r.reread_unread();
+                }
+            })
+            .expect("spawn the re-read thread");
         if !rewalk.is_empty() {
             h.walk_roots(rewalk);
         }
@@ -1118,10 +1151,23 @@ impl JobHandle {
         n
     }
 
-    /// Queues the given files again (failed, partly recovered, or any finished file).
+    /// Queues the given files again (failed, partly recovered, or any finished file). Files
+    /// that were not read are read again instead.
     pub fn retry(&self, ids: &[FileId]) -> usize {
         let n = {
             let mut j = self.lock();
+            let unread: Vec<FileId> = ids
+                .iter()
+                .copied()
+                .filter(|id| {
+                    j.files
+                        .get(id)
+                        .is_some_and(|f| f.row.status == Status::Unread)
+                })
+                .collect();
+            for &id in &unread {
+                j.read_again(id, true);
+            }
             let ids: Vec<FileId> = ids
                 .iter()
                 .copied()
@@ -1134,10 +1180,40 @@ impl JobHandle {
                     })
                 })
                 .collect();
-            j.enqueue(&ids)
+            j.enqueue(&ids) + unread.len()
         };
         self.0.work.notify_all();
         n
+    }
+
+    /// Reads "Not read" files again whose file can be reached now, each at most
+    /// [`AUTO_REREADS`] times by itself. Called every [`REREAD_INTERVAL`].
+    pub fn reread_unread(&self) -> usize {
+        let candidates: Vec<(FileId, PathBuf)> = {
+            let j = self.lock();
+            j.files
+                .iter()
+                .filter(|(_, f)| f.row.status == Status::Unread && f.read_tries < AUTO_REREADS)
+                .map(|(id, f)| (*id, f.path.clone()))
+                .collect()
+        };
+        // Outside the lock: a sleeping share can take seconds to answer.
+        let back: Vec<FileId> = candidates
+            .into_iter()
+            .filter(|(_, p)| p.is_file())
+            .map(|(id, _)| id)
+            .collect();
+        if back.is_empty() {
+            return 0;
+        }
+        {
+            let mut j = self.lock();
+            for &id in &back {
+                j.read_again(id, false);
+            }
+        }
+        self.0.work.notify_all();
+        back.len()
     }
 
     pub fn pause(&self) {
@@ -1533,8 +1609,12 @@ impl JobHandle {
         let settings = j.settings.clone();
         let generation = j.generation + 1;
         let tools_missing = j.tools_missing;
+        // Ids keep counting: a detail an old job's worker saves late can never match a new
+        // job's file.
+        let next_id = j.next_id;
         *j = Job {
             settings,
+            next_id,
             tools_missing,
             generation,
             walked: true,
@@ -1551,10 +1631,23 @@ impl JobHandle {
     pub fn detail(&self, id: FileId) -> Option<FileDetail> {
         let j = self.lock();
         let f = j.files.get(&id)?;
-        let mut d = persist::load_detail(&self.0.dir, id).unwrap_or_else(|| blank_detail(f));
+        // A file being read has no verdict yet: never show one saved before (an earlier read,
+        // or another file that had this id).
+        let mut d = if f.row.status == Status::Reading {
+            blank_detail(f)
+        } else {
+            persist::load_detail(&self.0.dir, id).unwrap_or_else(|| blank_detail(f))
+        };
         d.output = f.output.as_ref().map(|p| p.display().to_string());
         d.output_notice = f.output_notice.clone();
         d.actions = use_anyway_actions(f);
+        if f.row.status == Status::Unread {
+            d.actions.push(DetailAction {
+                action: READ_AGAIN.into(),
+                label: "Read again".into(),
+                hint: "Read the file again, once its drive is connected and awake.".into(),
+            });
+        }
         d.copy_text = Some(copy_text(&d));
         Some(d)
     }
@@ -1574,6 +1667,17 @@ impl JobHandle {
             let Some(f) = j.files.get_mut(&id) else {
                 return false;
             };
+            if action == READ_AGAIN {
+                let unread = f.row.status == Status::Unread;
+                if unread {
+                    j.read_again(id, true);
+                }
+                drop(j);
+                if unread {
+                    self.0.work.notify_all();
+                }
+                return unread;
+            }
             let clip = action
                 .strip_prefix(USE_CLIP_ANYWAY)
                 .and_then(|n| n.strip_prefix(':'))
@@ -1848,6 +1952,7 @@ impl JobHandle {
                     job_camera: None,
                     use_anyway: Vec::new(),
                     forced_clip: None,
+                    read_tries: 0,
                 };
                 j.files.insert(i, rec);
             }
@@ -2070,11 +2175,41 @@ fn blank_detail(f: &FileRec) -> FileDetail {
     }
 }
 
+/// True for errors that mean the file was not read at all: the disk, card or share did not
+/// give its bytes. They say nothing about the file.
+fn not_read(kind: &str) -> bool {
+    matches!(
+        kind,
+        "not_found"
+            | "drive_timeout"
+            | "io"
+            | "read_error"
+            | "permission_denied"
+            | "input_unreadable"
+    )
+}
+
 /// Sets a file's row from its diagnosis. Returns the detail to save.
 fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> FileDetail {
     let mut detail = blank_detail(f);
     let d = match result {
         Ok(d) => d,
+        // The file could not be read (a drive that went to sleep, an unmounted share): no
+        // verdict, only "Not read". It is read again when it can be reached.
+        Err(e) if not_read(e.kind) => {
+            f.row.status = Status::Unread;
+            f.row.line = format!("Not read yet: {}", e.title);
+            f.row.note = Some(e.message.clone());
+            detail.headline = f.row.line.clone();
+            detail.explanation = format!(
+                "{} FootageFix has not looked inside this file yet, so it says nothing about \
+                 it. {}",
+                e.message, e.next_step
+            );
+            detail.technical = e.details;
+            detail.log.push(format!("Diagnosis: {}", detail.headline));
+            return detail;
+        }
         Err(e) => {
             f.row.status = Status::Unsupported;
             f.row.line = e.title.clone();
@@ -2318,6 +2453,12 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
 /// The inspector action that repairs with a clip a check turned away; the clip's index in
 /// [`FileRec::use_anyway`] follows a colon.
 const USE_CLIP_ANYWAY: &str = "use_clip_anyway";
+/// The inspector action that reads a "Not read" file again.
+const READ_AGAIN: &str = "read_again";
+/// Times a "Not read" file is read again by itself when it can be reached.
+const AUTO_REREADS: u8 = 3;
+/// How often "Not read" files are looked at.
+const REREAD_INTERVAL: Duration = Duration::from_secs(30);
 /// At most this many clips are offered.
 const MAX_USE_ANYWAY: usize = 3;
 
@@ -2554,6 +2695,7 @@ mod tests {
             job_camera: None,
             use_anyway: Vec::new(),
             forced_clip: None,
+            read_tries: 0,
         }
     }
 
@@ -2764,6 +2906,86 @@ mod tests {
         let mut g = rec(2, Status::Waiting);
         assert!(!g.choose_repair_clip(Some(PathBuf::from("/x/GROUP.MP4"))));
         assert_eq!(g.clip, Some(PathBuf::from("/x/GROUP.MP4")));
+    }
+
+    /// A file that is still being read shows no verdict, even when a detail with that id was
+    /// saved before (an earlier job's file); a new job never reuses an id.
+    #[test]
+    fn an_unread_file_shows_no_verdict() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = blank_detail(&rec(0, Status::Unsupported));
+        old.headline = "This is not a video file FootageFix recognizes.".into();
+        old.tags = vec!["Format not supported".into()];
+        persist::save_detail(dir.path(), &old);
+        let mut j = Job::default();
+        j.files.insert(0, rec(0, Status::Reading));
+        j.next_id = 1;
+        let h = handle(j, dir.path().to_path_buf());
+        let d = h.detail(0).unwrap();
+        assert!(d.tags.is_empty(), "{:?}", d.tags);
+        assert!(!d.headline.contains("not a video"), "{}", d.headline);
+        // Once read, the saved detail is the file's own.
+        h.lock().files.get_mut(&0).unwrap().row.status = Status::Unsupported;
+        assert_eq!(h.detail(0).unwrap().tags, ["Format not supported"]);
+        assert!(h.clear());
+        assert_eq!(h.lock().next_id, 1, "ids keep counting after New job");
+    }
+
+    /// A file the drive did not give (a sleeping share, an unmounted volume) is "Not read",
+    /// never a verdict; "Read again" and the automatic re-read put it back in the queue.
+    #[test]
+    fn a_file_that_could_not_be_read_is_not_read_not_unsupported() {
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().join("A001.MP4");
+        std::fs::write(&there, b"x").unwrap();
+        let mut j = Job::default();
+        for (id, kind) in [(0, "drive_timeout"), (1, "not_found"), (2, "not_a_file")] {
+            let mut f = rec(id, Status::Reading);
+            f.path = if id == 0 {
+                there.clone()
+            } else {
+                dir.path().join("gone.MP4")
+            };
+            let e = AppError::new(
+                kind,
+                "The drive did not answer",
+                "It slept.".into(),
+                "Wake it.",
+            );
+            let d = apply_diagnosis(&mut f, Err(e));
+            if id < 2 {
+                assert_eq!(f.row.status, Status::Unread, "{kind}");
+                assert!(d.headline.starts_with("Not read yet"), "{}", d.headline);
+            } else {
+                assert_eq!(f.row.status, Status::Unsupported, "{kind}");
+            }
+            j.files.insert(id, f);
+        }
+        assert_eq!(
+            j.phase(),
+            Phase::Ready,
+            "a file not read does not hold the job in reading"
+        );
+        let h = handle(j, dir.path().to_path_buf());
+        assert_eq!(h.detail(0).unwrap().actions[0].action, "read_again");
+        // The automatic re-read takes the file that can be reached, not the missing one.
+        assert_eq!(h.reread_unread(), 1);
+        {
+            let mut j = h.lock();
+            assert_eq!(j.files[&0].row.status, Status::Reading);
+            assert_eq!(j.files[&1].row.status, Status::Unread);
+            assert_eq!(j.diag_q.iter().copied().collect::<Vec<_>>(), [0]);
+            j.diag_q.clear();
+            // After AUTO_REREADS tries it waits for "Read again".
+            let f = j.files.get_mut(&0).unwrap();
+            f.row.status = Status::Unread;
+            f.read_tries = AUTO_REREADS;
+        }
+        assert_eq!(h.reread_unread(), 0);
+        assert!(h.action(0, "read_again"));
+        assert_eq!(h.lock().files[&0].read_tries, 0);
+        assert_eq!(h.retry(&[1]), 1, "Retry reads a file that was not read");
+        assert_eq!(h.lock().files[&1].row.status, Status::Reading);
     }
 
     #[test]

@@ -317,7 +317,12 @@ pub fn draw_strip(
 
     // Not repaired yet: dimmed. Repairing: the part still to do is dimmed, with a moving edge.
     match st {
-        Status::Ready | Status::Reading | Status::Waiting | Status::NeedsClip | Status::Healthy => {
+        Status::Ready
+        | Status::Reading
+        | Status::Unread
+        | Status::Waiting
+        | Status::NeedsClip
+        | Status::Healthy => {
             if st != Status::Healthy {
                 ctx.set_global_alpha(0.42);
                 ctx.set_fill_style_str(&pal.well);
@@ -716,7 +721,11 @@ fn draw_wall(
             let bw = (model::wall_share(g.len) * full).max(3.0);
             let pending = matches!(
                 st,
-                Status::Ready | Status::Reading | Status::Waiting | Status::NeedsClip
+                Status::Ready
+                    | Status::Reading
+                    | Status::Unread
+                    | Status::Waiting
+                    | Status::NeedsClip
             );
             let oc = if st == Status::Unsupported {
                 pal.tx3.as_str()
