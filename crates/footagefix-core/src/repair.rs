@@ -27,7 +27,7 @@ use crate::volume;
 
 pub use crate::select::{
     Candidate, Checked, RefKind, ReferenceSearch, SearchOptions, Verdict, check_reference,
-    choose_from_dir, choose_profile, search_references,
+    check_reference_with, choose_from_dir, choose_profile, search_references,
 };
 
 /// Stage of the pipeline.
@@ -100,6 +100,10 @@ pub struct RepairOptions {
     /// What is known about the recording from outside the `.DAT` bytes, for example the card's
     /// directory entry of a carved recording: original name and timestamps.
     pub hint: Option<RecordingHint>,
+    /// Use the given clip even when FootageFix's frame-rate or recording-mode check turns it away
+    /// ("use this clip anyway"). Every frame is still checked against the clip's settings.
+    /// Applies only to a clip given with [`ReferenceSource::File`] or `given`.
+    pub force_reference: bool,
 }
 
 /// Facts about a recording that come from outside its bytes.
@@ -721,7 +725,14 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
         message: format!("checking decoder settings for {}", lay.describe()),
     });
     let checked = match (given, reference) {
-        (Some(r), _) => check_reference(src, index, &lay, r.clone(), RefKind::User)?,
+        (Some(r), _) => check_reference_with(
+            src,
+            index,
+            &lay,
+            r.clone(),
+            RefKind::User,
+            opts.force_reference,
+        )?,
         (None, ReferenceSource::Dir(d)) => match choose_from_dir(src, index, &lay, d, on_event) {
             Ok(c) => c,
             Err(dir_err @ (Error::NoReference { .. } | Error::LayoutNotSupported { .. })) => {
@@ -751,7 +762,8 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
                 ..SearchOptions::default()
             };
             let found = search_references(src, index, &lay, &dirs, &opts, on_event)?;
-            let fault = crate::select::layout_fault(found.skipped().iter().map(|(_, r)| r));
+            let skipped = found.skipped();
+            let fault = crate::select::layout_fault(skipped.iter().map(|(_, r)| r));
             let (checked, chosen) = (found.checked(), found.chosen);
             match chosen {
                 Some(c) => c,
@@ -759,8 +771,18 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
                     let mut c = match choose_profile(src, index, &lay, on_event) {
                         Ok(c) => c,
                         // A clip next to the .DAT fit but its layout could not be followed:
-                        // say that, not "no built-in settings".
-                        Err(e) => return Err(fault.unwrap_or(e)),
+                        // say that, not "no built-in settings". Clips that were turned away:
+                        // say that, not "needs a healthy clip" (issue #7).
+                        Err(e) => {
+                            return Err(fault.unwrap_or(if skipped.is_empty() {
+                                e
+                            } else {
+                                Error::NoReference {
+                                    dir: dirs[0].clone(),
+                                    tried: skipped,
+                                }
+                            }));
+                        }
                     };
                     if checked > 0 {
                         c.notes.insert(
@@ -775,9 +797,14 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
                 }
             }
         }
-        (None, ReferenceSource::File(p)) => {
-            check_reference(src, index, &lay, Reference::open(p)?, RefKind::User)?
-        }
+        (None, ReferenceSource::File(p)) => check_reference_with(
+            src,
+            index,
+            &lay,
+            Reference::open(p)?,
+            RefKind::User,
+            opts.force_reference,
+        )?,
     };
     // The clip that passed the checks says the exact rate; every later step uses it.
     let found = lay.clone();
@@ -819,7 +846,7 @@ pub fn plan_repair<R: ReadAt + ?Sized>(
         let used_text = format!("{}p", layout::fps_text(used.fps()));
         match found.frame_rate_source {
             layout::RateSource::GroupSize => notes.push(format!(
-                "the .DAT does not record its frame rate in a form DATfix can measure ({} frames \
+                "the .DAT does not record its frame rate in a form FootageFix can measure ({} frames \
                  per index group fit {}); {used_text} from the chosen clip or built-in settings is used",
                 found.frames_per_group,
                 found.rate_text().unwrap_or_default()

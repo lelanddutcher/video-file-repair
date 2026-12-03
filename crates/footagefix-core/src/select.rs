@@ -119,7 +119,22 @@ pub fn video_gate<R: ReadAt + ?Sized>(
     layout: &DatLayout,
     reference: &Reference,
 ) -> std::result::Result<(VideoCodec, Vec<String>), Vec<Reason>> {
+    video_gate_with(src, index, layout, reference, false)
+}
+
+/// [`video_gate`]. With `force` ("use this clip anyway"), the frame rate, recording-mode and
+/// padding comparisons, which can be wrong about a real clip, become notes. The codec, the GOP
+/// structure and the full header check of every probed frame still apply.
+pub fn video_gate_with<R: ReadAt + ?Sized>(
+    src: &R,
+    index: &DatIndex,
+    layout: &DatLayout,
+    reference: &Reference,
+    force: bool,
+) -> std::result::Result<(VideoCodec, Vec<String>), Vec<Reason>> {
     let mut notes = Vec::new();
+    // Checks the person may override, in the order they are made.
+    let mut soft: Vec<Reason> = Vec::new();
     let no_video = || {
         vec![Reason::new(
             "The clip has no video.",
@@ -156,7 +171,7 @@ pub fn video_gate<R: ReadAt + ?Sized>(
         } else {
             layout.rate_text().unwrap_or_default()
         };
-        return Err(vec![Reason::new(
+        soft.push(Reason::overridable(
             format!(
                 "It was recorded at {} frames per second, but this .DAT was recorded at {dat_rate}.",
                 fps_text(ref_fps),
@@ -167,7 +182,7 @@ pub fn video_gate<R: ReadAt + ?Sized>(
                 layout.frames_per_group,
                 layout.rate_origin()
             ),
-        )]);
+        ));
     }
     if let Some(shapes) = &reference.repi_shapes {
         if let Some(v) = shapes.iter().find(|s| s.kind.0 == *b"vide") {
@@ -175,28 +190,39 @@ pub fn video_gate<R: ReadAt + ?Sized>(
                 && layout.frames_per_group > 0
                 && v.typical_samples != layout.frames_per_group
             {
-                return Err(vec![Reason::new(
+                soft.push(Reason::overridable(
                     "It was recorded in a different recording mode on the camera.",
                     format!(
                         "recording mode differs: the clip stores {} video frames per index \
                          group, the .DAT stores {}",
                         v.typical_samples, layout.frames_per_group
                     ),
-                )]);
+                ));
             }
             if v.align != 0 {
                 let dat_align = layout.shape(b"vide").map_or(1, |s| s.align);
                 if dat_align != v.align {
-                    return Err(vec![Reason::new(
+                    soft.push(Reason::overridable(
                         "It comes from a different camera model or recording format.",
                         format!(
                             "frame padding differs ({} vs {} bytes): another camera family",
                             v.align, dat_align
                         ),
-                    )]);
+                    ));
                 }
             }
         }
+    }
+    if !soft.is_empty() {
+        if !force {
+            return Err(vec![soft.remove(0)]);
+        }
+        notes.extend(soft.iter().map(|r| {
+            format!(
+                "the clip was used anyway, as asked, although FootageFix's check said: {}",
+                r.detail
+            )
+        }));
     }
     let ref_long = vt.has_stss || vt.has_ctts;
     let gop_reason = || {
@@ -289,6 +315,18 @@ pub fn check_reference<R: ReadAt + ?Sized>(
     reference: Reference,
     kind: RefKind,
 ) -> Result<Checked> {
+    check_reference_with(src, index, layout, reference, kind, false)
+}
+
+/// [`check_reference`]; `force` uses the clip anyway (see [`video_gate_with`]).
+pub fn check_reference_with<R: ReadAt + ?Sized>(
+    src: &R,
+    index: &DatIndex,
+    layout: &DatLayout,
+    reference: Reference,
+    kind: RefKind,
+    force: bool,
+) -> Result<Checked> {
     let label = reference.path.display().to_string();
     let name = reference
         .path
@@ -309,7 +347,7 @@ pub fn check_reference<R: ReadAt + ?Sized>(
         },
         None => incompatible(path, reasons),
     };
-    let (codec, mut notes) = match video_gate(src, index, layout, &reference) {
+    let (codec, mut notes) = match video_gate_with(src, index, layout, &reference, force) {
         Ok(x) => x,
         Err(reasons) => return Err(rejected(&reference.path, reasons)),
     };
@@ -618,18 +656,21 @@ pub fn search_references<R: ReadAt + ?Sized>(
             }
             Err(e) => {
                 let reason = match e {
-                    Error::Incompatible { reasons, .. } => Reason::new(
-                        reasons
-                            .iter()
-                            .map(|r| r.user.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                        reasons
-                            .iter()
-                            .map(|r| r.detail.as_str())
-                            .collect::<Vec<_>>()
-                            .join("; "),
-                    ),
+                    Error::Incompatible { reasons, .. } => Reason {
+                        overridable: reasons.iter().all(|r| r.overridable),
+                        ..Reason::new(
+                            reasons
+                                .iter()
+                                .map(|r| r.user.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                            reasons
+                                .iter()
+                                .map(|r| r.detail.as_str())
+                                .collect::<Vec<_>>()
+                                .join("; "),
+                        )
+                    },
                     other @ Error::LayoutNotSupported { .. } => {
                         Reason::engine(LAYOUT_NOT_FOLLOWED, other.to_string())
                     }

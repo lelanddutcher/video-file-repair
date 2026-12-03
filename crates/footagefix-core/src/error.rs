@@ -24,6 +24,17 @@ pub const LAYOUT_ISSUE_URL: &str = concat!(
     "/issues/new?template=unreadable-recording.yml"
 );
 
+/// What to do when only overridable checks turned a clip away.
+const USE_ANYWAY: &str = "If you are sure this clip was recorded on the same camera in the same \
+     mode, use it anyway: footagefix fix --reference <clip> --use-anyway. FootageFix still \
+     checks every frame against the clip, and the score drops if the sound and picture lengths \
+     disagree.";
+/// [`USE_ANYWAY`], plus a request to report the fault.
+const USE_ANYWAY_REPORT: &str = "If you are sure one of these clips was recorded on the same \
+     camera in the same mode, use it anyway: footagefix fix --reference <clip> --use-anyway. \
+     FootageFix still checks every frame against it. Please also report this (Copy details, \
+     then a GitHub issue) so FootageFix can learn this mode.";
+
 /// Why a candidate reference (a clip or a built-in profile) does not fit a `.DAT`.
 ///
 /// `user` is one plain sentence for the screen. `detail` is the technical reason.
@@ -35,6 +46,11 @@ pub struct Reason {
     /// the engine could not follow this `.DAT`'s layout. Another clip would not help.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub engine: bool,
+    /// True when the check can be wrong about a real clip (a frame rate or recording-mode
+    /// comparison) and the person may use the clip anyway. Every frame is still checked
+    /// against the clip's settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overridable: bool,
 }
 
 impl Reason {
@@ -43,6 +59,15 @@ impl Reason {
             user: user.into(),
             detail: detail.into(),
             engine: false,
+            overridable: false,
+        }
+    }
+
+    /// A reason the person may override (see [`Reason::overridable`]).
+    pub fn overridable(user: impl Into<String>, detail: impl Into<String>) -> Self {
+        Reason {
+            overridable: true,
+            ..Reason::new(user, detail)
         }
     }
 
@@ -331,9 +356,13 @@ impl Error {
                         "{} was recorded with different settings than this .DAT.",
                         file_name(path)
                     ),
-                    "Choose a clip recorded on the same camera with the same resolution, frame \
-                     rate and sound settings. Or repair without a clip: FootageFix then uses its \
-                     built-in settings.",
+                    if !reasons.is_empty() && reasons.iter().all(|r| r.overridable) {
+                        USE_ANYWAY
+                    } else {
+                        "Choose a clip recorded on the same camera with the same resolution, \
+                         frame rate and sound settings. Or repair without a clip: FootageFix then \
+                         uses its built-in settings."
+                    },
                 )
             },
             Error::NoReference { dir, tried } => UserMessage {
@@ -342,22 +371,35 @@ impl Error {
                     .take(8)
                     .map(|(p, r)| format!("{}: {}", file_name(p), r.user))
                     .collect(),
-                ..msg(
-                    "no_reference_found",
-                    "No matching clip found",
-                    if tried.is_empty() {
-                        format!("There are no .MP4 clips in {}.", dir.display())
-                    } else {
+                ..if tried.is_empty() {
+                    msg(
+                        "no_reference_found",
+                        "No matching clip found",
+                        format!("There are no .MP4 clips in {}.", dir.display()),
+                        "Choose a clip recorded on the same camera with the same resolution, \
+                         frame rate and sound settings.",
+                    )
+                } else {
+                    // The person gave clips; asking for "a healthy clip" again would be wrong.
+                    msg(
+                        "no_reference_found",
+                        "None of your clips passed FootageFix's check",
                         format!(
-                            "None of the {} clips checked in {} was recorded with the same \
-                             settings as this .DAT.",
+                            "FootageFix checked {} clip(s) in {} and turned each one away. If they \
+                             were recorded in the same mode as this .DAT, this may be a fault in \
+                             FootageFix, not in your clips.",
                             tried.len(),
                             dir.display()
-                        )
-                    },
-                    "Choose a clip recorded on the same camera with the same resolution, frame \
-                     rate and sound settings.",
-                )
+                        ),
+                        if tried.iter().any(|(_, r)| r.overridable) {
+                            USE_ANYWAY_REPORT
+                        } else {
+                            "Choose a clip recorded on the same camera with the same resolution, \
+                             frame rate and sound settings. If you are sure these clips match, \
+                             please report it (Copy details, then a GitHub issue)."
+                        },
+                    )
+                }
             },
             Error::EmptyDat { path, detail } => msg(
                 "empty_dat",
@@ -392,7 +434,7 @@ impl Error {
             ),
             Error::NoProfile { camera, .. } => msg(
                 "no_profile",
-                "FootageFix needs a healthy clip from this camera",
+                "No built-in settings fit this recording",
                 format!(
                     "FootageFix has no built-in settings for this recording ({camera}). It needs \
                      one clip that plays normally, so it can copy the settings from it."

@@ -38,6 +38,11 @@ pub struct FixArgs {
     /// Canon only: use the built-in settings, not clips next to the file.
     #[arg(long)]
     pub builtin: bool,
+    /// Canon: use the --reference clip even when the frame-rate or recording-mode check
+    /// turns it away. Use it when you know the clip was recorded in the same mode. Every
+    /// frame is still checked, and the score drops if sound and picture lengths disagree.
+    #[arg(long, requires = "reference")]
+    pub use_anyway: bool,
     /// Keep every candidate, not only the best, as <name>_repaired.<method>.MP4.
     #[arg(long)]
     pub keep_candidates: bool,
@@ -282,6 +287,7 @@ pub fn run_fix(args: &FixArgs, json: bool) -> footagefix_core::Result<bool> {
         overwrite: args.force,
         repair: RepairOptions {
             stop_on_read_error: args.stop_on_read_error,
+            force_reference: args.use_anyway,
             rotation: args.rotate,
             ..Default::default()
         },
