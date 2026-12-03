@@ -12,7 +12,11 @@
 //!   are illegal (emulation prevention), so a probe that reads 32 zero bytes there is damage.
 //! - **ProRes**: the frame header (`size`, `icpf`) is intact, and probes inside find no long
 //!   zero run.
-//! - **Other video** (AV1, VP9, ...): probes inside find no long zero run.
+//! - **H.264/HEVC without their configuration box**: probes inside find no long zero run (a
+//!   zero run is illegal in these codecs whatever the framing).
+//! - **Other video** (AV1, VP9, DNxHD/DNxHR, DV, CineForm, raw formats, ...) is not checked
+//!   here: some of these codecs pad every frame with zeros, so a zero run proves nothing. The
+//!   first-frame decode and the player probes judge them.
 //! - **AAC**: neither the first 16 bytes nor the last 8 bytes are all zero (every AAC frame
 //!   ends with a non-zero `ID_END` byte).
 //! - PCM and metadata are not checked: zeros there are silence or padding, and play.
@@ -116,9 +120,13 @@ pub struct DamagedSpan {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    Nal { hevc: bool, length_size: u8 },
+    Nal {
+        hevc: bool,
+        length_size: u8,
+    },
     ProRes,
-    OtherVideo,
+    /// H.264 or HEVC whose NAL length size is unknown: probe for zero runs only.
+    NalUnframed,
     Aac,
 }
 
@@ -134,12 +142,11 @@ fn kind_of(t: &TrackTables, trak: &Atom) -> Option<Kind> {
                 .filter(|l| matches!(l, 1 | 2 | 4));
             Some(match ls {
                 Some(length_size) => Kind::Nal { hevc, length_size },
-                None => Kind::OtherVideo,
+                None => Kind::NalUnframed,
             })
         }
         b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => Some(Kind::ProRes),
         b"mp4a" => Some(Kind::Aac),
-        _ if t.handler.0 == *b"vide" => Some(Kind::OtherVideo),
         _ => None,
     }
 }
@@ -317,7 +324,7 @@ fn check_sample<R: ReadAt + ?Sized>(
                 )
             })
         }
-        Kind::OtherVideo => {
+        Kind::NalUnframed => {
             zero_probe(c, offset + EDGE, end.saturating_sub(EDGE), stride).map(|z| {
                 format!(
                     "a run of zero bytes inside the frame ({} bytes in)",

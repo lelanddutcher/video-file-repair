@@ -50,6 +50,22 @@ pub fn sniff(head: &[u8], tail: &[u8], ext: Option<&str>) -> Option<Container> {
             Container::Matroska
         });
     }
+    // Windows Media (ASF header object GUID), Flash video, Ogg.
+    if at(
+        0,
+        &[
+            0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62,
+            0xce, 0x6c,
+        ],
+    ) {
+        return Some(Container::Asf);
+    }
+    if at(0, b"FLV\x01") {
+        return Some(Container::Flv);
+    }
+    if at(0, b"OggS") {
+        return Some(Container::Ogg);
+    }
     if at(0, b"RIFF") && at(8, b"AVI ") {
         return Some(Container::Avi);
     }
@@ -64,7 +80,7 @@ pub fn sniff(head: &[u8], tail: &[u8], ext: Option<&str>) -> Option<Container> {
     if at(4, b"RED1") || at(4, b"RED2") {
         return Some(Container::R3d);
     }
-    if is_ts(head, 188, 0) || is_ts(head, 192, 4) {
+    if ts_start(head).is_some() {
         return Some(Container::MpegTs);
     }
     if at(0, &[0, 0, 1, 0xba]) || at(0, &[0, 0, 1, 0xb3]) {
@@ -79,6 +95,13 @@ pub fn sniff(head: &[u8], tail: &[u8], ext: Option<&str>) -> Option<Container> {
 
 fn is_ts(head: &[u8], packet: usize, skip: usize) -> bool {
     (0..5).all(|i| head.get(skip + i * packet) == Some(&0x47)) && head.len() >= skip + 5 * packet
+}
+
+/// Where the first whole transport-stream packet starts: 188-byte packets, or 192-byte ones
+/// (`.m2ts`, a 4-byte time code first). A stream cut out of a longer one can start in the
+/// middle of a packet; players skip to the next sync byte, and so does this.
+fn ts_start(head: &[u8]) -> Option<usize> {
+    (0..192).find(|&k| is_ts(head, 188, k) || is_ts(head, 192, k))
 }
 
 /// Annex-B elementary stream (`00 00 00 01` + NAL header) at the start of the file.

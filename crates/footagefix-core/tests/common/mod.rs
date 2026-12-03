@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod fixtures;
+
 use footagefix_core::mp4::atom::Atom;
 use footagefix_core::mp4::tables;
 

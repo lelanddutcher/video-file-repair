@@ -720,6 +720,8 @@ mod tests {
                 first_error: None,
                 open_failed: false,
                 frames: Some(frames),
+                class: None,
+                deciding_line: None,
             }),
         }
     }

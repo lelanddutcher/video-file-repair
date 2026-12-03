@@ -456,6 +456,9 @@ fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
         Container::Avi => ("AVI", "older cameras"),
         Container::Matroska => ("MKV", "screen recorders and other apps"),
         Container::WebM => ("WebM", "web browsers and screen recorders"),
+        Container::Asf => ("Windows Media (WMV)", "Windows apps and older cameras"),
+        Container::Flv => ("Flash video (FLV)", "older web downloads"),
+        Container::Ogg => ("Ogg video", "open-source apps"),
         Container::RawH264 | Container::RawHevc => ("raw video stream", "some drones and apps"),
         _ => {
             let raw = d.mp4.as_ref().is_some_and(|m| {

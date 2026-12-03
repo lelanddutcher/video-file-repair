@@ -110,7 +110,10 @@ it lists:
   samples, units under 256 KiB are probed every 4 KiB and larger ones every 64 KiB. Above
   2 GiB, probes are at least 256 KiB apart and at most 60 000 in all, each a 32-byte read. The
   last probe of each unit sits at its end.
-- ProRes: the `size`/`icpf` frame header, then zero probes. Other video (AV1, VP9): zero probes.
+- ProRes: the `size`/`icpf` frame header, then zero probes.
+- Other video (AV1, VP9, DNxHD/DNxHR, DV, CineForm, raw formats) is not data-checked. Some of
+  these codecs pad every frame to a fixed size with zeros, so a zero run proves nothing (a
+  healthy DNxHR export was called damaged). The first-frame decode judges them.
 - AAC: the first 16 or the last 8 bytes all zero. Every AAC frame ends with a non-zero `ID_END`
   byte.
 - PCM and metadata are not checked: zeros there are silence or padding and play.
@@ -123,6 +126,21 @@ after 30 s (`DataCheck.complete` = false). Damaged samples make the verdict
 time and byte range). On the corpus's 146 healthy MP4/MOV originals it finds no damage; it finds
 the damage in 103 of 105 `zeroed_mid` copies (in the other two the zeros fall only on PCM
 samples, which play as silence).
+
+**First-frame decode** (`ffmpeg::first_frame`). For an MP4 or MOV with a complete index,
+ffmpeg decodes the first video frame. Its error lines are sorted (`ffmpeg::classify_line`):
+*cannot check* (no decoder for the codec, no reader for the container, a time limit),
+*damage* (invalid NAL units, decode errors, a cut-off file), *harmless* (time stamps, side
+data) and *unknown*. Only damage sets `first_frame_decodes = false` and so `DamagedData`.
+Cannot check and unknown leave it `None`, fill `DecodeSupport.unchecked` with the reason and add
+a note: a missing decoder says nothing about the file. Before this, every healthy Canon Cinema
+RAW Light `.CRM` file (ffmpeg has no decoder) and every VP9, DV and CineForm file under the
+app's reduced ffmpeg was "damaged data".
+
+**Containers** (`diagnose/probe.rs::sniff`). A HEIC or AVIF photo (an MP4-style box with a
+photo brand and no `moov`) is tested before the MP4 path, so it is a photo, never a video with
+a missing index. Windows Media (ASF), Flash video (FLV) and Ogg are recognised. A transport
+stream may start in the middle of a packet: the first sync byte within 192 bytes counts.
 
 `Verdict.kind`: `Healthy`, `HealthyButHard` (plays elsewhere; this computer may not decode it,
 for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `DamagedIndex`, `Empty`,
