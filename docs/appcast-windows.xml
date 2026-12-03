@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>FootageFix updates</title>
+    <link>https://github.com/lelanddutcher/video-file-repair</link>
+    <description>Updates for FootageFix</description>
+    <language>en</language>
+    <item>
+      <title>Version 0.1.0</title>
+      <pubDate>Wed, 02 Dec 2026 21:47:28 GMT</pubDate>
+      <sparkle:version>0.1.0</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:releaseNotesLink>https://github.com/lelanddutcher/video-file-repair/releases/tag/v0.1.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/lelanddutcher/video-file-repair/releases/download/v0.1.0/FootageFix_0.1.0_windows_x64-setup.exe" length="12299627" type="application/octet-stream" sparkle:os="windows" sparkle:edSignature="l64luLP1Vpm93y3ERtNW29g+yGQ6u3BLKQEYV/J1Fp9icL5V/SLXNXcI4KXFaQv1SgZgNuiJ0GbobVJLP6z1Cw==" sparkle:installerArguments="/P /R /UPDATE" />
+    </item>
+  </channel>
+</rss>
