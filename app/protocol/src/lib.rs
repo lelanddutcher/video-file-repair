@@ -484,6 +484,26 @@ pub struct FileDetail {
     /// as they are.
     #[serde(default)]
     pub copy_text: Option<String>,
+    /// One line per player family: measured on this computer, or expected from a rule.
+    #[serde(default)]
+    pub players: Vec<PlayerMark>,
+    /// Can FootageFix repair it: "notNeeded", "available", "needsClip" or "notYet".
+    #[serde(default)]
+    pub repair: Option<String>,
+}
+
+/// One player family in [`FileDetail::players`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerMark {
+    /// "QuickTime Player".
+    pub players: String,
+    /// "yes", "issues", "no" or "unknown".
+    pub plays: String,
+    /// Measured on this computer (a solid mark); otherwise expected from a rule (an outline).
+    pub measured: bool,
+    /// One sentence. A rule's always says "expected".
+    pub text: String,
 }
 
 /// A button the back-end offers for one file (see [`FileDetail::actions`]).

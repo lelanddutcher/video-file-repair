@@ -242,6 +242,26 @@ fn print_diagnosis(d: &Diagnosis) {
     if let Some(n) = &dec.hardware_note {
         println!("  hardware: {n}");
     }
+    if let Some(dc) = &d.playability.decision {
+        println!("  decision: {}", dc.line);
+    }
+    // Measured players first; a rule's sentence says "expected".
+    let mut players: Vec<_> = d
+        .playability
+        .results
+        .iter()
+        .filter(|r| {
+            r.source.is_measured()
+                || !matches!(r.plays, footagefix_core::playability::Plays::Unknown { .. })
+        })
+        .collect();
+    players.sort_by_key(|r| !r.source.is_measured());
+    for r in players {
+        println!(
+            "  player: {}",
+            footagefix_core::playability::decision::sentence_in(r, d.playability.decision.as_ref())
+        );
+    }
     if !d.advice.is_empty() {
         println!();
         for a in &d.advice {

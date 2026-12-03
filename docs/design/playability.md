@@ -136,7 +136,43 @@ adds "needs rename". It never renames the file.
 The slow-decode measurement replaces the earlier rule that read the processor name. A file is
 "healthy, hard to play" only when the decode here was measured slower than real time.
 
-## 7. Steps
+## 7. The decision
+
+`playability/decision.rs` turns the results into one decision per file. It reads two things:
+
+- **Likely players**: the families a person on this system probably uses. On macOS:
+  QuickTime Player (`apple`) and VLC (`vlc_class`). On Windows: Windows Media Player
+  (`windows_media`) and VLC.
+- **Integrity**: what FootageFix's own structure checks say: intact, minor loss, damaged, or
+  unknown (a format they do not cover).
+
+| Decision | When | Example line |
+|---|---|---|
+| Healthy | Every likely player plays it, and at least one was measured. | "Healthy. Plays in QuickTime Player and VLC." |
+| Healthy, limited | No damage. A measured player plays it; another lacks a codec, container reader or label. | "Healthy. Plays in VLC. Won't open in QuickTime Player (it refuses the HEVC label hev1)." |
+| Plays, minor fault | Integrity is minor loss, and the measured players play it to the end. | "Plays. Only the last 0.06 s of sound is missing." |
+| Needs repair | A measured player fails because of damage; or the structure found damage that the first-and-last checks did not reach; or no player can open this kind of file (no index, a Canon `.DAT`). | "Needs repair. QuickTime Player can't play it. VLC can't play it." |
+| Probably broken | The structure says damaged, but no player could be checked. | "Probably broken: the index is damaged. Not confirmed by a player." |
+| Can't check | No player could be checked, and the structure shows no damage. | "Not checked: this ffmpeg has no decoder for this video. The structure is complete." |
+
+Rules:
+
+- A codec, container or label that a player lacks never gives "needs repair". A repair cannot
+  add a codec.
+- A rule alone never gives "needs repair".
+- "Needs repair" names the players that fail.
+- **Repair ability** is a separate field in the app (`FileDetail.repair`): not needed,
+  available, needs a clip, or not yet for this format. A healthy MKV is healthy; a damaged MKV
+  needs repair, and FootageFix says it cannot repair MKV yet.
+
+The app shows the decision's line in the file list. The inspector's **Players** section lists
+each family with a mark: solid when measured on this computer, an outline when expected from a
+rule. A rule's sentence always says "expected". The CLI prints the same lines
+(`decision:` and `player:`).
+
+The measured results on the test fixtures are in `docs/testing/playability-matrix.md`.
+
+## 8. Steps
 
 | Step | Adds |
 |---|---|
@@ -145,6 +181,6 @@ The slow-decode measurement replaces the earlier rule that read the processor na
 | 3 | ffprobe stream list and first-and-last decode for every container (`vlc_class`, measured, section 5). |
 | 4 | Minor faults: a file missing under one second at its end that still plays. |
 | 5 | AVFoundation probe on macOS (`apple`, `apple_pro`, measured, section 6). |
-| 6 | The decision (healthy, healthy limited, plays with a minor fault, needs repair, cannot check) and the interface. |
+| 6 | The decision (section 7) and the interface: list lines, the Players section, repair ability. |
 | 7 | Media Foundation probe on Windows (`windows_media`, measured). |
 | 8 | The scorer uses the same results after a repair. |

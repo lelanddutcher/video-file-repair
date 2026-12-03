@@ -37,8 +37,8 @@ use std::time::{Duration, Instant};
 use footagefix_core::pipeline::LossKind;
 use job_protocol::{
     Attempt, ClipCheck, ClipSlot, DetailAction, FileDetail, FileId, FileRow, JobEvent, JobView,
-    Lost, MethodPlan, Outcome, OutputMode, Phase, RepairView, ScanView, Settings, Span, Status,
-    Track,
+    Lost, MethodPlan, Outcome, OutputMode, Phase, PlayerMark, RepairView, ScanView, Settings, Span,
+    Status, Track,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -2172,6 +2172,8 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         technical: String::new(),
         actions: Vec::new(),
         copy_text: None,
+        players: Vec::new(),
+        repair: None,
     }
 }
 
@@ -2248,13 +2250,25 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
         _ => Status::Unsupported,
     };
     f.row.line = match f.row.status {
-        Status::Unsupported => v
+        // With a decision, the headline already says why and names the players.
+        Status::Unsupported if v.decision.is_none() => v
             .unsupported
             .as_ref()
             .map(|u| u.message.clone())
             .unwrap_or_else(|| v.headline.clone()),
         _ => v.headline.clone(),
     };
+    detail.players = v
+        .players
+        .iter()
+        .map(|p| PlayerMark {
+            players: p.players.to_string(),
+            plays: p.plays.to_string(),
+            measured: p.measured,
+            text: p.text.clone(),
+        })
+        .collect();
+    detail.repair = Some(v.repair.to_string());
     detail.headline = v.headline.clone();
     detail.explanation = v.explanation.clone();
     detail.format = v.format.clone();

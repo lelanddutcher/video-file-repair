@@ -34,6 +34,7 @@ use footagefix_core::pipeline::{
     self, Applicability, AttemptState, FixOptions, FixReport, FixResult, Loss, LossKind,
     PipelineEvent, Score, StrategyId,
 };
+use footagefix_core::playability::decision::DecisionKind;
 use footagefix_core::repair::ReferenceSource;
 use footagefix_core::volume;
 use serde::Serialize;
@@ -136,6 +137,26 @@ pub struct FileDiagnosis {
     pub methods: Vec<MethodView>,
     /// The engine's own sentence and notes, for "Details".
     pub technical: String,
+    /// The decision over the likely players, when the file is a video.
+    pub decision: Option<DecisionKind>,
+    /// One line per player family.
+    pub players: Vec<PlayerLine>,
+    /// Can FootageFix repair it: "notNeeded", "available", "needsClip" or "notYet".
+    pub repair: &'static str,
+}
+
+/// One player family's line in the inspector.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerLine {
+    /// "QuickTime Player".
+    pub players: &'static str,
+    /// "yes", "issues", "no" or "unknown".
+    pub plays: &'static str,
+    /// Measured on this computer; otherwise expected from a rule.
+    pub measured: bool,
+    /// One sentence; a rule's says "expected".
+    pub text: String,
 }
 
 /// Progress of a repair.
@@ -580,9 +601,8 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
         match d.verdict.kind {
             VerdictKind::Healthy => (
                 "healthy",
-                "This file looks healthy. It should play as it is.".to_string(),
-                "Nothing needs repairing. If it still won't play, try another player, such as VLC."
-                    .to_string(),
+                "This file's structure is complete.".to_string(),
+                "Nothing needs repairing. No player was checked.".to_string(),
             ),
             VerdictKind::HealthyButHard => (
                 "healthy",
@@ -679,6 +699,55 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
         }
     };
 
+    // The decision over the likely players (`playability::decision`) leads. Only a measured
+    // failure caused by damage makes a file "needs repair"; a missing codec never does.
+    let decision = d.playability.decision.as_ref();
+    let (status, headline, explanation) = match decision {
+        Some(dec)
+            if matches!(
+                dec.kind,
+                DecisionKind::Healthy | DecisionKind::HealthyLimited | DecisionKind::MinorFault
+            ) =>
+        {
+            let explanation = match dec.kind {
+                DecisionKind::MinorFault => {
+                    "It plays as it is. Nothing needs repairing; a repair would only end the \
+                     file's index where its data ends."
+                }
+                DecisionKind::HealthyLimited => {
+                    "Nothing needs repairing. Players lists which players open it and which lack \
+                     what it needs."
+                }
+                _ => "Nothing needs repairing.",
+            };
+            ("healthy", dec.line.clone(), explanation.to_string())
+        }
+        Some(dec) if status != "healthy" => {
+            let mut line = dec.line.clone();
+            // The old headline moves into the explanation, unless it is the "can't repair"
+            // message, which the line already carries.
+            let explanation = if let Some(u) = &unsupported {
+                line.push(' ');
+                line.push_str(&u.message);
+                explanation
+            } else {
+                format!("{headline} {explanation}")
+            };
+            (status, line, explanation)
+        }
+        _ => (status, headline, explanation),
+    };
+    let players = player_lines(d);
+    let repair = if status == "healthy" {
+        "notNeeded"
+    } else if can_repair && unsupported.is_none() {
+        "available"
+    } else if clip_need == ClipNeed::Needed {
+        "needsClip"
+    } else {
+        "notYet"
+    };
+
     let mut warnings = Vec::new();
     let apac = d
         .mp4
@@ -746,7 +815,43 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
         warnings,
         methods,
         technical: technical.join("\n"),
+        decision: decision.map(|x| x.kind),
+        players,
+        repair,
     }
+}
+
+/// One player family's line for the inspector: the likely players first, then the other
+/// measured ones, then the rules ("expected"). Rules that know nothing are left out.
+fn player_lines(d: &Diagnosis) -> Vec<PlayerLine> {
+    use footagefix_core::playability::{Plays, decision};
+    let likely = decision::likely();
+    let mut rs: Vec<_> = d
+        .playability
+        .results
+        .iter()
+        .filter(|r| r.source.is_measured() || !matches!(r.plays, Plays::Unknown { .. }))
+        .collect();
+    rs.sort_by_key(|r| {
+        (
+            !likely.contains(&r.family),
+            !r.source.is_measured(),
+            r.family,
+        )
+    });
+    rs.into_iter()
+        .map(|r| PlayerLine {
+            players: r.family.players(),
+            plays: match r.plays {
+                Plays::Yes => "yes",
+                Plays::WithIssues { .. } => "issues",
+                Plays::No { .. } => "no",
+                Plays::Unknown { .. } => "unknown",
+            },
+            measured: r.source.is_measured(),
+            text: decision::sentence_in(r, d.playability.decision.as_ref()),
+        })
+        .collect()
 }
 
 /// "an" before a name read with a vowel sound ("an MXF", "an AVCHD"), else "a".
@@ -1696,7 +1801,11 @@ mod tests {
         let v = describe(&d, None);
         assert_eq!(v.status, "unsupported", "{:?} {:?}", d.container, d.verdict);
         assert!(!v.can_repair);
-        assert!(v.unsupported.unwrap().message.contains("MXF"));
+        let u = v.unsupported.unwrap();
+        assert!(u.message.contains("MXF"));
+        // The "can't repair" message is said once, not in both the line and the explanation.
+        let both = format!("{} {}", v.headline, v.explanation);
+        assert_eq!(both.matches(u.message.as_str()).count(), 1, "{both}");
     }
 
     #[test]

@@ -734,6 +734,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     {
         d.playability.set(r);
     }
+    d.playability.decision = decision_of(&d);
     d.advice = advice(&d);
     d.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(d)
@@ -1102,6 +1103,69 @@ fn estimate(d: &mut Diagnosis) {
             });
         }
     }
+}
+
+/// The decision over the likely players (`playability::decision`). `None` for files that are
+/// not video (a photo, a card image, an empty file).
+fn decision_of(d: &Diagnosis) -> Option<crate::playability::decision::Decision> {
+    use crate::playability::decision::{self, Context, Integrity};
+    use VerdictKind as K;
+    let integrity = match d.verdict.kind {
+        K::Healthy | K::HealthyButHard => Integrity::Intact,
+        K::MinorFault => Integrity::MinorLoss,
+        K::MissingIndex | K::Truncated | K::DamagedIndex | K::DamagedData => Integrity::Damaged,
+        K::Unsupported => Integrity::Unknown,
+        K::Empty | K::NotAVideo | K::CardImage => return None,
+    };
+    let no_player_opens = match (d.container, d.verdict.kind) {
+        (Container::CanonDat, _) => Some("a Canon recording file without its index".to_string()),
+        (Container::Headerless, _) => Some("the start of the file is missing".to_string()),
+        (_, K::MissingIndex) => Some("its index (moov) was never written".to_string()),
+        _ => None,
+    };
+    let finding = match d.verdict.kind {
+        K::Truncated => Some("the file ends before the data its index lists".to_string()),
+        K::DamagedIndex => Some("the index is damaged".to_string()),
+        K::DamagedData => Some("part of the recording's data is damaged".to_string()),
+        _ => None,
+    };
+    let minor = d
+        .mp4
+        .as_ref()
+        .filter(|_| d.verdict.kind == K::MinorFault)
+        .map(|m| {
+            let lost = m
+                .tracks
+                .iter()
+                .map(|t| t.seconds - t.seconds_in_file)
+                .fold(0.0_f64, f64::max);
+            let video = d
+                .video_track()
+                .is_some_and(|t| t.seconds - t.seconds_in_file > 0.001);
+            format!(
+                "only the last {} of {} is missing",
+                secs_fine(lost),
+                if video { "video and sound" } else { "sound" }
+            )
+        });
+    let unchecked = d.decode.unchecked.clone().or_else(|| {
+        d.decode
+            .ffmpeg_found
+            .then_some(())
+            .is_none()
+            .then(|| "no FFmpeg was found".to_string())
+    });
+    Some(decision::decide(
+        &d.playability,
+        &decision::likely(),
+        integrity,
+        &Context {
+            no_player_opens,
+            finding,
+            minor,
+            unchecked,
+        },
+    ))
 }
 
 /// The Apple check (`playability::apple`): AVFoundation plain and pro, in a helper process.

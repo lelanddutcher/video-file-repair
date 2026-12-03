@@ -16,6 +16,7 @@
 //! See `docs/design/playability.md`.
 
 pub mod apple;
+pub mod decision;
 pub mod rules;
 pub mod vlc;
 
@@ -217,6 +218,10 @@ pub struct FamilyResult {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Playability {
     pub results: Vec<FamilyResult>,
+    /// The decision over the likely players (`decision::decide`). `None` for files that are
+    /// not video.
+    #[serde(default, skip_serializing_if = "Option::is_none", skip_deserializing)]
+    pub decision: Option<decision::Decision>,
 }
 
 impl Playability {
@@ -342,6 +347,7 @@ fn audio_label(codec: &str) -> &str {
 pub fn from_rules(f: &Facts) -> Playability {
     let table = rules::table();
     Playability {
+        decision: None,
         results: PlayerFamily::ALL
             .iter()
             .map(|&fam| rules::evaluate(table, fam, f))
