@@ -24,6 +24,7 @@
 //! - `m5`: the M5 screens (`m5_screens`); every run also reports the camera groups and their
 //!   file counts at the end (`{"cameras": {…}}`);
 //! - `useFound`: press "Use" on every clip the search found, before the repair.
+//! - `scrollThumb`: the scrollbar thumb at rest, hovered and dragged.
 //! - `useAnyway`: after the repair, select the first file that offers "Use this clip anyway",
 //!   show it (`use-anyway`), press the button, and show the file again when its repair ends
 //!   (`use-anyway-done`).
@@ -55,6 +56,9 @@ struct JobRun {
     /// The M5 screens: strips at their own scale and to scale, the band, the wall (flat and by
     /// camera), the List with the inspector, the Settings sheet, keyboard focus.
     m5: bool,
+    /// The scrollbar thumb half-way down the list, at rest, hovered and dragged
+    /// (`thumb-rest`, `thumb-hover`, `thumb-drag`).
+    scroll_thumb: bool,
     use_found: bool,
     use_anyway: bool,
     /// A long preview session: scroll the Strips through every file, page by page, letting
@@ -338,6 +342,21 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
     }
     if run.preview_soak {
         preview_soak(store, &run).await;
+    }
+    if run.scroll_thumb {
+        if let Some(w) = store.wall.get_untracked() {
+            w.set_scroll_top((w.scroll_height() - w.client_height()) / 2);
+            store.scroll_top.set(w.scroll_top() as f64);
+        }
+        for (state, screen) in [
+            (None, "thumb-rest"),
+            (Some("hover"), "thumb-hover"),
+            (Some("drag"), "thumb-drag"),
+        ] {
+            store.thumb_demo.set(state);
+            show(store, &run, screen).await;
+        }
+        store.thumb_demo.set(None);
     }
     for (path, format) in [
         (&run.export_csv, ExportFormat::Csv),

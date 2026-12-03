@@ -99,6 +99,8 @@ pub struct Store {
     pub theme: RwSignal<Theme>,
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
+    /// The scrollbar thumb's state for screenshots (dev runs only): "hover" or "drag".
+    pub thumb_demo: RwSignal<Option<&'static str>>,
     pub notice_hidden: RwSignal<bool>,
 
     /// The list's scroll offset and viewport height, in CSS pixels.
@@ -193,6 +195,7 @@ impl Store {
             theme: RwSignal::new(theme),
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
+            thumb_demo: RwSignal::new(None),
             notice_hidden: RwSignal::new(false),
             scroll_top: RwSignal::new(0.0),
             viewport: RwSignal::new(600.0),

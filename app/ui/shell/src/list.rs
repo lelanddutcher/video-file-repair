@@ -229,21 +229,66 @@ pub(crate) fn Minimap() -> impl IntoView {
         let len = (store.viewport.get() / t * h).clamp(14.0, h);
         format!("top:{top}px;height:{len}px")
     };
-    let jump = move |ev: web_sys::MouseEvent| {
+    // Dragging the thumb: `Some(offset)` is where in the thumb (in pixels from its top) the
+    // pointer took it, so the thumb does not jump under the pointer. A press outside the thumb
+    // centres it there first. The window follows the pointer, so the drag goes on outside the
+    // strip.
+    let drag: RwSignal<Option<f64>> = RwSignal::new(None);
+    let thumb = move || {
+        let t = total().max(1.0);
+        let h = store.viewport.get_untracked() - 16.0;
+        let top = store.scroll_top.get_untracked() / t * h;
+        let len = (store.viewport.get_untracked() / t * h).clamp(14.0, h);
+        (top, len)
+    };
+    let scroll_to = move |client_y: f64, grab: f64| {
         let Some(c) = canvas.get_untracked() else {
             return;
         };
         let r = c.get_bounding_client_rect();
-        let frac = ((ev.client_y() as f64 - r.top()) / r.height()).clamp(0.0, 1.0);
+        let frac = ((client_y - grab - r.top()) / r.height()).clamp(0.0, 1.0);
         if let Some(w) = store.wall.get_untracked() {
-            let target = frac * total() - store.viewport.get_untracked() / 2.0;
-            w.set_scroll_top(target.max(0.0) as i32);
+            w.set_scroll_top((frac * total()).max(0.0) as i32);
         }
     };
+    let press = move |ev: web_sys::MouseEvent| {
+        if ev.button() != 0 {
+            return;
+        }
+        ev.prevent_default();
+        let Some(c) = canvas.get_untracked() else {
+            return;
+        };
+        let y = ev.client_y() as f64 - c.get_bounding_client_rect().top();
+        let (top, len) = thumb();
+        let grab = if y >= top && y <= top + len {
+            y - top
+        } else {
+            len / 2.0
+        };
+        drag.set(Some(grab));
+        scroll_to(ev.client_y() as f64, grab);
+    };
+    let moved = window_event_listener(leptos::ev::mousemove, move |ev| {
+        if let Some(grab) = drag.get_untracked() {
+            if ev.buttons() & 1 == 0 {
+                drag.set(None);
+            } else {
+                scroll_to(ev.client_y() as f64, grab);
+            }
+        }
+    });
+    let up = window_event_listener(leptos::ev::mouseup, move |_| drag.set(None));
+    on_cleanup(move || {
+        moved.remove();
+        up.remove();
+    });
     view! {
-        <div class="mm" style=move || if shown() { "" } else { "display:none" }
-            on:mousedown=jump
-            on:mousemove=move |ev: web_sys::MouseEvent| if ev.buttons() & 1 == 1 { jump(ev) }>
+        <div class="mm"
+            class:drag=move || drag.get().is_some() || store.thumb_demo.get() == Some("drag")
+            class:hover=move || store.thumb_demo.get() == Some("hover")
+            style=move || if shown() { "" } else { "display:none" }
+            on:mousedown=press>
             <canvas node_ref=canvas></canvas>
             <div class="vp" style=vp_style></div>
         </div>
