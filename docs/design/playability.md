@@ -25,9 +25,10 @@ play as it is". The playability model keeps the questions apart.
   `android`.
 - **Plays**: `yes`, `with_issues` (a list of issues: no sound, stops early, needs a system
   extension, not smooth, …), `no` (with a reason), or `unknown` (with why).
-- **Reason**: `damage` (the file is broken) or a compatibility reason: `codec_not_supported`,
-  `container_not_supported`, `label_not_accepted`. Only damage is about the file. No repair can
-  add a codec to a player.
+- **Reason**: `damage` (the file is broken), `unfinished` (the recording was never finished:
+  it has no index), or a compatibility reason: `codec_not_supported`,
+  `container_not_supported`, `label_not_accepted`. Only damage and `unfinished` are about the
+  file. No repair can add a codec to a player.
 - **Source**: how the result is known. `measured`: the family's own engine ran on this computer
   (with the probe, how much it decoded, the system and the probe version). `rule`: a row of the
   rule table (with the row ids, a confidence and the date the source was read).
@@ -197,6 +198,17 @@ The app shows the decision's line in the file list. The inspector's **Players** 
 each family with a mark: solid when measured on this computer, an outline when expected from a
 rule. A rule's sentence always says "expected". The CLI prints the same lines
 (`decision:` and `player:`).
+
+**Unfinished recordings.** No player opens a file without its index: a Canon `.DAT`, an MP4,
+MOV or `.insv` that was cut off before its index (moov) was written, or media data without a
+file header. For these, every family is `no` with the reason `unfinished` ("unfinished
+recording: no index"), as a rule (`unfinished.no_index`), not a measurement. A family measured
+on this computer keeps its measured "won't play". The inspector shows each one as "Won't play
+in VLC: unfinished recording: no index (expected)."
+
+**After a repair**, the app diagnoses the repaired file and the Players section shows its
+players, measured on this computer, the same way as for any file. A failed repair keeps the
+diagnosis's players.
 
 The measured results on the test fixtures are in `docs/testing/playability-matrix.md`.
 

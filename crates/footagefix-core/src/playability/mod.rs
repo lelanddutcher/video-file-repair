@@ -130,11 +130,42 @@ pub enum Reason {
     ContainerNotSupported(String),
     /// The file is fine; this player refuses its sample label (`hev1`).
     LabelNotAccepted(String),
+    /// The recording was never finished: it has no index, so no player opens it
+    /// ([`UNFINISHED`]). A repair fixes it, like damage.
+    Unfinished(String),
 }
 
 impl Reason {
     pub fn is_damage(&self) -> bool {
-        matches!(self, Reason::Damage(_))
+        matches!(self, Reason::Damage(_) | Reason::Unfinished(_))
+    }
+}
+
+/// The reason every player is given for an unfinished recording.
+pub const UNFINISHED: &str = "unfinished recording: no index";
+
+/// Marks an unfinished recording (a Canon `.DAT`, an MP4 or `.insv` whose index was never
+/// written, data without a file header): no player opens it, so every family "won't play".
+/// These are rule results, not measurements; a family measured on this computer keeps its
+/// result, unless the measurement could not tell.
+pub fn mark_unfinished(p: &mut Playability) {
+    for family in PlayerFamily::ALL {
+        let r = FamilyResult {
+            family,
+            plays: Plays::No {
+                reason: Reason::Unfinished(UNFINISHED.into()),
+            },
+            source: Source::Rule {
+                id: "unfinished.no_index".into(),
+                confidence: Confidence::Documented,
+                checked: "2026-12-03".into(),
+            },
+        };
+        match p.results.iter_mut().find(|x| x.family == family) {
+            Some(x) if x.source.is_measured() && !matches!(x.plays, Plays::Unknown { .. }) => {}
+            Some(x) => *x = r,
+            None => p.results.push(r),
+        }
     }
 }
 

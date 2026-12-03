@@ -2258,16 +2258,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
             .unwrap_or_else(|| v.headline.clone()),
         _ => v.headline.clone(),
     };
-    detail.players = v
-        .players
-        .iter()
-        .map(|p| PlayerMark {
-            players: p.players.to_string(),
-            plays: p.plays.to_string(),
-            measured: p.measured,
-            text: p.text.clone(),
-        })
-        .collect();
+    detail.players = player_marks(&v.players);
     detail.repair = Some(v.repair.to_string());
     detail.headline = v.headline.clone();
     detail.explanation = v.explanation.clone();
@@ -2304,6 +2295,19 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
     detail.technical = v.technical.clone();
     detail.log.push(format!("Diagnosis: {}", v.headline));
     detail
+}
+
+/// The inspector's player lines.
+fn player_marks(lines: &[crate::engine::general::PlayerLine]) -> Vec<PlayerMark> {
+    lines
+        .iter()
+        .map(|p| PlayerMark {
+            players: p.players.to_string(),
+            plays: p.plays.to_string(),
+            measured: p.measured,
+            text: p.text.clone(),
+        })
+        .collect()
 }
 
 /// Sets a file's row from a finished repair, and the outcome part of its detail.
@@ -2449,6 +2453,10 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
         timing: o.timing_note.clone(),
     });
     detail.technical = o.details.clone();
+    // The Players section now speaks of the repaired file, measured on this computer.
+    if o.result == "repaired" && !o.players.is_empty() {
+        detail.players = player_marks(&o.players);
+    }
     reconcile_diagnosis(o, detail);
     // Offer clips a check that can be wrong turned away, only when the result is not whole,
     // and never the clip already used anyway.
@@ -2660,6 +2668,7 @@ mod tests {
             details: String::new(),
             use_anyway: Vec::new(),
             timing_note: None,
+            players: Vec::new(),
         };
         let mut d = blank_detail(&rec(1, Status::Partly));
         d.tags = vec!["Cut off before saving".into(), "A clip helps".into()];
@@ -2815,7 +2824,53 @@ mod tests {
             details: String::new(),
             use_anyway,
             timing_note: None,
+            players: Vec::new(),
         }
+    }
+
+    /// An unfinished recording (a `.DAT`) shows every player as "won't play" (a rule) before
+    /// its repair; after it, the Players section shows the repaired file's measured players.
+    /// A failed repair keeps the diagnosis's players.
+    #[test]
+    fn players_follow_the_repaired_file() {
+        use crate::engine::general::PlayerLine;
+        let mut f = rec(0, Status::Repairing);
+        let mut d = blank_detail(&f);
+        d.players = player_marks(&[PlayerLine {
+            players: "QuickTime Player",
+            plays: "no",
+            measured: false,
+            text: "Won't play in QuickTime Player: unfinished recording: no index (expected)."
+                .into(),
+        }]);
+        let before = d.players.clone();
+        let mut o = failed_outcome(Vec::new());
+        o.players = vec![PlayerLine {
+            players: "QuickTime Player",
+            plays: "yes",
+            measured: true,
+            text: "Plays in QuickTime Player (checked here: the first and last seconds decode)."
+                .into(),
+        }];
+        apply_outcome(&mut f, &o, &mut d);
+        assert_eq!(d.players, before, "a failed repair keeps the diagnosis");
+
+        o.result = "repaired";
+        o.quality = Some(crate::engine::general::Quality {
+            level: "full",
+            label: "Fully recovered".into(),
+            note: None,
+        });
+        apply_outcome(&mut f, &o, &mut d);
+        assert_eq!(d.players.len(), 1);
+        assert_eq!(d.players[0].plays, "yes");
+        assert!(d.players[0].measured);
+        // The protocol carries them to the inspector.
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["players"][0]["plays"], "yes");
+        assert_eq!(v["players"][0]["measured"], true);
+        let back: FileDetail = serde_json::from_value(v).unwrap();
+        assert_eq!(back.players, d.players);
     }
 
     /// An estimated frame timing reaches the inspector as one sentence; a measured one does
