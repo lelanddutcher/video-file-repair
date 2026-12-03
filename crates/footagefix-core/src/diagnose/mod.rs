@@ -421,8 +421,8 @@ pub struct DiagnoseOptions {
     pub decode_check: bool,
     /// Check the data a complete index points to ([`datacheck`]).
     pub data_check: bool,
-    /// Read the file's structure only: do not look for ffmpeg, do not ask the system for the
-    /// processor name. Private diagnosis ([`private`]) uses it.
+    /// Read the file's structure only: do not look for ffmpeg. Private diagnosis ([`private`])
+    /// uses it.
     pub structure_only: bool,
 }
 

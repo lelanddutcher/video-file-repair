@@ -27,6 +27,11 @@ pub struct DiagnoseArgs {
     /// replaced. The report gives only the hash, the outcome and the numbers.
     #[arg(long, requires = "private")]
     pub repair: bool,
+    /// With --private: also hide the camera maker. Brand codes that name a maker (for
+    /// example CAEP or XAVC) are shown as "camera brand code present"; standard codes such
+    /// as isom or mp42 stay. Helpers may then need to ask which camera made the file.
+    #[arg(long, requires = "private")]
+    pub strict: bool,
 }
 
 #[derive(Args)]

@@ -303,6 +303,16 @@ footagefix --json diagnose --private ~/Desktop/broken-clips
 You can give one file or a folder. With a folder, FootageFix looks at each video file in it, the
 same files that `footagefix fix <folder>` repairs. Subfolders are not searched.
 
+Private diagnosis reads only the paths that you give. It never reads the current folder, the
+folders next to your file or the rest of the card, unless you give them. A normal repair looks
+for a healthy clip from the same camera in those places. In private mode:
+
+- When you give a folder, FootageFix can use a healthy clip in that folder (or in its
+  subfolders) for the camera's settings.
+- When you give one file, FootageFix uses only that file and its built-in camera settings.
+  To let it use a healthy clip, put the clip and the broken file in one folder and give the
+  folder.
+
 ### What the report shows
 
 - A short id for each file, for example `ee088d61`. The id is a hash of the file's path. It is
@@ -313,6 +323,10 @@ same files that `footagefix fix <folder>` repairs. Subfolders are not searched.
 - The tracks: codec code, sample counts, durations and timescales.
 - The codec settings: codec, profile, picture size, frame rate, chroma, bit depth, sample rate
   and channels.
+- The brand codes from the `ftyp` box, for example `XAVC` or `CAEP`. A brand code is a
+  four-letter code at the start of the file. Some codes name a file format (`isom`, `mp42`,
+  `qt  `). Others name a camera maker: `CAEP` is Canon, `XAVC` is Sony. The report keeps them
+  because they decide which repair method fits. To hide the maker, use `--strict` (below).
 - Where the usable data stops, as a byte offset and a percentage of the file.
 - The likely cause, in one fixed sentence.
 - Which repair methods apply.
@@ -322,7 +336,8 @@ Add `--json` to get the same report as one JSON object.
 ### What the report never shows
 
 - File names, folder names or paths.
-- Camera names, models or serial numbers.
+- Camera names, models or serial numbers. (A brand code can show the camera maker; see
+  `--strict`.)
 - Dates, times, location (GPS) or the name of the program that wrote the file.
 - Any other metadata value, and any picture or sound.
 
@@ -331,6 +346,24 @@ sound. It never runs ffmpeg or ffprobe, even when they are installed. It only re
 
 Before you share a report, read it. Make sure that it contains nothing you want to keep
 private.
+
+### Hide the camera maker: `--strict`
+
+```sh
+footagefix diagnose --private --strict CLIP0001.MP4
+```
+
+With `--strict`, the report replaces each brand code that names a camera maker with the words
+`camera brand code present`. The format codes stay, for example `isom`, `mp41`, `mp42`, `iso2`,
+`avc1`, `hvc1` and `qt  `. The text report then shows, for example:
+
+```text
+  brand: camera brand code present (compatible: camera brand code present, 'mp42', 'iso2')
+```
+
+The JSON report has `"strict": true`, and the brand fields hold the same words. The person
+who helps you may then ask which camera made the file, because the maker's code decides the
+repair method. `--strict` works only with `--private`.
 
 ### Repair as well
 
@@ -345,7 +378,9 @@ file that already exists: if the new name is taken, the report gives the error
 result.
 
 The report gives only the id, the outcome, the repair method, the score and the numbers
-(frames, seconds, tracks). It gives no names and no paths.
+(frames, seconds, tracks). It gives no names and no paths. The repair reads only the paths
+that you gave, as above. It does not check the result in QuickTime Player or Windows Media
+Player, and it does not ask the computer for its processor name.
 
 ## Recover a 0-byte or missing `.DAT`
 
