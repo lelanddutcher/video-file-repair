@@ -51,6 +51,12 @@ pub enum Container {
     MpegPs,
     Matroska,
     WebM,
+    /// Windows Media (`.wmv`, `.asf`).
+    Asf,
+    /// Flash video (`.flv`).
+    Flv,
+    /// Ogg (`.ogv`, `.ogg`).
+    Ogg,
     R3d,
     RawH264,
     RawHevc,
@@ -79,6 +85,9 @@ impl Container {
             Container::MpegPs => "MPEG program stream",
             Container::Matroska => "Matroska (MKV) video",
             Container::WebM => "WebM video",
+            Container::Asf => "Windows Media video (WMV)",
+            Container::Flv => "Flash video (FLV)",
+            Container::Ogg => "Ogg video",
             Container::R3d => "RED camera file (R3D)",
             Container::RawH264 => "raw H.264 video stream (no container)",
             Container::RawHevc => "raw HEVC video stream (no container)",
@@ -265,8 +274,12 @@ impl VideoFacts {
 pub struct DecodeSupport {
     pub ffmpeg_found: bool,
     /// ffmpeg decoded the first video frame (only checked when the index is healthy).
+    /// `None` when the check did not run or could not tell: then it says nothing about the
+    /// file.
     pub first_frame_decodes: Option<bool>,
     pub decode_error: Option<String>,
+    /// Why the first-frame check could not tell ("no decoder for vp9 in this ffmpeg").
+    pub unchecked: Option<String>,
     /// The processor, when known (`Apple M1 Pro`).
     pub machine: Option<String>,
     /// A note about hardware decoding, for example for 10-bit 4:2:2 HEVC.
@@ -489,8 +502,16 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     };
 
     let boxes = probe::top_boxes(src);
-    let iso = probe::is_iso(&boxes);
-    d.container = if iso {
+    // A HEIC or AVIF photo starts with an MP4 box too. Test its brand before the MP4 path, so
+    // a photo is never "a video whose index is missing".
+    let photo = matches!(
+        probe::sniff(&head, &tail, extension.as_deref()),
+        Some(Container::Image)
+    ) && !boxes.iter().any(|b| b.kind.0 == *b"moov");
+    let iso = probe::is_iso(&boxes) && !photo;
+    d.container = if photo {
+        Container::Image
+    } else if iso {
         Container::Mp4
     } else if let Some(c) = probe::sniff(&head, &tail, extension.as_deref()) {
         c
@@ -1074,9 +1095,43 @@ fn decode_support(d: &mut Diagnosis) {
     if !healthy_index || !d.decode.ffmpeg_found {
         return;
     }
-    if let Some(c) = crate::ffmpeg::first_frame(&d.path) {
-        d.decode.first_frame_decodes = Some(c.errors == 0 && !c.open_failed);
-        d.decode.decode_error = c.first_error;
+    use crate::ffmpeg::LineClass;
+    let Some(c) = crate::ffmpeg::first_frame(&d.path) else {
+        d.decode.unchecked = Some("the decode check did not finish".into());
+        return;
+    };
+    // Only a message that means damage can call the file damaged. A missing decoder, a
+    // container this ffmpeg cannot read, or a message nobody has sorted yet says nothing
+    // about the file.
+    match c.class {
+        Some(LineClass::Damage) => {
+            d.decode.first_frame_decodes = Some(false);
+            d.decode.decode_error = c.deciding_line.or(c.first_error);
+        }
+        Some(LineClass::CannotCheck) | Some(LineClass::Unknown) => {
+            let line = c.deciding_line.or(c.first_error).unwrap_or_default();
+            let why = match line.rsplit_once("no decoder found for: ") {
+                Some((_, codec)) if !codec.trim().is_empty() && codec.trim() != "none" => {
+                    format!("this ffmpeg has no decoder for {}", codec.trim())
+                }
+                Some(_) => "this ffmpeg has no decoder for this video".to_string(),
+                None if c.class == Some(LineClass::CannotCheck) => {
+                    "this ffmpeg cannot read this file".to_string()
+                }
+                None => format!("ffmpeg said something not yet understood: {line}"),
+            };
+            d.notes.push(format!(
+                "Not checked by decoding: {why}. That says nothing about the file."
+            ));
+            d.decode.unchecked = Some(why);
+        }
+        Some(LineClass::Harmless) | None => {
+            d.decode.first_frame_decodes = Some(!c.open_failed);
+            if c.open_failed {
+                d.decode.first_frame_decodes = None;
+                d.decode.unchecked = Some("ffmpeg stopped without saying why".into());
+            }
+        }
     }
 }
 
@@ -1184,6 +1239,16 @@ fn verdict(d: &Diagnosis) -> Verdict {
                 format!(
                     "{name} is an {}. These streams need no index: a player such as VLC opens \
                      them, and a cut-off file plays up to the cut.",
+                    d.container.describe()
+                ),
+            );
+        }
+        Container::Asf | Container::Flv | Container::Ogg => {
+            return v(
+                K::Unsupported,
+                format!(
+                    "{name} is a {}. FootageFix cannot check or repair these yet; a player \
+                     with its own decoders, such as VLC, opens them.",
                     d.container.describe()
                 ),
             );

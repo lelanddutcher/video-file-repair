@@ -205,6 +205,97 @@ pub enum DecodeCoverage {
     FirstFrame,
 }
 
+/// What one line of ffmpeg's error output means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineClass {
+    /// This ffmpeg cannot check the file: no decoder for its codec, no reader for its
+    /// container. Says nothing about the file.
+    CannotCheck,
+    /// The data is broken: a decoder met bytes that are not a valid frame, or the file ends
+    /// early.
+    Damage,
+    /// Noise that does not change what plays: time stamps, unknown side data.
+    Harmless,
+    /// Not in any list. The diagnosis treats it as "not known"; the scorer as damage.
+    Unknown,
+}
+
+/// Sorts one line of ffmpeg's `-v error` output. The lists grow as new messages are seen.
+pub fn classify_line(line: &str) -> LineClass {
+    let l = line.to_ascii_lowercase();
+    const CANNOT: [&str; 9] = [
+        "no decoder found",
+        "decoder not found",
+        "unknown decoder",
+        "codec not currently supported",
+        "unsupported codec",
+        "could not find codec parameters",
+        "function not implemented",
+        "error opening input: invalid data found when processing input",
+        "no such filter",
+    ];
+    const DAMAGE: [&str; 20] = [
+        "invalid nal unit size",
+        "error while decoding",
+        "partial file",
+        "moov atom not found",
+        "file ended prematurely",
+        "corrupt",
+        "concealing",
+        "missing picture in access unit",
+        "error splitting the input into nal units",
+        "no frame!",
+        "decode_slice_header error",
+        "non-existing pps",
+        "non-existing sps",
+        "invalid data found when processing input",
+        "stream ends prematurely",
+        "invalid sample size",
+        "packet too small",
+        "error submitting packet to decoder",
+        "invalid frame size",
+        "truncated",
+    ];
+    const HARMLESS: [&str; 6] = [
+        "non-monotonic dts",
+        "non monotonically increasing dts",
+        "timestamps are unset",
+        "unknown side data",
+        "pts has no value",
+        "invalid timestamps",
+    ];
+    // Lines that follow a "cannot check" line and only report its consequence.
+    const ECHO: [&str; 4] = [
+        "error opening output file",
+        "error opening output files",
+        "error opening input file",
+        "error opening input files",
+    ];
+    if CANNOT.iter().any(|p| l.contains(p)) {
+        LineClass::CannotCheck
+    } else if ECHO.iter().any(|p| l.contains(p)) || HARMLESS.iter().any(|p| l.contains(p)) {
+        LineClass::Harmless
+    } else if DAMAGE.iter().any(|p| l.contains(p)) {
+        LineClass::Damage
+    } else {
+        LineClass::Unknown
+    }
+}
+
+/// What a set of ffmpeg error lines says about the file, most telling first: any "cannot
+/// check" line wins (the rest echo it), then damage, then unknown, else nothing wrong.
+pub fn classify_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<LineClass> {
+    let mut worst: Option<LineClass> = None;
+    for l in lines {
+        let c = classify_line(l);
+        if rank(Some(c)) > rank(worst) {
+            worst = Some(c);
+        }
+    }
+    worst.filter(|c| *c != LineClass::Harmless)
+}
+
 /// Result of decoding a file with ffmpeg.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DecodeCheck {
@@ -217,6 +308,24 @@ pub struct DecodeCheck {
     pub open_failed: bool,
     /// Video frames ffmpeg output (full decode only).
     pub frames: Option<u64>,
+    /// What the error lines mean ([`classify_lines`]); `None` when there were none or all
+    /// were harmless.
+    pub class: Option<LineClass>,
+    /// The first line of the deciding class, for the report.
+    pub deciding_line: Option<String>,
+}
+
+fn classify_output(out: &Output) -> (Option<LineClass>, Option<String>) {
+    let text = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let class = classify_lines(lines.iter().copied());
+    let line = class.and_then(|c| {
+        lines
+            .iter()
+            .find(|l| classify_line(l) == c)
+            .map(|l| l.to_string())
+    });
+    (class, line)
 }
 
 /// The last `frame=` value of `-progress` output.
@@ -267,12 +376,15 @@ pub fn first_frame_within(path: &Path, timeout: Duration) -> Option<DecodeCheck>
     // were really read.
     let o = out.ok()?;
     let (errors, first_error) = count_errors(&o);
+    let (class, deciding_line) = classify_output(&o);
     Some(DecodeCheck {
         coverage: DecodeCoverage::FirstFrame,
         errors,
         first_error,
         open_failed: !o.status.success(),
         frames: None,
+        class,
+        deciding_line,
     })
 }
 
@@ -353,6 +465,8 @@ fn decode_check_with(
     let mut errors = 0;
     let mut first_error = None;
     let mut open_failed = false;
+    let mut class: Option<LineClass> = None;
+    let mut deciding_line = None;
     let starts = [
         duration * 0.1,
         duration * 0.5,
@@ -374,6 +488,10 @@ fn decode_check_with(
         let stopped = matches!(&out, Err(e) if e == CANCELLED);
         let c = check_from(out, DecodeCoverage::Sampled);
         errors += c.errors;
+        if rank(c.class) > rank(class) {
+            class = c.class;
+            deciding_line = c.deciding_line.clone();
+        }
         open_failed |= c.open_failed;
         if first_error.is_none() || stopped {
             first_error = c.first_error;
@@ -388,27 +506,45 @@ fn decode_check_with(
         first_error,
         open_failed,
         frames: None,
+        class,
+        deciding_line,
     })
+}
+
+/// How telling a class is: cannot check, then damage, then unknown.
+fn rank(c: Option<LineClass>) -> u8 {
+    match c {
+        Some(LineClass::CannotCheck) => 3,
+        Some(LineClass::Damage) => 2,
+        Some(LineClass::Unknown) => 1,
+        _ => 0,
+    }
 }
 
 fn check_from(out: Result<Output, String>, coverage: DecodeCoverage) -> DecodeCheck {
     match out {
         Ok(o) => {
             let (errors, first_error) = count_errors(&o);
+            let (class, deciding_line) = classify_output(&o);
             DecodeCheck {
                 coverage,
                 errors,
                 first_error,
                 open_failed: !o.status.success() && errors > 0,
                 frames: None,
+                class,
+                deciding_line,
             }
         }
+        // The check did not run to the end (a time limit, or ffmpeg did not start).
         Err(e) => DecodeCheck {
             coverage,
             errors: 1,
-            first_error: Some(e),
+            first_error: Some(e.clone()),
             open_failed: true,
             frames: None,
+            class: Some(LineClass::CannotCheck),
+            deciding_line: Some(e),
         },
     }
 }
@@ -416,6 +552,31 @@ fn check_from(out: Result<Output, String>, coverage: DecodeCoverage) -> DecodeCh
 #[cfg(test)]
 mod first_frame_tests {
     use super::*;
+
+    /// "No decoder" and "cannot open this container" are about the tool, not the file; a
+    /// broken NAL unit is damage; the echo lines that follow do not change the class.
+    #[test]
+    fn ffmpeg_messages_are_sorted_into_classes() {
+        let no_decoder = [
+            "[vist#0:0/vp9 @ 0x1] Decoding requested, but no decoder found for: vp9",
+            "Error opening output file -.",
+            "Error opening output files: Invalid argument",
+        ];
+        assert_eq!(classify_lines(no_decoder), Some(LineClass::CannotCheck));
+        let no_reader = [
+            "[in#0 @ 0x1] Error opening input: Invalid data found when processing input",
+            "Error opening input file a.mkv.",
+            "Error opening input files: Invalid data found when processing input",
+        ];
+        assert_eq!(classify_lines(no_reader), Some(LineClass::CannotCheck));
+        let broken = [
+            "[h264 @ 0x1] Invalid NAL unit size (-1728520588 > 4839).",
+            "[h264 @ 0x1] missing picture in access unit with size 4843",
+        ];
+        assert_eq!(classify_lines(broken), Some(LineClass::Damage));
+        assert_eq!(classify_lines(["[mp4 @ 0x1] Non-monotonic DTS"]), None);
+        assert_eq!(classify_lines(["something new"]), Some(LineClass::Unknown));
+    }
 
     /// A check that cannot finish in time says nothing; it never reports a decode error.
     #[test]
