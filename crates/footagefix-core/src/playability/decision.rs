@@ -135,6 +135,7 @@ fn reason_text(r: &Reason) -> String {
             "it refuses this file's HEVC label".into()
         }
         Reason::LabelNotAccepted(l) => format!("it refuses the HEVC label {}", l.trim()),
+        Reason::Unfinished(why) => why.clone(),
     }
 }
 
@@ -194,6 +195,9 @@ pub fn sentence(r: &FamilyResult) -> String {
             }
         }
         Source::Rule { .. } => match &r.plays {
+            Plays::No {
+                reason: Reason::Unfinished(why),
+            } => format!("Won't play in {p}: {why} (expected)."),
             Plays::Yes => format!("Expected to play in {p}."),
             Plays::WithIssues { issues } => format!(
                 "Expected to play in {p}, but {}.",
@@ -217,7 +221,7 @@ fn clause(r: &FamilyResult) -> String {
             issues.iter().map(issue_text).collect::<Vec<_>>().join(", ")
         ),
         Plays::No {
-            reason: Reason::Damage(_),
+            reason: Reason::Damage(_) | Reason::Unfinished(_),
         } => format!("{p} can't play it"),
         Plays::No { reason } => format!("Won't open in {p} ({})", reason_text(reason)),
         Plays::Unknown { .. } => format!("Not checked in {p}"),
@@ -639,6 +643,42 @@ mod tests {
             sentence_in(&r, Some(&healthy)),
             "Expected to play in Premiere Pro."
         );
+    }
+
+    #[test]
+    fn an_unfinished_recording_wont_play_in_any_player_as_a_rule() {
+        let mut p = Playability {
+            results: vec![
+                m(
+                    VLC,
+                    Plays::No {
+                        reason: Reason::Damage("moov atom not found".into()),
+                    },
+                ),
+                m(
+                    APPLE,
+                    Plays::Unknown {
+                        why: WhyUnknown::ToolCannotCheck("no reader".into()),
+                    },
+                ),
+            ],
+            ..Playability::default()
+        };
+        super::super::mark_unfinished(&mut p);
+        assert_eq!(p.results.len(), PlayerFamily::ALL.len());
+        // A measured "won't play" stays; a measurement that could not tell gives way.
+        assert!(p.get(VLC).unwrap().source.is_measured());
+        let apple = p.get(APPLE).unwrap();
+        assert!(!apple.source.is_measured());
+        assert_eq!(
+            sentence(apple),
+            "Won't play in QuickTime Player: unfinished recording: no index (expected)."
+        );
+        assert!(apple_is_damage(apple));
+    }
+
+    fn apple_is_damage(r: &FamilyResult) -> bool {
+        matches!(&r.plays, Plays::No { reason } if reason.is_damage())
     }
 
     #[test]

@@ -289,6 +289,9 @@ pub struct FixOutcome {
     pub use_anyway: Vec<PathBuf>,
     /// One sentence when the frame timing is estimated (every frame given the same length).
     pub timing_note: Option<String>,
+    /// The repaired file's players, measured on this computer (and the rules for the rest), as
+    /// the inspector shows them for any file. Empty when there is no repaired file.
+    pub players: Vec<PlayerLine>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -967,7 +970,18 @@ pub fn fix_file(
         return Err(AppError::cancelled());
     }
     let mut outcome = outcome(&report);
-    confirm_players(&mut outcome);
+    // The repaired file is diagnosed like any file: its players are measured on this computer.
+    let repaired = outcome.output.as_deref().and_then(|out| {
+        let opts = footagefix_core::diagnose::DiagnoseOptions {
+            data_check: false,
+            ..Default::default()
+        };
+        footagefix_core::diagnose::diagnose_with(out, &opts).ok()
+    });
+    if let Some(d) = &repaired {
+        outcome.players = player_lines(d);
+        confirm_players(&mut outcome, &d.playability.results);
+    }
     if !want_previews {
         return Ok(outcome);
     }
@@ -981,16 +995,15 @@ pub fn fix_file(
 /// "Fully recovered" needs the repaired file to play in the players this person probably uses,
 /// measured on this computer. When one of them fails, the label is "Recovered" and the note
 /// says which player and why.
-fn confirm_players(o: &mut FixOutcome) {
+fn confirm_players(o: &mut FixOutcome, results: &[footagefix_core::playability::FamilyResult]) {
     use footagefix_core::playability::{self, Plays, decision};
-    let (Some(out), Some(q)) = (o.output.clone(), o.quality.as_mut()) else {
+    let Some(q) = o.quality.as_mut() else {
         return;
     };
     if !matches!(q.level, "full" | "ends_early") {
         return;
     }
     let likely = decision::likely();
-    let results = playability::measure(&out);
     let failing = results.iter().find(|r| {
         likely.contains(&r.family)
             && r.source.is_measured()
@@ -1168,6 +1181,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 details,
                 use_anyway,
                 timing_note: None,
+                players: Vec::new(),
             };
         }
         FixResult::Failed | FixResult::Collection if r.output.is_none() => {
@@ -1240,6 +1254,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 details,
                 use_anyway,
                 timing_note: None,
+                players: Vec::new(),
             };
         }
         _ => {}
@@ -1309,6 +1324,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         details,
         use_anyway,
         timing_note,
+        players: Vec::new(),
     }
 }
 

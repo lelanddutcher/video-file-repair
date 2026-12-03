@@ -741,6 +741,9 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     {
         d.playability.set(r);
     }
+    if no_player_opens(&d).is_some() {
+        crate::playability::mark_unfinished(&mut d.playability);
+    }
     d.playability.decision = decision_of(&d);
     d.advice = advice(&d);
     d.elapsed_ms = started.elapsed().as_millis() as u64;
@@ -1112,6 +1115,22 @@ fn estimate(d: &mut Diagnosis) {
     }
 }
 
+/// Why no player can open the file, for an unfinished recording: a Canon `.DAT`, data without
+/// a file header, or a file whose index (moov) was never written (an MP4, MOV or `.insv` cut
+/// off while recording). `None` for every other file, and for files that are not video.
+fn no_player_opens(d: &Diagnosis) -> Option<String> {
+    use VerdictKind as K;
+    if matches!(d.verdict.kind, K::Empty | K::NotAVideo | K::CardImage) {
+        return None;
+    }
+    match (d.container, d.verdict.kind) {
+        (Container::CanonDat, _) => Some("a Canon recording file without its index".to_string()),
+        (Container::Headerless, _) => Some("the start of the file is missing".to_string()),
+        (_, K::MissingIndex) => Some("its index (moov) was never written".to_string()),
+        _ => None,
+    }
+}
+
 /// The decision over the likely players (`playability::decision`). `None` for files that are
 /// not video (a photo, a card image, an empty file).
 fn decision_of(d: &Diagnosis) -> Option<crate::playability::decision::Decision> {
@@ -1124,12 +1143,7 @@ fn decision_of(d: &Diagnosis) -> Option<crate::playability::decision::Decision> 
         K::Unsupported => Integrity::Unknown,
         K::Empty | K::NotAVideo | K::CardImage => return None,
     };
-    let no_player_opens = match (d.container, d.verdict.kind) {
-        (Container::CanonDat, _) => Some("a Canon recording file without its index".to_string()),
-        (Container::Headerless, _) => Some("the start of the file is missing".to_string()),
-        (_, K::MissingIndex) => Some("its index (moov) was never written".to_string()),
-        _ => None,
-    };
+    let no_player_opens = no_player_opens(d);
     let finding = match d.verdict.kind {
         K::Truncated => Some("the file ends before the data its index lists".to_string()),
         K::DamagedIndex => Some("the index is damaged".to_string()),
