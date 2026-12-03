@@ -101,6 +101,8 @@ pub struct Store {
     pub settings_open: RwSignal<bool>,
     /// The scrollbar thumb's state for screenshots (dev runs only): "hover" or "drag".
     pub thumb_demo: RwSignal<Option<&'static str>>,
+    /// Preview frames being made now (the progress bar).
+    pub preview_work: RwSignal<Option<crate::thumbs::PreviewWork>>,
     pub notice_hidden: RwSignal<bool>,
 
     /// The list's scroll offset and viewport height, in CSS pixels.
@@ -196,6 +198,7 @@ impl Store {
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
             thumb_demo: RwSignal::new(None),
+            preview_work: RwSignal::new(None),
             notice_hidden: RwSignal::new(false),
             scroll_top: RwSignal::new(0.0),
             viewport: RwSignal::new(600.0),

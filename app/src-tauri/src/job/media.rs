@@ -684,6 +684,7 @@ impl Media {
             if req.cancel.load(Ordering::Relaxed) {
                 continue;
             }
+            self.send(ThumbEvent::Working { id: req.src.id });
             let t0 = Instant::now();
             let work = self.0.cache.path(&format!(".{}-{index}.work", req.key));
             let got = extract_frames(

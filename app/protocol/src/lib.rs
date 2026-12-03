@@ -225,7 +225,8 @@ pub struct ScanView {
     pub read: u32,
     /// The walk has finished (or was cancelled).
     pub walked: bool,
-    /// The folder being walked or read now, for the footer.
+    /// While walking, the folder being walked; while reading, the file being read (its
+    /// name). For the progress bar.
     pub current: String,
 }
 
@@ -615,6 +616,10 @@ pub enum ThumbEvent {
     },
     /// No frames came out (no video, or ffmpeg failed). The row keeps its plain bar.
     None {
+        id: FileId,
+    },
+    /// A worker started making this file's frames (for the progress bar).
+    Working {
         id: FileId,
     },
 }

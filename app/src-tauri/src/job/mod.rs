@@ -822,7 +822,7 @@ impl JobHandle {
                         if let Some(f) = j.files.get(&id) {
                             let clip = j.clips.get(&f.row.camera).cloned();
                             let r = (id, f.path.clone(), clip, f.dropped, j.generation);
-                            j.current = f.row.folder.clone();
+                            j.current = f.row.name.clone();
                             break r;
                         }
                         continue;
