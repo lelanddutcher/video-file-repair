@@ -157,6 +157,14 @@ pub const RECIPES: &[Recipe] = &[
         Edit::CutAt(0.6),
     ),
     edit("complete.mp4.part", "h264_aac_faststart.mp4", Edit::None),
+    // A repaired file whose last sound packet was missing: its sound ends 0.02 s early.
+    r(
+        "short_sound.mp4",
+        &[
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "15", "-bf", "2", "-af",
+            "atrim=end=1.979", "-c:a", "aac", "-movflags", "+faststart",
+        ],
+    ),
     r(
         "hevc_hev1.mp4",
         &["-c:v", "libx265", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "-c:a", "aac"],

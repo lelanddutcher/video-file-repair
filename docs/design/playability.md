@@ -211,4 +211,4 @@ The measured results on the test fixtures are in `docs/testing/playability-matri
 | 5 | AVFoundation probe on macOS (`apple`, `apple_pro`, measured, section 6). |
 | 6 | The decision (section 8) and the interface: list lines, the Players section, repair ability. |
 | 7 | Media Foundation probe on Windows (`windows_media`, measured, section 7). |
-| 8 | The scorer uses the same results after a repair. |
+| 8 | The scorer counts classed damage with its place. "Fully recovered" needs the repaired file to play in the likely players, measured (the app; the CLI prints the player lines). |

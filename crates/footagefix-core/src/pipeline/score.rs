@@ -396,7 +396,13 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
             ));
         }
     }
-    if m.decode.as_ref().is_some_and(|d| d.open_failed) {
+    // ffmpeg could not open the candidate. A missing decoder or container reader in this
+    // ffmpeg says nothing about the candidate: that is "not checked", not a rejection.
+    let cannot_check = m
+        .decode
+        .as_ref()
+        .is_some_and(|d| d.open_failed && d.class == Some(ffmpeg::LineClass::CannotCheck));
+    if m.decode.as_ref().is_some_and(|d| d.open_failed) && !cannot_check {
         gates.push(format!(
             "ffmpeg cannot open the file: {}",
             m.decode
@@ -513,8 +519,21 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
     };
     let frames_exact = all_shown && frames_match;
 
-    // Decode errors.
+    // Decode errors: only lines that mean damage (or that nobody has sorted yet) count, with
+    // where they are. Harmless lines (time stamps, side data) do not.
     let decode_clean = match &m.decode {
+        Some(d) if cannot_check => {
+            part(
+                "decode",
+                125.0,
+                250,
+                format!(
+                    "not checked: this ffmpeg cannot read it ({})",
+                    d.deciding_line.as_deref().unwrap_or("")
+                ),
+            );
+            true
+        }
         None => {
             part(
                 "decode",
@@ -530,22 +549,47 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
                 ffmpeg::DecodeCoverage::Sampled => "sampled decode",
                 ffmpeg::DecodeCoverage::FirstFrame => "first frame",
             };
-            let pts = 250.0 * (1.0 - d.errors as f64 / 20.0);
+            // Every picture decoded and the damage sits only in the last second: the last
+            // packets (usually sound) are missing. The file plays to its end; that is an end
+            // that stops early, not damage inside the recording.
+            let at_end = d.damage > 0
+                && all_shown
+                && !d.spans.is_empty()
+                && d.spans.iter().all(|(a, _)| *a >= video_seconds - 1.5);
+            let damage = if at_end { 0 } else { d.damage };
+            let pts = 250.0 * (1.0 - damage as f64 / 20.0).max(0.0);
+            let at = d
+                .spans
+                .iter()
+                .take(3)
+                .map(|(a, b)| format!("{a:.1}–{b:.1} s"))
+                .collect::<Vec<_>>()
+                .join(", ");
             part(
                 "decode",
                 pts,
                 250,
-                if d.errors == 0 {
-                    format!("{how}: no errors")
+                if at_end {
+                    format!(
+                        "{how}: no damage; the last packets at {:.1} s are missing",
+                        d.spans[0].0 + 0.5
+                    )
+                } else if d.damage == 0 {
+                    format!("{how}: no damage")
                 } else {
                     format!(
-                        "{how}: {} error(s), first: {}",
-                        d.errors,
-                        d.first_error.as_deref().unwrap_or("")
+                        "{how}: {} damaged spot(s){}, first: {}",
+                        d.damage,
+                        if at.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" at {at}")
+                        },
+                        d.deciding_line.as_deref().unwrap_or("")
                     )
                 },
             );
-            d.errors == 0
+            damage == 0
         }
     };
 
@@ -722,6 +766,8 @@ mod tests {
                 frames: Some(frames),
                 class: None,
                 deciding_line: None,
+                damage: 0,
+                spans: Vec::new(),
             }),
         }
     }
@@ -778,9 +824,26 @@ mod tests {
     fn decode_errors_and_sync_count() {
         let mut m = clean(300);
         m.decode.as_mut().unwrap().errors = 5;
+        m.decode.as_mut().unwrap().damage = 5;
         let s = score(&m, &exp(300), None);
         assert!(!s.complete);
         assert_eq!(s.parts[2].points, 187);
+        // Harmless lines (time stamps, side data) do not count.
+        let mut m = clean(300);
+        m.decode.as_mut().unwrap().errors = 3;
+        let s = score(&m, &exp(300), None);
+        assert!(s.complete, "{:?}", s.explain);
+        assert_eq!(s.parts[2].points, 250);
+        // A candidate this ffmpeg cannot read is not checked, not rejected.
+        let mut m = clean(300);
+        let d = m.decode.as_mut().unwrap();
+        d.open_failed = true;
+        d.errors = 1;
+        d.class = Some(ffmpeg::LineClass::CannotCheck);
+        d.deciding_line = Some("Decoding requested, but no decoder found for: vp9".into());
+        let s = score(&m, &exp(300), None);
+        assert!(s.passed_gates, "{:?}", s.explain);
+        assert_eq!(s.parts[2].points, 125);
         let mut m = clean(300);
         m.tracks[1].seconds += 0.5;
         let s = score(&m, &exp(300), None);

@@ -967,6 +967,7 @@ pub fn fix_file(
         return Err(AppError::cancelled());
     }
     let mut outcome = outcome(&report);
+    confirm_players(&mut outcome);
     if !want_previews {
         return Ok(outcome);
     }
@@ -975,6 +976,40 @@ pub fn fix_file(
         outcome.previews = previews(out, secs, outcome.video_frames);
     }
     Ok(outcome)
+}
+
+/// "Fully recovered" needs the repaired file to play in the players this person probably uses,
+/// measured on this computer. When one of them fails, the label is "Recovered" and the note
+/// says which player and why.
+fn confirm_players(o: &mut FixOutcome) {
+    use footagefix_core::playability::{self, Plays, decision};
+    let (Some(out), Some(q)) = (o.output.clone(), o.quality.as_mut()) else {
+        return;
+    };
+    if !matches!(q.level, "full" | "ends_early") {
+        return;
+    }
+    let likely = decision::likely();
+    let results = playability::measure(&out);
+    let failing = results.iter().find(|r| {
+        likely.contains(&r.family)
+            && r.source.is_measured()
+            && match &r.plays {
+                Plays::No { .. } => true,
+                Plays::WithIssues { issues } => issues.iter().any(|i| {
+                    matches!(
+                        i,
+                        playability::Issue::StopsEarly { .. } | playability::Issue::Glitches { .. }
+                    )
+                }),
+                _ => false,
+            }
+    });
+    if let Some(r) = failing {
+        q.level = "mostly";
+        q.label = "Recovered".into();
+        q.note = Some(decision::sentence(r));
+    }
 }
 
 /// Turns a pipeline event into a progress update for the page.
@@ -1240,7 +1275,8 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         .map(|e| e.max(recovered + missing))
         .or(Some(recovered + missing))
         .filter(|&e| e > 0.0);
-    let decode_errors = score.and_then(|s| s.decode.as_ref()).map(|d| d.errors);
+    // Lines that mean damage; harmless lines (time stamps, side data) do not count.
+    let decode_errors = score.and_then(|s| s.decode.as_ref()).map(|d| d.damage);
     let mut q = quality(recovered, expected, &lost, &left_out, decode_errors, score);
     // A copy or download that stopped early: the camera did save the end, just not into this
     // file. Say so instead of "never saved".
