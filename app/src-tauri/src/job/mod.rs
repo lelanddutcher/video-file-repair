@@ -1516,6 +1516,7 @@ impl JobHandle {
         let mut d = persist::load_detail(&self.0.dir, id).unwrap_or_else(|| blank_detail(f));
         d.output = f.output.as_ref().map(|p| p.display().to_string());
         d.output_notice = f.output_notice.clone();
+        d.copy_text = Some(copy_text(&d));
         Some(d)
     }
 
@@ -1948,6 +1949,16 @@ fn remove_partial_output(output: &Path) {
     }
 }
 
+/// The text of "Copy details", with the home folder and all but the last folder of every path
+/// left out: people paste it into public issues.
+fn copy_text(d: &FileDetail) -> String {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok();
+    let raw = format!("{}\n\n{}\n\n{}", d.path, d.log.join("\n"), d.technical);
+    job_protocol::redact_paths(&raw, home.as_deref())
+}
+
 /// The detail of a file whose diagnosis has not been saved.
 fn blank_detail(f: &FileRec) -> FileDetail {
     FileDetail {
@@ -1966,6 +1977,8 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         outcome: None,
         log: Vec::new(),
         technical: String::new(),
+        actions: Vec::new(),
+        copy_text: None,
     }
 }
 

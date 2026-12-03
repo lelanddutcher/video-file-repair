@@ -1,6 +1,6 @@
 name: Canon .DAT not repaired
 description: A Canon .DAT that FootageFix could not repair, or a camera or mode that is not Verified yet.
-title: "[camera] <model>, <recording mode>"
+title: "[camera] "
 labels: ["camera-report"]
 body:
   - type: markdown
@@ -19,9 +19,8 @@ body:
     id: firmware
     attributes:
       label: Firmware version
+      description: Optional, but it helps.
       placeholder: "1.3.1 (Menu > Set-up > Firmware)"
-    validations:
-      required: true
   - type: textarea
     id: settings
     attributes:
@@ -34,18 +33,16 @@ body:
     id: what-happened
     attributes:
       label: What happened
-      description: How the recording was cut off, and what FootageFix showed. Paste the app's "Copy details" text or the command's output.
+      description: How the recording was cut off, and what FootageFix showed. In the app, press "Copy details" (Log tab) and paste it here; that is enough. It shortens folder paths, but read it once for names you do not want public.
       render: text
     validations:
       required: true
   - type: textarea
     id: inspect
     attributes:
-      label: Output of `footagefix inspect --json <file>.DAT`
-      description: This lists the streams and sample counts. It holds no video.
+      label: Command line only — output of `footagefix inspect --json <file>.DAT`
+      description: Not needed if you pasted the app's "Copy details" above. It lists the streams and sample counts and holds no video.
       render: json
-    validations:
-      required: true
   - type: input
     id: versions
     attributes:

@@ -462,6 +462,105 @@ pub struct FileDetail {
     pub log: Vec<String>,
     /// The engine's own words, for "Copy details".
     pub technical: String,
+    /// Extra buttons the back-end offers for this file, for example "Use this clip anyway"
+    /// after a clip check that may be wrong. Pressing one sends `job_action` with the file's id
+    /// and the action's `action`.
+    #[serde(default)]
+    pub actions: Vec<DetailAction>,
+    /// The text "Copy details" puts on the clipboard, with folder paths shortened (see
+    /// [`redact_paths`]). When it is missing the shell copies the path, log and technical text
+    /// as they are.
+    #[serde(default)]
+    pub copy_text: Option<String>,
+}
+
+/// A button the back-end offers for one file (see [`FileDetail::actions`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailAction {
+    /// What the back-end does, for example `use_clip_anyway`.
+    pub action: String,
+    /// The button's words.
+    pub label: String,
+    /// One sentence under the button: what pressing it does.
+    pub hint: String,
+}
+
+/// Shortens every file path in `text` for a public report: the home folder becomes `~`, and a
+/// longer path keeps only its last folder and the file name (`…/Video/MVI_0002.MP4`). People
+/// paste "Copy details" into public issues; their user name and client folders stay out.
+///
+/// A path starts with `/`, `~/` or a drive letter (`C:\`) after a space, a quote, a bracket or
+/// the start of a line. It runs to the end of the line, to `": "`, or to a quote or a closing
+/// bracket, so names with spaces stay whole.
+pub fn redact_paths(text: &str, home: Option<&str>) -> String {
+    let mut text = text.to_string();
+    if let Some(h) = home
+        .map(|h| h.trim_end_matches(['/', '\\']))
+        .filter(|h| h.len() > 1)
+    {
+        text = text.replace(h, "~");
+    }
+    let mut out = String::with_capacity(text.len());
+    for (n, line) in text.split('\n').enumerate() {
+        if n > 0 {
+            out.push('\n');
+        }
+        out.push_str(&redact_line(line));
+    }
+    out
+}
+
+fn redact_line(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let starts = (i == 0 || matches!(chars[i - 1], ' ' | '\t' | '"' | '\'' | '(' | '[' | '='))
+            && path_start(&chars[i..]);
+        if !starts {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() {
+            let c = chars[j];
+            if matches!(c, '"' | '\'' | ')' | ']')
+                || (c == ':' && j > i + 2 && chars.get(j + 1) == Some(&' '))
+                || (c == ';' && chars.get(j + 1) == Some(&' '))
+            {
+                break;
+            }
+            j += 1;
+        }
+        let path: String = chars[i..j].iter().collect();
+        out.push_str(&shorten(&path));
+        i = j;
+    }
+    out
+}
+
+fn path_start(rest: &[char]) -> bool {
+    match rest {
+        ['/', c, ..] => !c.is_whitespace() && *c != '/',
+        ['~', '/' | '\\', ..] => true,
+        [d, ':', '\\' | '/', ..] => d.is_ascii_alphabetic(),
+        _ => false,
+    }
+}
+
+/// `~/a/b/c.mp4` → `…/b/c.mp4`; short paths stay as they are.
+fn shorten(path: &str) -> String {
+    let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    let home = path.starts_with('~');
+    // `~` counts as a part; drive letters and the root do not need to be kept.
+    let keep = 2;
+    let named = if home { parts.len() - 1 } else { parts.len() };
+    if named <= keep {
+        return path.to_string();
+    }
+    format!("…/{}", parts[parts.len() - keep..].join("/"))
 }
 
 /// A frame from the repaired file.
@@ -582,5 +681,31 @@ mod tests {
         assert_eq!(s.repairs_at_once, 2);
         assert!(s.keep_awake && s.notify);
         assert_eq!(s.preview_cache_mb, 500);
+    }
+
+    #[test]
+    fn copy_details_keep_no_home_or_client_folders() {
+        let home = Some("/Users/alex");
+        let text = "/Users/alex/Desktop/Client_Shoot/Day2/Afternoon/Video/MVI_0001.DAT\n\
+                    Output: /Users/alex/Desktop/Client_Shoot/Day2/Video/MVI_0001_repaired (2).mp4\n\
+                    /Users/alex/Desktop/Client_Shoot/Video/MVI_0002.MP4: frame rate differs\n\
+                    the clip at 25.000p (12 frames per 0.5 s group); type mp42//mp42/mp41, 1/25000\n\
+                    no clip in C:\\Users\\alex\\Videos\\Client X\\clip.MP4 fits\n\
+                    see ~/Movies";
+        let r = redact_paths(text, home);
+        assert!(!r.contains("alex"), "{r}");
+        assert!(!r.contains("Client_Shoot"), "{r}");
+        assert!(!r.contains("Videos"), "{r}");
+        assert!(r.contains("…/Video/MVI_0001.DAT"), "{r}");
+        assert!(
+            r.contains("Output: …/Video/MVI_0001_repaired (2).mp4"),
+            "{r}"
+        );
+        assert!(
+            r.contains("…/Video/MVI_0002.MP4: frame rate differs"),
+            "{r}"
+        );
+        assert!(r.contains("mp42//mp42/mp41, 1/25000"), "{r}");
+        assert!(r.contains("see ~/Movies"), "{r}");
     }
 }
