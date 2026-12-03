@@ -16,6 +16,7 @@
 //! See `docs/design/playability.md`.
 
 pub mod rules;
+pub mod vlc;
 
 use serde::{Deserialize, Serialize};
 
@@ -284,7 +285,7 @@ impl Facts {
             .unwrap_or_default();
         let label = d.video_track().map(|t| t.codec.to_string());
         let video = label.as_deref().and_then(video_codec).map(str::to_string);
-        let audio = d
+        let audio: Vec<String> = d
             .mp4
             .as_ref()
             .map(|m| {
@@ -295,14 +296,44 @@ impl Facts {
                     .collect()
             })
             .unwrap_or_default();
-        Facts {
+        let mut f = Facts {
             container,
             video,
             label,
             chroma: d.video.as_ref().and_then(|v| v.chroma.clone()),
             bit_depth: d.video.as_ref().and_then(|v| v.bit_depth),
             audio,
+        };
+        // A container FootageFix does not parse: what ffprobe found.
+        if let Some(s) = &d.decode.streams {
+            if f.video.is_none()
+                && let Some(v) = &s.video
+            {
+                f.video = vlc::codec_of(&v.codec).map(str::to_string);
+                f.label = f.label.or_else(|| v.tag.clone());
+                f.chroma = f.chroma.or_else(|| v.chroma.clone());
+                f.bit_depth = f.bit_depth.or(v.bit_depth);
+            }
+            if f.audio.is_empty() {
+                f.audio = s.audio.iter().map(|a| audio_label(a).to_string()).collect();
+            }
         }
+        f
+    }
+}
+
+/// The sample label the rules use for an ffmpeg sound codec name.
+fn audio_label(codec: &str) -> &str {
+    match codec {
+        "aac" => "mp4a",
+        "ac3" => "ac-3",
+        "eac3" => "ec-3",
+        "opus" => "Opus",
+        "alac" => "alac",
+        "flac" => "fLaC",
+        "mp3" => ".mp3",
+        c if c.starts_with("pcm_") => "lpcm",
+        c => c,
     }
 }
 

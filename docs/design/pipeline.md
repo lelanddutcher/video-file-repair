@@ -142,6 +142,17 @@ photo brand and no `moov`) is tested before the MP4 path, so it is a photo, neve
 a missing index. Windows Media (ASF), Flash video (FLV) and Ogg are recognised. A transport
 stream may start in the middle of a packet: the first sync byte within 192 bytes counts.
 
+**Decode check for every container** (`playability/vlc.rs`). ffprobe lists the streams, then
+ffmpeg decodes the first second and the last two seconds. This runs for every container except
+Canon `.DAT`, headerless data, card images and photos. Its result is the `vlc_class` player
+family, measured (`docs/design/playability.md`). Lines that a decoder prints when it starts at a
+seek point that is not a keyframe (`ffmpeg::is_seek_noise`) are ignored in the last-seconds run.
+A file is also cut short when its header states more than it holds: more frames than decode
+(an AVI header counts every frame), or more bytes than the file has (`vlc::stated_len`: AVI,
+ASF/WMV, Matroska/WebM). For a container FootageFix cannot repair (MKV, MXF, AVI, MPEG-TS, WMV,
+FLV, Ogg), a clean result makes the file `Healthy`; damage, or a cut end, keeps it
+`Unsupported` with the reason. MP4 and MOV keep their own checks above.
+
 `Verdict.kind`: `Healthy`, `HealthyButHard` (plays elsewhere; this computer may not decode it,
 for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `DamagedIndex`, `Empty`,
 `NotAVideo`, `CardImage`, `Unsupported`.

@@ -15,6 +15,8 @@ use std::process::Command;
 /// A byte edit applied to the made file.
 #[derive(Clone, Copy, Debug)]
 pub enum Edit {
+    /// Cut at this fraction, at an odd byte (so never on a packet boundary).
+    CutAtOdd(f64),
     None,
     /// Keep this share of the file (0.0 – 1.0).
     CutAt(f64),
@@ -106,6 +108,32 @@ pub const RECIPES: &[Recipe] = &[
         ],
     ),
     edit("ts_starts_midpacket.ts", "h264_aac.ts", Edit::DropHead(100)),
+    r(
+        "h264_aac.mkv",
+        &[
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "15", "-bf", "2", "-c:a", "aac",
+        ],
+    ),
+    r("vp9_opus.webm", &["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-c:a", "libopus"]),
+    Recipe {
+        size: "1280x720",
+        ..r(
+            "mpeg2_pcm.mxf",
+            &[
+                "-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-b:v", "20M", "-r", "30000/1001",
+                "-c:a", "pcm_s16le", "-ar", "48000",
+            ],
+        )
+    },
+    r("mjpeg_pcm.avi", &["-c:v", "mjpeg", "-q:v", "5", "-c:a", "pcm_s16le"]),
+    edit("cut_mkv_70pct.mkv", "h264_aac.mkv", Edit::CutAt(0.7)),
+    edit("cut_webm_70pct.webm", "vp9_opus.webm", Edit::CutAt(0.7)),
+    edit("cut_mxf_70pct.mxf", "mpeg2_pcm.mxf", Edit::CutAt(0.7)),
+    edit("cut_avi_70pct.avi", "mjpeg_pcm.avi", Edit::CutAt(0.7)),
+    // A copy that stops mid-packet. A cut on a packet boundary is a valid, shorter stream.
+    edit("cut_ts_70pct.ts", "h264_aac.ts", Edit::CutAtOdd(0.7)),
+    edit("cut_flv_70pct.flv", "h264_aac.flv", Edit::CutAt(0.7)),
+    edit("cut_wmv_70pct.wmv", "wmv2_wma.wmv", Edit::CutAt(0.7)),
     edit(
         "damaged_zeroed_middle.mp4",
         "h264_aac_faststart.mp4",
@@ -252,6 +280,10 @@ fn boxes(b: &[u8]) -> Vec<([u8; 4], usize, usize, usize)> {
 pub fn apply(mut b: Vec<u8>, e: Edit) -> Vec<u8> {
     match e {
         Edit::None => b,
+        Edit::CutAtOdd(f) => {
+            b.truncate((b.len() as f64 * f) as usize | 1);
+            b
+        }
         Edit::CutAt(f) => {
             b.truncate((b.len() as f64 * f) as usize);
             b

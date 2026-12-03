@@ -23,9 +23,15 @@ fn every_result_in_a_serialized_diagnosis_has_a_source() {
         assert!(kind == "rule" || kind == "measured", "{r}");
     }
     // A plain H.264 + AAC MP4: every documented player family is expected to play it.
+    let chrome = d.playability.get(PlayerFamily::Chromium).unwrap();
+    assert_eq!(chrome.plays, Plays::Yes);
+    assert!(
+        !chrome.source.is_measured(),
+        "a rule is never a measurement"
+    );
+    // The VLC-class result is measured with ffmpeg when there is one.
     let vlc = d.playability.get(PlayerFamily::VlcClass).unwrap();
     assert_eq!(vlc.plays, Plays::Yes);
-    assert!(!vlc.source.is_measured(), "a rule is never a measurement");
 }
 
 #[test]

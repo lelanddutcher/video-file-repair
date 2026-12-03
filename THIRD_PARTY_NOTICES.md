@@ -32,13 +32,18 @@ below).
 --disable-shared --enable-static --enable-libdav1d
 --enable-protocol=file,pipe
 --enable-demuxer=mov,mxf,h264,hevc,obu,aac,ac3,eac3,mp3,wav
+--enable-demuxer=matroska,avi,mpegts,mpegps,mpegvideo,asf,flv,ogg,dv,m4v,h263,ivf
 --enable-muxer=null,image2pipe
 --enable-encoder=wrapped_avframe,pcm_s16le,mjpeg
 --enable-decoder=h264,hevc,prores,libdav1d,mpeg2video,mpeg4,mjpeg,dnxhd
+--enable-decoder=vp8,vp9,dvvideo,cfhd,mpeg1video,h263,flv,theora,vc1,wmv1,wmv2,wmv3
+--enable-decoder=msmpeg4v1,msmpeg4v2,msmpeg4v3
 --enable-decoder=aac,ac3,eac3,opus,mp3,alac,flac
+--enable-decoder=vorbis,mp1,mp2,wmav1,wmav2,amrnb,amrwb,pcm_dvd,pcm_bluray
 --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be
 --enable-decoder=pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,pcm_alaw,pcm_mulaw,pcm_u8,pcm_s8
 --enable-parser=h264,hevc,av1,aac,ac3,opus,mpegaudio,mpegvideo,mpeg4video,mjpeg,dnxhd,prores
+--enable-parser=vp8,vp9,vc1,h263,flac,vorbis
 --enable-filter=null,anull,format,aformat,aresample,scale,trim,atrim
 ```
 

@@ -142,6 +142,16 @@ check_sidecars() { # target dir: the checks ffmpeg.yml ran
     if "$d/ffmpeg-$t" -hide_banner -buildconf | grep -E -- '--enable-(gpl|nonfree)'; then
       die "GPL or non-free component in the ffmpeg build"
     fi
+    # The VLC-class check reads every container FootageFix recognises (docs/design/playability.md).
+    local x
+    for x in mov mxf matroska avi mpegts asf flv ogg; do
+      "$d/ffmpeg-$t" -hide_banner -demuxers | awk '{print $2}' | tr ',' '\n' | grep -qx "$x" ||
+        die "ffmpeg cannot read $x"
+    done
+    for x in h264 hevc prores dnxhd vp9 libdav1d mpeg2video dvvideo wmv2 mjpeg aac pcm_s24le; do
+      "$d/ffmpeg-$t" -hide_banner -decoders | awk '{print $2}' | grep -qx "$x" ||
+        die "ffmpeg cannot decode $x"
+    done
   fi
 }
 

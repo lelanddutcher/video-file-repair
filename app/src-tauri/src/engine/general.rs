@@ -537,7 +537,13 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
         ClipNeed::No => None,
     };
 
-    let unsupported = unsupported_format(d).map(|(fmt_name, used_by)| Unsupported {
+    // A healthy file is healthy in any container; "can't repair" is only news when it is not.
+    let unsupported = if d.is_healthy() {
+        None
+    } else {
+        unsupported_format(d)
+    };
+    let unsupported = unsupported.map(|(fmt_name, used_by)| Unsupported {
         message: if used_by == "this file" {
             format!("FootageFix can't repair this kind of file ({fmt_name}) yet.")
         } else {

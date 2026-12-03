@@ -280,6 +280,11 @@ pub struct DecodeSupport {
     pub decode_error: Option<String>,
     /// Why the first-frame check could not tell ("no decoder for vp9 in this ffmpeg").
     pub unchecked: Option<String>,
+    /// The "VLC and similar players" check (`playability::vlc`): streams, then a decode of
+    /// the first second and the last two seconds. Runs for every video container.
+    pub vlc: Option<crate::playability::FamilyResult>,
+    /// The streams ffprobe found.
+    pub streams: Option<crate::playability::vlc::Streams>,
     /// The processor, when known (`Apple M1 Pro`).
     pub machine: Option<String>,
     /// A note about hardware decoding, for example for 10-bit 4:2:2 HEVC.
@@ -680,6 +685,9 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     }
     d.verdict = verdict(&d);
     d.playability = crate::playability::from_rules(&crate::playability::Facts::of(&d));
+    if let Some(r) = d.decode.vlc.clone() {
+        d.playability.set(r);
+    }
     d.advice = advice(&d);
     d.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(d)
@@ -1091,6 +1099,7 @@ fn hardware_note(d: &mut Diagnosis) {
 
 fn decode_support(d: &mut Diagnosis) {
     hardware_note(d);
+    vlc_check(d);
     let healthy_index = d.mp4.as_ref().is_some_and(|m| {
         m.moov == MoovState::Present
             && m.samples_past_end == 0
@@ -1140,6 +1149,88 @@ fn decode_support(d: &mut Diagnosis) {
     }
 }
 
+/// Containers the "VLC-class" check reads. A Canon `.DAT`, a file without a header and a card
+/// image have nothing a player can open; photos and empty files are not video.
+fn vlc_checks(c: Container) -> bool {
+    !matches!(
+        c,
+        Container::CanonDat
+            | Container::Headerless
+            | Container::CardImage
+            | Container::Image
+            | Container::Empty
+    )
+}
+
+fn vlc_check(d: &mut Diagnosis) {
+    if !d.decode.ffmpeg_found || !vlc_checks(d.container) {
+        return;
+    }
+    if let Some(c) = crate::playability::vlc::check(&d.path) {
+        d.decode.streams = match &c.streams {
+            Some(Ok(s)) => Some(s.clone()),
+            _ => None,
+        };
+        d.decode.vlc = Some(c.result());
+    }
+}
+
+/// The verdict of a container FootageFix cannot repair, from the "VLC-class" check. `None`
+/// when the check did not decide (no ffmpeg, no decoder, an unknown message): then the
+/// container's own message stands.
+fn checked_container_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
+    use crate::playability::{Plays, Reason};
+    use VerdictKind as K;
+    if matches!(
+        d.container,
+        Container::Mp4 | Container::Mov | Container::FragmentedMp4
+    ) || !vlc_checks(d.container)
+    {
+        return None;
+    }
+    let what = match (d.container, &d.decode.streams) {
+        (Container::Unknown, Some(s)) => format!("a video ({} format)", s.format),
+        (c, _) => format!("{} {}", article(c.describe()), c.describe()),
+    };
+    let r = d.decode.vlc.as_ref()?;
+    let v = |kind, message: String| Some(Verdict { kind, message });
+    match &r.plays {
+        Plays::Yes => v(
+            K::Healthy,
+            format!(
+                "{name} is {what}. Its first and last seconds decode cleanly with FFmpeg's \
+                 decoders, which VLC also uses. It needs no repair."
+            ),
+        ),
+        Plays::No {
+            reason: Reason::Damage(e),
+        } => v(
+            K::Unsupported,
+            format!(
+                "{name} is {what}, and its start does not decode ({e}). FootageFix cannot repair \
+                 these files yet."
+            ),
+        ),
+        Plays::WithIssues { .. } => v(
+            K::Unsupported,
+            format!(
+                "{name} is {what}. Its start decodes, but its end does not decode cleanly: the \
+                 file may be cut short. FootageFix cannot repair these files yet."
+            ),
+        ),
+        _ => None,
+    }
+}
+
+fn article(word: &str) -> &'static str {
+    match word.chars().next().map(|c| c.to_ascii_lowercase()) {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        // "an MXF video", "an MPEG transport stream", "an R3D file"
+        Some('m' | 'f') if word.chars().nth(1).is_some_and(|c| c.is_ascii_uppercase()) => "an",
+        _ => "a",
+    }
+}
+
 fn secs(s: f64) -> String {
     if s >= 3600.0 {
         format!(
@@ -1182,6 +1273,9 @@ fn verdict(d: &Diagnosis) -> Verdict {
                  with `footagefix fix <card image>`."
             ),
         );
+    }
+    if let Some(v) = checked_container_verdict(d, &name) {
+        return v;
     }
     match d.container {
         Container::Empty => {

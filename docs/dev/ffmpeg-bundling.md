@@ -49,9 +49,15 @@ users are expected to install ffmpeg themselves.
 - The build is **decode-only**. `--disable-everything` turns off every component. The script then
   turns on only what the checks use:
   - file and pipe input/output;
-  - the MP4/MOV and MXF demuxers, and raw video and audio streams;
+  - the MP4/MOV and MXF demuxers, raw video and audio streams, and the readers of the other
+    containers people drop: Matroska and WebM, AVI, MPEG transport and program streams, Windows
+    Media (ASF), FLV, Ogg and DV;
   - decoders for the formats FootageFix repairs: H.264, HEVC, ProRes, AV1, MPEG-2, MPEG-4, MJPEG,
     DNxHD, AAC, AC-3, E-AC-3, Opus, MP3, ALAC, FLAC and PCM;
+  - FFmpeg's own decoders for the other codecs a "VLC-class" check must read (playability
+    design, step 3): VP8, VP9, DV, CineForm, MPEG-1, H.263, Theora, VC-1, Windows Media Video and
+    Audio, Vorbis, MP1, MP2 and AMR. All are FFmpeg's own LGPL code, so the duties below do not
+    change. They add a few megabytes;
   - the `null` output, and the two encoders it needs (`wrapped_avframe`, `pcm_s16le`);
   - the JPEG encoder (`mjpeg`) and the `image2pipe` output, for the two preview frames the
     result screen shows (`ffmpeg -ss <t> -i out.mp4 -frames:v 1 -c:v mjpeg -f image2pipe -`).
