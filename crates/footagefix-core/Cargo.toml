@@ -17,6 +17,15 @@ memchr = "2"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The Apple check (`playability/apple.rs`): AVFoundation in a helper process.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", features = ["exception"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSArray", "NSError", "NSDictionary", "NSValue", "NSEnumerator", "NSAutoreleasePool"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat", "objc2-core-media"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMTimeRange", "CMFormatDescription", "CMBase", "CMSampleBuffer"] }
+objc2-media-toolbox = { version = "0.3", default-features = false, features = ["std", "MTProfessionalVideoWorkflow"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTProfessionalVideoWorkflow", "VTUtilities", "VTDecompressionSession", "objc2-core-media"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 

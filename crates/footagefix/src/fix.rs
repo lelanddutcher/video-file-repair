@@ -240,12 +240,7 @@ fn print_diagnosis(d: &Diagnosis) {
         (true, None) => {}
     }
     if let Some(n) = &dec.hardware_note {
-        println!(
-            "  hardware: {n}{}",
-            dec.machine
-                .as_ref()
-                .map_or(String::new(), |m| format!(" This computer: {m}."))
-        );
+        println!("  hardware: {n}");
     }
     if !d.advice.is_empty() {
         println!();

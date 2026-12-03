@@ -145,6 +145,10 @@ enum ProfilesAction {
 }
 
 fn main() -> ExitCode {
+    // This program also serves as the Apple check's helper (`playability::apple`).
+    if footagefix_core::playability::apple::serve_if_asked() {
+        return ExitCode::SUCCESS;
+    }
     let cli = Cli::parse();
     let json = cli.json;
     // Messages name the format of the file the user gave (MP4, MOV), not ".DAT".

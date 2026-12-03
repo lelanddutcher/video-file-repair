@@ -97,7 +97,46 @@ It is not proof that VLC plays the file. VLC's own readers for MP4, MKV and tran
 differ from ffmpeg's. The app's bundled ffmpeg reads MKV, WebM, AVI, MPEG-TS, MPEG-PS, ASF/WMV,
 FLV, Ogg and DV as well as MP4, MOV and MXF; the release script checks that it does.
 
-## 6. Steps
+## 6. The Apple check (macOS)
+
+AVFoundation is the system library that QuickTime Player, Finder, Photos and Final Cut Pro
+use. FootageFix asks it directly (`playability/apple.rs`), in two modes:
+
+- **plain** (`apple`): AVFoundation as any app gets it.
+- **pro** (`apple_pro`): after the calls that add the professional format readers (MXF) and
+  decoders (DNxHD, DNxHR, camera codecs, VP9, AV1). Final Cut Pro makes these calls.
+
+For each mode, AVFoundation opens the file, lists its tracks and decodes the first and the last
+second of the video and the sound. It runs in a helper process: the program starts itself
+again with the argument `__footagefix_avprobe plain|pro`. A malformed file can crash or hang a
+system decoder. The helper is killed after 30 seconds, and a helper that dies gives
+"unknown". One helper serves many files.
+
+An AVFoundation failure is damage only when ffmpeg agrees:
+
+| AVFoundation | ffmpeg | Result |
+|---|---|---|
+| Opens; start and end decode | any | yes |
+| Cannot open | damage at the start | no: damage |
+| Cannot open | decodes | no: container not supported |
+| Opens; lists no video track | any | with issues: no picture |
+| Track not decodable, label `hev1` | decodes | no: label not accepted |
+| Track not decodable | decodes | no: codec not supported |
+| Start does not decode | damage at the start | no: damage |
+| Start does not decode | decodes | unknown |
+| End does not decode | damage at the end | with issues: stops early |
+| End does not decode | decodes | unknown |
+| A sound track not decodable | any | adds: no sound |
+| The first second took longer than a second to decode | any | adds: may not play smoothly |
+
+AVFoundation picks its reader by the file's extension. A complete MP4 named `clip.mp4.part`
+does not open. The check then opens it through a link named `.mp4` in a temporary folder and
+adds "needs rename". It never renames the file.
+
+The slow-decode measurement replaces the earlier rule that read the processor name. A file is
+"healthy, hard to play" only when the decode here was measured slower than real time.
+
+## 7. Steps
 
 | Step | Adds |
 |---|---|
@@ -105,7 +144,7 @@ FLV, Ogg and DV as well as MP4, MOV and MXF; the release script checks that it d
 | 2 | This model and the rule table. No interface change. |
 | 3 | ffprobe stream list and first-and-last decode for every container (`vlc_class`, measured, section 5). |
 | 4 | Minor faults: a file missing under one second at its end that still plays. |
-| 5 | AVFoundation probe on macOS (`apple`, `apple_pro`, measured). |
+| 5 | AVFoundation probe on macOS (`apple`, `apple_pro`, measured, section 6). |
 | 6 | The decision (healthy, healthy limited, plays with a minor fault, needs repair, cannot check) and the interface. |
 | 7 | Media Foundation probe on Windows (`windows_media`, measured). |
 | 8 | The scorer uses the same results after a repair. |
