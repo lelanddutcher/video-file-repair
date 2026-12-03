@@ -134,10 +134,10 @@ pub fn result(
     vlc: Option<&FamilyResult>,
     rename_to: Option<&str>,
 ) -> FamilyResult {
-    let probe = if family == PlayerFamily::ApplePro {
-        Probe::AvFoundationPro
-    } else {
-        Probe::AvFoundation
+    let probe = match family {
+        PlayerFamily::ApplePro => Probe::AvFoundationPro,
+        PlayerFamily::WindowsMedia => Probe::MediaFoundation,
+        _ => Probe::AvFoundation,
     };
     let out = |plays, coverage| FamilyResult {
         family,
@@ -177,6 +177,14 @@ pub fn result(
             Ffmpeg::DamageAtStart => no(Reason::Damage(format!("{} does not decode", v.codec))),
             _ if matches!(v.codec.as_str(), "hev1" | "dvhe") => {
                 no(Reason::LabelNotAccepted(v.codec.clone()))
+            }
+            // Windows decodes these once a free or paid Store extension is installed.
+            _ if family == PlayerFamily::WindowsMedia
+                && let Some(name) = windows_extension(&v.codec) =>
+            {
+                Plays::WithIssues {
+                    issues: vec![Issue::NeedsExtension { name: name.into() }],
+                }
             }
             _ => no(Reason::CodecNotSupported(v.codec.clone())),
         };
@@ -240,6 +248,16 @@ pub fn result(
     out(plays, Coverage::FirstAndLast)
 }
 
+/// The Windows Store extension that adds a decoder for a Media Foundation subtype.
+fn windows_extension(codec: &str) -> Option<&'static str> {
+    match codec {
+        "HEVC" | "hvc1" | "hev1" => Some("HEVC Video Extensions"),
+        "AV01" | "av01" => Some("AV1 Video Extension"),
+        "VP90" | "vp09" => Some("VP9 Video Extensions"),
+        _ => None,
+    }
+}
+
 /// The program that serves as the helper. Set by [`serve_if_asked`] (or [`set_helper`]).
 static HELPER: OnceLock<PathBuf> = OnceLock::new();
 
@@ -254,8 +272,12 @@ pub fn set_helper(program: PathBuf) {
 pub fn serve_if_asked() -> bool {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some(SERVE_ARG) {
-        let pro = args.next().as_deref() == Some("pro");
-        serve(pro);
+        let mode = match args.next().as_deref() {
+            Some("pro") => Mode::Pro,
+            Some("mf") => Mode::MediaFoundation,
+            _ => Mode::Plain,
+        };
+        serve(mode);
         return true;
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -269,23 +291,43 @@ struct Ask {
     path: PathBuf,
 }
 
+/// The system engine a helper asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// AVFoundation as any app gets it (macOS).
+    Plain,
+    /// AVFoundation with the professional readers and decoders (macOS).
+    Pro,
+    /// Media Foundation (Windows; `super::media_foundation`).
+    MediaFoundation,
+}
+
+impl Mode {
+    fn arg(self) -> &'static str {
+        match self {
+            Mode::Plain => "plain",
+            Mode::Pro => "pro",
+            Mode::MediaFoundation => "mf",
+        }
+    }
+}
+
 /// The helper's loop: one [`Ask`] line in, one [`Report`] line out.
-fn serve(pro: bool) {
+fn serve(mode: Mode) {
     use std::io::{BufRead, Write};
     #[cfg(target_os = "macos")]
-    engine::register(pro);
-    #[cfg(not(target_os = "macos"))]
-    let _ = pro;
+    engine::register(mode == Mode::Pro);
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         let report = match serde_json::from_str::<Ask>(&line) {
             #[cfg(target_os = "macos")]
-            Ok(a) => engine::probe(&a.path),
-            #[cfg(not(target_os = "macos"))]
+            Ok(a) if mode != Mode::MediaFoundation => engine::probe(&a.path),
+            #[cfg(windows)]
+            Ok(a) if mode == Mode::MediaFoundation => super::media_foundation::probe(&a.path),
             Ok(_) => Report {
-                error: Some("AVFoundation exists only on macOS".into()),
+                error: Some("this system has no such engine".into()),
                 ..Report::default()
             },
             Err(e) => Report {
@@ -311,11 +353,11 @@ struct Helper {
 }
 
 impl Helper {
-    fn start(program: &Path, pro: bool) -> Result<Helper, String> {
+    fn start(program: &Path, mode: Mode) -> Result<Helper, String> {
         use std::io::BufRead;
         use std::process::{Command, Stdio};
         let mut child = Command::new(program)
-            .args([SERVE_ARG, if pro { "pro" } else { "plain" }])
+            .args([SERVE_ARG, mode.arg()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -365,18 +407,23 @@ impl Drop for Helper {
     }
 }
 
-/// Idle helpers, per mode (`[plain, pro]`). A diagnosis takes one, or starts one when none is
-/// idle, and gives it back after a good answer. A helper that failed is dropped (killed).
-static IDLE: Mutex<[Vec<Helper>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
+/// Idle helpers, per mode. A diagnosis takes one, or starts one when none is idle, and gives
+/// it back after a good answer. A helper that failed is dropped (killed).
+static IDLE: Mutex<[Vec<Helper>; 3]> = Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
+
+/// Whether a helper program is known (set by [`serve_if_asked`] or [`set_helper`]).
+pub fn helper_known() -> bool {
+    HELPER.get().is_some()
+}
 
 /// Asks the helper of one mode about one file. `None` when no helper program is known.
-pub fn ask(path: &Path, pro: bool) -> Option<Result<Report, String>> {
+pub fn ask(path: &Path, mode: Mode) -> Option<Result<Report, String>> {
     let program = HELPER.get()?;
-    let slot = pro as usize;
+    let slot = mode as usize;
     let idle = IDLE.lock().ok().and_then(|mut i| i[slot].pop());
     let mut h = match idle {
         Some(h) => h,
-        None => match Helper::start(program, pro) {
+        None => match Helper::start(program, mode) {
             Ok(h) => h,
             Err(e) => return Some(Err(e)),
         },
@@ -412,8 +459,8 @@ pub fn check(
     let link = rename_to.and_then(|ext| Link::new(path, ext).ok());
     let target = link.as_ref().map_or(path, |l| l.path.as_path());
     let renamed = link.as_ref().and(rename_to);
-    let plain = ask(target, false)?;
-    let pro = ask(target, true)?;
+    let plain = ask(target, Mode::Plain)?;
+    let pro = ask(target, Mode::Pro)?;
     Some([
         result(PlayerFamily::Apple, &plain, vlc, renamed),
         result(PlayerFamily::ApplePro, &pro, vlc, renamed),
