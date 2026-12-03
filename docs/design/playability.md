@@ -73,13 +73,37 @@ same conditions disagree, and that a rule never reports damage.
 - A measured result needs a probe. The probes come in later steps: ffmpeg as the `vlc_class`
   check, AVFoundation on macOS, Media Foundation on Windows.
 
-## 5. Steps
+## 5. The VLC-class check
+
+VLC, mpv, IINA and most media-server apps decode with ffmpeg's decoders. So FootageFix
+measures the `vlc_class` family with ffmpeg (`playability/vlc.rs`):
+
+1. ffprobe lists the streams: codec, sample label, chroma, bit depth, sound codecs, and the
+   length the header states.
+2. ffmpeg decodes the first second, then the last two seconds.
+3. The error lines are sorted (cannot check, damage, harmless, unknown). In the last-seconds
+   run, lines about missing reference frames after a seek are ignored.
+
+| Found | `vlc_class` |
+|---|---|
+| No video stream | with issues: no picture |
+| The start cannot be checked (no decoder or reader) | unknown: tool cannot check |
+| Damage at the start, or no picture decodes | no: damage |
+| Damage at the end | with issues: glitches |
+| The header states more frames or bytes than there are | with issues: stops early |
+| Clean | yes |
+
+It is not proof that VLC plays the file. VLC's own readers for MP4, MKV and transport streams
+differ from ffmpeg's. The app's bundled ffmpeg reads MKV, WebM, AVI, MPEG-TS, MPEG-PS, ASF/WMV,
+FLV, Ogg and DV as well as MP4, MOV and MXF; the release script checks that it does.
+
+## 6. Steps
 
 | Step | Adds |
 |---|---|
 | 1 | ffmpeg failures sorted into cannot check, damage, harmless, unknown. Only damage makes a file damaged. |
 | 2 | This model and the rule table. No interface change. |
-| 3 | ffprobe stream list and sampled decode for every container (`vlc_class`, measured). |
+| 3 | ffprobe stream list and first-and-last decode for every container (`vlc_class`, measured, section 5). |
 | 4 | Minor faults: a file missing under one second at its end that still plays. |
 | 5 | AVFoundation probe on macOS (`apple`, `apple_pro`, measured). |
 | 6 | The decision (healthy, healthy limited, plays with a minor fault, needs repair, cannot check) and the interface. |

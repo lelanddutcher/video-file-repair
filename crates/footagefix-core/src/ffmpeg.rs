@@ -235,7 +235,7 @@ pub fn classify_line(line: &str) -> LineClass {
         "error opening input: invalid data found when processing input",
         "no such filter",
     ];
-    const DAMAGE: [&str; 20] = [
+    const DAMAGE: [&str; 23] = [
         "invalid nal unit size",
         "error while decoding",
         "partial file",
@@ -256,6 +256,10 @@ pub fn classify_line(line: &str) -> LineClass {
         "error submitting packet to decoder",
         "invalid frame size",
         "truncated",
+        "damaged",
+        "mvs not available",
+        // Windows Media and other MPEG-4 family decoders: "Error at MB: 313".
+        "error at mb",
     ];
     const HARMLESS: [&str; 6] = [
         "non-monotonic dts",
@@ -281,6 +285,31 @@ pub fn classify_line(line: &str) -> LineClass {
     } else {
         LineClass::Unknown
     }
+}
+
+/// Messages a decoder prints when it starts at a seek point that is not a keyframe: it lacks
+/// the frames the first pictures refer to. They are expected at the start of a decode that
+/// seeks (the last-seconds check) in a stream without a keyframe index, and say nothing about
+/// the file there.
+pub fn is_seek_noise(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    [
+        "co located pocs unavailable",
+        "mmco: unref short failure",
+        "reference picture missing",
+        "missing reference picture",
+        "could not find ref with poc",
+        "error constructing the frame rps",
+        // H.264 before the next parameter sets arrive.
+        "non-existing pps",
+        "sps_id",
+        "no frame!",
+        "decode_slice_header error",
+        // Sound: a seek can land inside an Opus packet.
+        "error parsing opus packet header",
+    ]
+    .iter()
+    .any(|p| l.contains(p))
 }
 
 /// What a set of ffmpeg error lines says about the file, most telling first: any "cannot

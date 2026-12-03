@@ -44,19 +44,21 @@ fn check(name: &str, path: &Path, pass: &str) {
                 );
             }
         }
-        // Containers FootageFix cannot repair yet: recognised as video, never "not a video".
-        "wmv2_wma.wmv" => {
-            assert_eq!((k, d.container), (K::Unsupported, Container::Asf), "{ctx}")
-        }
-        "h264_aac.flv" => {
-            assert_eq!((k, d.container), (K::Unsupported, Container::Flv), "{ctx}")
-        }
-        "ts_starts_midpacket.ts" => {
-            assert_eq!(
-                (k, d.container),
-                (K::Unsupported, Container::MpegTs),
-                "{ctx}"
-            )
+        // Containers FootageFix cannot repair: recognised as video, never "not a video". The
+        // full ffmpeg reads them and finds them healthy; a reduced build without their reader
+        // cannot check them, which is not damage.
+        "wmv2_wma.wmv" | "h264_aac.flv" | "ts_starts_midpacket.ts" => {
+            let want = match name {
+                "wmv2_wma.wmv" => Container::Asf,
+                "h264_aac.flv" => Container::Flv,
+                _ => Container::MpegTs,
+            };
+            assert_eq!(d.container, want, "{ctx}");
+            if pass == "full ffmpeg" {
+                assert_eq!(k, K::Healthy, "{ctx}");
+            } else {
+                assert!(matches!(k, K::Healthy | K::Unsupported), "{ctx}");
+            }
         }
         // Real damage stays damage.
         "damaged_zeroed_middle.mp4" => assert_eq!(k, K::DamagedData, "{ctx}"),
