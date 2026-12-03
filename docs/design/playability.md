@@ -136,7 +136,35 @@ adds "needs rename". It never renames the file.
 The slow-decode measurement replaces the earlier rule that read the processor name. A file is
 "healthy, hard to play" only when the decode here was measured slower than real time.
 
-## 7. The decision
+## 7. The Windows check
+
+Media Foundation is the Windows library that Media Player, Photos and Films & TV use. The same
+helper process serves it (`__footagefix_avprobe mf`; `playability/media_foundation.rs`):
+
+1. A source reader opens the file. "Unsupported byte stream type" means Windows cannot read
+   the container.
+2. For the first video and the first sound stream, the reader is asked for decoded output
+   (NV12 pictures, PCM sound). This makes Windows find a decoder. When it has none, the track
+   is not decodable.
+3. It reads the first second, then the last second.
+
+The answer goes through the same table as the Apple check (section 6), for `windows_media`.
+Windows decodes HEVC, AV1 and VP9 only with a Store extension ("HEVC Video Extensions", "AV1
+Video Extension", "VP9 Video Extensions"). A file in one of these codecs that Windows cannot
+decode gives "needs the … extension", not "won't play".
+
+A measured "unknown" does not replace a rule that knows (`Playability::set`). For example,
+Microsoft's H.264 decoder does not decode 4:2:2 or 10-bit video: the decode fails, the
+measurement cannot tell why, and the rule's "not expected to play" stays.
+
+Measured on the Windows build host (Windows 11 26200, with the HEVC, AV1 and VP9 extensions
+installed): a program that is not from the Store does use the Store's HEVC extension through
+Media Foundation; HEVC with both the `hvc1` and the `hev1` label plays. AC-3 and E-AC-3 sound
+has no decoder ("no sound"). MXF, FLV and raw H.264 or HEVC streams do not open. ProRes, DNxHR,
+CineForm and DV in MOV have no decoder. Media Foundation hides damage that ffmpeg reports (it
+conceals broken frames), so "needs repair" on Windows rests on the VLC-class check.
+
+## 8. The decision
 
 `playability/decision.rs` turns the results into one decision per file. It reads two things:
 
@@ -172,7 +200,7 @@ rule. A rule's sentence always says "expected". The CLI prints the same lines
 
 The measured results on the test fixtures are in `docs/testing/playability-matrix.md`.
 
-## 8. Steps
+## 9. Steps
 
 | Step | Adds |
 |---|---|
@@ -181,6 +209,6 @@ The measured results on the test fixtures are in `docs/testing/playability-matri
 | 3 | ffprobe stream list and first-and-last decode for every container (`vlc_class`, measured, section 5). |
 | 4 | Minor faults: a file missing under one second at its end that still plays. |
 | 5 | AVFoundation probe on macOS (`apple`, `apple_pro`, measured, section 6). |
-| 6 | The decision (section 7) and the interface: list lines, the Players section, repair ability. |
-| 7 | Media Foundation probe on Windows (`windows_media`, measured). |
+| 6 | The decision (section 8) and the interface: list lines, the Players section, repair ability. |
+| 7 | Media Foundation probe on Windows (`windows_media`, measured, section 7). |
 | 8 | The scorer uses the same results after a repair. |

@@ -294,6 +294,8 @@ pub struct DecodeSupport {
     /// and with the professional readers and decoders.
     pub apple: Option<crate::playability::FamilyResult>,
     pub apple_pro: Option<crate::playability::FamilyResult>,
+    /// The Windows check (`playability::media_foundation`), Windows only.
+    pub windows_media: Option<crate::playability::FamilyResult>,
     /// Measured on this computer: how the system decodes this video, when that is slow.
     pub hardware_note: Option<String>,
     /// Measured: the system decodes this video slower than real time.
@@ -726,11 +728,16 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         }
     }
     d.playability = crate::playability::from_rules(&crate::playability::Facts::of(&d));
-    for r in [&d.decode.vlc, &d.decode.apple, &d.decode.apple_pro]
-        .into_iter()
-        .flatten()
-        .cloned()
-        .collect::<Vec<_>>()
+    for r in [
+        &d.decode.vlc,
+        &d.decode.apple,
+        &d.decode.apple_pro,
+        &d.decode.windows_media,
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect::<Vec<_>>()
     {
         d.playability.set(r);
     }
@@ -1208,6 +1215,10 @@ fn apple_check(d: &mut Diagnosis) {
 fn decode_support(d: &mut Diagnosis) {
     vlc_check(d);
     apple_check(d);
+    if vlc_checks(d.container) {
+        d.decode.windows_media =
+            crate::playability::media_foundation::check(&d.path, d.decode.vlc.as_ref());
+    }
     let healthy_index = d.mp4.as_ref().is_some_and(|m| {
         m.moov == MoovState::Present
             && m.samples_past_end == 0

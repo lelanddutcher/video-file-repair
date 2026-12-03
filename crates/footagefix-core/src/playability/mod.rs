@@ -17,6 +17,7 @@
 
 pub mod apple;
 pub mod decision;
+pub mod media_foundation;
 pub mod rules;
 pub mod vlc;
 
@@ -230,10 +231,15 @@ impl Playability {
     }
 
     /// Sets a family's result. A measurement replaces a rule; a rule never replaces a
-    /// measurement.
+    /// measurement. A measurement that could not tell ("unknown") does not replace a rule
+    /// that knows: the rule stays, shown as "expected".
     pub fn set(&mut self, r: FamilyResult) {
         match self.results.iter_mut().find(|x| x.family == r.family) {
             Some(x) if x.source.is_measured() && !r.source.is_measured() => {}
+            Some(x)
+                if !x.source.is_measured()
+                    && matches!(r.plays, Plays::Unknown { .. })
+                    && !matches!(x.plays, Plays::Unknown { .. }) => {}
             Some(x) => *x = r,
             None => self.results.push(r),
         }
