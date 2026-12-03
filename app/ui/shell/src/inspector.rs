@@ -123,7 +123,10 @@ pub fn Inspector() -> impl IntoView {
         });
         let explain = o.as_ref().map(|o| o.explain.clone()).unwrap_or_default();
         // The frame lengths are an estimate (no record of them survived): say so.
-        let timing = o.as_ref().and_then(|o| o.timing.clone()).filter(|_| st.is_outcome());
+        let timing = o
+            .as_ref()
+            .and_then(|o| o.timing.clone())
+            .filter(|_| st.is_outcome());
         let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
         let range = o.as_ref().and_then(|o| {
             let rec = o.recovered_seconds?;
