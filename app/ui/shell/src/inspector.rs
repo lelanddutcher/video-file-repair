@@ -27,6 +27,13 @@ struct Ids {
     ids: Vec<FileId>,
 }
 
+/// Arguments of `job_action`: a back-end action offered in [`FileDetail::actions`].
+#[derive(serde::Serialize)]
+struct Action {
+    id: FileId,
+    action: String,
+}
+
 #[component]
 pub fn Inspector() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -220,6 +227,21 @@ pub fn Inspector() -> impl IntoView {
             .collect_view();
         let error = d.outcome.as_ref().and_then(|o| o.error.clone());
         let retry = matches!(r.status, Status::Failed | Status::Partly);
+        let extra = d
+            .actions
+            .iter()
+            .map(|a| {
+                let action = a.action.clone();
+                view! {
+                    <button class="btn" title=a.hint.clone() on:click=move |_| tauri::fire("job_action", Action { id, action: action.clone() })>{a.label.clone()}</button>
+                }
+            })
+            .collect_view();
+        let hints = d
+            .actions
+            .iter()
+            .map(|a| view! { <div class="hint">{a.hint.clone()}</div> })
+            .collect_view();
         Some(view! {
             <div class="sl">"Diagnosis"</div>
             <div class="dx">{tags}</div>
@@ -246,7 +268,9 @@ pub fn Inspector() -> impl IntoView {
                 {retry.then(|| view! {
                     <button class="btn" on:click=move |_| tauri::fire("job_retry", Ids { ids: vec![id] })>{icon(icons::RETRY, "")}"Retry"</button>
                 })}
+                {extra}
             </div>
+            {hints}
             <div class="safe">{icon(icons::LOCK, "")}"Original untouched · nothing uploaded"</div>
         })
     };
@@ -297,7 +321,11 @@ pub fn Inspector() -> impl IntoView {
     let log = move || {
         let d = detail.get()?;
         let text = d.log.join("\n");
-        let copy = format!("{}\n\n{}\n\n{}", d.path, text, d.technical);
+        // The back-end's copy shortens folder paths: people paste it into public issues.
+        let copy = d
+            .copy_text
+            .clone()
+            .unwrap_or_else(|| format!("{}\n\n{}\n\n{}", d.path, text, d.technical));
         Some(view! {
             <div class="log">{if text.is_empty() { "Nothing yet.".to_string() } else { text }}</div>
             <div class="acts"><button class="btn" on:click=move |_| {
