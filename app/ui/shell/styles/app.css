@@ -22,7 +22,6 @@ html,body{background:var(--bg)}
 .lr .c-st .pct{font-variant-numeric:tabular-nums}
 .gh.v .gt{cursor:pointer}
 .gh.v .well .go{border:0}
-.nores{padding:60px 20px;text-align:center;color:var(--tx3);font:500 12.5px var(--font)}
 
 /* ===== Strips view (M2) =====
    One row per file. The bar is a <canvas> (strips.rs draws it); text is HTML. The zoom class on

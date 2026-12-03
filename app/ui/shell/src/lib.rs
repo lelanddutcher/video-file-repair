@@ -36,6 +36,7 @@ pub mod store;
 mod strips;
 pub mod tauri;
 pub mod thumbs;
+pub mod tour;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -255,6 +256,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
     });
 
     keyboard(store, layout);
+    tour::offer(store);
     announce(store);
 
     let mac = config::is_mac();
@@ -282,6 +284,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
                                 >
                                     <list::List/>
                                 </Show>
+                                <empty::NoMatch/>
                                 <bulk::Bulk/>
                             </div>
                             <Show when=move || store.selected.get().is_some()>
@@ -296,6 +299,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
             {move || store.flash.get().map(|(text, ok)| view! {
                 <div class="toast" class:bad=!ok role="status">{text}</div>
             })}
+            <tour::Tour/>
             <Show when=move || store.settings_open.get()>
                 <settings::Sheet/>
             </Show>
@@ -428,7 +432,9 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             return;
         }
         if key == "Escape" {
-            if typing {
+            if store.tour.get_untracked().is_some() {
+                tour::end(store);
+            } else if typing {
                 if let Some(i) = store.filter_input.get_untracked() {
                     let _ = i.blur();
                 }

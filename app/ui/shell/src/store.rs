@@ -103,6 +103,8 @@ pub struct Store {
     pub thumb_demo: RwSignal<Option<&'static str>>,
     /// Preview frames being made now (the progress bar).
     pub preview_work: RwSignal<Option<crate::thumbs::PreviewWork>>,
+    /// The walkthrough's current coach mark (`tour.rs`), or `None`.
+    pub tour: RwSignal<Option<usize>>,
     pub notice_hidden: RwSignal<bool>,
 
     /// The list's scroll offset and viewport height, in CSS pixels.
@@ -199,6 +201,7 @@ impl Store {
             settings_open: RwSignal::new(false),
             thumb_demo: RwSignal::new(None),
             preview_work: RwSignal::new(None),
+            tour: RwSignal::new(None),
             notice_hidden: RwSignal::new(false),
             scroll_top: RwSignal::new(0.0),
             viewport: RwSignal::new(600.0),

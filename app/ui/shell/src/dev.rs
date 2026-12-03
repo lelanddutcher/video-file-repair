@@ -26,6 +26,7 @@
 //! - `useFound`: press "Use" on every clip the search found, before the repair.
 //! - `scrollThumb`: the scrollbar thumb at rest, hovered and dragged.
 //! - `previewProgress`: the progress bar while preview frames are made.
+//! - `tour`: the walkthrough's marks, then the empty state of a filter that hides every file.
 //! - `useAnyway`: after the repair, select the first file that offers "Use this clip anyway",
 //!   show it (`use-anyway`), press the button, and show the file again when its repair ends
 //!   (`use-anyway-done`).
@@ -63,6 +64,9 @@ struct JobRun {
     /// The progress bar while preview frames are made: scrolls to the middle of the list and
     /// shows `previews-building` as soon as frames are being made.
     preview_progress: bool,
+    /// The walkthrough's four marks (`tour-1` … `tour-4`), then the list's empty state when a
+    /// filter hides every file (`no-match`).
+    tour: bool,
     use_found: bool,
     use_anyway: bool,
     /// A long preview session: scroll the Strips through every file, page by page, letting
@@ -129,6 +133,15 @@ fn now() -> f64 {
         .map_or(0.0, |p| p.now())
 }
 
+thread_local! {
+    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True while a scripted run drives the page (the walkthrough does not start by itself then).
+pub fn active() -> bool {
+    ACTIVE.with(|x| x.get())
+}
+
 /// Starts the autorun when the environment asks for one.
 pub fn autorun(store: Store, layout: Memo<Layout>) {
     leptos::task::spawn_local(async move {
@@ -139,6 +152,7 @@ pub fn autorun(store: Store, layout: Memo<Layout>) {
         let Some(run) = a.and_then(|a| a.job) else {
             return;
         };
+        ACTIVE.with(|x| x.set(true));
         run_job(store, layout, run).await;
     });
 }
@@ -373,6 +387,18 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
                 "theme": store.theme.get_untracked().name() }));
             sleep(run.pause_ms.unwrap_or(2500)).await;
         }
+    }
+    if run.tour {
+        crate::tour::start(store);
+        for i in 0..crate::tour::MARKS.len() {
+            store.tour.set(Some(i));
+            show(store, &run, &format!("tour-{}", i + 1)).await;
+        }
+        crate::tour::end(store);
+        store.selected.set(None);
+        store.query.set("no file is called this".into());
+        show(store, &run, "no-match").await;
+        store.query.set(String::new());
     }
     if run.preview_soak {
         preview_soak(store, &run).await;
