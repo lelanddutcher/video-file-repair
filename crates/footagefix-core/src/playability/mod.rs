@@ -1,0 +1,318 @@
+//! Does a file play, and in which players? One result per **player family**.
+//!
+//! A player family is a group of players that share one engine: QuickTime Player, Finder and
+//! Photos all use AVFoundation; Windows Media Player, Photos and Films & TV use Media
+//! Foundation; VLC and similar players bring their own decoders. Each [`FamilyResult`] says
+//! whether the family plays the file ([`Plays`]) and how that is known ([`Source`]):
+//!
+//! - **measured**: the family's own engine ran on this computer (later pull requests add the
+//!   probes);
+//! - **rule**: a row of the rule table (`data/playability_rules.json`), from documentation or
+//!   reports. A rule is never shown as a fact.
+//!
+//! [`Reason`] keeps damage apart from compatibility. A codec, container or sample label that a
+//! player lacks is not damage: no repair can add a codec.
+//!
+//! See `docs/design/playability.md`.
+
+pub mod rules;
+
+use serde::{Deserialize, Serialize};
+
+/// A group of players that share one engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerFamily {
+    /// QuickTime Player, Finder, Photos (AVFoundation, plain).
+    Apple,
+    /// Final Cut Pro (AVFoundation with the professional format readers).
+    ApplePro,
+    /// Media Player, Photos, Films & TV (Media Foundation).
+    WindowsMedia,
+    /// VLC and other players with their own decoders (checked with ffmpeg).
+    VlcClass,
+    Chromium,
+    Safari,
+    Firefox,
+    ResolveFree,
+    ResolveStudio,
+    Premiere,
+    Ios,
+    Android,
+}
+
+impl PlayerFamily {
+    pub const ALL: [PlayerFamily; 12] = [
+        PlayerFamily::Apple,
+        PlayerFamily::ApplePro,
+        PlayerFamily::WindowsMedia,
+        PlayerFamily::VlcClass,
+        PlayerFamily::Chromium,
+        PlayerFamily::Safari,
+        PlayerFamily::Firefox,
+        PlayerFamily::ResolveFree,
+        PlayerFamily::ResolveStudio,
+        PlayerFamily::Premiere,
+        PlayerFamily::Ios,
+        PlayerFamily::Android,
+    ];
+
+    /// The players a person knows, for sentences: "QuickTime Player".
+    pub fn players(self) -> &'static str {
+        match self {
+            PlayerFamily::Apple => "QuickTime Player",
+            PlayerFamily::ApplePro => "Final Cut Pro",
+            PlayerFamily::WindowsMedia => "Windows Media Player",
+            PlayerFamily::VlcClass => "VLC",
+            PlayerFamily::Chromium => "Chrome and Edge",
+            PlayerFamily::Safari => "Safari",
+            PlayerFamily::Firefox => "Firefox",
+            PlayerFamily::ResolveFree => "DaVinci Resolve",
+            PlayerFamily::ResolveStudio => "DaVinci Resolve Studio",
+            PlayerFamily::Premiere => "Premiere Pro",
+            PlayerFamily::Ios => "iPhone and iPad",
+            PlayerFamily::Android => "Android phones",
+        }
+    }
+}
+
+/// Does the family play the file?
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Plays {
+    Yes,
+    WithIssues { issues: Vec<Issue> },
+    No { reason: Reason },
+    Unknown { why: WhyUnknown },
+}
+
+/// Something that goes wrong while the file still plays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Issue {
+    NoPicture,
+    NoSound,
+    StopsEarly {
+        at_seconds: f64,
+        missing_seconds: f64,
+    },
+    Glitches {
+        spans: Vec<(f64, f64)>,
+    },
+    SeekingUnreliable,
+    /// Software decoding slower than real time.
+    NotSmooth {
+        measured_fps: Option<f64>,
+    },
+    /// The content is fine; its name hides its type ("rename it to .mp4").
+    NeedsRename {
+        to_extension: String,
+    },
+    /// Plays once a system extension is installed ("HEVC Video Extensions").
+    NeedsExtension {
+        name: String,
+    },
+}
+
+/// Why a family does not play the file. Only [`Reason::Damage`] is about the file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
+pub enum Reason {
+    /// The file is broken.
+    Damage(String),
+    /// The file is fine; this player lacks the codec.
+    CodecNotSupported(String),
+    /// The file is fine; this player cannot read the container.
+    ContainerNotSupported(String),
+    /// The file is fine; this player refuses its sample label (`hev1`).
+    LabelNotAccepted(String),
+}
+
+impl Reason {
+    pub fn is_damage(&self) -> bool {
+        matches!(self, Reason::Damage(_))
+    }
+}
+
+/// Why the answer is not known.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
+pub enum WhyUnknown {
+    /// Nothing checked this family on this computer, and no rule covers the file.
+    NotChecked,
+    /// The checking tool cannot read this file (no decoder, no container reader).
+    ToolCannotCheck(String),
+    TimedOut,
+    /// A rule row exists but its sources disagree or say nothing.
+    Uncertain,
+}
+
+/// The engine that measured a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Probe {
+    AvFoundation,
+    AvFoundationPro,
+    MediaFoundation,
+    Ffmpeg,
+}
+
+/// How much of the file a measurement decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Coverage {
+    OpenOnly,
+    FirstAndLast,
+    Sampled,
+    Full,
+}
+
+/// How sure a rule is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confidence {
+    Uncertain,
+    Reported,
+    Documented,
+}
+
+/// How a result is known.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Source {
+    /// The real engine ran on this computer.
+    Measured {
+        probe: Probe,
+        coverage: Coverage,
+        os: String,
+        probe_version: u32,
+    },
+    /// From the rule table. Never shown as a fact: the interface says "expected".
+    Rule {
+        /// Rule ids joined with `+` when several rows decided together.
+        id: String,
+        confidence: Confidence,
+        /// When the rule's source was last read.
+        checked: String,
+    },
+}
+
+impl Source {
+    pub fn is_measured(&self) -> bool {
+        matches!(self, Source::Measured { .. })
+    }
+}
+
+/// One family's answer for one file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FamilyResult {
+    pub family: PlayerFamily,
+    pub plays: Plays,
+    pub source: Source,
+}
+
+/// Every family's answer for one file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Playability {
+    pub results: Vec<FamilyResult>,
+}
+
+impl Playability {
+    pub fn get(&self, f: PlayerFamily) -> Option<&FamilyResult> {
+        self.results.iter().find(|r| r.family == f)
+    }
+
+    /// Sets a family's result. A measurement replaces a rule; a rule never replaces a
+    /// measurement.
+    pub fn set(&mut self, r: FamilyResult) {
+        match self.results.iter_mut().find(|x| x.family == r.family) {
+            Some(x) if x.source.is_measured() && !r.source.is_measured() => {}
+            Some(x) => *x = r,
+            None => self.results.push(r),
+        }
+    }
+}
+
+/// The facts the rules read, taken from a diagnosis.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    /// The container's snake_case name (`mp4`, `matroska`, `mpeg_ts`).
+    pub container: String,
+    /// The video codec, normalised (`h264`, `hevc`, `prores`, `dnxhd`); see [`video_codec`].
+    pub video: Option<String>,
+    /// The video sample label as written in the file (`hvc1`, `hev1`, `avc1`).
+    pub label: Option<String>,
+    /// `4:2:0`, `4:2:2`, `4:4:4`.
+    pub chroma: Option<String>,
+    pub bit_depth: Option<u32>,
+    /// The sound sample labels (`mp4a`, `ac-3`, `ipcm`).
+    pub audio: Vec<String>,
+}
+
+/// The normalised video codec of a sample label.
+pub fn video_codec(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "avc1" | "avc3" => "h264",
+        "hvc1" | "hev1" | "dvh1" | "dvhe" => "hevc",
+        "apch" | "apcn" | "apcs" | "apco" | "ap4h" | "ap4x" => "prores",
+        "aprn" | "aprh" => "prores_raw",
+        "av01" => "av1",
+        "vp09" => "vp9",
+        "vp08" => "vp8",
+        "mp4v" => "mpeg4",
+        "mjpa" | "mjpb" | "jpeg" => "mjpeg",
+        "AVdn" | "AVdh" => "dnxhd",
+        "CFHD" => "cineform",
+        "dvc " | "dvcp" | "dvpp" | "dv5n" | "dv5p" | "dvh2" | "dvh3" | "dvh5" | "dvh6" | "dvhp"
+        | "dvhq" => "dv",
+        "mp2v" | "m2v1" | "xdv1" | "xdv2" | "xdv3" | "xdv4" | "xdv5" | "xdv6" | "xdv7" | "xdv8"
+        | "xdv9" | "xdva" | "xdvb" | "xdvc" | "xdvd" | "xdve" | "xdvf" | "xd5a" | "xd5b"
+        | "xd5c" | "xd5d" | "xd5e" | "xd5f" | "xd59" | "xd54" | "xd55" | "hdv1" | "hdv2"
+        | "hdv3" | "hdv5" | "hdv6" | "hdv7" | "hdv8" | "hdv9" => "mpeg2",
+        "s263" | "h263" => "h263",
+        "CRAW" | "craw" => "canon_raw",
+        _ => return None,
+    })
+}
+
+impl Facts {
+    /// The facts of a diagnosis.
+    pub fn of(d: &crate::diagnose::Diagnosis) -> Facts {
+        let container = serde_json::to_value(d.container)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let label = d.video_track().map(|t| t.codec.to_string());
+        let video = label.as_deref().and_then(video_codec).map(str::to_string);
+        let audio = d
+            .mp4
+            .as_ref()
+            .map(|m| {
+                m.tracks
+                    .iter()
+                    .filter(|t| t.handler.0 == *b"soun")
+                    .map(|t| t.codec.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Facts {
+            container,
+            video,
+            label,
+            chroma: d.video.as_ref().and_then(|v| v.chroma.clone()),
+            bit_depth: d.video.as_ref().and_then(|v| v.bit_depth),
+            audio,
+        }
+    }
+}
+
+/// The rule results for every family.
+pub fn from_rules(f: &Facts) -> Playability {
+    let table = rules::table();
+    Playability {
+        results: PlayerFamily::ALL
+            .iter()
+            .map(|&fam| rules::evaluate(table, fam, f))
+            .collect(),
+    }
+}
