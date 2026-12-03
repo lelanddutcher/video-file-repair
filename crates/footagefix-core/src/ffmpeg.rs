@@ -220,8 +220,15 @@ fn ffmpeg_cmd(ffmpeg: &Path) -> Command {
     c
 }
 
-/// Decodes the first video frame. `None` when ffmpeg is not installed.
+/// Decodes the first video frame. `None` when ffmpeg is not installed, or when the check
+/// could not finish (it timed out, or ffmpeg could not start): a check that did not run says
+/// nothing about the file.
 pub fn first_frame(path: &Path) -> Option<DecodeCheck> {
+    first_frame_within(path, Duration::from_secs(20))
+}
+
+/// [`first_frame`] with its own time limit.
+pub fn first_frame_within(path: &Path, timeout: Duration) -> Option<DecodeCheck> {
     let ffmpeg = ffmpeg_path()?;
     let out = run_with_timeout(
         ffmpeg_cmd(&ffmpeg).arg("-i").arg(path).args([
@@ -233,26 +240,19 @@ pub fn first_frame(path: &Path) -> Option<DecodeCheck> {
             "null",
             "-",
         ]),
-        Duration::from_secs(20),
+        timeout,
     );
-    Some(match out {
-        Ok(o) => {
-            let (errors, first_error) = count_errors(&o);
-            DecodeCheck {
-                coverage: DecodeCoverage::FirstFrame,
-                errors,
-                first_error,
-                open_failed: !o.status.success(),
-                frames: None,
-            }
-        }
-        Err(e) => DecodeCheck {
-            coverage: DecodeCoverage::FirstFrame,
-            errors: 1,
-            first_error: Some(e),
-            open_failed: true,
-            frames: None,
-        },
+    // A busy computer or a slow drive can make the check time out. That is not a verdict:
+    // reading the file as damaged here turned healthy files into "Unsupported" before they
+    // were really read.
+    let o = out.ok()?;
+    let (errors, first_error) = count_errors(&o);
+    Some(DecodeCheck {
+        coverage: DecodeCoverage::FirstFrame,
+        errors,
+        first_error,
+        open_failed: !o.status.success(),
+        frames: None,
     })
 }
 
@@ -390,6 +390,30 @@ fn check_from(out: Result<Output, String>, coverage: DecodeCoverage) -> DecodeCh
             open_failed: true,
             frames: None,
         },
+    }
+}
+
+#[cfg(test)]
+mod first_frame_tests {
+    use super::*;
+
+    /// A check that cannot finish in time says nothing; it never reports a decode error.
+    #[test]
+    fn a_check_that_times_out_is_no_verdict() {
+        let Some(ff) = ffmpeg_path() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("ok.mp4");
+        let made = Command::new(ff)
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=160x90:rate=10")
+            .args(["-t", "1", "-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(made);
+        assert!(first_frame_within(&clip, Duration::ZERO).is_none());
+        let c = first_frame(&clip).unwrap();
+        assert_eq!((c.errors, c.open_failed), (0, false));
     }
 }
 

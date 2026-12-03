@@ -968,10 +968,11 @@ pub fn folder_tail(folder: &str) -> &str {
 pub fn chip_order(phase: Phase) -> &'static [Status] {
     use Status::*;
     match phase {
-        Phase::Scanning => &[Reading, Ready, NeedsClip, Unsupported, Healthy],
+        Phase::Scanning => &[Reading, Unread, Ready, NeedsClip, Unsupported, Healthy],
         Phase::Ready | Phase::Empty => &[
             Ready,
             NeedsClip,
+            Unread,
             Unsupported,
             Healthy,
             Recovered,
@@ -986,6 +987,7 @@ pub fn chip_order(phase: Phase) -> &'static [Status] {
             Failed,
             NeedsClip,
             Ready,
+            Unread,
             Unsupported,
             Healthy,
         ],
@@ -994,6 +996,7 @@ pub fn chip_order(phase: Phase) -> &'static [Status] {
             Partly,
             Failed,
             Unsupported,
+            Unread,
             NeedsClip,
             Ready,
             Healthy,

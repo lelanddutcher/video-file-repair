@@ -150,6 +150,7 @@ mod tests {
             job_camera: None,
             use_anyway: Vec::new(),
             forced_clip: None,
+            read_tries: 0,
         }
     }
 

@@ -639,6 +639,14 @@ pub fn io_message(source: &std::io::Error) -> UserMessage {
             "A file is missing. The card or drive may have been removed.",
             "Reconnect the card or drive, then add the file again.",
         ),
+        // A network share or a USB drive that went to sleep (ETIMEDOUT, os error 60 on macOS).
+        K::TimedOut => (
+            "drive_timeout",
+            "The drive did not answer",
+            "Reading stopped because the drive did not answer in time. Network drives and USB \
+             drives that go to sleep do this.",
+            "Wake or reconnect the drive. FootageFix reads the file again when it can.",
+        ),
         K::PermissionDenied | K::ReadOnlyFilesystem => (
             "permission_denied",
             "No permission",
