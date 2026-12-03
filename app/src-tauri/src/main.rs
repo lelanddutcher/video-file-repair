@@ -4,5 +4,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // The app starts itself again as the Apple check's helper (`playability::apple`).
+    if footagefix_core::playability::apple::serve_if_asked() {
+        return;
+    }
     footagefix_app_lib::run();
 }

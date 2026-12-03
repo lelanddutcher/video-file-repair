@@ -167,8 +167,8 @@ app's folder walk keeps such names when the extension under the suffix is a vide
 and also keeps `.ts`, `.m2t`, `.wmv`, `.asf`, `.flv`, `.f4v`, `.mpeg`, `.m2v`, `.ogv`, `.mod`,
 `.tod` and `.dv`.
 
-`Verdict.kind`: `Healthy`, `HealthyButHard` (plays elsewhere; this computer may not decode it,
-for example 10-bit 4:2:2 HEVC), `MissingIndex`, `Truncated`, `MinorFault`, `DamagedIndex`,
+`Verdict.kind`: `Healthy`, `HealthyButHard` (not broken; measured on this Mac, the system
+decodes it slower than real time, see `playability.md` section 6), `MissingIndex`, `Truncated`, `MinorFault`, `DamagedIndex`,
 `Empty`, `NotAVideo`, `CardImage`, `Unsupported`.
 
 Advice comes only from the research doc (§1–§4): Sony pro "Restore Media" (in camera, before

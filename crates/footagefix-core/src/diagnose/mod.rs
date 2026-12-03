@@ -290,11 +290,13 @@ pub struct DecodeSupport {
     /// Video frames the last-seconds decode put out (`None`: it did not run or could not
     /// tell). More than zero means the last pictures play.
     pub last_frames: Option<u64>,
-    /// The processor, when known (`Apple M1 Pro`).
-    pub machine: Option<String>,
-    /// A note about hardware decoding, for example for 10-bit 4:2:2 HEVC.
+    /// The Apple checks (`playability::apple`), macOS only: AVFoundation as any app gets it,
+    /// and with the professional readers and decoders.
+    pub apple: Option<crate::playability::FamilyResult>,
+    pub apple_pro: Option<crate::playability::FamilyResult>,
+    /// Measured on this computer: how the system decodes this video, when that is slow.
     pub hardware_note: Option<String>,
-    /// This computer probably lacks hardware decoding for this video.
+    /// Measured: the system decodes this video slower than real time.
     pub hardware_unlikely: bool,
 }
 
@@ -705,12 +707,8 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     vendor_hits(&mut d, &head, &tail);
     video_and_audio(src, &mut d, &head);
     estimate(&mut d);
-    if opts.structure_only {
-        // No external programs: no ffmpeg, no processor name.
-    } else if opts.decode_check {
+    if opts.decode_check && !opts.structure_only {
         decode_support(&mut d);
-    } else {
-        hardware_note(&mut d);
     }
     d.verdict = verdict(&d);
     if let Some(s) = &d.download_suffix {
@@ -728,7 +726,12 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         }
     }
     d.playability = crate::playability::from_rules(&crate::playability::Facts::of(&d));
-    if let Some(r) = d.decode.vlc.clone() {
+    for r in [&d.decode.vlc, &d.decode.apple, &d.decode.apple_pro]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>()
+    {
         d.playability.set(r);
     }
     d.advice = advice(&d);
@@ -1101,48 +1104,46 @@ fn estimate(d: &mut Diagnosis) {
     }
 }
 
-/// The processor name, when the system reports it.
-fn machine_name() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        let out = std::process::Command::new("/usr/sbin/sysctl")
-            .args(["-n", "machdep.cpu.brand_string"])
-            .output()
-            .ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!s.is_empty()).then_some(s)
+/// The Apple check (`playability::apple`): AVFoundation plain and pro, in a helper process.
+/// macOS only; needs ffmpeg's result first, to tell damage from a missing codec. A decode of
+/// the first second slower than real time is a measured "may not play smoothly", which
+/// replaces the old guess from the processor name.
+fn apple_check(d: &mut Diagnosis) {
+    use crate::playability::{Issue, Plays, apple};
+    if !vlc_checks(d.container) {
+        return;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
-    }
-}
-
-fn hardware_note(d: &mut Diagnosis) {
-    let Some(v) = &d.video else {
+    let rename = apple::link_extension(d);
+    let Some([plain, pro]) = apple::check(&d.path, rename.as_deref(), d.decode.vlc.as_ref()) else {
         return;
     };
-    if !v.is_hevc_422_10bit() {
-        return;
-    }
-    let machine = machine_name();
-    // Research (§1): 10-bit 4:2:2 HEVC needs hardware decode, available from Apple M1 Pro on.
-    let unlikely = machine.as_deref().is_some_and(|m| {
-        m.contains("Intel") || m.trim() == "Apple M1" || m.trim() == "Apple M1 (Virtual)"
+    let slow = [&plain, &pro].iter().find_map(|r| match &r.plays {
+        Plays::WithIssues { issues } => issues.iter().find_map(|i| match i {
+            Issue::NotSmooth { measured_fps } => Some(*measured_fps),
+            _ => None,
+        }),
+        _ => None,
     });
-    d.decode.hardware_unlikely = unlikely;
-    d.decode.machine = machine;
-    d.decode.hardware_note = Some(
-        "10-bit 4:2:2 HEVC needs hardware decoding (Apple M1 Pro or newer, recent Intel Quick \
-         Sync, NVIDIA RTX 50 series). Without it, Premiere and VLC stutter or refuse the file, \
-         and DaVinci Resolve (free) on Windows cannot decode it in hardware."
-            .into(),
-    );
+    if let Some(fps) = slow {
+        d.decode.hardware_unlikely = true;
+        d.decode.hardware_note = Some(match fps {
+            Some(f) => format!(
+                "Measured on this Mac: AVFoundation decoded the first second at {f:.0} frames \
+                 per second, slower than the video plays. QuickTime Player and Final Cut Pro \
+                 may stutter."
+            ),
+            None => "Measured on this Mac: AVFoundation decodes this video slower than it \
+                     plays. QuickTime Player and Final Cut Pro may stutter."
+                .into(),
+        });
+    }
+    d.decode.apple = Some(plain);
+    d.decode.apple_pro = Some(pro);
 }
 
 fn decode_support(d: &mut Diagnosis) {
-    hardware_note(d);
     vlc_check(d);
+    apple_check(d);
     let healthy_index = d.mp4.as_ref().is_some_and(|m| {
         m.moov == MoovState::Present
             && m.samples_past_end == 0
@@ -1575,15 +1576,12 @@ fn verdict(d: &Diagnosis) -> Verdict {
                     ),
                 );
             }
-            let hard = d.video.as_ref().is_some_and(VideoFacts::is_hevc_422_10bit)
-                && (d.decode.hardware_unlikely || d.decode.first_frame_decodes.is_none());
-            if hard {
+            if d.decode.hardware_unlikely {
                 return v(
                     K::HealthyButHard,
-                    "This file is not broken. It is 10-bit 4:2:2 HEVC video, which this \
-                     computer may not be able to play smoothly. Open it in software that \
-                     decodes it (for example DaVinci Resolve Studio or VLC), or make an \
-                     editable copy (for example ProRes) on a computer that can."
+                    "This file is not broken, but this computer decodes its video slower than \
+                     it plays (measured), so it may stutter here. Open it in software that \
+                     decodes it in hardware, or make an editable copy (for example ProRes)."
                         .into(),
                 );
             }

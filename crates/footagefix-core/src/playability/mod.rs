@@ -15,6 +15,7 @@
 //!
 //! See `docs/design/playability.md`.
 
+pub mod apple;
 pub mod rules;
 pub mod vlc;
 

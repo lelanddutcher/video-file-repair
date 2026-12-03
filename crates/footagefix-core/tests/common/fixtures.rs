@@ -157,6 +157,10 @@ pub const RECIPES: &[Recipe] = &[
         Edit::CutAt(0.6),
     ),
     edit("complete.mp4.part", "h264_aac_faststart.mp4", Edit::None),
+    r(
+        "hevc_hev1.mp4",
+        &["-c:v", "libx265", "-x265-params", "log-level=error", "-pix_fmt", "yuv420p", "-c:a", "aac"],
+    ),
     edit(
         "no_stss.mp4",
         "h264_aac_faststart.mp4",
