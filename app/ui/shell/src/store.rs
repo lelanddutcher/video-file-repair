@@ -68,6 +68,8 @@ pub struct Store {
     pub folder_filter: RwSignal<Option<String>>,
     pub collapsed: RwSignal<HashSet<String>>,
     pub closed_folders: RwSignal<HashSet<String>>,
+    /// Camera groups closed in the rail (by group name).
+    pub closed_cameras: RwSignal<HashSet<String>>,
     pub selected: RwSignal<Option<FileId>>,
     /// More files chosen with ⌘-click or ⇧-click, for the bulk actions. The inspector shows
     /// `selected`.
@@ -176,6 +178,7 @@ impl Store {
             folder_filter: RwSignal::new(None),
             collapsed: RwSignal::new(HashSet::new()),
             closed_folders: RwSignal::new(HashSet::new()),
+            closed_cameras: RwSignal::new(HashSet::new()),
             selected: RwSignal::new(None),
             picked: RwSignal::new(BTreeSet::new()),
             previews: RwSignal::new(stored_previews()),
