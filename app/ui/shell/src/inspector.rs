@@ -1,5 +1,7 @@
 //! The inspector: the selected file's outcome card, then Overview, Strategies and Log. The
-//! score out of 1000 appears here only.
+//! score out of 1000 is internal (it ranks the methods tried) and is not shown here: the label,
+//! the recovered and lost lengths and "What was checked" say what it means. The number stays in
+//! the Log, "Copy details" and the JSON export.
 
 use job_protocol::{FileDetail, FileId, Preview, Status};
 use leptos::prelude::*;
@@ -105,16 +107,15 @@ pub fn Inspector() -> impl IntoView {
             s => s.label().to_string(),
         };
         let spin = if icons::spins(st) { "spin" } else { "" };
-        let score = o.as_ref().and_then(|o| o.score).filter(|_| st.is_outcome());
+        let scored = o.as_ref().and_then(|o| o.score).filter(|_| st.is_outcome());
         let ends_early = o.as_ref().and_then(|o| o.ends_early);
-        // What the score measures, so it agrees with the label.
-        let score_why = score.map(|_| {
-            let mut s =
-                "The score rates what is in the repaired file: frames that decode, sound in \
-                         step, keyframes in place."
-                    .to_string();
+        // What the checks of the repaired file looked at, so the reader can trust the label.
+        let checked_why = scored.map(|_| {
+            let mut s = "FootageFix checked what is in the repaired file: frames that decode, \
+                         sound in step, keyframes in place."
+                .to_string();
             if ends_early.is_some() {
-                s.push_str(" Time that was never saved does not lower it.");
+                s.push_str(" Time that was never saved is not counted as damage.");
             }
             if st == Status::Partly {
                 s.push_str(" The label says Partly because recorded data inside the file is lost.");
@@ -142,10 +143,9 @@ pub fn Inspector() -> impl IntoView {
         Some(view! {
             <div class="res" style=format!("--oc:{}", icons::status_color(st))>
                 <div class="rt">{icon(icons::status_icon(st), spin)}{title}</div>
-                {score.map(|s| view! { <div class="rs"><b>{s}</b><span>"/ 1000"</span></div> })}
-                {score_why.map(|w| view! {
+                {checked_why.map(|w| view! {
                     <details class="why">
-                        <summary>"About the score"</summary>
+                        <summary>"What was checked"</summary>
                         <p>{w}</p>
                         {explain.into_iter().map(|l| view! { <p class="ex">{l}</p> }).collect_view()}
                     </details>
@@ -329,12 +329,16 @@ pub fn Inspector() -> impl IntoView {
                 .into_iter()
                 .map(|a| {
                     let won = a.state == "won";
-                    let w = a.score.unwrap_or(0) as f64 / 10.0;
+                    let state = match a.state.as_str() {
+                        "won" | "scored" if a.note.starts_with("Rejected") => "Rejected",
+                        "won" | "scored" => "Checked",
+                        "failed" => "Failed",
+                        _ => "Skipped",
+                    };
                     view! {
                         <div class="stg" class:win=won>
                             <div class="sn">{a.label.clone()}{won.then(|| view! { <span class="w">"Used"</span> })}</div>
-                            <div class="ss">{a.score.map(|s| s.to_string()).unwrap_or_else(|| "—".into())}</div>
-                            <div class="sb"><i style=format!("width:{w}%")></i></div>
+                            <div class="ss" style="font-size:11px">{state}</div>
                             <div class="why">{a.note.clone()}</div>
                         </div>
                     }

@@ -254,9 +254,6 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .res{margin:14px 16px 0;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--oc) 10%,transparent);border:1px solid color-mix(in srgb,var(--oc) 28%,transparent)}
 .res .rt{display:flex;align-items:center;gap:8px;font:600 15px var(--font);color:var(--oc);letter-spacing:-.01em}
 .res .rt svg{width:18px;height:18px}
-.res .rs{display:flex;align-items:baseline;gap:6px;margin-top:8px}
-.res .rs b{font:500 26px/1 var(--mono);color:var(--tx);letter-spacing:-.04em}
-.res .rs span{font:400 12px var(--mono);color:var(--tx3)}
 .res .rl{margin-top:9px;font:500 12px var(--mono);color:var(--tx)}
 .res .rl em{font-style:normal;color:var(--c-partly)}
 .tabs{display:flex;gap:2px;margin:14px 16px 0;border-bottom:1px solid var(--line)}
@@ -285,9 +282,6 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .stg .sn{font:500 12px var(--font);display:flex;align-items:center;gap:6px}
 .stg .sn .w{font:600 9.5px var(--font);letter-spacing:.06em;text-transform:uppercase;color:var(--c-full);background:color-mix(in srgb,var(--c-full) 14%,transparent);padding:1px 5px;border-radius:3px}
 .stg .ss{font:500 12px var(--mono);text-align:right}
-.stg .sb{grid-column:1/-1;height:4px;border-radius:2px;background:var(--well);overflow:hidden}
-.stg .sb i{display:block;height:100%;background:var(--tx3);border-radius:2px}
-.stg.win .sb i{background:var(--oc)}
 .log{font:400 11px/1.65 var(--mono);color:var(--tx2);white-space:pre-wrap;background:var(--well);border-radius:7px;padding:10px 11px}
 .log b{color:var(--c-partly);font-weight:500}
 .acts{display:flex;gap:7px;flex-wrap:wrap;margin-top:14px}

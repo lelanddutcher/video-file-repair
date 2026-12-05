@@ -425,7 +425,8 @@ pub struct Track {
 pub struct Outcome {
     /// "Fully recovered", "Mostly recovered (…)", "Partly recovered (…)", "Could not repair".
     pub label: String,
-    /// The winner's score out of 1000. Shown only in the inspector.
+    /// The winner's score out of 1000. Internal: it ranks the methods tried. Not shown in the
+    /// inspector; it is in the Log, "Copy details" and the JSON export.
     pub score: Option<u32>,
     pub recovered_seconds: Option<f64>,
     pub expected_seconds: Option<f64>,

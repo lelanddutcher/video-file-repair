@@ -296,9 +296,10 @@ pub struct DecodeSupport {
     pub apple_pro: Option<crate::playability::FamilyResult>,
     /// The Windows check (`playability::media_foundation`), Windows only.
     pub windows_media: Option<crate::playability::FamilyResult>,
-    /// Measured on this computer: how the system decodes this video, when that is slow.
+    /// Why this computer may not play the video smoothly (no hardware decoder, large picture,
+    /// high rate). From properties only, never from a timed decode.
     pub hardware_note: Option<String>,
-    /// Measured: the system decodes this video slower than real time.
+    /// This computer has no hardware decoder for this video at its size and rate.
     pub hardware_unlikely: bool,
 }
 
@@ -1190,9 +1191,10 @@ fn decision_of(d: &Diagnosis) -> Option<crate::playability::decision::Decision> 
 }
 
 /// The Apple check (`playability::apple`): AVFoundation plain and pro, in a helper process.
-/// macOS only; needs ffmpeg's result first, to tell damage from a missing codec. A decode of
-/// the first second slower than real time is a measured "may not play smoothly", which
-/// replaces the old guess from the processor name.
+/// macOS only; needs ffmpeg's result first, to tell damage from a missing codec. "May not
+/// play smoothly" comes from properties only (no hardware decoder on this Mac, a long-GOP
+/// codec, a large picture at a high rate: [`apple::too_heavy_for_software`]), never from how
+/// long a decode took, so identical files always get the same verdict.
 fn apple_check(d: &mut Diagnosis) {
     use crate::playability::{Issue, Plays, apple};
     if !vlc_checks(d.container) {
@@ -1202,25 +1204,24 @@ fn apple_check(d: &mut Diagnosis) {
     let Some([plain, pro]) = apple::check(&d.path, rename.as_deref(), d.decode.vlc.as_ref()) else {
         return;
     };
-    let slow = [&plain, &pro].iter().find_map(|r| match &r.plays {
-        Plays::WithIssues { issues } => issues.iter().find_map(|i| match i {
-            Issue::NotSmooth { measured_fps } => Some(*measured_fps),
-            _ => None,
-        }),
-        _ => None,
+    let slow = [&plain, &pro].iter().any(|r| match &r.plays {
+        Plays::WithIssues { issues } => issues.iter().any(|i| matches!(i, Issue::NotSmooth { .. })),
+        _ => false,
     });
-    if let Some(fps) = slow {
+    if slow {
         d.decode.hardware_unlikely = true;
-        d.decode.hardware_note = Some(match fps {
-            Some(f) => format!(
-                "Measured on this Mac: AVFoundation decoded the first second at {f:.0} frames \
-                 per second, slower than the video plays. QuickTime Player and Final Cut Pro \
-                 may stutter."
-            ),
-            None => "Measured on this Mac: AVFoundation decodes this video slower than it \
-                     plays. QuickTime Player and Final Cut Pro may stutter."
-                .into(),
-        });
+        let what = d
+            .decode
+            .streams
+            .as_ref()
+            .and_then(|s| s.video.as_ref())
+            .map(|v| format!("{} video at {} × {}", v.codec, v.width, v.height))
+            .unwrap_or_else(|| "this video".into());
+        d.decode.hardware_note = Some(format!(
+            "This Mac has no hardware decoder for {what}, and its picture size and frame rate \
+             are above what software decoding is trusted to keep up with. QuickTime Player and \
+             Final Cut Pro may stutter."
+        ));
     }
     d.decode.apple = Some(plain);
     d.decode.apple_pro = Some(pro);
@@ -1668,9 +1669,10 @@ fn verdict(d: &Diagnosis) -> Verdict {
             if d.decode.hardware_unlikely {
                 return v(
                     K::HealthyButHard,
-                    "This file is not broken, but this computer decodes its video slower than \
-                     it plays (measured), so it may stutter here. Open it in software that \
-                     decodes it in hardware, or make an editable copy (for example ProRes)."
+                    "This file is not broken, but this computer has no hardware decoder for its \
+                     video at this picture size and frame rate, so it may stutter here. Open it \
+                     in software that decodes it in hardware, or make an editable copy (for \
+                     example ProRes)."
                         .into(),
                 );
             }

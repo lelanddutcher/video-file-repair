@@ -16,6 +16,11 @@
 //! Reading a report ([`result`]): an AVFoundation failure is damage only when ffmpeg agrees.
 //! When ffmpeg decodes the same part cleanly, the answer is "unknown", not "won't play". Only a
 //! track AVFoundation itself calls not decodable is "codec not supported".
+//!
+//! "May not play smoothly" comes from properties only: the codec, the picture size and frame
+//! rate, and whether this Mac has a hardware decoder for the codec ([`too_heavy_for_software`]).
+//! How long a decode took is kept in the report for reference, but never decides a result: it
+//! depends on how busy the computer is, so identical files could get different answers.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -28,7 +33,7 @@ use super::{
 };
 
 /// Bumped when the check changes.
-pub const PROBE_VERSION: u32 = 1;
+pub const PROBE_VERSION: u32 = 2;
 
 /// The argument that makes the program serve as the helper: `<program> __footagefix_avprobe
 /// plain|pro`.
@@ -58,6 +63,11 @@ pub struct TrackReport {
     /// `AVAssetTrack.isDecodable`.
     pub decodable: bool,
     pub fps: f64,
+    /// The picture size AVFoundation reports (`naturalSize`); 0 when unknown.
+    #[serde(default)]
+    pub width: f64,
+    #[serde(default)]
+    pub height: f64,
     /// VideoToolbox has a hardware decoder for this codec.
     pub hardware: Option<bool>,
     /// The first second. Not decoded for tracks other than video and sound.
@@ -71,7 +81,8 @@ pub struct TrackReport {
 pub struct Span {
     pub frames: u64,
     pub error: Option<String>,
-    /// How long the decode took.
+    /// How long the decode took. For reference only: it depends on how busy the computer is,
+    /// so no result is decided from it.
     pub ms: u64,
     /// How long the range is.
     pub seconds: f64,
@@ -225,15 +236,8 @@ pub fn result(
     if r.tracks.iter().any(|t| t.kind == "audio" && !t.decodable) {
         issues.push(Issue::NoSound);
     }
-    // Slower than real time: one second of video took more than a second to decode.
-    if let Some(h) = &v.head
-        && h.ms > 0
-        && h.seconds > 0.0
-        && h.ms as f64 / 1000.0 > h.seconds * 1.05
-    {
-        issues.push(Issue::NotSmooth {
-            measured_fps: Some(h.frames as f64 * 1000.0 / h.ms as f64),
-        });
+    if too_heavy_for_software(v) {
+        issues.push(Issue::NotSmooth { measured_fps: None });
     }
     if let Some(ext) = rename_to {
         issues.push(Issue::NeedsRename {
@@ -246,6 +250,28 @@ pub fn result(
         Plays::WithIssues { issues }
     };
     out(plays, Coverage::FirstAndLast)
+}
+
+/// Pixels per second a software decoder of a long-GOP codec is trusted to keep up with:
+/// 3840 × 2160 at 30 frames per second.
+pub const SOFTWARE_PIXEL_RATE: f64 = 3840.0 * 2160.0 * 30.0;
+
+/// Long-GOP codecs, whose software decoding is expensive (`avc1`, `hvc1`, `av01`, `vp09`).
+fn long_gop(codec: &str) -> bool {
+    matches!(
+        codec,
+        "avc1" | "avc3" | "hvc1" | "hev1" | "dvh1" | "dvhe" | "av01" | "vp09"
+    )
+}
+
+/// "May not play smoothly", from properties only: this Mac has no hardware decoder for the
+/// codec (`VTIsHardwareDecodeSupported`), the codec is long-GOP, and the picture size times
+/// the frame rate is above [`SOFTWARE_PIXEL_RATE`]. The same file on the same Mac always gets
+/// the same answer, however busy the Mac is.
+pub fn too_heavy_for_software(v: &TrackReport) -> bool {
+    v.hardware == Some(false)
+        && long_gop(&v.codec)
+        && v.width * v.height * v.fps > SOFTWARE_PIXEL_RATE
 }
 
 /// The Windows Store extension that adds a decoder for a Media Foundation subtype.
@@ -417,7 +443,18 @@ pub fn helper_known() -> bool {
 }
 
 /// Asks the helper of one mode about one file. `None` when no helper program is known.
+///
+/// A helper that timed out or stopped is asked once more, with a fresh helper: on a busy
+/// computer (hundreds of files read at once) one slow answer must not change the result.
 pub fn ask(path: &Path, mode: Mode) -> Option<Result<Report, String>> {
+    let first = ask_once(path, mode)?;
+    if first.is_ok() {
+        return Some(first);
+    }
+    ask_once(path, mode)
+}
+
+fn ask_once(path: &Path, mode: Mode) -> Option<Result<Report, String>> {
     let program = HELPER.get()?;
     let slot = mode as usize;
     let idle = IDLE.lock().ok().and_then(|mut i| i[slot].pop());
@@ -683,6 +720,16 @@ mod engine {
                     codec: code.map(fourcc).unwrap_or_default(),
                     decodable: t.isDecodable(),
                     fps: t.nominalFrameRate() as f64,
+                    width: if is_v {
+                        t.naturalSize().width.abs()
+                    } else {
+                        0.0
+                    },
+                    height: if is_v {
+                        t.naturalSize().height.abs()
+                    } else {
+                        0.0
+                    },
                     hardware: (is_v && code.is_some()).then(|| {
                         objc2_video_toolbox::VTIsHardwareDecodeSupported(code.unwrap_or(0))
                     }),
@@ -729,6 +776,8 @@ mod tests {
             codec: codec.into(),
             decodable,
             fps: 30.0,
+            width: 1920.0,
+            height: 1080.0,
             hardware: Some(true),
             head,
             tail,
@@ -868,14 +917,42 @@ mod tests {
         );
     }
 
+    /// The desk's bug: byte-identical clips, one read while hundreds of others were read at
+    /// once, so its first second took longer to decode. The answer must not change.
     #[test]
-    fn slower_than_real_time_is_not_smooth() {
-        let mut head = span(30, None);
-        head.as_mut().unwrap().ms = 2500;
-        let r = opened(vec![video("hvc1", true, head, span(30, None))]);
-        assert!(matches!(
-            plays(&r, Some(Plays::Yes)),
-            Plays::WithIssues { ref issues } if matches!(issues[..], [Issue::NotSmooth { .. }])
-        ));
+    fn decode_time_never_changes_the_result() {
+        let report = |ms: u64| {
+            let mut head = span(60, None);
+            head.as_mut().unwrap().ms = ms;
+            let mut v = video("hvc1", true, head, span(60, None));
+            (v.width, v.height, v.fps) = (3840.0, 2160.0, 59.94);
+            opened(vec![v])
+        };
+        let calm = plays(&report(400), Some(Plays::Yes));
+        assert_eq!(calm, Plays::Yes);
+        for ms in [0, 1050, 2500, 29_000] {
+            assert_eq!(plays(&report(ms), Some(Plays::Yes)), calm, "{ms} ms");
+        }
+    }
+
+    #[test]
+    fn not_smooth_comes_from_codec_size_and_rate() {
+        let r = |codec: &str, hw: Option<bool>, w: f64, h: f64, fps: f64| {
+            let mut v = video(codec, true, span(30, None), span(30, None));
+            (v.hardware, v.width, v.height, v.fps) = (hw, w, h, fps);
+            plays(&opened(vec![v]), Some(Plays::Yes))
+        };
+        let not_smooth = Plays::WithIssues {
+            issues: vec![Issue::NotSmooth { measured_fps: None }],
+        };
+        // No hardware decoder, long-GOP, above 4K30: not smooth.
+        assert_eq!(r("av01", Some(false), 3840.0, 2160.0, 60.0), not_smooth);
+        assert_eq!(r("hvc1", Some(false), 5120.0, 2700.0, 50.0), not_smooth);
+        // A hardware decoder, a small picture, an intra codec, or no answer: plays.
+        assert_eq!(r("av01", Some(true), 3840.0, 2160.0, 60.0), Plays::Yes);
+        assert_eq!(r("av01", Some(false), 1920.0, 1080.0, 60.0), Plays::Yes);
+        assert_eq!(r("av01", Some(false), 3840.0, 2160.0, 30.0), Plays::Yes);
+        assert_eq!(r("apcn", Some(false), 3840.0, 2160.0, 60.0), Plays::Yes);
+        assert_eq!(r("av01", None, 3840.0, 2160.0, 60.0), Plays::Yes);
     }
 }

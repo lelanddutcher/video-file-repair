@@ -1131,7 +1131,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                     if a.winner { "won" } else { "scored" },
                     Some(score.total),
                     if score.passed_gates {
-                        format!("Score {} of 1000", score.total)
+                        "Passed the checks of the repaired file".to_string()
                     } else {
                         format!("Rejected: {}", score.gate_failures.join("; "))
                     },
