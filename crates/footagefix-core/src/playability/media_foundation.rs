@@ -235,6 +235,8 @@ mod engine {
                     codec: codec(&sub, kind == "video"),
                     decodable: true,
                     fps,
+                    width: 0.0,
+                    height: 0.0,
                     hardware: None,
                     head: None,
                     tail: None,

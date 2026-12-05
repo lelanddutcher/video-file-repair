@@ -21,7 +21,7 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSArray", "NSError", "NSDictionary", "NSValue", "NSEnumerator", "NSAutoreleasePool"] }
-objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat", "objc2-core-media"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat", "objc2-core-media", "objc2-core-foundation"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMTimeRange", "CMFormatDescription", "CMBase", "CMSampleBuffer"] }
 objc2-media-toolbox = { version = "0.3", default-features = false, features = ["std", "MTProfessionalVideoWorkflow"] }
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTProfessionalVideoWorkflow", "VTUtilities", "VTDecompressionSession", "objc2-core-media"] }

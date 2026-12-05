@@ -42,9 +42,13 @@ detail (an earlier read, or an earlier job's file with that id), and ids keep co
 New job. A first-frame decode check that times out on a busy computer says nothing (it used
 to read as "does not decode").
 
-The score out of 1000 is shown only in the inspector, never in the list. It rates what is in the
-repaired file (frames that decode, sound in step, keyframes), so time that was never saved does
-not lower it: a cut-off recording can be Recovered with 1000 / 1000. The inspector says so.
+The score out of 1000 is internal: it ranks the methods tried, and a number such as 999 means
+nothing more to a reader than the label already says. It is not shown in the list or the
+inspector. The inspector's outcome card shows the label, the recovered and lost lengths, and
+"What was checked" (frames that decode, sound in step, keyframes in place); the Methods tab
+says each method was Checked, Rejected, Failed or Skipped. The number is in the Log, "Copy
+details" and the JSON export. It rates what is in the repaired file, so time that was never
+saved does not lower it: a cut-off recording can be Recovered with a score of 1000.
 
 ### Lost spans
 

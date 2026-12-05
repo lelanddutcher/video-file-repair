@@ -2148,7 +2148,23 @@ fn copy_text(d: &FileDetail) -> String {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .ok();
-    let raw = format!("{}\n\n{}\n\n{}", d.path, d.log.join("\n"), d.technical);
+    let mut raw = format!("{}\n\n{}\n\n{}", d.path, d.log.join("\n"), d.technical);
+    // The internal score is not shown in the inspector; it is here, for bug reports.
+    if let Some(o) = &d.outcome
+        && let Some(s) = o.score
+    {
+        raw.push_str(&format!(
+            "\n\nRepair score: {s} of 1000 (internal: ranks the methods tried)"
+        ));
+        for a in o.attempts.iter().filter(|a| a.score.is_some()) {
+            raw.push_str(&format!(
+                "\n  {}: {} of 1000 ({})",
+                a.label,
+                a.score.unwrap_or(0),
+                a.state
+            ));
+        }
+    }
     job_protocol::redact_paths(&raw, home.as_deref())
 }
 
@@ -2893,6 +2909,38 @@ mod tests {
         o.timing_note = None;
         apply_outcome(&mut f, &o, &mut d);
         assert_eq!(d.outcome.unwrap().timing, None);
+    }
+
+    /// The internal score is not in the inspector, so "Copy details" carries it.
+    #[test]
+    fn copy_details_carry_the_internal_score() {
+        let mut d = blank_detail(&rec(1, Status::Recovered));
+        d.outcome = Some(Outcome {
+            label: "Recovered".into(),
+            score: Some(999),
+            recovered_seconds: None,
+            expected_seconds: None,
+            video_frames: None,
+            lost: Vec::new(),
+            left_out: Vec::new(),
+            ends_early: None,
+            explain: Vec::new(),
+            attempts: vec![job_protocol::Attempt {
+                label: "Rebuild the index".into(),
+                state: "won".into(),
+                score: Some(999),
+                note: "Passed the checks of the repaired file".into(),
+            }],
+            summary: Vec::new(),
+            error: None,
+            timing: None,
+        });
+        let text = copy_text(&d);
+        assert!(text.contains("Repair score: 999 of 1000"), "{text}");
+        assert!(
+            text.contains("Rebuild the index: 999 of 1000 (won)"),
+            "{text}"
+        );
     }
 
     /// A repair that failed because the frame-rate check turned clips away offers them; a

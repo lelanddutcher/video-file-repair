@@ -110,8 +110,9 @@ use. FootageFix asks it directly (`playability/apple.rs`), in two modes:
 For each mode, AVFoundation opens the file, lists its tracks and decodes the first and the last
 second of the video and the sound. It runs in a helper process: the program starts itself
 again with the argument `__footagefix_avprobe plain|pro`. A malformed file can crash or hang a
-system decoder. The helper is killed after 30 seconds, and a helper that dies gives
-"unknown". One helper serves many files.
+system decoder. The helper is killed after 30 seconds. A helper that times out or dies is
+asked once more with a fresh helper; a second failure gives "unknown". One helper serves many
+files.
 
 An AVFoundation failure is damage only when ffmpeg agrees:
 
@@ -128,14 +129,19 @@ An AVFoundation failure is damage only when ffmpeg agrees:
 | End does not decode | damage at the end | with issues: stops early |
 | End does not decode | decodes | unknown |
 | A sound track not decodable | any | adds: no sound |
-| The first second took longer than a second to decode | any | adds: may not play smoothly |
+| No hardware decoder for the codec on this Mac, a long-GOP codec (H.264, HEVC, AV1, VP9), and width × height × frame rate above 3840 × 2160 × 30 | any | adds: may not play smoothly |
 
 AVFoundation picks its reader by the file's extension. A complete MP4 named `clip.mp4.part`
 does not open. The check then opens it through a link named `.mp4` in a temporary folder and
 adds "needs rename". It never renames the file.
 
-The slow-decode measurement replaces the earlier rule that read the processor name. A file is
-"healthy, hard to play" only when the decode here was measured slower than real time.
+"May not play smoothly" comes from properties only: the codec, the picture size and frame rate
+the file states, and whether this Mac has a hardware decoder for the codec
+(`VTIsHardwareDecodeSupported`). It never comes from how long a decode took. An earlier
+version flagged a file when its first second took more than a second to decode; while
+hundreds of files were read at once, one of several byte-identical clips was labelled
+"healthy, hard to play" and its twins were not. Identical bytes on the same computer must get
+the same verdict. The report still records each decode's time, for reference only.
 
 ## 7. The Windows check
 
