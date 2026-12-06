@@ -932,6 +932,7 @@ pub fn inband_video(src: &FileSource, start: u64) -> Option<InBandVideo> {
 pub fn inband_video_in(buf: &[u8]) -> Option<InBandVideo> {
     let n = buf.len();
     let mut i = 0;
+    let mut best: Option<InBandVideo> = None;
     while i + 6 < n {
         let len = be32(&buf[i..]) as usize;
         if !(4..=4096).contains(&len) || i + 4 + len > n {
@@ -1014,11 +1015,19 @@ pub fn inband_video_in(buf: &[u8]) -> Option<InBandVideo> {
                 })
         };
         if ok {
-            return Some(v);
+            // Some recordings start with a tiny placeholder frame (a thumbnail or a test
+            // frame). Prefer the largest real picture among the parameter sets in the first
+            // megabytes.
+            if best.is_none()
+                || v.width as u64 * v.height as u64
+                    > best.clone().map_or(0, |b| b.width as u64 * b.height as u64)
+            {
+                best = Some(v);
+            }
         }
         i += 1;
     }
-    None
+    best
 }
 
 /// What an in-band reference was built from, so the audio rate can be corrected after the

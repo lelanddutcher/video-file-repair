@@ -228,7 +228,25 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
     };
     f.moov = match moov {
         None => MoovState::Absent,
-        Some(b) if b.offset.saturating_add(b.size) > len => MoovState::Truncated,
+        Some(b) if b.offset.saturating_add(b.size) > len => {
+            // The file ends inside the index. Read the part that is there and keep its
+            // complete tracks and tables; the cut tail is ignored.
+            let avail = len.saturating_sub(b.offset);
+            if avail > b.header_len {
+                let payload = src
+                    .read_vec(b.offset + b.header_len, (avail - b.header_len) as usize)
+                    .ok();
+                if let Some(bytes) = payload {
+                    let children = atom::parse_atoms_partial(&bytes);
+                    if !children.is_empty() {
+                        let moov = Atom::container(b"moov", children);
+                        read_moov(&moov, len, &mut f);
+                        *moov_atom = Some(moov);
+                    }
+                }
+            }
+            MoovState::Truncated
+        }
         Some(b) if b.size > MAX_MOOV => {
             f.moov_error = Some(format!("the index is implausibly large ({} bytes)", b.size));
             MoovState::Damaged

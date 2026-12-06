@@ -302,6 +302,10 @@ pub fn Inspector() -> impl IntoView {
                 <dt>"Original"</dt><dd>{d.path.clone()}</dd>
                 {d.clip.clone().map(|c| view! { <dt>"Healthy clip"</dt><dd>{c}</dd> })}
                 {d.output.clone().map(|o| view! { <dt>"Output"</dt><dd>{o}</dd> })}
+                {d.outcome.as_ref().map(|o| view! {
+                    {o.settings.clone().map(|s| view! { <dt>"Settings from"</dt><dd>{s}</dd> })}
+                    {o.unassigned_bytes.map(|b| view! { <dt>"Unassigned data"</dt><dd>{model::size_text(b)}</dd> })}
+                })}
             </dl>
             {d.output_notice.clone().map(|n| view! { <div class="warn">{n}</div> })}
             <div class="acts">

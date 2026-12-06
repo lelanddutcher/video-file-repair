@@ -280,6 +280,14 @@ pub struct FixOutcome {
     pub attempts: Vec<AttemptView>,
     /// Plain sentences from the engine.
     pub summary: Vec<String>,
+    /// The winner's score passed every gate and recovered everything the file holds.
+    pub complete: Option<bool>,
+    /// Where the codec settings came from ("a healthy clip found nearby (…)").
+    pub settings: Option<String>,
+    /// Input bytes the winner did not place in any track.
+    pub unassigned_bytes: Option<u64>,
+    /// The engine's notes (resyncs, unassigned ranges, left-out boxes).
+    pub notes: Vec<String>,
     /// For a failure: the error to show.
     pub error: Option<AppError>,
     /// The whole engine report, for "Copy details".
@@ -948,15 +956,42 @@ pub fn fix_file(
     want_previews: bool,
     on_progress: &mut dyn FnMut(FixProgress),
 ) -> AppResult<FixOutcome> {
+    let reference = clip
+        .map(|c| ReferenceSource::File(c.to_path_buf()))
+        .unwrap_or(ReferenceSource::Auto);
+    fix_file_with_source(
+        input,
+        reference,
+        force,
+        output,
+        cancel,
+        want_previews,
+        on_progress,
+    )
+}
+
+/// [`fix_file`] with an explicit settings source. The job uses this so a clip the diagnosis
+/// found beside a file is a suggestion, not a forced reference: `Auto` searches for a fitting
+/// clip and falls back to the built-in profiles.
+#[allow(clippy::too_many_arguments)]
+pub fn fix_file_with_source(
+    input: &Path,
+    reference: ReferenceSource,
+    force: bool,
+    output: &Path,
+    cancel: Arc<AtomicBool>,
+    want_previews: bool,
+    on_progress: &mut dyn FnMut(FixProgress),
+) -> AppResult<FixOutcome> {
     preflight(input, output)?;
     let opts = FixOptions {
         output: Some(output.to_path_buf()),
         out_dir: Some(volume::parent_dir(output)),
-        reference: clip.map(|c| ReferenceSource::File(c.to_path_buf())),
+        reference: Some(reference.clone()),
         overwrite: false,
         cancel: Some(cancel.clone()),
         repair: footagefix_core::repair::RepairOptions {
-            force_reference: force && clip.is_some(),
+            force_reference: force && matches!(reference, ReferenceSource::File(_)),
             ..Default::default()
         },
         ..Default::default()
@@ -1177,6 +1212,10 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 previews: Vec::new(),
                 attempts,
                 summary: r.summary.clone(),
+                complete: None,
+                settings: None,
+                unassigned_bytes: None,
+                notes: r.notes.clone(),
                 error: None,
                 details,
                 use_anyway,
@@ -1250,6 +1289,10 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 previews: Vec::new(),
                 attempts,
                 summary: r.summary.clone(),
+                complete: None,
+                settings: r.settings_source.as_ref().map(|s| s.description.clone()),
+                unassigned_bytes: None,
+                notes: r.notes.clone(),
                 error: Some(err),
                 details,
                 use_anyway,
@@ -1320,6 +1363,10 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         previews: Vec::new(),
         attempts,
         summary: r.summary.clone(),
+        complete: score.map(|s| s.complete),
+        settings: r.settings_source.as_ref().map(|s| s.description.clone()),
+        unassigned_bytes: (r.dropped_bytes > 0).then_some(r.dropped_bytes),
+        notes: r.notes.clone(),
         error: None,
         details,
         use_anyway,

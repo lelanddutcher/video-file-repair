@@ -46,6 +46,14 @@ impl Strategy for Remux {
         let Some(m) = &d.mp4 else {
             return not_applicable("not an MP4 or MOV file");
         };
+        if m.moov == MoovState::Truncated
+            && d.moov.is_some()
+            && m.tracks.iter().any(|t| t.handler.0 == *b"vide")
+        {
+            return applicable(
+                "the index is cut at the end; its readable tracks and tables are used",
+            );
+        }
         if m.moov != MoovState::Present || d.moov.is_none() {
             return not_applicable("the file has no readable index to rewrite");
         }

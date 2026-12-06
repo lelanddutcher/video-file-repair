@@ -149,6 +149,54 @@ pub fn parse_atoms(data: &[u8]) -> Result<Vec<Atom>, String> {
     parse_atoms_at(data, 0)
 }
 
+/// Parses as much of a box sequence as the bytes hold, stopping at an incomplete box.
+/// Used for an index (`moov`) that the file ends inside: the readable tracks and tables are
+/// kept, and the cut part is ignored.
+pub fn parse_atoms_partial(data: &[u8]) -> Vec<Atom> {
+    parse_atoms_partial_at(data, 0)
+}
+
+fn parse_atoms_partial_at(data: &[u8], depth: usize) -> Vec<Atom> {
+    let mut atoms = Vec::new();
+    if depth > MAX_DEPTH {
+        return atoms;
+    }
+    let mut pos = 0usize;
+    while pos < data.len() {
+        if data.len() - pos < 8 {
+            break;
+        }
+        let size32 = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
+        let kind = FourCC::from_slice(&data[pos + 4..]);
+        let (size, header) = match size32 {
+            0 => ((data.len() - pos) as u64, 8),
+            1 => {
+                if data.len() - pos < 16 {
+                    break;
+                }
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&data[pos + 8..pos + 16]);
+                (u64::from_be_bytes(b), 16)
+            }
+            n => (n as u64, 8),
+        };
+        if size < header as u64 {
+            break;
+        }
+        let left = (data.len() - pos) as u64;
+        let take = size.min(left) as usize;
+        let payload = &data[pos + header..pos + take];
+        let body = if CONTAINERS.iter().any(|c| **c == kind.0) {
+            Body::Container(parse_atoms_partial_at(payload, depth + 1))
+        } else {
+            Body::Leaf(payload.to_vec())
+        };
+        atoms.push(Atom { kind, body });
+        pos += take;
+    }
+    atoms
+}
+
 fn parse_atoms_at(data: &[u8], depth: usize) -> Result<Vec<Atom>, String> {
     if depth > MAX_DEPTH {
         return Err("boxes are nested too deeply".into());
@@ -276,6 +324,25 @@ mod tests {
     fn rejects_box_that_overruns_parent() {
         let mut bytes = Atom::leaf(b"abcd", vec![0; 4]).to_bytes();
         bytes[3] = 100;
+        assert!(parse_atoms(&bytes).is_err());
+    }
+
+    #[test]
+    fn partial_parse_keeps_complete_boxes() {
+        let tree = Atom::container(
+            b"moov",
+            vec![
+                Atom::leaf(b"mvhd", vec![1, 2, 3]),
+                Atom::container(b"trak", vec![Atom::leaf(b"tkhd", vec![9; 10])]),
+                Atom::leaf(b"udta", vec![0, 0, 0, 8, b'f', b'r', b'e', b'e']),
+            ],
+        );
+        let mut bytes = tree.to_bytes();
+        bytes.truncate(bytes.len() - 5);
+        let parsed = parse_atoms_partial(&bytes);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].kind, FourCC::new(b"moov"));
+        assert!(parsed[0].find(&[b"trak", b"tkhd"]).is_some());
         assert!(parse_atoms(&bytes).is_err());
     }
 

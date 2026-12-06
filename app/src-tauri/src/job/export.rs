@@ -79,6 +79,18 @@ struct JsonFile<'a> {
     recovered_seconds: Option<f64>,
     expected_seconds: Option<f64>,
     lost: Vec<job_protocol::Lost>,
+    /// The engine's attempts: skipped, failed, scored or won.
+    attempts: Vec<job_protocol::Attempt>,
+    /// Tracks not in the output.
+    left_out: Vec<String>,
+    /// The winner passed every gate and recovered everything the file holds.
+    complete: Option<bool>,
+    /// Where the codec settings came from.
+    settings: Option<String>,
+    /// Input bytes the winner did not place in any track.
+    unassigned_bytes: Option<u64>,
+    /// The engine's notes (resyncs, unassigned ranges, left-out boxes).
+    notes: Vec<String>,
     diagnosis: Vec<String>,
 }
 
@@ -104,7 +116,13 @@ pub fn json(files: &[FileRec], detail: &dyn Fn(FileId) -> Option<FileDetail>) ->
                 score: o.as_ref().and_then(|o| o.score),
                 recovered_seconds: o.as_ref().and_then(|o| o.recovered_seconds),
                 expected_seconds: o.as_ref().and_then(|o| o.expected_seconds),
-                lost: o.map(|o| o.lost).unwrap_or_default(),
+                lost: o.as_ref().map(|o| o.lost.clone()).unwrap_or_default(),
+                attempts: o.as_ref().map(|o| o.attempts.clone()).unwrap_or_default(),
+                left_out: o.as_ref().map(|o| o.left_out.clone()).unwrap_or_default(),
+                complete: o.as_ref().and_then(|o| o.complete),
+                settings: o.as_ref().and_then(|o| o.settings.clone()),
+                unassigned_bytes: o.as_ref().and_then(|o| o.unassigned_bytes),
+                notes: o.as_ref().map(|o| o.notes.clone()).unwrap_or_default(),
                 diagnosis: d.map(|d| d.tags).unwrap_or_default(),
             }
         })
@@ -142,6 +160,7 @@ mod tests {
             output: Some(PathBuf::from("/x/out.mp4")),
             output_notice: None,
             clip: None,
+            clip_found: false,
             own_camera: None,
             mode: None,
             sound: None,

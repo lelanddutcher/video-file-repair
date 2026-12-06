@@ -442,6 +442,18 @@ pub struct Outcome {
     pub explain: Vec<String>,
     pub attempts: Vec<Attempt>,
     pub summary: Vec<String>,
+    /// The winner passed every gate and recovered everything the file holds.
+    #[serde(default)]
+    pub complete: Option<bool>,
+    /// Where the codec settings came from ("a healthy clip found nearby (…)").
+    #[serde(default)]
+    pub settings: Option<String>,
+    /// Input bytes the winner did not place in any track.
+    #[serde(default)]
+    pub unassigned_bytes: Option<u64>,
+    /// The engine's notes (resyncs, unassigned ranges, left-out boxes).
+    #[serde(default)]
+    pub notes: Vec<String>,
     /// For a failure: title, message and next step, one per line.
     pub error: Option<String>,
     /// Set when the frame timing is an estimate (every frame was given the same length): one

@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use footagefix_core::diagnose::{self, VerdictKind};
+use footagefix_core::diagnose::{self, MoovState, VerdictKind};
 use footagefix_core::mp4::atom;
 use footagefix_core::mp4::remux;
 use footagefix_core::pipeline::generic::{
@@ -179,6 +179,46 @@ fn diagnoses_healthy_truncated_stripped_empty_and_photo() {
         diagnose::diagnose(&jpg).unwrap().verdict.kind,
         VerdictKind::NotAVideo
     );
+}
+
+#[test]
+fn remux_uses_a_truncated_index_at_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(good) = make_mp4(dir.path(), "good.mp4", false) else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let bytes = std::fs::read(&good).unwrap();
+    // ffmpeg without faststart writes the index after the media data. Cut inside it.
+    let cut = dir.path().join("cut-index.mp4");
+    std::fs::write(&cut, &bytes[..bytes.len() - 80]).unwrap();
+    let d = diagnose::diagnose(&cut).unwrap();
+    assert_eq!(
+        d.mp4.as_ref().unwrap().moov,
+        MoovState::Truncated,
+        "{}",
+        d.verdict.message
+    );
+    assert!(d.moov.is_some(), "the readable part of the index is kept");
+    assert!(d.video_track().is_some());
+
+    let out = dir.path().join("out");
+    let r = pipeline::fix(
+        &cut,
+        &FixOptions {
+            out_dir: Some(out.clone()),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    assert_eq!(r.winner, Some(StrategyId::Remux));
+    let frames = r.recovered.as_ref().unwrap().video_frames;
+    assert!(frames > 0);
+    let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
+    assert_eq!(decoded, frames, "every frame in the index decodes");
+    assert!(errors.trim().is_empty(), "{errors}");
 }
 
 #[test]
