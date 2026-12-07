@@ -301,6 +301,12 @@ Frame sizes from the reference:
   (another frame that continues it, a frame start, a protobuf record, the end of the data) is
   collected, and the one whose frame size is closest to the reference's mean wins. Elsewhere
   the first confirmed end wins.
+- **A repeated frame.** A confirmed end that the same bytes follow again (16 bytes or more,
+  the whole frame) ends the frame at once, before the rule above. An iPhone starts its sound
+  with two identical priming frames of about half the mean (257 + 257 bytes against a mean
+  of about 450). "Closest to the mean" made them one 514-byte sample. The decoder made two
+  frames from that packet, and `ffmpeg -v error` printed "non monotonically increasing dts
+  ... 1024 >= 1024" (test `aac_repeated_frames`).
 - **Running median.** For every stream, the median size of the last 64 accepted frames is kept.
   A confirmed end below a quarter of it is held back: the search goes on to twice the median,
   and an end that is also confirmed, at half to twice the median, wins. After a chunk's chain
