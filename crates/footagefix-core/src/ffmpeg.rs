@@ -350,13 +350,14 @@ pub struct DecodeCheck {
     pub spans: Vec<(f64, f64)>,
 }
 
-/// Keys ffmpeg's `-progress` output writes, one `key=value` per line.
+/// Keys ffmpeg's `-progress` output writes, one `key=value` per line. ffmpeg pads some values
+/// on the left (`speed= 9.3x` below ten times real time, `bitrate= 812.4kbits/s`).
 fn is_progress_line(l: &str) -> bool {
     l.split_once('=').is_some_and(|(k, v)| {
         !k.is_empty()
             && k.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            && !v.contains(' ')
+            && !v.trim_start().contains(' ')
     })
 }
 
@@ -695,6 +696,16 @@ mod progress_tests {
         // A harmless line has no span.
         let (n, spans) = damage_spans(&[(4.0, "[mp4 @ 0x3] Non-monotonic DTS".into())]);
         assert_eq!((n, spans.len()), (0, 0));
+    }
+
+    /// Below ten times real time ffmpeg writes `speed= 9.3x`; that is progress, not damage.
+    #[test]
+    fn padded_progress_values_are_not_errors() {
+        let text = "frame=30\nbitrate= 812.4kbits/s\nout_time_us=1000000\nspeed= 9.3x\n\
+                    progress=continue\nframe=60\nspeed=12.1x\nprogress=end\n";
+        let (errors, frames) = progress_and_errors(text);
+        assert_eq!(frames, Some(60));
+        assert!(errors.is_empty(), "{errors:?}");
     }
 }
 
