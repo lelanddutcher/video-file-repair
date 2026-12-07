@@ -762,8 +762,9 @@ struct Shared {
     /// Told the job's state with every event: the Dock or taskbar progress, keeping the
     /// computer awake, the notification at the end (`os.rs`).
     os_hook: Mutex<Option<OsHook>>,
-    /// Test hook: a pause after each diagnosis, in milliseconds (`FOOTAGEFIX_DEV_SLOW_MS`, and
-    /// the job tests), so a scan lasts long enough to watch repairs run beside it.
+    /// Test hook: a pause before each diagnosis, in milliseconds (`FOOTAGEFIX_DEV_DIAG_MS`, else
+    /// `FOOTAGEFIX_DEV_SLOW_MS`; and the job tests), so a scan lasts long enough to watch
+    /// repairs run beside it.
     diag_delay_ms: AtomicU64,
 }
 
@@ -813,9 +814,9 @@ impl JobHandle {
             busy: AtomicUsize::new(0),
             os_hook: Mutex::new(None),
             diag_delay_ms: AtomicU64::new(
-                std::env::var("FOOTAGEFIX_DEV_SLOW_MS")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
+                ["FOOTAGEFIX_DEV_DIAG_MS", "FOOTAGEFIX_DEV_SLOW_MS"]
+                    .iter()
+                    .find_map(|k| std::env::var(k).ok().and_then(|v| v.parse().ok()))
                     .unwrap_or(0),
             ),
         }));

@@ -118,7 +118,8 @@ file carries `autoRepair`. A reopened job reads its Reading files again, queues 
 cut-off files once (paused, as before), walks again a walk that did not finish (files already
 in the job are not added twice), and goes on queueing settled files.
 
-`FOOTAGEFIX_DEV_SLOW_MS` also pauses after each diagnosis, so the overlap can be watched; the
+`FOOTAGEFIX_DEV_SLOW_MS` (or `FOOTAGEFIX_DEV_DIAG_MS` alone) also pauses before each
+diagnosis, so the overlap can be watched; the
 `duringScan` autorun (`app/ui/shell/src/dev.rs`) takes the screenshots.
 
 ## Events
