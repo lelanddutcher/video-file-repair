@@ -1,25 +1,57 @@
 //! The progress bar at the bottom of the window: a slim line with the phase, files done of
 //! files to do, and the file being worked on, while the app indexes a folder, reads its
-//! files, or makes preview frames. It hides when nothing runs.
+//! files, or makes preview frames. When files repair while the scan goes on ("Repair as files
+//! are found"), the bar shows the repairs too: files repaired of files queued, how many came
+//! back, and a second small track. It hides when nothing runs.
 
-use job_protocol::{Phase, ScanView};
+use job_protocol::{Phase, RepairView, ScanView, Status};
 use leptos::prelude::*;
 
 use crate::model::thousands;
 use crate::store::Store;
 
-/// What the bar shows: the phase, done and total (`None`: not known yet), the current item.
+/// What the bar shows: the phase, done and total (`None`: not known yet), the current item,
+/// and the repairs that run beside the scan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activity {
     pub phase: &'static str,
     pub done: usize,
     pub total: Option<usize>,
     pub current: String,
+    pub repair: Option<RepairPart>,
+}
+
+/// Repairs running while the scan goes on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepairPart {
+    pub done: usize,
+    pub total: usize,
+    pub fraction: f64,
+    pub recovered: usize,
+    pub paused: bool,
+}
+
+/// The repair part of the bar: only while the scan runs and repairs are queued (otherwise the
+/// footer shows the repairs).
+pub fn repair_part(phase: Phase, r: &RepairView, recovered: usize) -> Option<RepairPart> {
+    (phase == Phase::Repairing && r.total > 0).then_some(RepairPart {
+        done: r.done as usize,
+        total: r.total as usize,
+        fraction: r.fraction,
+        recovered,
+        paused: r.paused,
+    })
 }
 
 /// The work running now, most important first: indexing, reading, then preview frames.
 pub fn activity(store: Store) -> Option<Activity> {
-    let scan = store.job.with(|j| scan_activity(j.phase, &j.scan));
+    let recovered = store.with_rows(|rows| rows.filter(|r| r.status == Status::Recovered).count());
+    let scan = store.job.with(|j| {
+        scan_activity(j.phase, &j.scan).map(|mut a| {
+            a.repair = repair_part(j.phase, &j.repair, recovered);
+            a
+        })
+    });
     if scan.is_some() {
         return scan;
     }
@@ -37,24 +69,30 @@ pub fn activity(store: Store) -> Option<Activity> {
         done: w.done,
         total: Some(w.total),
         current,
+        repair: None,
     })
 }
 
-/// Indexing while the folder walk runs; reading while files wait for their diagnosis.
+/// Indexing while the folder walk runs; reading while files wait for their diagnosis. Both
+/// show in any phase but Empty: files can repair while the scan goes on.
 pub fn scan_activity(phase: Phase, s: &ScanView) -> Option<Activity> {
-    if phase == Phase::Scanning && !s.walked {
+    if phase == Phase::Empty {
+        None
+    } else if !s.walked {
         Some(Activity {
             phase: "Indexing",
             done: s.found as usize,
             total: None,
             current: s.current.clone(),
+            repair: None,
         })
-    } else if s.read < s.found && phase != Phase::Empty {
+    } else if s.read < s.found {
         Some(Activity {
             phase: "Reading",
             done: s.read as usize,
             total: Some(s.found as usize),
             current: s.current.clone(),
+            repair: None,
         })
     } else {
         None
@@ -86,6 +124,27 @@ mod tests {
         assert_eq!(scan_activity(Phase::Ready, &s), None);
         assert_eq!(scan_activity(Phase::Empty, &ScanView::default()), None);
     }
+
+    #[test]
+    fn the_bar_shows_the_scan_and_the_repairs_beside_it() {
+        let s = ScanView {
+            found: 300,
+            current: "Shoot/day2".into(),
+            ..ScanView::default()
+        };
+        // Repairs run while the walk goes on: still "Indexing", plus the repairs.
+        let a = scan_activity(Phase::Repairing, &s).unwrap();
+        assert_eq!(a.phase, "Indexing");
+        let r = RepairView {
+            done: 12,
+            total: 40,
+            fraction: 0.3,
+            ..RepairView::default()
+        };
+        let p = repair_part(Phase::Repairing, &r, 11).unwrap();
+        assert_eq!((p.done, p.total, p.recovered), (12, 40, 11));
+        assert_eq!(repair_part(Phase::Scanning, &r, 0), None);
+    }
 }
 
 #[component]
@@ -112,6 +171,19 @@ pub fn Bar() -> impl IntoView {
                     <span class="act-ph">{a.phase}</span>
                     <span class="act-n">{count}</span>
                     <span class="act-cur" title=a.current.clone()>{a.current.clone()}</span>
+                    {a.repair.map(|r| {
+                        let pct = (r.fraction * 100.0).floor().to_string();
+                        view! {
+                            <span class="act-rep">
+                                <span class="act-ph">{if r.paused { "Repairs paused" } else { "Repairing" }}</span>
+                                <span class="act-rt" role="progressbar" aria-label="Repair progress"
+                                    aria-valuemin="0" aria-valuemax="100" aria-valuenow=pct>
+                                    <i style=format!("width:{:.2}%", r.fraction * 100.0)></i></span>
+                                <span class="act-n">{format!("{} / {}", thousands(r.done), thousands(r.total))}</span>
+                                <span class="act-ok">{format!("{} recovered", thousands(r.recovered))}</span>
+                            </span>
+                        }
+                    })}
                 </div>
             }
         })

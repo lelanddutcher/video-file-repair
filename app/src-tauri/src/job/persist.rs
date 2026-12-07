@@ -42,6 +42,10 @@ pub struct Saved {
     pub ran: bool,
     pub next_id: FileId,
     pub files: Vec<FileRec>,
+    /// The job repairs files as they are found. A job saved before this existed keeps the
+    /// old manual behaviour.
+    #[serde(default)]
+    pub auto_repair: bool,
 }
 
 /// [`Saved`] with borrowed parts, so a save does not copy the job.
@@ -55,6 +59,7 @@ pub struct SavedRef<'a> {
     pub ran: bool,
     pub next_id: FileId,
     pub files: Vec<&'a FileRec>,
+    pub auto_repair: bool,
 }
 
 /// Writes `bytes` to `file` through a temporary file and a rename.

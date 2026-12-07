@@ -72,6 +72,12 @@ pub fn job_resume(job: State<'_, JobHandle>) {
     job.resume();
 }
 
+/// "Repair as files are found" for this job, and the default for new jobs.
+#[tauri::command]
+pub fn job_set_auto(job: State<'_, JobHandle>, on: bool) -> Result<(), String> {
+    job.set_auto(on).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn job_stop(job: State<'_, JobHandle>) {
     job.stop();

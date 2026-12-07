@@ -190,6 +190,7 @@ pub fn run() {
             job::commands::job_cancel_scan,
             job::commands::job_start,
             job::commands::job_pause,
+            job::commands::job_set_auto,
             job::commands::job_resume,
             job::commands::job_stop,
             job::commands::job_retry,

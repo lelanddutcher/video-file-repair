@@ -8,16 +8,24 @@
 //! Skipped:
 //!
 //! - hidden files and folders (names that start with `.`), including FootageFix's own work
-//!   folders and temporary files;
-//! - system folders (`$RECYCLE.BIN`, `System Volume Information`, `lost+found`, …) and
-//!   app bundles or libraries (`.app`, `.photoslibrary`, `.fcpbundle`, …);
+//!   folders and temporary files, the macOS system folders on a drive (`.Trashes`,
+//!   `.Spotlight-V100`, `.fseventsd`) and AppleDouble files (`._GX01.MP4`);
+//! - system folders (`$RECYCLE.BIN`, `System Volume Information`, `lost+found`, …), the
+//!   `__MACOSX` folder a zip archive leaves, and app bundles or libraries (`.app`,
+//!   `.photoslibrary`, `.fcpbundle`, …);
 //! - camera thumbnail folders (`THMBNL`);
 //! - FootageFix's own outputs (`<name>_repaired.mp4`, `<name>_repaired-2.mp4`, and the older
 //!   `<name>_repaired (2).MP4`);
 //! - any file whose extension is not a video one. Proxies and sidecars (`.LRV`, `.LRF`, `.THM`,
 //!   `.XML`, `.SRT`, `.JPG`) are not videos to repair.
 //!
-//! Symbolic links are not followed, so a link loop cannot trap the walk.
+//! Every nested folder is entered, at any depth: camera card trees such as `DCIM/100CANON`,
+//! `PRIVATE/M4ROOT/CLIP`, `AVCHD/BDMV/STREAM`, `XDROOT/Clip` and `CONTENTS/CLIPS001`.
+//!
+//! Symbolic links inside the folder are not followed, so a link loop cannot trap the walk
+//! and a linked folder is not read twice. A dropped folder that is itself a link is followed
+//! once (an alias to a card or a share). A folder that cannot be opened (no permission) is
+//! skipped and listed in [`WalkStats::unreadable`]; the job shows a note.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -36,8 +44,9 @@ const VIDEO_EXTENSIONS: [&str; 32] = [
 /// when the extension under it is a video extension.
 const DOWNLOAD_SUFFIXES: [&str; 5] = ["part", "crdownload", "download", "partial", "opdownload"];
 /// Folder names that never hold a camera's own recordings.
-const SKIP_DIRS: [&str; 8] = [
+const SKIP_DIRS: [&str; 9] = [
     "$RECYCLE.BIN",
+    "__MACOSX",
     "System Volume Information",
     "RECYCLER",
     "lost+found",
@@ -72,11 +81,31 @@ pub struct Found {
 }
 
 /// Totals of one walk, for the performance notes.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WalkStats {
     pub entries: u64,
     pub videos: u64,
     pub elapsed: Duration,
+    /// Folders that could not be opened (no permission, a drive error), at most
+    /// [`MAX_UNREADABLE`]; `unreadable_count` counts them all.
+    pub unreadable: Vec<PathBuf>,
+    pub unreadable_count: u64,
+}
+
+/// Unreadable folders listed by name in [`WalkStats::unreadable`].
+pub const MAX_UNREADABLE: usize = 20;
+
+/// The path an error of the walk is about, when it is an I/O error (not a link loop).
+fn unreadable_path(e: &ignore::Error) -> Option<PathBuf> {
+    match e {
+        ignore::Error::WithPath { path, err } => {
+            matches!(**err, ignore::Error::Io(_)).then(|| path.clone())
+        }
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            unreadable_path(err)
+        }
+        _ => None,
+    }
 }
 
 /// True for a name FootageFix gives its outputs.
@@ -152,7 +181,15 @@ pub fn walk(
     on_batch: &mut dyn FnMut(Vec<Found>, &str),
 ) -> WalkStats {
     let t0 = Instant::now();
+    // A dropped folder that is a link (an alias to a card) is walked at its target; the paths
+    // found are given back under the dropped name.
+    let target = std::fs::symlink_metadata(root)
+        .is_ok_and(|m| m.file_type().is_symlink())
+        .then(|| std::fs::canonicalize(root).ok())
+        .flatten();
+    let walk_root = target.as_deref().unwrap_or(root);
     let entries = AtomicU64::new(0);
+    let unreadable = std::sync::Mutex::new((Vec::<PathBuf>::new(), 0u64));
     let threads = std::thread::available_parallelism()
         .map(|n| n.get().clamp(2, 8))
         .unwrap_or(4);
@@ -160,8 +197,9 @@ pub fn walk(
     let mut stats = WalkStats::default();
     std::thread::scope(|s| {
         let entries = &entries;
+        let unreadable = &unreadable;
         s.spawn(move || {
-            WalkBuilder::new(root)
+            WalkBuilder::new(walk_root)
                 .standard_filters(false)
                 .hidden(false)
                 .follow_links(false)
@@ -179,9 +217,20 @@ pub fn walk(
                         if cancel.load(Ordering::Relaxed) {
                             return WalkState::Quit;
                         }
-                        let Ok(e) = res else {
-                            // An unreadable folder: skip it, keep walking.
-                            return WalkState::Continue;
+                        let e = match res {
+                            Ok(e) => e,
+                            Err(err) => {
+                                // An unreadable folder: note it, skip it, keep walking.
+                                if let Some(p) = unreadable_path(&err) {
+                                    let mut u =
+                                        unreadable.lock().unwrap_or_else(|e| e.into_inner());
+                                    u.1 += 1;
+                                    if u.0.len() < MAX_UNREADABLE {
+                                        u.0.push(p);
+                                    }
+                                }
+                                return WalkState::Continue;
+                            }
                         };
                         entries.fetch_add(1, Ordering::Relaxed);
                         if e.file_type().is_some_and(|t| t.is_file())
@@ -202,6 +251,10 @@ pub fn walk(
             let got = rx.recv_timeout(BATCH_TIME);
             match got {
                 Ok(path) => {
+                    let path = match target.as_deref().map(|t| path.strip_prefix(t)) {
+                        Some(Ok(rel)) => root.join(rel),
+                        _ => path,
+                    };
                     let folder = folder_label(root, &path);
                     current.clone_from(&folder);
                     batch.push(Found { path, folder });
@@ -221,6 +274,15 @@ pub fn walk(
     });
     stats.entries = entries.load(Ordering::Relaxed);
     stats.elapsed = t0.elapsed();
+    let (list, count) = unreadable.into_inner().unwrap_or_else(|e| e.into_inner());
+    stats.unreadable = list
+        .into_iter()
+        .map(|p| match target.as_deref().map(|t| p.strip_prefix(t)) {
+            Some(Ok(rel)) => root.join(rel),
+            _ => p,
+        })
+        .collect();
+    stats.unreadable_count = count;
     stats
 }
 
@@ -307,6 +369,94 @@ mod tests {
         assert_eq!(names, ["A.insv", "GX01.MP4"]);
         assert_eq!(found[0].folder, "Shoot/a/b/c/d/e/f/DCIM/100GOPRO");
         assert_eq!(stats.videos, 2);
+    }
+
+    #[test]
+    fn camera_card_trees_are_entered_and_system_junk_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Card");
+        let keep = [
+            "DCIM/100CANON/MVI_0001.MP4",
+            "DCIM/101CANON/MVI_0002.MOV",
+            "PRIVATE/M4ROOT/CLIP/C0001.MP4",
+            "PRIVATE/AVCHD/BDMV/STREAM/00000.MTS",
+            "XDROOT/Clip/Clip0001.MXF",
+            "CONTENTS/CLIPS001/AA0001/AA000101.MXF",
+            "DCIM/100GOPRO/GX010001.MP4",
+            "a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/deep.mp4",
+        ];
+        let junk = [
+            ".Trashes/501/old.MP4",
+            ".Spotlight-V100/Store-V2/x.mov",
+            ".fseventsd/y.mp4",
+            "__MACOSX/DCIM/100CANON/MVI_0001.MP4",
+            "DCIM/100CANON/._MVI_0001.MP4",
+            "$RECYCLE.BIN/S-1-5-21/z.mp4",
+            "System Volume Information/w.mp4",
+            "PRIVATE/M4ROOT/THMBNL/C0001T01.MP4",
+        ];
+        for f in keep.iter().chain(junk.iter()) {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"x").unwrap();
+        }
+        let mut found = Vec::new();
+        walk(&root, &AtomicBool::new(false), &mut |b, _| found.extend(b));
+        let mut got: Vec<String> = found
+            .iter()
+            .map(|f| {
+                f.path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        got.sort();
+        let mut want: Vec<String> = keep.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_without_permission_is_noted_and_skipped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Shoot");
+        let locked = root.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("A.MP4"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("open")).unwrap();
+        std::fs::write(root.join("open/B.MP4"), b"x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&locked).is_ok() {
+            // Running as root: permissions do not apply.
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let mut n = 0;
+        let stats = walk(&root, &AtomicBool::new(false), &mut |b, _| n += b.len());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(stats.unreadable, vec![locked]);
+        assert_eq!(stats.unreadable_count, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dropped_link_to_a_folder_is_walked_under_its_own_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("DCIM/100CANON")).unwrap();
+        std::fs::write(real.join("DCIM/100CANON/MVI_0001.MP4"), b"x").unwrap();
+        let link = dir.path().join("Card");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut found = Vec::new();
+        walk(&link, &AtomicBool::new(false), &mut |b, _| found.extend(b));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, link.join("DCIM/100CANON/MVI_0001.MP4"));
+        assert_eq!(found[0].folder, "Card/DCIM/100CANON");
     }
 
     #[cfg(unix)]

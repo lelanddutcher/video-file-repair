@@ -23,6 +23,40 @@
    - **Show in Finder** (or **Show in Explorer**), **Play** and **Save as…**;
    - under **Details**, the score of every method FootageFix tried.
 
+### A folder of many files
+
+When you drop a folder, FootageFix looks inside every folder in it, at any depth: camera card
+folders such as `DCIM/100CANON` and `PRIVATE/M4ROOT/CLIP` too. It leaves out system folders
+(`.Trashes`, `.Spotlight-V100`, `.fseventsd`, `__MACOSX`, `$RECYCLE.BIN`,
+`System Volume Information`), the `._` copies macOS writes on some drives, and folders that are
+links to other places. If it cannot open a folder (no permission), it says so at the top of the
+job and goes on with the rest.
+
+**Repair as files are found** is on by default. Repairs start while FootageFix is still reading
+the folder, so the **Recovered** count grows during the scan. The bar at the bottom shows the
+reading and the repairs side by side. A file starts only when everything that can change its
+repair is known: every file of its folder is read, and the clip question of its camera is
+settled (see "When a file is ready to repair early" below). Turn the switch off in the footer,
+or in Settings for new jobs, to read everything first and then press **Repair N**.
+
+**Pause** keeps found files waiting; **Stop** also turns the switch off for this job. If
+FootageFix closes in the middle, it reopens the job paused: files that were repairing start
+again, and files already done are not repaired again.
+
+#### When a file is ready to repair early
+
+- Every file of its folder is read. A damaged file often takes its camera from the healthy files
+  beside it, so its camera is final only then.
+- While the folder list is still being made, no new file came from its folder for 2 seconds.
+- If you chose a healthy clip for a camera, every file waits for the end of the reading: a file
+  can still move into that camera's group.
+- A file that a healthy clip would help waits for the end of the reading and the search for a
+  clip. If the search finds one, the file waits for you: press **Use**, or **Repair N** to
+  repair without it.
+
+While files are still being read, half as many repairs run at once (at least one), so the
+reading keeps its share of the computer.
+
 The repaired video is a new file named `<name>_repaired.MP4`, next to the broken file. To save
 somewhere else, click **Change…** before you press **Repair**. If the folder is read-only (for
 example a locked card), FootageFix asks where to save before it starts.
@@ -33,7 +67,9 @@ Click the gear in the title bar, or **Save to** in the footer, or press ⌘, (Ct
 Windows). Changes are saved at once.
 
 - **Save repaired files**: next to each original (the default), or all in one folder.
-- **Repairs at once**: 1 to 4. More is faster on fast drives.
+- **New jobs**: **Repair as files are found** (on by default; see above).
+- **Repairs at once**: 1 to 4. More is faster on fast drives. While files are still being read,
+  half as many run.
 - **While repairs run**: keep the computer awake (on by default), and a notification when a job
   of 30 seconds or more finishes (on by default). The Dock icon (macOS) or the taskbar button
   (Windows) shows the progress.

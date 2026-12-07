@@ -130,13 +130,25 @@ pub fn Sheet() -> impl IntoView {
                     </div>
                     <div class="row2"><button class="btn" on:click=choose>"Choose folder…"</button></div>
                 </section>
+                <section aria-labelledby="set-found">
+                    <h3 id="set-found">"New jobs"</h3>
+                    <label class="chk">
+                        <input type="checkbox" prop:checked=move || settings().repair_as_found
+                            on:change=move |ev| {
+                                let on = event_target_checked(&ev);
+                                update(&|s| s.repair_as_found = on);
+                            }/>
+                        <span>"Repair as files are found"
+                            <small>"Repairs start while the folder is still being read. Off: press Repair when reading ends."</small></span>
+                    </label>
+                </section>
                 <section aria-labelledby="set-once">
                     <h3 id="set-once">"Repairs at once"</h3>
                     <div class="row2">
                         <div class="seg" role="radiogroup" aria-labelledby="set-once">
                             {at_once(1)}{at_once(2)}{at_once(3)}{at_once(4)}
                         </div>
-                        <small>"More is faster on fast drives."</small>
+                        <small>"More is faster on fast drives. While files are still being read, half as many run."</small>
                     </div>
                 </section>
                 <section aria-labelledby="set-job">
