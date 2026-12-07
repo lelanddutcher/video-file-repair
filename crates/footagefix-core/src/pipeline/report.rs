@@ -170,6 +170,9 @@ pub struct FixReport {
     pub attempts: Vec<Attempt>,
     pub recovered: Option<Recovered>,
     pub lost: Vec<Loss>,
+    /// Input bytes the winner did not place in any track (scanner resyncs, junk, unreadable
+    /// sectors). Zero for strategies that read an index.
+    pub dropped_bytes: u64,
     /// Plain sentences; the first answers "did it work?".
     pub summary: Vec<String>,
     /// Why the winner won.
@@ -215,6 +218,7 @@ impl FixReport {
             attempts: Vec::new(),
             recovered: None,
             lost: Vec::new(),
+            dropped_bytes: 0,
             summary: Vec::new(),
             explain: Vec::new(),
             repair: None,
@@ -346,6 +350,7 @@ impl FixReport {
         r.result = FixResult::Repaired;
         r.output = output;
         r.winner = Some(c.strategy);
+        r.dropped_bytes = c.dropped_bytes;
         r.settings_source = c.settings.as_deref().cloned();
         r.frame_timing = c.timing.as_deref().cloned();
         r.repair = c.detail.clone();

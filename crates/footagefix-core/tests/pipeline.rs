@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use footagefix_core::diagnose::{self, VerdictKind};
+use footagefix_core::diagnose::{self, MoovState, VerdictKind};
 use footagefix_core::mp4::atom;
 use footagefix_core::mp4::remux;
 use footagefix_core::pipeline::generic::{
@@ -179,6 +179,160 @@ fn diagnoses_healthy_truncated_stripped_empty_and_photo() {
         diagnose::diagnose(&jpg).unwrap().verdict.kind,
         VerdictKind::NotAVideo
     );
+}
+
+#[test]
+fn remux_uses_a_truncated_index_at_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(good) = make_mp4(dir.path(), "good.mp4", false) else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let bytes = std::fs::read(&good).unwrap();
+    // ffmpeg without faststart writes the index after the media data. Cut inside it.
+    let cut = dir.path().join("cut-index.mp4");
+    std::fs::write(&cut, &bytes[..bytes.len() - 80]).unwrap();
+    let d = diagnose::diagnose(&cut).unwrap();
+    assert_eq!(
+        d.mp4.as_ref().unwrap().moov,
+        MoovState::Truncated,
+        "{}",
+        d.verdict.message
+    );
+    assert!(d.moov.is_some(), "the readable part of the index is kept");
+    assert!(d.video_track().is_some());
+
+    let out = dir.path().join("out");
+    let r = pipeline::fix(
+        &cut,
+        &FixOptions {
+            out_dir: Some(out.clone()),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    assert_eq!(r.winner, Some(StrategyId::Remux));
+    let frames = r.recovered.as_ref().unwrap().video_frames;
+    assert!(frames > 0);
+    let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
+    assert_eq!(decoded, frames, "every frame in the index decodes");
+    assert!(errors.trim().is_empty(), "{errors}");
+}
+
+/// Position of the first `kind` box inside the `moov` of `bytes` (ffmpeg writes the video
+/// track first).
+fn box_in_moov(bytes: &[u8], kind: &[u8; 4]) -> usize {
+    let moov = bytes.windows(4).rposition(|w| w == b"moov").unwrap() - 4;
+    moov + bytes[moov..].windows(4).position(|w| w == kind).unwrap() - 4
+}
+
+/// Cuts a non-faststart file inside the video track's table `kind`, after `entries` complete
+/// entries plus half of the next one, and runs the pipeline on it.
+fn fix_cut_in_table(kind: &[u8; 4], entry: usize, header: usize, entries: usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(good) = make_mp4(dir.path(), "good.mp4", false) else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let bytes = std::fs::read(&good).unwrap();
+    let at = box_in_moov(&bytes, kind) + 8 + header + entries * entry + entry / 2;
+    let cut = dir.path().join("cut-table.mp4");
+    std::fs::write(&cut, &bytes[..at]).unwrap();
+    let d = diagnose::diagnose(&cut).unwrap();
+    assert_eq!(d.mp4.as_ref().unwrap().moov, MoovState::Truncated);
+
+    let out = dir.path().join("out");
+    let r = pipeline::fix(
+        &cut,
+        &FixOptions {
+            out_dir: Some(out.clone()),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    let frames = r.recovered.as_ref().unwrap().video_frames;
+    let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
+    assert_eq!(decoded, frames, "every frame written decodes");
+    assert!(errors.trim().is_empty(), "{errors}");
+    // Without chunk offsets the index places no sample, so the scan rebuilds the clip.
+    assert_eq!(
+        r.winner,
+        Some(StrategyId::GenericScan),
+        "{}",
+        String::from_utf8_lossy(kind)
+    );
+    assert!(frames > 0);
+}
+
+#[test]
+fn a_cut_inside_the_video_chunk_offsets_keeps_the_complete_chunks() {
+    // stco: version/flags and count (8 bytes), then 4 bytes per chunk. Cut after 3 chunks.
+    let dir = tempfile::tempdir().unwrap();
+    let Some(good) = make_mp4(dir.path(), "good.mp4", false) else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let bytes = std::fs::read(&good).unwrap();
+    let at = box_in_moov(&bytes, b"stco") + 8 + 8 + 3 * 4 + 2;
+    let cut = dir.path().join("cut-stco.mp4");
+    std::fs::write(&cut, &bytes[..at]).unwrap();
+    let d = diagnose::diagnose(&cut).unwrap();
+    let m = d.mp4.as_ref().unwrap();
+    assert_eq!(m.moov, MoovState::Truncated);
+    let v = d.video_track().expect("the video track is kept");
+    assert!(v.samples > 0, "the complete chunks give samples");
+
+    let r = pipeline::fix(
+        &cut,
+        &FixOptions {
+            out_dir: Some(dir.path().join("out")),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    assert_eq!(r.winner, Some(StrategyId::Remux));
+    let frames = r.recovered.as_ref().unwrap().video_frames;
+    assert_eq!(
+        frames, v.samples,
+        "exactly the samples of the complete chunks"
+    );
+    let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
+    assert_eq!(decoded, frames);
+    assert!(errors.trim().is_empty(), "{errors}");
+}
+
+#[test]
+fn a_cut_inside_the_video_sample_sizes_is_still_repaired() {
+    // stsz: version/flags, fixed size, count (12 bytes), then 4 bytes per sample. The chunk
+    // offsets come after it and are gone, so the index cannot place any sample; another
+    // strategy must take over.
+    fix_cut_in_table(b"stsz", 4, 12, 40);
+}
+
+#[test]
+fn a_huge_moov_size_in_a_faststart_file_is_called_damaged_quickly() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(good) = make_mp4(dir.path(), "fast.mp4", true) else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let mut bytes = std::fs::read(&good).unwrap();
+    let moov = bytes.windows(4).position(|w| w == b"moov").unwrap() - 4;
+    // One damaged byte: the index now claims about 4 GB, more than the file has.
+    bytes[moov] = 0xff;
+    let bad = dir.path().join("huge-moov.mp4");
+    std::fs::write(&bad, &bytes).unwrap();
+    let t0 = std::time::Instant::now();
+    let d = diagnose::diagnose(&bad).unwrap();
+    assert_eq!(d.mp4.as_ref().unwrap().moov, MoovState::Damaged);
+    assert!(d.moov.is_none());
+    assert!(t0.elapsed().as_secs() < 20, "{:?}", t0.elapsed());
 }
 
 #[test]

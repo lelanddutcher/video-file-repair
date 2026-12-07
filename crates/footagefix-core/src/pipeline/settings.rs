@@ -922,16 +922,23 @@ pub struct InBandVideo {
     pub bit_depth_chroma: u32,
 }
 
+/// Bytes searched for in-band parameter sets: the first 4 MiB of the payload. The search
+/// visits every byte once (a parameter set run is parsed only where its first bytes match),
+/// so it costs a few milliseconds per file.
+pub const INBAND_SCAN: usize = 4 << 20;
+
 /// Looks for a run of length-prefixed parameter sets (VPS, SPS, PPS) in the first 4 MiB.
 pub fn inband_video(src: &FileSource, start: u64) -> Option<InBandVideo> {
-    let buf = src.read_vec(start, 4 << 20).ok()?;
+    let buf = src.read_vec(start, INBAND_SCAN).ok()?;
     inband_video_in(&buf)
 }
 
-/// [`inband_video`] on bytes.
+/// [`inband_video`] on bytes. Only the first [`INBAND_SCAN`] bytes are searched.
 pub fn inband_video_in(buf: &[u8]) -> Option<InBandVideo> {
+    let buf = &buf[..buf.len().min(INBAND_SCAN)];
     let n = buf.len();
     let mut i = 0;
+    let mut best: Option<InBandVideo> = None;
     while i + 6 < n {
         let len = be32(&buf[i..]) as usize;
         if !(4..=4096).contains(&len) || i + 4 + len > n {
@@ -1014,11 +1021,20 @@ pub fn inband_video_in(buf: &[u8]) -> Option<InBandVideo> {
                 })
         };
         if ok {
-            return Some(v);
+            // Some recordings start with a tiny placeholder frame (a thumbnail or a test
+            // frame). Prefer the largest real picture among the parameter sets in the first
+            // megabytes.
+            let area = |b: &InBandVideo| b.width as u64 * b.height as u64;
+            if best.as_ref().is_none_or(|b| area(&v) > area(b)) {
+                best = Some(v);
+            }
+            // The run is read; continue after it.
+            i = j.max(i + 1);
+            continue;
         }
         i += 1;
     }
-    None
+    best
 }
 
 /// What an in-band reference was built from, so the audio rate can be corrected after the
@@ -1153,7 +1169,7 @@ fn prores_rate(code: u8) -> Option<f64> {
 
 /// The video track built from the stream itself, with its frame rate.
 fn inband_video_trak(src: &FileSource, start: u64) -> Option<(Atom, f64, String)> {
-    let buf = src.read_vec(start, 4 << 20).ok()?;
+    let buf = src.read_vec(start, INBAND_SCAN).ok()?;
     // ProRes: every frame says its size, chroma format and rate.
     let prores = match crate::diagnose::find_frames(&buf) {
         Some((at, "ProRes")) => Some(at),

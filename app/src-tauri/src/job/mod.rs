@@ -35,6 +35,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use footagefix_core::pipeline::LossKind;
+use footagefix_core::repair::ReferenceSource;
 use job_protocol::{
     Attempt, ClipCheck, ClipSlot, DetailAction, FileDetail, FileId, FileRow, JobEvent, JobView,
     Lost, MethodPlan, Outcome, OutputMode, Phase, PlayerMark, RepairView, ScanView, Settings, Span,
@@ -87,6 +88,11 @@ pub struct FileRec {
     /// The healthy clip the diagnosis or repair uses.
     #[serde(default)]
     pub clip: Option<PathBuf>,
+    /// `clip` was found by the diagnosis in the file's folder, not chosen by the person.
+    /// A found clip is a suggestion: the repair searches for a fitting clip and can fall
+    /// back to the built-in profiles.
+    #[serde(default)]
+    pub clip_found: bool,
     /// The camera group from the file's own signals, before healthy files beside it were
     /// asked ([`fingerprint::adopt_from_siblings`]).
     #[serde(default)]
@@ -128,10 +134,12 @@ impl FileRec {
     fn choose_repair_clip(&mut self, group_clip: Option<PathBuf>) -> bool {
         if let Some(c) = &self.forced_clip {
             self.clip = Some(c.clone());
+            self.clip_found = false;
             return true;
         }
         if group_clip.is_some() {
             self.clip = group_clip;
+            self.clip_found = false;
         }
         false
     }
@@ -471,6 +479,7 @@ impl Job {
                 output: None,
                 output_notice: None,
                 clip: None,
+                clip_found: false,
                 own_camera: None,
                 mode: None,
                 sound: None,
@@ -1265,7 +1274,7 @@ impl JobHandle {
     fn repair_worker(&self, index: usize) {
         priority::lower_this_thread();
         loop {
-            let (id, input, clip, force, size, planned, cancel, started_gen) = {
+            let (id, input, clip, clip_found, force, size, planned, cancel, started_gen) = {
                 let mut j = self.lock();
                 loop {
                     if self.0.shutdown.load(Ordering::Relaxed) {
@@ -1303,6 +1312,7 @@ impl JobHandle {
                                 id,
                                 f.path.clone(),
                                 f.clip.clone(),
+                                f.clip_found,
                                 force,
                                 f.row.size,
                                 f.planned.max(1),
@@ -1318,7 +1328,8 @@ impl JobHandle {
             self.repair_one(
                 id,
                 &input,
-                clip.as_deref(),
+                clip,
+                clip_found,
                 force,
                 size,
                 planned,
@@ -1335,7 +1346,8 @@ impl JobHandle {
         &self,
         id: FileId,
         input: &Path,
-        clip: Option<&Path>,
+        clip: Option<PathBuf>,
+        clip_found: bool,
         force: bool,
         size: u64,
         planned: u32,
@@ -1344,11 +1356,11 @@ impl JobHandle {
     ) {
         let t0 = Instant::now();
         let mut log = vec![format!("{}  Repair started", stamp(t0))];
-        if let (true, Some(c)) = (force, clip) {
+        if let (true, Some(c)) = (force, clip.clone()) {
             log.push(format!(
                 "{}  Using {} anyway, as asked",
                 stamp(t0),
-                file_name(c)
+                file_name(&c)
             ));
         }
         let settings = self.lock().settings.clone();
@@ -1395,47 +1407,60 @@ impl JobHandle {
         let mut started = 0u32;
         let mut last = Instant::now() - PROGRESS_INTERVAL;
         let mut shown = 0.0f32;
-        let result = general::fix_file(input, clip, force, &plan.path, cancel, false, &mut |p| {
-            let mut frac = None;
-            match &p {
-                FixProgress::MethodStarted { label, .. } => {
-                    started += 1;
-                    log.push(format!("{}  {label}", stamp(t0)));
-                    frac = Some((started - 1) as f32 / planned as f32);
-                }
-                FixProgress::Step { done, total, .. } if *total > 0 => {
-                    let stage = (*done as f32 / *total as f32).clamp(0.0, 1.0);
-                    frac =
-                        Some((started.max(1) - 1) as f32 / planned as f32 + stage / planned as f32);
-                }
-                FixProgress::Scored { score, .. } => {
-                    log.push(format!("{}  Checked: {score} of 1000", stamp(t0)));
-                }
-                FixProgress::MethodFailed { reason, .. } => {
-                    log.push(format!("{}  Did not work: {reason}", stamp(t0)));
-                }
-                FixProgress::MethodSkipped { reason, .. } => {
-                    log.push(format!("{}  Skipped: {reason}", stamp(t0)));
-                }
-                _ => {}
-            }
-            if let Some(f) = frac {
-                let f = f.clamp(shown, 0.99);
-                if f > shown && last.elapsed() >= PROGRESS_INTERVAL {
-                    shown = f;
-                    last = Instant::now();
-                    let mut j = self.lock();
-                    if let Some(rec) = j.files.get_mut(&id) {
-                        rec.row.progress = f;
+        let reference = match clip {
+            Some(c) if !clip_found => ReferenceSource::File(c.clone()),
+            _ => ReferenceSource::Auto,
+        };
+        let result = general::fix_file_with_source(
+            input,
+            reference,
+            force,
+            &plan.path,
+            cancel,
+            false,
+            &mut |p| {
+                let mut frac = None;
+                match &p {
+                    FixProgress::MethodStarted { label, .. } => {
+                        started += 1;
+                        log.push(format!("{}  {label}", stamp(t0)));
+                        frac = Some((started - 1) as f32 / planned as f32);
                     }
-                    j.dirty.insert(id);
-                    j.view_dirty = true;
+                    FixProgress::Step { done, total, .. } if *total > 0 => {
+                        let stage = (*done as f32 / *total as f32).clamp(0.0, 1.0);
+                        frac = Some(
+                            (started.max(1) - 1) as f32 / planned as f32 + stage / planned as f32,
+                        );
+                    }
+                    FixProgress::Scored { score, .. } => {
+                        log.push(format!("{}  Checked: {score} of 1000", stamp(t0)));
+                    }
+                    FixProgress::MethodFailed { reason, .. } => {
+                        log.push(format!("{}  Did not work: {reason}", stamp(t0)));
+                    }
+                    FixProgress::MethodSkipped { reason, .. } => {
+                        log.push(format!("{}  Skipped: {reason}", stamp(t0)));
+                    }
+                    _ => {}
                 }
-            }
-            if let Some(d) = slow.filter(|_| matches!(p, FixProgress::Step { .. })) {
-                std::thread::sleep(d);
-            }
-        });
+                if let Some(f) = frac {
+                    let f = f.clamp(shown, 0.99);
+                    if f > shown && last.elapsed() >= PROGRESS_INTERVAL {
+                        shown = f;
+                        last = Instant::now();
+                        let mut j = self.lock();
+                        if let Some(rec) = j.files.get_mut(&id) {
+                            rec.row.progress = f;
+                        }
+                        j.dirty.insert(id);
+                        j.view_dirty = true;
+                    }
+                }
+                if let Some(d) = slow.filter(|_| matches!(p, FixProgress::Step { .. })) {
+                    std::thread::sleep(d);
+                }
+            },
+        );
         self.0
             .promised
             .lock()
@@ -1502,6 +1527,11 @@ impl JobHandle {
                     summary: Vec::new(),
                     error: Some(format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
                     timing: None,
+                    complete: None,
+                    settings: None,
+                    unassigned_bytes: None,
+                    clip_used: None,
+                    notes: Vec::new(),
                 });
             }
             Ok(o) => {
@@ -1513,6 +1543,7 @@ impl JobHandle {
         detail.output = f.output.as_ref().map(|p| p.display().to_string());
         detail.output_notice = f.output_notice.clone();
         detail.clip = f.clip.as_ref().map(|p| p.display().to_string());
+        detail.clip_suggested = f.clip_found;
         let mut lines = log.to_vec();
         lines.push(format!("{}  {}", stamp_end(log), f.row.line));
         detail.log.extend(lines);
@@ -1944,6 +1975,7 @@ impl JobHandle {
                     output: None,
                     output_notice: None,
                     clip: None,
+                    clip_found: false,
                     own_camera: None,
                     mode: None,
                     sound: None,
@@ -2181,6 +2213,7 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         warnings: Vec::new(),
         methods: Vec::new(),
         clip: None,
+        clip_suggested: false,
         output: None,
         output_notice: None,
         outcome: None,
@@ -2259,6 +2292,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
     f.clip_helps = v.clip.is_none() && (v.clip_need != ClipNeed::No || scans);
     f.planned = v.methods.iter().filter(|m| m.state == "ready").count() as u32;
     f.clip = v.clip.clone();
+    f.clip_found = v.clip_found;
     f.row.status = match v.status {
         "healthy" => Status::Healthy,
         "broken" if v.can_repair => Status::Ready,
@@ -2308,6 +2342,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
         })
         .collect();
     detail.clip = v.clip.as_ref().map(|p| p.display().to_string());
+    detail.clip_suggested = v.clip_found;
     detail.technical = v.technical.clone();
     detail.log.push(format!("Diagnosis: {}", v.headline));
     detail
@@ -2467,6 +2502,11 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
             .as_ref()
             .map(|e| format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
         timing: o.timing_note.clone(),
+        complete: o.complete,
+        settings: o.settings.clone(),
+        unassigned_bytes: o.unassigned_bytes,
+        clip_used: o.clip_used.clone(),
+        notes: o.notes.clone(),
     });
     detail.technical = o.details.clone();
     // The Players section now speaks of the repaired file, measured on this computer.
@@ -2680,6 +2720,11 @@ mod tests {
             previews: Vec::new(),
             attempts: Vec::new(),
             summary: Vec::new(),
+            complete: None,
+            settings: None,
+            unassigned_bytes: None,
+            clip_used: None,
+            notes: Vec::new(),
             error: None,
             details: String::new(),
             use_anyway: Vec::new(),
@@ -2726,6 +2771,7 @@ mod tests {
             output: None,
             output_notice: None,
             clip: None,
+            clip_found: false,
             own_camera: None,
             mode: None,
             sound: None,
@@ -2836,6 +2882,11 @@ mod tests {
             previews: Vec::new(),
             attempts: Vec::new(),
             summary: Vec::new(),
+            complete: None,
+            settings: None,
+            unassigned_bytes: None,
+            clip_used: None,
+            notes: Vec::new(),
             error: None,
             details: String::new(),
             use_anyway,
@@ -2911,6 +2962,19 @@ mod tests {
         assert_eq!(d.outcome.unwrap().timing, None);
     }
 
+    /// A clip the diagnosis found beside the file is not forced as a reference: the repair
+    /// may search for a fitting clip and fall back to the built-in profiles.
+    #[test]
+    fn an_auto_found_clip_is_not_forced() {
+        let mut f = rec(0, Status::Ready);
+        f.clip = Some(PathBuf::from("/x/FOUND.MP4"));
+        f.clip_found = true;
+        assert!(!f.choose_repair_clip(None));
+        assert!(f.clip_found);
+        assert!(!f.choose_repair_clip(Some(PathBuf::from("/x/GROUP.MP4"))));
+        assert!(!f.clip_found);
+    }
+
     /// The internal score is not in the inspector, so "Copy details" carries it.
     #[test]
     fn copy_details_carry_the_internal_score() {
@@ -2934,6 +2998,11 @@ mod tests {
             summary: Vec::new(),
             error: None,
             timing: None,
+            complete: Some(true),
+            settings: None,
+            unassigned_bytes: None,
+            clip_used: None,
+            notes: Vec::new(),
         });
         let text = copy_text(&d);
         assert!(text.contains("Repair score: 999 of 1000"), "{text}");

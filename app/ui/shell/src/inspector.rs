@@ -281,6 +281,22 @@ pub fn Inspector() -> impl IntoView {
             "notYet" => Some("FootageFix can't repair this kind of file yet."),
             _ => None,
         });
+        // Before a repair: the clip it will use, or the one the diagnosis only suggests. After
+        // a repair: the clip it actually used (it can search for another, or use a profile).
+        let clip_line = match &d.outcome {
+            Some(o) => o.clip_used.clone().map(|c| ("Healthy clip", c)),
+            None => d.clip.clone().map(|c| {
+                (
+                    if d.clip_suggested {
+                        "Suggested clip"
+                    } else {
+                        "Healthy clip"
+                    },
+                    c,
+                )
+            }),
+        }
+        .map(|(label, c)| view! { <dt>{label}</dt><dd>{c}</dd> });
         Some(view! {
             <div class="sl">"Diagnosis"</div>
             <div class="dx">{tags}</div>
@@ -300,8 +316,12 @@ pub fn Inspector() -> impl IntoView {
                 <dt>"Size"</dt><dd>{model::size_text(r.size)}</dd>
                 <dt>"Length"</dt><dd>{r.seconds.map(model::length_text).unwrap_or_else(|| "—".into())}</dd>
                 <dt>"Original"</dt><dd>{d.path.clone()}</dd>
-                {d.clip.clone().map(|c| view! { <dt>"Healthy clip"</dt><dd>{c}</dd> })}
+                {clip_line}
                 {d.output.clone().map(|o| view! { <dt>"Output"</dt><dd>{o}</dd> })}
+                {d.outcome.as_ref().map(|o| view! {
+                    {o.settings.clone().map(|s| view! { <dt>"Settings from"</dt><dd>{s}</dd> })}
+                    {o.unassigned_bytes.map(|b| view! { <dt>"Unassigned data"</dt><dd>{model::size_text(b)}</dd> })}
+                })}
             </dl>
             {d.output_notice.clone().map(|n| view! { <div class="warn">{n}</div> })}
             <div class="acts">

@@ -195,9 +195,14 @@ in `job/clips.rs`:
    maker); in the same recording mode and sound codec where both are known; and the engine must
    read the broken file's first 8 MB with its settings (`settings::clip_fit`: at least 3 frames
    and half the bytes placed). Copies an app exported are tried only after camera originals.
-3. The first that passes is **suggested** ("Found: GX011992.MP4", with why). It is used only
-   when the person presses **Use** (`SCOPE.md` §4, item 7). A clip dropped on the slot or chosen
-   with **Choose…** goes through the same check; a refused clip shows why in a few words.
+3. The first that passes is **suggested** ("Found: GX011992.MP4", with why). A clip dropped on
+   the slot or chosen with **Choose…** goes through the same check; a refused clip shows why in
+   a few words.
+   A clip the diagnosis finds beside one file is shown as a suggestion, not forced: the repair
+   uses the engine's `Auto` search for a fitting clip and falls back to the built-in profiles.
+   Before the repair the inspector labels such a clip **Suggested clip**. After the repair its
+   **Healthy clip** line names the clip the repair actually used (none for a profile), and its
+   "Settings from" line names the clip or profile in a sentence.
 
 The engine's coverage test cannot tell two picture sizes of one codec apart (their frames read
 alike); the mode check covers that only when the broken files' mode is known.
