@@ -225,12 +225,14 @@ mac_app() {
     return
   fi
   # CI=true skips the Finder layout script in the .dmg step (it needs an automation
-  # permission). The .dmg is plain but valid. bundle_dmg.sh fails now and then; retry.
+  # permission). The .dmg is plain but valid. scripts/setfile-shim/SetFile sets the volume
+  # icon with xattr where SetFile fails on disk images (macOS 27). bundle_dmg.sh fails now and
+  # then; retry.
   # Sparkle.framework (the updater) as it ships, unsigned by us.
   scripts/fetch-updater.sh mac app/src-tauri/vendor >/dev/null
   local attempt
   for attempt in 1 2 3; do
-    (cd app && CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json --config src-tauri/tauri.sparkle.conf.json) && break
+    (cd app && PATH="$ROOT/scripts/setfile-shim:$PATH" CI=true npx tauri build --target "$MAC_TARGET" --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json --config src-tauri/tauri.sparkle.conf.json) && break
     [ $attempt -lt 3 ] || die "tauri build failed 3 times"
     echo "tauri build failed (attempt $attempt of 3); retrying"
     hdiutil info | awk '/^\/dev\/disk/ && /Apple_HFS/ {print $1}' | xargs -n1 hdiutil detach -force 2>/dev/null || true

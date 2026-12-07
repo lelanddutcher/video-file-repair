@@ -326,6 +326,12 @@ Notes from moving the desktop app onto the reference-free engine.
   runs an AppleScript that lays out the Finder window. Without permission it fails and leaves
   `bundle/macos/rw.*.dmg`. `CI=true cargo tauri build --target universal-apple-darwin` skips
   that script; the `.dmg` is plain but valid (`hdiutil verify`).
+- **On macOS 27, `SetFile` fails on a mounted disk image.** `bundle_dmg.sh` gives the volume
+  its icon with `SetFile -c icnC .VolumeIcon.icns` and `SetFile -a C <volume>`. Both stop with
+  `ERROR: Unexpected Error. (-1401)`, and the `.dmg` step fails (the real error shows only with
+  `cargo tauri build --verbose`). `scripts/release-local.sh` and `scripts/release-macos.sh` put
+  `scripts/setfile-shim` first on `PATH` for `tauri build`: its `SetFile` runs the real one
+  and, when one of those two calls fails, writes the same Finder information with `xattr`.
 
 ## Keep the local toolchain current (2026-11-26)
 
