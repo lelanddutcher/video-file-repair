@@ -17,6 +17,8 @@ use super::{ScanOutput, ScannedSample};
 
 /// Chunks looked ahead to confirm a chunk whose end cannot be checked on its own.
 const VERIFY_DEPTH: u32 = 8;
+/// Shortest AAC frame whose exact repeat right after it proves a frame boundary.
+const AAC_REPEAT_MIN: usize = 16;
 /// Most proposals one look-ahead may try, over all its levels. Without a cap the search is
 /// exponential: up to `MAX_CANDIDATES` pairs per level, several proposals per pair, eight
 /// levels. A DJI Osmo Pocket 3 file without an index (HEVC, AAC and two metadata tracks) ran
@@ -1256,6 +1258,13 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             if let Some(next) = aac::check_start(&buf[i..], cfg) {
                 if aac::continuity(info, &next) >= 3 {
+                    // The same bytes again right after this end: two identical frames (an
+                    // encoder's priming frames, or digital silence). Never one frame, even
+                    // when the pair's size is closer to the mean: one sample holding two
+                    // frames decodes as two, and the timestamps after it repeat.
+                    if i >= AAC_REPEAT_MIN && buf.get(i..2 * i).is_some_and(|b| b == &buf[..i]) {
+                        return Ok(Some((q, Ending::Open)));
+                    }
                     if mean.is_some() {
                         confirmed.push((q, Ending::Open));
                         continue;
