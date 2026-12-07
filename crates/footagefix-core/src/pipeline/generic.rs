@@ -838,7 +838,13 @@ pub fn write_rebuild<R: ReadAt + ?Sized>(
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(Built, writer::MoovSummary)> {
     let codec = video_codec(reference)?;
+    // One AAC frame per sample: a sample that decodes to more than one frame makes the sound
+    // overlap itself (see `aacframes`).
+    let aac = super::aacframes::check(templates, src, scan);
+    let scan = aac.scan.as_ref().unwrap_or(scan);
     let mut built = build_output(reference, templates, codec.as_ref(), src, scan)?;
+    super::aacframes::silence(&mut built.plans, reference, &aac.silence);
+    built.audio.notes.extend(aac.notes);
     // Inserted silence: PCM zeros in one block after the copied payload, then silent AAC
     // frames.
     let silence = built
