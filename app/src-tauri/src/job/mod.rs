@@ -28,9 +28,12 @@ mod persist;
 mod priority;
 pub mod walk;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+#[cfg(test)]
+mod auto_tests;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -56,6 +59,11 @@ const EVENT_INTERVAL: Duration = Duration::from_millis(100);
 const SAVE_INTERVAL: Duration = Duration::from_millis(500);
 /// A repairing row's progress is updated at most this often.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+/// While a walk runs, a folder is settled only after no new file came from it for this long
+/// ("Repair as files are found", [`Job::settled`]).
+const SETTLE_QUIET: Duration = Duration::from_secs(2);
+/// [`Job::auto_queue`] runs at most this often.
+const AUTO_INTERVAL: Duration = Duration::from_millis(250);
 
 // ---------------------------------------------------------------------------------------------
 // Records
@@ -236,6 +244,20 @@ pub struct Job {
     queue_when_read: BTreeSet<FileId>,
     /// Camera found from the healthy files in a folder, by folder (files dropped alone).
     folder_cameras: BTreeMap<PathBuf, Vec<(String, Option<String>)>>,
+    /// This job repairs each file as soon as its diagnosis is settled, while the scan goes on
+    /// ([`Job::auto_queue`]).
+    auto_repair: bool,
+    /// The scan (a walk, or a file being read) is running. Refreshed by the event thread, so
+    /// workers can read it without walking every file.
+    scan_busy: bool,
+    /// When a walk last added a file to each folder (cleared when the walks end).
+    folder_added: HashMap<String, Instant>,
+    /// Something changed that can settle a file: [`Job::auto_queue`] runs on the next tick.
+    auto_check: bool,
+    /// Folders the walk could not open (their labels, at most [`walk::MAX_UNREADABLE`]), and
+    /// how many in all.
+    unreadable: Vec<String>,
+    unreadable_count: u64,
 }
 
 impl Job {
@@ -431,9 +453,11 @@ impl Job {
             notice: self
                 .notice
                 .clone()
-                .or_else(|| self.tools_missing.then(|| TOOLS_MISSING.to_string())),
+                .or_else(|| self.tools_missing.then(|| TOOLS_MISSING.to_string()))
+                .or_else(|| self.unreadable_note()),
             settings: self.settings.clone(),
             reveal,
+            auto_repair: self.auto_repair,
         }
     }
 
@@ -502,10 +526,21 @@ impl Job {
             .files
             .values()
             .any(|f| matches!(f.row.status, Status::Waiting | Status::Repairing));
-        if idle {
+        // While files repair as they are found, the queue empties and fills again many times
+        // during the scan: that is one run, so its counts keep growing.
+        if idle && !(self.auto_repair && self.scan_busy) {
             self.run = Run::default();
         }
-        let mut ids: Vec<FileId> = ids.to_vec();
+        // A file already in the queue or in work is never queued twice.
+        let mut ids: Vec<FileId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.files
+                    .get(id)
+                    .is_some_and(|f| !matches!(f.row.status, Status::Waiting | Status::Repairing))
+            })
+            .collect();
         ids.sort_by(|a, b| {
             let (fa, fb) = (&self.files[a].row, &self.files[b].row);
             (fa.folder.as_str(), fa.name.as_str()).cmp(&(fb.folder.as_str(), fb.name.as_str()))
@@ -570,9 +605,121 @@ impl Job {
             if let Some(s) = self.run.started.take() {
                 self.run.before += s.elapsed();
             }
-            self.paused = false;
+            // A pause holds while files are still being found: the next file found waits.
+            if !(self.auto_repair && self.scan_busy) {
+                self.paused = false;
+            }
         }
         self.view_dirty = true;
+    }
+}
+
+impl Job {
+    /// A walk runs, or a file is being read.
+    fn scanning(&self) -> bool {
+        self.walkers > 0 || self.files.values().any(|f| f.row.status == Status::Reading)
+    }
+
+    /// "Repair as files are found": queues every Ready file that is settled. Returns how many.
+    /// Also refreshes [`Job::scan_busy`].
+    fn auto_queue(&mut self, now: Instant) -> usize {
+        self.scan_busy = self.scanning();
+        if !self.auto_repair || self.synthetic {
+            return 0;
+        }
+        let reading: HashSet<&str> = self
+            .files
+            .values()
+            .filter(|f| f.row.status == Status::Reading)
+            .map(|f| f.row.folder.as_str())
+            .collect();
+        let ids: Vec<FileId> = self
+            .files
+            .iter()
+            .filter(|(id, f)| {
+                f.row.status == Status::Ready
+                    && !self.queue_when_read.contains(id)
+                    && self.settled(f, &reading, now)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        self.enqueue(&ids)
+    }
+
+    /// True when a Ready file's diagnosis is final, so it may repair while the scan goes on.
+    /// The rule (`docs/design/job-model.md`, "Repair as files are found"):
+    ///
+    /// 1. No file of its folder is being read. A folder's camera step
+    ///    ([`fingerprint::adopt_from_siblings`]) runs each time one of its files is read, so
+    ///    the file's camera group is final for its folder only then.
+    /// 2. While a walk runs, no file was added to its folder for [`SETTLE_QUIET`] (the walk
+    ///    may still be listing that folder).
+    /// 3. While the scan runs and any camera group has a clip, nothing settles: the job-wide
+    ///    step ([`fingerprint::adopt_by_signature`]) can still move a file into a group whose
+    ///    clip the repair would use.
+    /// 4. A file a clip would help waits until the scan ends, its group's clip search has
+    ///    run, and that search found nothing to suggest. A found clip is the person's to use;
+    ///    the file stays Ready for "Use" or "Repair N". A group with a clip has nothing to wait
+    ///    for.
+    fn settled(&self, f: &FileRec, reading: &HashSet<&str>, now: Instant) -> bool {
+        let folder = f.row.folder.as_str();
+        if reading.contains(folder) {
+            return false;
+        }
+        if self.walkers > 0
+            && self
+                .folder_added
+                .get(folder)
+                .is_some_and(|t| now.saturating_duration_since(*t) < SETTLE_QUIET)
+        {
+            return false;
+        }
+        if self.scan_busy && !self.clips.is_empty() {
+            return false;
+        }
+        if f.wants_clip() {
+            let cam = f.row.camera.as_str();
+            if self.clips.contains_key(cam) {
+                return true;
+            }
+            if self.scan_busy
+                || self.searching.as_deref() == Some(cam)
+                || !self.searched.contains_key(cam)
+                || self.found.contains_key(cam)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The job notice line for folders the walk could not open.
+    fn unreadable_note(&self) -> Option<String> {
+        if self.unreadable_count == 0 {
+            return None;
+        }
+        let n = self.unreadable_count as usize;
+        let mut names = self
+            .unreadable
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if n > 3 {
+            names.push_str(&format!(" and {} more", n - 3));
+        }
+        Some(if n == 1 {
+            format!(
+                "1 folder could not be opened (no permission, or the drive did not answer), so \
+                 its files are not in this job: {names}."
+            )
+        } else {
+            format!(
+                "{n} folders could not be opened (no permission, or the drive did not answer), \
+                 so their files are not in this job: {names}."
+            )
+        })
     }
 }
 
@@ -615,6 +762,9 @@ struct Shared {
     /// Told the job's state with every event: the Dock or taskbar progress, keeping the
     /// computer awake, the notification at the end (`os.rs`).
     os_hook: Mutex<Option<OsHook>>,
+    /// Test hook: a pause after each diagnosis, in milliseconds (`FOOTAGEFIX_DEV_SLOW_MS`, and
+    /// the job tests), so a scan lasts long enough to watch repairs run beside it.
+    diag_delay_ms: AtomicU64,
 }
 
 /// Receives [`OsTick`]s ([`JobHandle::set_os_hook`]).
@@ -641,6 +791,7 @@ impl JobHandle {
     pub fn start(dir: PathBuf, settings_file: PathBuf, fallback: PathBuf) -> JobHandle {
         let settings = persist::load_settings(&settings_file);
         let mut job = Job {
+            auto_repair: settings.repair_as_found,
             settings,
             tools_missing: !crate::engine::checker().found,
             walked: true,
@@ -661,6 +812,12 @@ impl JobHandle {
             shutdown: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
             os_hook: Mutex::new(None),
+            diag_delay_ms: AtomicU64::new(
+                std::env::var("FOOTAGEFIX_DEV_SLOW_MS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
+            ),
         }));
         let diag = std::thread::available_parallelism()
             .map(|n| (n.get() / 2).clamp(1, 4))
@@ -769,8 +926,12 @@ impl JobHandle {
                 for root in dirs {
                     let stats = walk::walk(&root, &cancel, &mut |batch, current| {
                         let mut j = h.lock();
+                        let now = Instant::now();
                         for f in batch {
-                            j.add_file(f.path, f.folder, false);
+                            let folder = f.folder.clone();
+                            if j.add_file(f.path, f.folder, false).is_some() {
+                                j.folder_added.insert(folder, now);
+                            }
                         }
                         j.current = current.to_string();
                         j.view_dirty = true;
@@ -784,12 +945,26 @@ impl JobHandle {
                         stats.videos,
                         stats.elapsed.as_secs_f64()
                     );
+                    if stats.unreadable_count > 0 {
+                        let mut j = h.lock();
+                        j.unreadable_count += stats.unreadable_count;
+                        for d in &stats.unreadable {
+                            if j.unreadable.len() < walk::MAX_UNREADABLE {
+                                // The label of the folder itself, as its files would show it.
+                                let label = walk::folder_label(&root, &d.join("x"));
+                                j.unreadable.push(label);
+                            }
+                        }
+                        j.view_dirty = true;
+                    }
                 }
                 let mut j = h.lock();
                 j.walkers -= 1;
                 if j.walkers == 0 {
                     j.walked = true;
+                    j.folder_added.clear();
                 }
+                j.auto_check = true;
                 j.view_dirty = true;
                 j.save_dirty = true;
             })
@@ -812,6 +987,7 @@ impl JobHandle {
             }
         }
         j.diag_q.clear();
+        j.auto_check = true;
         j.snapshot = true;
         j.save_dirty = true;
     }
@@ -839,6 +1015,10 @@ impl JobHandle {
                     j = self.0.work.wait(j).unwrap_or_else(|e| e.into_inner());
                 }
             };
+            let delay = self.0.diag_delay_ms.load(Ordering::Relaxed);
+            if delay > 0 {
+                std::thread::sleep(Duration::from_millis(delay));
+            }
             let mut result = general::diagnose_for_job(&path, clip.as_deref());
             // The camera is known only now. If its group has a clip and the file needs one,
             // diagnose again with the clip.
@@ -893,6 +1073,7 @@ impl JobHandle {
                 queued = true;
             }
             j.view_dirty = true;
+            j.auto_check = true;
             let idle = j.diag_q.is_empty();
             drop(j);
             persist::save_detail(&self.0.dir, &detail);
@@ -1070,6 +1251,7 @@ impl JobHandle {
                     j.found.remove(&camera);
                 }
             }
+            j.auto_check = true;
             j.view_dirty = true;
         }
     }
@@ -1268,7 +1450,26 @@ impl JobHandle {
         }
         j.paused = false;
         j.notice = None;
+        // Stop means stop: files found from now on wait for "Repair N".
+        j.auto_repair = false;
         j.view_dirty = true;
+        j.save_dirty = true;
+    }
+
+    /// "Repair as files are found" for this job (the footer's toggle). Also the default for
+    /// new jobs. Turning it on queues the files that are settled already.
+    pub fn set_auto(&self, on: bool) -> std::io::Result<()> {
+        let settings = {
+            let mut j = self.lock();
+            j.auto_repair = on;
+            j.settings.repair_as_found = on;
+            j.auto_check = true;
+            j.view_dirty = true;
+            j.save_dirty = true;
+            j.settings.clone()
+        };
+        self.0.work.notify_all();
+        persist::save_settings(&self.0.settings_file, &settings)
     }
 
     fn repair_worker(&self, index: usize) {
@@ -1280,8 +1481,15 @@ impl JobHandle {
                     if self.0.shutdown.load(Ordering::Relaxed) {
                         return;
                     }
-                    let allowed =
-                        index < j.settings.repairs_at_once.clamp(1, MAX_REPAIRS as u8) as usize;
+                    let slots = j.settings.repairs_at_once.clamp(1, MAX_REPAIRS as u8) as usize;
+                    // While the scan runs, repairs take half the slots (at least one), so the
+                    // readers keep their share of the processor and the disk.
+                    let slots = if j.scan_busy {
+                        (slots / 2).max(1)
+                    } else {
+                        slots
+                    };
+                    let allowed = index < slots;
                     let next = if allowed && !j.paused {
                         j.repair_q.pop_front()
                     } else {
@@ -1644,6 +1852,7 @@ impl JobHandle {
         // job's file.
         let next_id = j.next_id;
         *j = Job {
+            auto_repair: settings.repair_as_found,
             settings,
             next_id,
             tools_missing,
@@ -1802,10 +2011,26 @@ impl JobHandle {
 
     fn emitter(&self) {
         let mut last_save = Instant::now() - SAVE_INTERVAL;
+        let mut last_auto = Instant::now() - AUTO_INTERVAL;
         loop {
             std::thread::sleep(EVENT_INTERVAL);
-            let (event, save, tick) = {
+            let (event, save, tick, wake) = {
                 let mut j = self.lock();
+                // "Repair as files are found": queue the files that settled since the last
+                // look. While a walk runs, folders settle with time alone (SETTLE_QUIET).
+                let was = j.scan_busy;
+                let now = Instant::now();
+                let mut wake = false;
+                if now.saturating_duration_since(last_auto) >= AUTO_INTERVAL {
+                    j.scan_busy = j.scanning();
+                    if j.auto_check || j.walkers > 0 || was != j.scan_busy {
+                        last_auto = now;
+                        j.auto_check = false;
+                        wake = j.auto_queue(now) > 0;
+                    }
+                    // The scan ended: repairs may take every slot now.
+                    wake |= was && !j.scan_busy;
+                }
                 let event = if j.snapshot {
                     j.snapshot = false;
                     j.dirty.clear();
@@ -1848,8 +2073,11 @@ impl JobHandle {
                         failed: if done { j.count(Status::Failed) } else { 0 },
                     }
                 });
-                (event, save, tick)
+                (event, save, tick, wake)
             };
+            if wake {
+                self.0.work.notify_all();
+            }
             if let Some(t) = tick {
                 if let Some(h) = self
                     .0
@@ -2088,6 +2316,7 @@ fn save_bytes(j: &Job) -> Vec<u8> {
         ran: j.ran,
         next_id: j.next_id,
         files: j.files.values().collect(),
+        auto_repair: j.auto_repair,
     })
     .unwrap_or_default()
 }
@@ -2099,6 +2328,8 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     job.clips = saved.clips;
     job.ran = saved.ran;
     job.next_id = saved.next_id;
+    job.auto_repair = saved.auto_repair;
+    job.auto_check = true;
     let mut again = Vec::new();
     let mut interrupted = 0;
     for mut f in saved.files {
@@ -2114,8 +2345,9 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
                     }
                     f.output_notice = None;
                 }
-                f.row.status = Status::Waiting;
-                f.row.line = "Waiting to repair".into();
+                // Ready here; `enqueue` below makes it Waiting (it never queues a file that is
+                // Waiting already).
+                f.row.status = Status::Ready;
                 again.push(id);
             }
             _ => {}
@@ -2828,6 +3060,7 @@ mod tests {
                 rec(2, Status::Waiting),
                 rec(3, Status::Reading),
             ],
+            auto_repair: false,
         };
         let mut j = Job::default();
         let rewalk = restore(&mut j, saved);
@@ -2864,6 +3097,7 @@ mod tests {
             shutdown: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
             os_hook: Mutex::new(None),
+            diag_delay_ms: AtomicU64::new(0),
         }))
     }
 
@@ -3192,6 +3426,7 @@ mod tests {
             shutdown: AtomicBool::new(false),
             busy: AtomicUsize::new(0),
             os_hook: Mutex::new(None),
+            diag_delay_ms: AtomicU64::new(0),
         }));
         h.stop();
         let j = h.lock();

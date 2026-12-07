@@ -315,6 +315,10 @@ pub struct Settings {
     pub preview_cache_mb: u32,
     /// Look for a new version once a day (the app's only network request).
     pub check_updates: bool,
+    /// New jobs repair each file as soon as its diagnosis is settled, while the scan goes on
+    /// (`docs/design/job-model.md`, "Repair as files are found"). Off: the person presses
+    /// "Repair N" when the scan ends.
+    pub repair_as_found: bool,
 }
 
 impl Default for Settings {
@@ -327,6 +331,7 @@ impl Default for Settings {
             notify: true,
             preview_cache_mb: 500,
             check_updates: true,
+            repair_as_found: true,
         }
     }
 }
@@ -354,6 +359,10 @@ pub struct JobView {
     pub settings: Settings,
     /// The folder "Show in Finder" opens when no file is selected.
     pub reveal: Option<String>,
+    /// This job repairs files as they are found ([`Settings::repair_as_found`] when the job
+    /// began; the footer's toggle changes it; Stop turns it off).
+    #[serde(default)]
+    pub auto_repair: bool,
 }
 
 /// What the back-end streams to the page.

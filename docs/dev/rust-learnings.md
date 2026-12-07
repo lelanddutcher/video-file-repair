@@ -750,6 +750,9 @@ The app's interface is Rust too. It replaced the TypeScript page. Notes from bui
   (after the job: Strips full, compact and barcode, the detail band on a damaged and on a
   cut-off file, the List with the inspector; a one-file job shows the hero). Each screen prints
   `FOOTAGEFIX_DEV_REPORT {"screen": …, "theme": …}`.
+- `duringScan: true` (with `roots`): screens `during-scan-1` … while files repair during the
+  scan, each reported with its counts, then `during-scan-done`. `FOOTAGEFIX_DEV_SLOW_MS` also
+  pauses after each diagnosis in a job, so the overlap lasts long enough to see.
 - `FOOTAGEFIX_DEV_JOB_DIR` keeps a scripted run's saved job apart from the real one.
 - `FOOTAGEFIX_DEV_WINDOW=1024x700` sets the window size.
 - A run without a bundle: `cd app && npx tauri build --no-bundle`, then copy the ffmpeg

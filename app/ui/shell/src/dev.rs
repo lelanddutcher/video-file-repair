@@ -71,6 +71,9 @@ struct JobRun {
     tour: bool,
     use_found: bool,
     use_anyway: bool,
+    /// "Repair as files are found": screens while the scan and the repairs run together
+    /// (`during-scan-1` …, each with its counts), then `during-scan-done`.
+    during_scan: bool,
     /// File names to select one by one in the List, each shown with its inspector scrolled
     /// to Players (`players-1`, `players-2`, …).
     players: Vec<String>,
@@ -241,6 +244,10 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
         );
         // A small drop can be walked and read between two polls: wait for any phase but Empty.
         until(|| phase() != Phase::Empty).await;
+        if run.during_scan {
+            during_scan_screens(store, &run).await;
+            return;
+        }
         until(|| {
             store
                 .job
@@ -493,6 +500,54 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
 }
 
 /// "Use this clip anyway": find a file that offers it, press it, and show the result.
+/// Screens while files repair during the scan: every few seconds while files are still being
+/// read and at least one has come back, then the finished job.
+async fn during_scan_screens(store: Store, run: &JobRun) {
+    let counts = move || {
+        let recovered =
+            store.with_rows(|rows| rows.filter(|r| r.status == Status::Recovered).count());
+        let finished = store.with_rows(|rows| {
+            rows.filter(|r| {
+                matches!(
+                    r.status,
+                    Status::Recovered | Status::Partly | Status::Failed
+                )
+            })
+            .count()
+        });
+        store.job.with_untracked(|j| {
+            serde_json::json!({ "phase": format!("{:?}", j.phase), "found": j.scan.found,
+                "read": j.scan.read, "walked": j.scan.walked, "recovered": recovered,
+                "finished": finished, "queued": j.repair.total, "auto": j.auto_repair })
+        })
+    };
+    let scanning = move || {
+        store
+            .job
+            .with_untracked(|j| !j.scan.walked || j.scan.read < j.scan.found)
+    };
+    let mut n = 0;
+    while scanning() && n < 4 {
+        let any =
+            store.with_rows(|rows| rows.filter(|r| r.status == Status::Recovered).count() > 0);
+        if any {
+            n += 1;
+            report(serde_json::json!({ "duringScan": n, "counts": counts() }));
+            show(store, run, &format!("during-scan-{n}")).await;
+        } else {
+            sleep(300).await;
+        }
+    }
+    until(|| {
+        store.job.with_untracked(|j| {
+            j.scan.read == j.scan.found && matches!(j.phase, Phase::Done | Phase::Ready)
+        })
+    })
+    .await;
+    report(serde_json::json!({ "duringScanDone": counts() }));
+    show(store, run, "during-scan-done").await;
+}
+
 async fn use_anyway_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {
     #[derive(Serialize)]
     struct Id {

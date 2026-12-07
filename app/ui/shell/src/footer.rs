@@ -31,6 +31,22 @@ pub fn Footer() -> impl IntoView {
     };
     let safe = || view! { <div class="badge">{icon(icons::SHIELD, "")}"Originals untouched"</div> };
     let count = move |s: Status| d.counts.with(|c| c.by_status.get(&s).copied().unwrap_or(0));
+    // "Repair as files are found" for this job; shown while files are still being found.
+    let auto_toggle = move || {
+        let on = store.job.with(|j| j.auto_repair);
+        view! {
+            <label class="chk auto" title="Repairs start while the folder is still being read">
+                <input type="checkbox" prop:checked=on on:change=move |ev| {
+                    #[derive(serde::Serialize)]
+                    struct A { on: bool }
+                    let on = event_target_checked(&ev);
+                    store.job.update(|j| { j.auto_repair = on; j.settings.repair_as_found = on; });
+                    tauri::fire("job_set_auto", A { on });
+                }/>
+                <span>"Repair as files are found"</span>
+            </label>
+        }
+    };
 
     let body = move || {
         let j = store.job.get();
@@ -38,10 +54,16 @@ pub fn Footer() -> impl IntoView {
             Phase::Empty => ().into_any(),
             Phase::Scanning => {
                 // The phase, counts and file are on the progress bar below (`progress.rs`).
+                let auto = j.auto_repair;
+                let paused = j.repair.paused;
                 view! {
+                    {auto_toggle()}
                     <div class="sp"></div>
+                    {(auto && paused).then(|| view! {
+                        <button class="btn" on:click=move |_| tauri::fire("job_resume", tauri::NoArgs {})>{icon(icons::PLAY, "")}"Resume repairs"</button>
+                    })}
                     <button class="btn" on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>"Cancel"</button>
-                    <button class="btn pri lg" disabled=true>"Repair all"</button>
+                    {(!auto).then(|| view! { <button class="btn pri lg" disabled=true>"Repair all"</button> })}
                 }
                 .into_any()
             }
@@ -64,6 +86,8 @@ pub fn Footer() -> impl IntoView {
                 .into_any()
             }
             Phase::Repairing => {
+                // Files are still being found: the scan's own progress is on the bar below.
+                let scanning = !j.scan.walked || j.scan.read < j.scan.found;
                 let r = j.repair.clone();
                 let pct = (r.fraction * 100.0).floor();
                 let eta = if r.paused {
@@ -74,6 +98,7 @@ pub fn Footer() -> impl IntoView {
                         .unwrap_or_default()
                 };
                 view! {
+                    {scanning.then(auto_toggle)}
                     <div class="pc">{format!("{pct}%")}</div>
                     <div class="prog">
                         <div class="pb" role="progressbar" aria-label="Repair progress" aria-valuemin="0" aria-valuemax="100"
@@ -87,6 +112,10 @@ pub fn Footer() -> impl IntoView {
                         view! { <button class="btn" on:click=move |_| tauri::fire("job_pause", tauri::NoArgs {})>{icon(icons::PAUSE, "")}"Pause"</button> }.into_any()
                     }}
                     <button class="btn" on:click=move |_| tauri::fire("job_stop", tauri::NoArgs {})>{icon(icons::STOP, "")}"Stop"</button>
+                    {scanning.then(|| view! {
+                        <button class="btn" title="Stop reading; files not read yet leave the job"
+                            on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>"Cancel scan"</button>
+                    })}
                 }
                 .into_any()
             }

@@ -65,16 +65,61 @@ mode), never on the window's thread.
 
 | Thread | How many | Does |
 |---|---|---|
-| walk | one per drop | Walks dropped folders with the `ignore` crate's parallel walker. No depth or file limit. Streams found videos into the job in batches. |
+| walk | one per drop | Walks dropped folders with the `ignore` crate's parallel walker. No depth or file limit. Streams found videos into the job in batches. Folders it cannot open are counted and named in the job notice. |
 | diagnose | half the cores, 1 to 4 | Reads each found file (`pipeline::diagnose_and_plan`, about 1 s). Groups it by camera. |
-| repair | 4, of which "repairs at once" (1 to 4, default 2) may work | Plans the output, runs `pipeline::fix`, records the result. |
-| events | 1 | Sends changes to the page at most 10 times a second and writes the job file. |
+| repair | 4, of which "repairs at once" (1 to 4, default 2) may work; while the scan runs, half of that (at least 1) | Plans the output, runs `pipeline::fix`, records the result. |
+| events | 1 | Sends changes to the page at most 10 times a second and writes the job file. Every 250 ms it also refreshes "the scan runs" and queues settled files ("Repair as files are found", below). |
 | clips | 1 | After reading finishes, searches once for a healthy clip for each camera group that wants one (below). |
 | previews | 2 (1 while repairs run) | Makes preview frames for rows on screen, newest request first (`job/media.rs`). ffmpeg runs at background priority. |
 
 Workers wait on one condition variable. Pause stops repair workers from taking new files; files
 in work finish. Stop empties the queue (waiting files go back to Ready) and cancels files in work
 (the engine deletes what it wrote).
+
+## Repair as files are found
+
+A job can repair each file while the scan (the walk and the diagnosis) goes on. The setting
+`Settings::repair_as_found` (on by default) is copied into the job when the job begins
+(`Job::auto_repair`, saved with the job). The footer shows it as a switch, **Repair as files
+are found**, while files are still being found; changing it there changes this job and the
+default for new jobs (`job_set_auto`). **Stop** turns it off for the job. A saved job from
+before this setting has no `autoRepair` field and stays manual.
+
+When it is on, the event thread runs `Job::auto_queue` at most every 250 ms after a change (a
+diagnosis, a walk batch, the end of a walk or a clip search) and, while a walk runs, on every
+tick. It queues each **Ready** file that is **settled** (`Job::settled`):
+
+1. **Its folder is read.** No file of its folder is Reading. The camera step
+   `fingerprint::adopt_from_siblings` runs for a folder each time one of its files is read, so a
+   file's camera group is final for its folder only when all of them are.
+2. **Its folder is quiet.** While a walk runs, no file was added to its folder for 2 s
+   (`SETTLE_QUIET`): the walk may still be listing that folder.
+3. **No chosen clip can change it.** While the scan runs and any camera group has a clip, no
+   file settles. The job-wide step `fingerprint::adopt_by_signature` can still move a file
+   into another group, and the repair uses the group's clip.
+4. **Its clip question is closed.** A file a clip would help (`FileRec::wants_clip`) waits
+   until the scan ends and its group's clip search has run. If the search found a clip, the
+   file stays Ready: using it is the person's choice ("Use", then the file repairs; or
+   "Repair N" without it). A group that has a clip has nothing to wait for.
+
+A file is never queued twice: `Job::enqueue` skips files that are Waiting or Repairing, and
+only Ready files are auto-queued. A file is never repaired before its diagnosis is final: a file
+being read is Reading, never Ready. Files that "Retry with a clip" queues itself
+(`queue_when_read`) are left to it.
+
+Sharing the computer: all threads run at low priority. While the scan runs (`Job::scan_busy`),
+repairs use half the "repairs at once" slots, at least one, so the readers keep theirs.
+
+Counts: the queue's run does not start over when it empties during the scan, so "done / total"
+grows with the files found. A **Pause** holds while files are still being found (the next file
+found waits); it ends with Resume. Progress: the bar at the bottom shows the scan (Indexing,
+then Reading) and, beside it, the repairs (done of queued, recovered). Crash-resume: the job
+file carries `autoRepair`. A reopened job reads its Reading files again, queues its Waiting and
+cut-off files once (paused, as before), walks again a walk that did not finish (files already
+in the job are not added twice), and goes on queueing settled files.
+
+`FOOTAGEFIX_DEV_SLOW_MS` also pauses after each diagnosis, so the overlap can be watched; the
+`duringScan` autorun (`app/ui/shell/src/dev.rs`) takes the screenshots.
 
 ## Events
 
@@ -98,6 +143,7 @@ settings and the folder "Show in Finder" opens.
 | `job_add_paths(paths)`, `job_choose(folders)` | Adds a drop, or opens the system dialog |
 | `job_cancel_scan` | Stops the walk; unread files leave the job |
 | `job_start`, `job_pause`, `job_resume`, `job_stop`, `job_retry(ids)` | The queue |
+| `job_set_auto(on)` | "Repair as files are found" for this job, and the default for new jobs |
 | `job_set_clip(camera, clip)` | Uses a clip for a camera group (the slot's "Use"). Files of the group that need or want one are read again with it; failed files, and files a clip helps that came back in part, repair again |
 | `job_use_clip(camera, path)`, `job_choose_clip(camera)` | Checks a dropped or chosen clip against the group and uses it only when it fits; returns `ClipCheck { ok, why }` |
 | `job_retry_with_clip(ids)` | Asks for one clip, checks it against each camera group of the chosen files, uses it where it fits and repairs those files again |
@@ -145,11 +191,16 @@ the queue and saves, so the next start resumes.
 
 ## Ingest rules
 
-The walk skips hidden files and folders, system folders (`$RECYCLE.BIN`,
-`System Volume Information`, `lost+found`, …), app bundles and media libraries, camera thumbnail
-folders, FootageFix's own outputs, and every file that is not a video by its extension (so proxies
-and sidecars such as `.LRV`, `.THM`, `.XML` are skipped). Links are not followed. Files dropped by
-name are always added. A 10,000-file tree walks in well under a second on a local SSD (see
+The walk enters every nested folder at any depth, camera card trees included (`DCIM/100CANON`,
+`PRIVATE/M4ROOT/CLIP`, `AVCHD/BDMV/STREAM`, `XDROOT/Clip`, `CONTENTS/CLIPS001`). It skips hidden
+files and folders (`.Trashes`, `.Spotlight-V100`, `.fseventsd`, AppleDouble `._*` files),
+system folders (`$RECYCLE.BIN`, `System Volume Information`, `lost+found`, `__MACOSX`, …), app
+bundles and media libraries, camera thumbnail folders, FootageFix's own outputs, and every file
+that is not a video by its extension (so proxies and sidecars such as `.LRV`, `.THM`, `.XML` are
+skipped). Links inside a dropped folder are not followed, so a link loop cannot trap the walk;
+a dropped folder that is itself a link is followed once. A folder that cannot be opened (no
+permission) is skipped, and the job notice names it ("1 folder could not be opened …"). Files
+dropped by name are always added. A 10,000-file tree walks in well under a second on a local SSD (see
 `docs/testing/ui-m1.md`).
 
 ## Camera groups
