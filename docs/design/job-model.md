@@ -200,7 +200,9 @@ in `job/clips.rs`:
    a few words.
    A clip the diagnosis finds beside one file is shown as a suggestion, not forced: the repair
    uses the engine's `Auto` search for a fitting clip and falls back to the built-in profiles.
-   The inspector's "Settings from" line names the clip or profile the repair actually used.
+   Before the repair the inspector labels such a clip **Suggested clip**. After the repair its
+   **Healthy clip** line names the clip the repair actually used (none for a profile), and its
+   "Settings from" line names the clip or profile in a sentence.
 
 The engine's coverage test cannot tell two picture sizes of one codec apart (their frames read
 alike); the mode check covers that only when the broken files' mode is known.

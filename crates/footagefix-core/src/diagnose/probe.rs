@@ -228,10 +228,18 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
     };
     f.moov = match moov {
         None => MoovState::Absent,
+        // A size beyond any real index is damage, not a cut. This test comes first: with a
+        // damaged size field the index can claim to be larger than the file, and the cut-index
+        // path below would then read everything from the index to the end of the file.
+        Some(b) if b.size > MAX_MOOV => {
+            f.moov_error = Some(format!("the index is implausibly large ({} bytes)", b.size));
+            MoovState::Damaged
+        }
         Some(b) if b.offset.saturating_add(b.size) > len => {
             // The file ends inside the index. Read the part that is there and keep its
-            // complete tracks and tables; the cut tail is ignored.
-            let avail = len.saturating_sub(b.offset);
+            // complete tracks and tables; the cut tail is ignored. The read is bounded twice:
+            // by the claimed size (at most `MAX_MOOV`, tested above) and by `MAX_MOOV` itself.
+            let avail = len.saturating_sub(b.offset).min(MAX_MOOV);
             if avail > b.header_len {
                 let payload = src
                     .read_vec(b.offset + b.header_len, (avail - b.header_len) as usize)
@@ -246,10 +254,6 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
                 }
             }
             MoovState::Truncated
-        }
-        Some(b) if b.size > MAX_MOOV => {
-            f.moov_error = Some(format!("the index is implausibly large ({} bytes)", b.size));
-            MoovState::Damaged
         }
         Some(b) => match src
             .read_vec(b.offset, b.size as usize)
@@ -1056,6 +1060,63 @@ pub fn brand_vendor(brand: FourCC) -> Option<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source that claims a large size, serves `head` and zeros after it, and records the
+    /// largest single read it was asked for.
+    struct HugeFile {
+        head: Vec<u8>,
+        len: u64,
+        largest_read: std::cell::Cell<usize>,
+    }
+
+    impl ReadAt for HugeFile {
+        fn size(&self) -> u64 {
+            self.len
+        }
+        fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+            self.largest_read
+                .set(self.largest_read.get().max(buf.len()));
+            if offset >= self.len {
+                return Ok(0);
+            }
+            let n = (buf.len() as u64).min(self.len - offset) as usize;
+            for (i, b) in buf[..n].iter_mut().enumerate() {
+                *b = self.head.get(offset as usize + i).copied().unwrap_or(0);
+            }
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_damaged_moov_size_larger_than_the_file_is_not_read() {
+        // A 20 GB file with its index at the start. One damaged byte makes the index claim
+        // more bytes than the file has: that must be called damaged, not read to the end.
+        let mut head = Vec::new();
+        head.extend_from_slice(&24u32.to_be_bytes());
+        head.extend_from_slice(b"ftypisom\0\0\0\0isomiso2");
+        head.extend_from_slice(&1u32.to_be_bytes());
+        head.extend_from_slice(b"moov");
+        head.extend_from_slice(&(40u64 << 30).to_be_bytes());
+        head.extend_from_slice(&[0, 0, 0, 108]);
+        head.extend_from_slice(b"mvhd");
+        let src = HugeFile {
+            head,
+            len: 20 << 30,
+            largest_read: std::cell::Cell::new(0),
+        };
+        let boxes = top_boxes(&src);
+        assert!(boxes.iter().any(|b| b.kind.0 == *b"moov"));
+        let mut moov = None;
+        let mut ftyp = None;
+        let f = mp4_facts(&src, &boxes, &mut moov, &mut ftyp);
+        assert_eq!(f.moov, MoovState::Damaged);
+        assert!(moov.is_none());
+        assert!(
+            src.largest_read.get() <= 1 << 20,
+            "read {} bytes at once",
+            src.largest_read.get()
+        );
+    }
 
     #[test]
     fn random_bytes_are_not_frames() {

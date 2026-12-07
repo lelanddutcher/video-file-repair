@@ -451,6 +451,10 @@ pub struct Outcome {
     /// Input bytes the winner did not place in any track.
     #[serde(default)]
     pub unassigned_bytes: Option<u64>,
+    /// The healthy clip the repair actually took its settings from. It can differ from the
+    /// clip the diagnosis suggested ([`FileDetail::clip`]).
+    #[serde(default)]
+    pub clip_used: Option<String>,
     /// The engine's notes (resyncs, unassigned ranges, left-out boxes).
     #[serde(default)]
     pub notes: Vec<String>,
@@ -477,8 +481,13 @@ pub struct FileDetail {
     pub tracks: Vec<Track>,
     pub warnings: Vec<String>,
     pub methods: Vec<MethodPlan>,
-    /// The healthy clip the repair uses or used.
+    /// The healthy clip the repair will use: chosen by the person, or (`clip_suggested`)
+    /// found by the diagnosis and only suggested. After a repair the inspector shows
+    /// [`Outcome::clip_used`] instead.
     pub clip: Option<String>,
+    /// `clip` was found by the diagnosis; the repair may use another clip or a profile.
+    #[serde(default)]
+    pub clip_suggested: bool,
     pub output: Option<String>,
     /// Why the output is not next to the original.
     pub output_notice: Option<String>,

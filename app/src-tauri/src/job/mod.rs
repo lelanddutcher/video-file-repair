@@ -1530,6 +1530,7 @@ impl JobHandle {
                     complete: None,
                     settings: None,
                     unassigned_bytes: None,
+                    clip_used: None,
                     notes: Vec::new(),
                 });
             }
@@ -1542,6 +1543,7 @@ impl JobHandle {
         detail.output = f.output.as_ref().map(|p| p.display().to_string());
         detail.output_notice = f.output_notice.clone();
         detail.clip = f.clip.as_ref().map(|p| p.display().to_string());
+        detail.clip_suggested = f.clip_found;
         let mut lines = log.to_vec();
         lines.push(format!("{}  {}", stamp_end(log), f.row.line));
         detail.log.extend(lines);
@@ -2211,6 +2213,7 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         warnings: Vec::new(),
         methods: Vec::new(),
         clip: None,
+        clip_suggested: false,
         output: None,
         output_notice: None,
         outcome: None,
@@ -2339,6 +2342,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
         })
         .collect();
     detail.clip = v.clip.as_ref().map(|p| p.display().to_string());
+    detail.clip_suggested = v.clip_found;
     detail.technical = v.technical.clone();
     detail.log.push(format!("Diagnosis: {}", v.headline));
     detail
@@ -2501,6 +2505,7 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
         complete: o.complete,
         settings: o.settings.clone(),
         unassigned_bytes: o.unassigned_bytes,
+        clip_used: o.clip_used.clone(),
         notes: o.notes.clone(),
     });
     detail.technical = o.details.clone();
@@ -2718,6 +2723,7 @@ mod tests {
             complete: None,
             settings: None,
             unassigned_bytes: None,
+            clip_used: None,
             notes: Vec::new(),
             error: None,
             details: String::new(),
@@ -2879,6 +2885,7 @@ mod tests {
             complete: None,
             settings: None,
             unassigned_bytes: None,
+            clip_used: None,
             notes: Vec::new(),
             error: None,
             details: String::new(),
@@ -2994,6 +3001,7 @@ mod tests {
             complete: Some(true),
             settings: None,
             unassigned_bytes: None,
+            clip_used: None,
             notes: Vec::new(),
         });
         let text = copy_text(&d);

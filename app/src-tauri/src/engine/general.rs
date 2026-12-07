@@ -286,6 +286,8 @@ pub struct FixOutcome {
     pub settings: Option<String>,
     /// Input bytes the winner did not place in any track.
     pub unassigned_bytes: Option<u64>,
+    /// The healthy clip the winner took its settings from, when it used one.
+    pub clip_used: Option<String>,
     /// The engine's notes (resyncs, unassigned ranges, left-out boxes).
     pub notes: Vec<String>,
     /// For a failure: the error to show.
@@ -1156,6 +1158,23 @@ fn left_out_track(l: &Loss) -> Option<String> {
 }
 
 /// The page's view of a finished pipeline run.
+/// The healthy clip a repair took its settings from: the general settings source, or the
+/// Canon engine's reference. `None` for a built-in profile or the file's own settings.
+fn clip_used(r: &FixReport) -> Option<String> {
+    use footagefix_core::pipeline::settings::SettingsKind;
+    if let Some(s) = &r.settings_source {
+        if matches!(s.kind, SettingsKind::UserClip | SettingsKind::AutoClip) {
+            return Some(s.detail.clone());
+        }
+    }
+    r.repair
+        .as_ref()
+        .filter(|rep| {
+            rep.profile.is_none() && rep.reference_kind != footagefix_core::select::RefKind::Profile
+        })
+        .map(|rep| rep.reference.display().to_string())
+}
+
 pub fn outcome(r: &FixReport) -> FixOutcome {
     let attempts: Vec<AttemptView> = r
         .attempts
@@ -1215,6 +1234,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 complete: None,
                 settings: None,
                 unassigned_bytes: None,
+                clip_used: None,
                 notes: r.notes.clone(),
                 error: None,
                 details,
@@ -1292,6 +1312,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 complete: None,
                 settings: r.settings_source.as_ref().map(|s| s.description.clone()),
                 unassigned_bytes: None,
+                clip_used: None,
                 notes: r.notes.clone(),
                 error: Some(err),
                 details,
@@ -1366,6 +1387,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         complete: score.map(|s| s.complete),
         settings: r.settings_source.as_ref().map(|s| s.description.clone()),
         unassigned_bytes: (r.dropped_bytes > 0).then_some(r.dropped_bytes),
+        clip_used: clip_used(r),
         notes: r.notes.clone(),
         error: None,
         details,
@@ -1761,6 +1783,26 @@ mod tests {
             },
             audio_only: false,
         }
+    }
+
+    #[test]
+    fn clip_used_names_only_a_clip_the_winner_used() {
+        use footagefix_core::pipeline::settings::{SettingsKind, SettingsSource};
+        let e = footagefix_core::Error::Io {
+            context: "read".into(),
+            source: std::io::Error::other("x"),
+        };
+        let mut r = FixReport::error(Path::new("/x/A.MP4"), &e);
+        assert_eq!(clip_used(&r), None);
+        let source = |kind| SettingsSource {
+            kind,
+            detail: "/x/B.MP4".into(),
+            description: String::new(),
+        };
+        r.settings_source = Some(source(SettingsKind::BuiltinProfile));
+        assert_eq!(clip_used(&r), None, "a profile is not a clip");
+        r.settings_source = Some(source(SettingsKind::AutoClip));
+        assert_eq!(clip_used(&r).as_deref(), Some("/x/B.MP4"));
     }
 
     #[test]
