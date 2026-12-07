@@ -1355,7 +1355,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         .or(Some(recovered + missing))
         .filter(|&e| e > 0.0);
     // Lines that mean damage; harmless lines (time stamps, side data) do not count.
-    let decode_errors = score.and_then(|s| s.decode.as_ref()).map(|d| d.damage);
+    let decode_errors = score.and_then(counted_damage);
     let mut q = quality(recovered, expected, &lost, &left_out, decode_errors, score);
     // A copy or download that stopped early: the camera did save the end, just not into this
     // file. Say so instead of "never saved".
@@ -1493,6 +1493,20 @@ pub fn quality(
         label: format!("Partly recovered ({reason})"),
         note,
     }
+}
+
+/// Decode damage the label counts. The score forgives damage that sits only in the last
+/// second of a file whose every picture decoded (its last packets are missing: an end that
+/// stops early, not damage inside the recording) and gives the decode line full points. The
+/// label must agree, or a clean cut-off recording is called "Partly recovered (a few frames
+/// may show glitches)".
+fn counted_damage(s: &Score) -> Option<u32> {
+    let d = s.decode.as_ref()?;
+    let forgiven = s
+        .parts
+        .iter()
+        .any(|p| p.name == "decode" && p.points >= p.max);
+    Some(if forgiven { 0 } else { d.damage })
 }
 
 /// The score line that lost the most points (by share), in plain words.
@@ -1803,6 +1817,44 @@ mod tests {
         assert_eq!(clip_used(&r), None, "a profile is not a clip");
         r.settings_source = Some(source(SettingsKind::AutoClip));
         assert_eq!(clip_used(&r).as_deref(), Some("/x/B.MP4"));
+    }
+
+    #[test]
+    fn damage_the_score_forgives_at_the_end_is_not_a_glitch() {
+        use footagefix_core::ffmpeg::{DecodeCheck, DecodeCoverage};
+        use footagefix_core::pipeline::score::ScorePart;
+        let mut s = Score {
+            total: 1000,
+            passed_gates: true,
+            gate_failures: Vec::new(),
+            parts: vec![ScorePart {
+                name: "decode".into(),
+                points: 250,
+                max: 250,
+                note: String::new(),
+            }],
+            complete: true,
+            video_seconds: 5.0,
+            video_frames: 150,
+            tracks: 1,
+            decode: Some(DecodeCheck {
+                coverage: DecodeCoverage::Full,
+                errors: 2,
+                first_error: None,
+                open_failed: false,
+                frames: Some(150),
+                class: None,
+                deciding_line: None,
+                damage: 2,
+                spans: vec![(4.5, 5.0)],
+            }),
+            expected_seconds: None,
+            expected_basis: None,
+            explain: Vec::new(),
+        };
+        assert_eq!(counted_damage(&s), Some(0), "a cut-off end");
+        s.parts[0].points = 225;
+        assert_eq!(counted_damage(&s), Some(2), "damage inside the recording");
     }
 
     #[test]
