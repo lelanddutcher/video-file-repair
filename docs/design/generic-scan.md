@@ -320,6 +320,28 @@ Frame sizes from the reference:
 Full AAC parsing (Huffman decoding of scale factors and spectra) would make the end exact on
 its own; it is not needed on the test data and would require the standard's code tables.
 
+**One frame per sample, checked by the decoder.** The rules above still leave a sample with
+two or more frames now and then. ffmpeg's AAC decoder decodes the first frame of a packet,
+then decodes the bytes left over as a packet without a time of its own. Each extra frame is
+sound the timestamps do not allow for, so the next packet's time lies before the end of the
+sound already decoded. `ffmpeg -v error` prints "non monotonically increasing dts". Cases
+seen:
+
+- an iPhone-made clip whose last frame is 4 bytes: the scanner kept it with the 166-byte
+  frame before it, because a frame that small does not continue the stream (`1508224 >=
+  1508224`);
+- a cut-off ProRes clip whose sound chunk ends in six small frames that the scanner took
+  for one 422-byte frame (`118371 >= 114275`: five extra frames).
+
+Before the rebuilt file is written, every AAC track goes to ffprobe once as ADTS (each sample
+behind a 7-byte ADTS header), and ffprobe lists the frames each sample decodes to. A sample
+with `k > 1` frames is split into `k` at valid frame boundaries (a valid end, then a valid
+start; sizes closest to the track's median), and the split is kept when each piece decodes to
+exactly one frame. Otherwise one silent frame takes the sample's place: the scan counted it
+as one frame, so the sound stays in step with the picture, and no timestamp overlaps another.
+The report's notes say how many samples were split or silenced. Without ffprobe nothing
+changes. Code: `pipeline/aacframes.rs`; test `aac_merged_frames`.
+
 ### 5.2 PCM
 
 PCM has no syntax. With a layout, chunk sizes come from the reference (Canon: 96 096 bytes;
