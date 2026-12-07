@@ -51,8 +51,9 @@ step "Build and sign FootageFix $VERSION ($IDENTITY)"
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 (cd "$ROOT/app" && npm ci --silent)
 # CI=true skips Finder's DMG layout script, which needs an automation permission.
-# tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars.
-(cd "$ROOT/app" && APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
+# scripts/setfile-shim/SetFile sets the .dmg volume icon with xattr where SetFile fails on disk
+# images (macOS 27). tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars.
+(cd "$ROOT/app" && PATH="$ROOT/scripts/setfile-shim:$PATH" APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
   cargo tauri build --target "$TARGET" --config src-tauri/tauri.ffmpeg.conf.json \
     --config src-tauri/tauri.sparkle.conf.json)
 

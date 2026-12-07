@@ -1,0 +1,43 @@
+#!/bin/bash
+# A SetFile wrapper for Tauri's bundle_dmg.sh. The release scripts put this folder first on
+# PATH for `tauri build`.
+#
+# Why: on macOS 27, /usr/bin/SetFile fails with "Unexpected Error. (-1401)" on every file of a
+# mounted HFS+ disk image. bundle_dmg.sh calls it twice to give the .dmg its volume icon:
+#   SetFile -c icnC <mount>/.VolumeIcon.icns   (the icon file's creator code)
+#   SetFile -a C <mount>                       (the volume's "has custom icon" flag)
+# and its `set -e` then stops the .dmg build.
+#
+# What: run the real SetFile. When it fails on exactly one of those two calls, write the same
+# Finder information with xattr (com.apple.FinderInfo: bytes 4-7 are the creator code, bit
+# 0x04 of byte 8 is the custom-icon flag). Every other call, and every other failure, passes
+# through unchanged. Remove this when SetFile works on disk images again.
+set -u
+
+REAL=/usr/bin/SetFile
+if [ -x "$REAL" ] && "$REAL" "$@"; then
+  exit 0
+else
+  rc=$?
+  [ -x "$REAL" ] || rc=127
+fi
+
+# Prints the 32-byte FinderInfo of $1 as 64 hex digits (zeros when it has none).
+finder_info() {
+  local hex
+  hex="$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n')"
+  [ ${#hex} = 64 ] || hex="$(printf '%064d' 0)"
+  echo "$hex"
+}
+
+if [ $# = 3 ] && [ "$1" = -c ] && [ "$2" = icnC ] && [ -f "$3" ]; then
+  hex="$(finder_info "$3")"
+  hex="${hex:0:8}69636E43${hex:16}"
+elif [ $# = 3 ] && [ "$1" = -a ] && [ "$2" = C ] && [ -d "$3" ]; then
+  hex="$(finder_info "$3")"
+  hex="${hex:0:16}$(printf '%02X' $(( 0x${hex:16:2} | 0x04 )))${hex:18}"
+else
+  exit $rc
+fi
+xattr -wx com.apple.FinderInfo "$hex" "$3" || exit $rc
+echo "SetFile $1 $2 failed ($rc); set it with xattr instead" >&2
