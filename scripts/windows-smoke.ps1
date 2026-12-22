@@ -84,8 +84,9 @@ $msi = Join-Path $Dist "FootageFix_${Version}_windows_x64_en-US.msi"
 foreach ($mode in '/i', '/x') {
   $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @($mode, "`"$msi`"", '/qn', '/norestart')
   Check ($p.ExitCode -eq 0) "msiexec $mode exit code 0"
-  $there = Test-Path "$env:ProgramFiles\FootageFix\footagefix-app.exe"
-  Check ($there -eq ($mode -eq '/i')) "app in Program Files after ${mode}: $there"
+  # The .msi reuses the folder of an earlier setup .exe install when the registry still names it.
+  $found = @("$env:ProgramFiles\FootageFix", $dir | Where-Object { Test-Path "$_\footagefix-app.exe" })
+  Check (($found.Count -eq 1) -eq ($mode -eq '/i')) "app folder after ${mode}: '$found'"
 }
 Remove-Item -Recurse -Force $work
 Write-Output ''; Write-Output 'windows smoke test passed'
