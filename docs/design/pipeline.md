@@ -42,6 +42,7 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
 | `pipeline/holes.rs` | Damage inside a scanned recording: which frames can still be shown and how much time is missing (§4.3). |
 | `pipeline/picture.rs` | Finds H.264/HEVC picture settings that decode the frames (§4.1). |
+| `pipeline/rate.rs` | Works out the frame rate from the sound, the recording and healthy clips (`generic-scan.md` §4.6). |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
 | `lib.rs` | `HOST`, `init()` and the re-exports of the shared engine. |
@@ -263,10 +264,11 @@ settings itself, in this order:
    clips, one per distinct set of sample entries. Never the input, hidden files, or a
    FootageFix output (`_repaired` in the name, or inside a work folder).
 4. **The stream's own settings.** In-band VPS/SPS/PPS (renders, some drones) become an
-   `hev1`/`avc3` entry; the SPS's VUI gives the frame rate (29.97 fps when it is missing) and
+   `hev1`/`avc3` entry; the SPS's VUI gives the frame rate and
    its cropping the picture size. A ProRes frame header gives the size, chroma format and
    frame rate. Audio is guessed from a short list (AAC 48/44.1 kHz mono/stereo, 16-bit and
-   24-bit PCM); after the scan the AAC rate that makes the sound as long as the picture wins.
+   24-bit PCM). Two rates can be missing then, the frame rate and the AAC sample rate; how they
+   are settled is in `generic-scan.md` §4.6.
 5. **The built-in profile bank** (`profiles/general.json`, 133 modes of iPhone, iPad, Mac,
    GoPro, DJI, Sony, Insta360, Panasonic, Canon, Nikon, Fujifilm and Blackmagic). A profile is
    a healthy original's `ftyp` and its `moov` stripped to one template per track: the sample
@@ -620,7 +622,8 @@ that holds it exactly (30000 and 1001 for 29.97); the writer writes that timesca
 `mdhd`. Other rates keep the reference's timing.
 
 That rate is a guess when nothing in the file says how long each frame lasted
-(`FrameTiming::Constant`). A person who knows the rate can give it (`FixOptions::frame_rate`);
+(`FrameTiming::Constant`). `pipeline/rate.rs` makes the best of it (`generic-scan.md` §4.6) and
+lists every rate that something speaks for in `FixReport::likely_rates`. A person who knows the rate can give it (`FixOptions::frame_rate`);
 the rebuild then uses it and reports `FrameTiming::Chosen`. When the recording's own fragment
 headers survived, they win over the given rate.
 
