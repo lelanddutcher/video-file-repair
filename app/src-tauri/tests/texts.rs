@@ -109,6 +109,8 @@ fn every_sentence_for_the_page_has_a_translation() {
         "This is an MXF file, a format used by Sony, Canon and broadcast cameras. FootageFix can't repair MXF files yet.",
         "The repair also found damaged data inside the file: 2.0 s of video could not be read (0:12–0:14) and was left out.",
         "FootageFix closed before this job finished. 2 files will start again when you press Resume. 1 had started; its partial file was deleted.",
+        "Plays in VLC (checked here: the first and last seconds decode).",
+        "Plays in QuickTime Player, but the sound does not play; the picture may stutter (checked here).",
         "Same camera and mode (3840 × 2160, 25 fps); reads these files (an exported copy)",
     ] {
         if !i18n::message_in(i18n::Lang::De, t).1 {
