@@ -30,6 +30,7 @@ use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
 use crate::timing;
 
+use super::audiofit::Hold;
 use super::settings::SettingsKind;
 use super::{
     Applicability, Candidate, Context, Expectation, Loss, LossKind, Outcome, PipelineEvent,
@@ -315,11 +316,14 @@ impl Strategy for GenericScan {
         let mut start = d
             .payload_offset
             .ok_or_else(|| Error::Unsupported("no media data".into()))?;
-        // A bare payload (the file starts with media data, no header and no zeros): sound
-        // written before the first frame belongs to the recording too. iPhones write the
-        // first 2 s of sound there.
-        if d.container == Container::Headerless && d.head_zero_bytes == 0 && start <= 4 << 20 {
-            start = 0;
+        // The diagnosis says where it was first sure of a frame. The data starts where the
+        // zeros end: up to three groups of pictures earlier, or 2 s of sound that an iPhone
+        // writes before the first frame. The scan finds its own way from there. The last zeros
+        // may be the first bytes of a length.
+        if d.container == Container::Headerless
+            && start.saturating_sub(d.head_zero_bytes) <= HEAD_SEARCHED
+        {
+            start = start.min(d.head_zero_bytes.saturating_sub(3));
         }
         let payload_end = d
             .mp4
@@ -370,7 +374,21 @@ impl Strategy for GenericScan {
         let mut notes = settings.notes.clone();
         // Frames before the first keyframe refer to a picture that is gone (a damaged or
         // missing start): they cannot be shown, and decoders report errors on them.
-        let lead_lost = drop_before_first_keyframe(&mut scan, &reference);
+        let mut lead_lost = drop_before_first_keyframe(&mut scan, &reference);
+        // Damage in the middle: frames that are damaged or need a lost picture are left out,
+        // and the last good picture stands still until the recording can go on.
+        let closed = match templates.iter().position(|t| t.handler.0 == *b"vide") {
+            Some(vi) => super::holes::close(
+                &src,
+                &mut scan,
+                vi,
+                vt.codec,
+                codec.as_ref(),
+                templates[vi].sample_duration.unwrap_or(1).max(1),
+            )?,
+            None => Default::default(),
+        };
+        lead_lost += closed.lead;
         let frame_s = vt.sample_seconds();
         if lead_lost > 0 {
             notes.push(format!(
@@ -589,11 +607,77 @@ impl Strategy for GenericScan {
         let mut gap_bytes = 0u64;
         // Sound lost at the end sits right after the last recovered frame.
         let mut audio_shift = shift;
+        // Time held so far: the picture stands still there, so the output keeps its length.
+        let held_before = |frame: usize| -> f64 {
+            built
+                .holds
+                .iter()
+                .filter(|h| h.frame < frame)
+                .map(|h| h.seconds)
+                .sum()
+        };
+        for h in &built.holds {
+            let from = h.at + shift;
+            let left_out = closed
+                .holes
+                .iter()
+                .find(|c| c.before == h.frame + 1)
+                .map_or(0, |c| c.left_out);
+            let sound = if h.silence > 0.0 {
+                format!(" {:.2} s of sound are gone too and are silent.", h.silence)
+            } else {
+                String::new()
+            };
+            let frames = if left_out > 0 {
+                format!(
+                    " {left_out} frame(s) that are damaged or build on a lost picture were left \
+                     out."
+                )
+            } else {
+                String::new()
+            };
+            losses.push(
+                Loss::held(
+                    h.seconds,
+                    format!(
+                        "About {} from {} was damaged in the file. The picture stands still \
+                         there and goes on at the next one that can be shown.{frames}{sound}",
+                        super::score::clock(h.seconds),
+                        super::score::clock(from),
+                    ),
+                )
+                .with_span(from, from + h.seconds),
+            );
+        }
+        if closed.tail > 0 && frame_s > 0.0 {
+            let from = recovered_s + held_before(frames) + shift;
+            let secs = closed.tail as f64 * frame_s;
+            losses.push(
+                Loss::new(
+                    Some(secs),
+                    format!(
+                        "The last {} ({} frames) could not be shown: they are damaged or build \
+                         on a picture that is lost.",
+                        super::score::clock(secs),
+                        closed.tail
+                    ),
+                )
+                .kind(LossKind::Damaged)
+                .with_span(from, from + secs),
+            );
+        }
         for (at, secs, g) in &gaps {
-            let from = at + shift;
+            let from = at + held_before(g.frames_before) + shift;
             // Data after the last frame that holds no whole frame is the end the camera was
             // still writing when it stopped: a cut-off, not damage.
             let tail = g.frames_before >= frames;
+            // Already told, as a hold or as the frames left out at the end.
+            if built.holds.iter().any(|h| h.frame + 1 == g.frames_before)
+                || (tail && closed.tail > 0)
+            {
+                gap_bytes += g.bytes;
+                continue;
+            }
             let loss = if tail {
                 Loss::new(
                     Some(*secs),
@@ -641,7 +725,7 @@ impl Strategy for GenericScan {
         if let Some(rate) = rate.filter(|_| cut > 0) {
             let secs = cut as f64 / rate;
             if secs >= frame_s.max(1e-3) {
-                let from = recovered_s + shift;
+                let from = recovered_s + held_before(frames) + shift;
                 losses.push(
                     Loss::new(
                         Some(secs),
@@ -727,6 +811,9 @@ impl Strategy for GenericScan {
         }))
     }
 }
+
+/// How far behind the end of the zeros the diagnosis looks for the first frame.
+const HEAD_SEARCHED: u64 = 4 << 20;
 
 /// A stretch of the scanned data that holds no frame and is too large to be padding.
 #[derive(Clone, Debug, PartialEq)]
@@ -1287,6 +1374,8 @@ pub struct Built {
     pub audio: super::audiofit::AudioFit,
     /// Where each frame's length came from.
     pub frame_timing: FrameTiming,
+    /// Where the picture stands still over lost frames.
+    pub holds: Vec<Hold>,
 }
 
 /// True for video codecs whose frames delimit themselves (ProRes, AV1): the scanner finds
@@ -1448,6 +1537,36 @@ pub fn build_output<R: ReadAt + ?Sized>(
         let t = exact_rate(t).unwrap_or_else(|| t.clone());
         t.mean_delta / t.timescale.max(1) as f64
     };
+    // Where the picture stands still over lost frames (`holes`): the scan's time hints say so.
+    let mut holds: Vec<Hold> = {
+        let vp = plans
+            .iter_mut()
+            .find(|p| p.ref_track == video_index)
+            .expect("checked above");
+        let at: Vec<(u64, u32)> = vp.sample_locations().collect();
+        std::mem::take(&mut vp.steps)
+            .iter()
+            .enumerate()
+            .filter(|&(i, &s)| s > 1 && i + 1 < at.len())
+            .map(|(i, &s)| {
+                let (from, to) = (at[i].0 + at[i].1 as u64, at[i + 1].0);
+                let lost_at = scan
+                    .unassigned
+                    .iter()
+                    .filter(|r| r.start >= from && r.end <= to)
+                    .max_by_key(|r| r.end - r.start)
+                    .map_or(from, |r| r.start);
+                Hold {
+                    frame: i,
+                    extra: s as u64 - 1,
+                    from,
+                    to,
+                    lost_at,
+                    ..Hold::default()
+                }
+            })
+            .collect()
+    };
     // Each frame's own length, when the recording's fragment headers survived; else every
     // frame gets the clip's mean length, and the result says the timing is estimated.
     let frame_timing = {
@@ -1461,7 +1580,6 @@ pub fn build_output<R: ReadAt + ?Sized>(
         match video_ticks(&frags, &locations, vt.sample_delta) {
             Some((ticks, listed)) => {
                 vp.ticks = ticks;
-                vp.steps.clear();
                 FrameTiming::Headers {
                     frames: listed,
                     of: locations.len() as u64,
@@ -1477,30 +1595,34 @@ pub fn build_output<R: ReadAt + ?Sized>(
             },
         }
     };
-    let audio = super::audiofit::fit_audio(&mut plans, reference, video_index, video_dur);
-    let Some(vp) = plans.iter().find(|p| p.ref_track == video_index) else {
-        return Err(Error::Unsupported("no video plan".into()));
-    };
-    let Some(codec) = codec else {
+    let locations: Vec<(u64, u32)> = plans
+        .iter()
+        .find(|p| p.ref_track == video_index)
+        .map(|p| p.sample_locations().collect())
+        .unwrap_or_default();
+    if codec.is_none() {
         frames.extend(keyflags.iter().enumerate().map(|(i, &sync)| FrameInfo {
             sync,
             order: (0, i as i64),
             ..Default::default()
         }));
-        return Ok(Built {
-            timing: timing::video_timing(&frames),
-            plans,
-            video_index,
-            copy_start,
-            copy_end,
-            damaged,
-            audio,
-            frame_timing,
+    }
+    let mut analyzer = codec.map(|c| FrameAnalyzer::new(c.clone()));
+    // Pictures after a hold are counted anew when decoding starts afresh there.
+    let mut sequence = 0u32;
+    for (i, &(o, s)) in locations.iter().enumerate() {
+        let (Some(codec), Some(an)) = (codec, analyzer.as_mut()) else {
+            break;
+        };
+        if holds.iter().any(|h| h.frame + 1 == i) && super::holes::starts_anew(src, codec, o, s) {
+            *an = FrameAnalyzer::new(codec.clone());
+            sequence = frames.last().map_or(0, |f| f.order.0 + 1);
+        }
+        let read = an.analyze(src, o, s).map(|mut f| {
+            f.order.0 += sequence;
+            f
         });
-    };
-    let mut analyzer = FrameAnalyzer::new(codec.clone());
-    for (i, (o, s)) in vp.sample_locations().enumerate() {
-        let f = match analyzer.analyze(src, o, s) {
+        let f = match read {
             // The scan marks a CRA picture as a keyframe when the device's healthy clip lists
             // CRA pictures in `stss` (Apple, Nikon). Keep that.
             Ok(mut f) => {
@@ -1521,7 +1643,33 @@ pub fn build_output<R: ReadAt + ?Sized>(
         frames.push(f);
     }
     let timing = timing::video_timing(&frames);
+    let clock = {
+        let vt = &reference.tracks[video_index];
+        let ticks = plans
+            .iter()
+            .find(|p| p.ref_track == video_index)
+            .map_or(&[][..], |p| &p.ticks);
+        let mut at = 0.0;
+        let mut starts = vec![0.0];
+        for i in 0..locations.len() {
+            at += match ticks.get(i) {
+                Some(&t) => t as f64 / vt.timescale.max(1) as f64,
+                None => video_dur,
+            };
+            starts.push(at);
+        }
+        super::audiofit::Clock {
+            offsets: locations.iter().map(|l| l.0).collect(),
+            starts,
+            frame: video_dur,
+        }
+    };
+    let audio = super::audiofit::fit_audio(&mut plans, reference, video_index, &clock, &mut holds);
+    if let Some(vp) = plans.iter_mut().find(|p| p.ref_track == video_index) {
+        hold_frames(vp, &holds, timing.shift_frames, reference, video_index);
+    }
     Ok(Built {
+        holds,
         plans,
         timing,
         video_index,
@@ -1531,6 +1679,36 @@ pub fn build_output<R: ReadAt + ?Sized>(
         audio,
         frame_timing,
     })
+}
+
+/// Makes the frame before each hold last longer.
+fn hold_frames(
+    vp: &mut TrackPlan,
+    holds: &[Hold],
+    shift: u32,
+    reference: &Reference,
+    video_index: usize,
+) {
+    if holds.is_empty() {
+        return;
+    }
+    let n = vp.sample_count as usize;
+    if vp.ticks.is_empty() {
+        vp.steps = vec![1; n];
+        for h in holds {
+            vp.steps[h.frame] += h.extra.min(u32::MAX as u64 / 2) as u32;
+        }
+        return;
+    }
+    // With a length for each frame, display times are looked up in the decode times (the
+    // writer's rule), `shift` frames later: the long one must sit where the held picture is
+    // shown.
+    let delta = reference.tracks[video_index].sample_delta as u64;
+    for h in holds {
+        let i = (h.frame + shift as usize).min(n - 1);
+        let t = vp.ticks[i] as u64 + h.extra * delta;
+        vp.ticks[i] = t.min(u32::MAX as u64) as u32;
+    }
 }
 
 #[cfg(test)]
