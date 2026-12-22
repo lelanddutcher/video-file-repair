@@ -364,6 +364,11 @@ Runner rules:
 - A strategy error is recorded as a failed attempt; the next strategy runs. Cancel deletes
   everything the run wrote.
 
+**Sony `.RSV`.** `generic_scan` reads these files block by block (`scan/rsv.rs`,
+[format notes](../format/unfinished-camera-files.md)) when they start with Sony's camera data. The
+layout says how many pictures each block has, so losses are counted, not estimated
+(`ScanOutput::lost_pictures`). `Diagnosis.unfinished` names the kind of an unfinished camera file.
+
 ## 5. Scorer
 
 `measure(path, opts) -> Measurements` parses the candidate with our own box parser and, when

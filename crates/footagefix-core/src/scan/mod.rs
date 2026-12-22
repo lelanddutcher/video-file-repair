@@ -43,6 +43,7 @@ pub mod eval;
 pub mod framed;
 pub mod layout;
 pub mod meta;
+pub mod rsv;
 pub mod video;
 pub mod window;
 
@@ -310,6 +311,9 @@ impl crate::pipeline::UnindexedScanner for Scanner {
         cancel: &AtomicBool,
     ) -> Result<crate::pipeline::generic::ScanOutput> {
         use crate::pipeline::generic as pg;
+        if let Some(out) = rsv::scan(input, events, cancel) {
+            return out;
+        }
         let tracks: Vec<TrackTemplate> = input
             .tracks
             .iter()
@@ -359,6 +363,7 @@ impl crate::pipeline::UnindexedScanner for Scanner {
                 .collect(),
             unassigned: out.unassigned,
             notes: out.notes,
+            lost_pictures: None,
         })
     }
 }
