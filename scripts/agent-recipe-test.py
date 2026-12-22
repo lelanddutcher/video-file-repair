@@ -87,6 +87,7 @@ def main():
     typed.write_text("SECRET-content")
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+    server.handle_error = lambda *_: None  # Claude Code drops connections when it ends.
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), DISABLE_AUTOUPDATER="1",
                ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}", ANTHROPIC_API_KEY="sk-ant-none",
@@ -124,7 +125,10 @@ def main():
         text = json.dumps(requests)
         tools = {t["name"] for b in requests for t in b.get("tools", [])}
         # A home folder shows the name of the account. Windows paths have doubled backslashes.
-        homes = [h for h in {str(home), str(pathlib.Path.home())} if json.dumps(h)[1:-1] in text]
+        # The question itself names a file, on Windows in the temporary folder in the home folder.
+        escaped = lambda p: json.dumps(str(p))[1:-1]
+        rest = text.replace(escaped(typed), "")
+        homes = [str(h) for h in {home, pathlib.Path.home()} if escaped(h) in rest]
         return len(requests), tools, set(re.findall(r"SECRET[-\w]*", text)), homes
 
     failed = False
