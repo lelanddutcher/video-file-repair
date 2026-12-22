@@ -309,6 +309,9 @@ msgstr "ファイルをクリックすると、見つかったもの、失われ
 msgid "Clip used: {why}"
 msgstr "クリップを使用しました: {why}"
 
+msgid "Close"
+msgstr "閉じる"
+
 msgid "Close (Esc)"
 msgstr "閉じる (Esc)"
 
@@ -336,8 +339,14 @@ msgstr "詳細をコピー"
 msgid "Copy details"
 msgstr "詳細をコピー"
 
+msgid "Copy it to your computer and repair the copy. Keep the card as it is until you have your video."
+msgstr "パソコンにコピーし、コピーのほうを修復します。映像が戻るまで、カードはそのままにしておいてください。"
+
 msgid "Copy the file to your computer's internal drive first (a card recovery tool can help), then repair the copy."
 msgstr "先にファイルをコンピュータ本体へコピーし（カード復旧ツールが役立つことがあります）、そのコピーを修復してください。"
+
+msgid "Copy the whole card"
+msgstr "カード全体をコピーする"
 
 msgid "Could not repair"
 msgstr "修復できませんでした"
@@ -377,6 +386,12 @@ msgstr "診断"
 
 msgid "Does not apply"
 msgstr "対象外"
+
+msgid "Don't format it or “repair” it"
+msgstr "フォーマットも「修復」もしない"
+
+msgid "Don't record on it. A new video can take the place of the lost one."
+msgstr "録画しないでください。新しい映像が、失われた映像を上書きすることがあります。"
 
 msgid "Done"
 msgstr "完了"
@@ -669,8 +684,14 @@ msgstr "{app}を隠す"
 msgid "How it works"
 msgstr "使い方"
 
+msgid "If a file shows 0 bytes"
+msgstr "ファイルが0バイトのとき"
+
 msgid "If it still fails, make a full copy of the card with a recovery tool (such as ddrescue or PhotoRec), then repair the {file} from that copy."
 msgstr "それでも失敗する場合は、復旧ツール（ddrescueやPhotoRecなど）でカード全体をコピーし、そのコピーの{file}を修復してください。"
+
+msgid "If the camera or the computer offers that, say no."
+msgstr "カメラやパソコンにすすめられても、「いいえ」を選んでください。"
 
 msgid "If they were recorded in the same mode as this {file}, this may be a fault in FootageFix, not in your clips."
 msgstr "この{file}と同じモードで録画した場合は、クリップではなくFootageFix側の問題かもしれません。"
@@ -680,6 +701,9 @@ msgstr "Sonyの業務用カムコーダー（FX6、FX9、F55、PMW）で録画�
 
 msgid "If you are sure these clips match, please report it (Copy details, then a GitHub issue)."
 msgstr "クリップが合うと確信できる場合は、報告してください（詳細をコピーして、GitHubのIssueへ）。"
+
+msgid "If you can never film it again, ask a data recovery company before you try more tools."
+msgstr "二度と撮れない映像なら、ほかのソフトを試す前にデータ復旧会社に相談してください。"
 
 msgid "If you have a healthy clip from the same camera, recorded with the same settings, choose it and try again. Otherwise, you can offer this file as a sample so a later version can repair it."
 msgstr "同じカメラで同じ設定で録画した正常なクリップがあれば、それを選んでもう一度試してください。ない場合は、このファイルをサンプルとして提供いただくと、今後のバージョンで修復できるかもしれません。"
@@ -759,6 +783,9 @@ msgstr "コンピュータをスリープさせない"
 msgid "Keep the Mac awake"
 msgstr "Macをスリープさせない"
 
+msgid "Keep the original file. If it came from a memory card, don't record on the card or format it yet."
+msgstr "元のファイルを残しておいてください。メモリーカードのファイルなら、まだカードへの録画やフォーマットはしないでください。"
+
 msgid "Keep the parts that play"
 msgstr "再生できる部分を残す"
 
@@ -806,6 +833,9 @@ msgstr "正常なクリップを探しています…"
 
 msgid "Lost"
 msgstr "損失"
+
+msgid "Lost or damaged a recording?"
+msgstr "映像が消えた、壊れた？"
 
 msgid "Lost {time}"
 msgstr "損失 {time}"
@@ -1044,6 +1074,12 @@ msgstr "古いカメラ"
 msgid "older web downloads"
 msgstr "古いウェブ動画"
 
+msgid "On the card, the video can be there without its file. A normal copy leaves it out. Make an image of the card (a copy of every part of it) and search the image. The guide shows how."
+msgstr "カードにある場合：ファイルがなくても映像が残っていることがあります。普通のコピーには含まれません。カードのイメージ（カード全体をそのまま写したもの）を作り、その中を探します。方法はガイドにあります。"
+
+msgid "On your computer, a copy may have failed. Look for the original on the card or the phone and copy it again."
+msgstr "パソコンにある場合：コピーに失敗したのかもしれません。カードやスマートフォンで元のファイルを探し、もう一度コピーしてください。"
+
 msgid "One sound track could not be recovered."
 msgstr "音声トラックを1つ復元できませんでした。"
 
@@ -1073,6 +1109,9 @@ msgstr "ハードウェアでデコードできるソフトで開くか、編集
 
 msgid "Open Recent"
 msgstr "最近使った項目を開く"
+
+msgid "Open the guide"
+msgstr "ガイドを開く"
 
 msgid "open-source apps"
 msgstr "オープンソースのアプリ"
@@ -1491,6 +1530,9 @@ msgstr "停止"
 msgid "Stop reading; files not read yet leave the job"
 msgstr "読み込みを止めます。未読込のファイルは作業から外れます"
 
+msgid "Stop using the card"
+msgstr "カードを使うのをやめる"
+
 msgid "Stopped"
 msgstr "停止しました"
 
@@ -1592,6 +1634,9 @@ msgstr "書き直せる目次がファイルにありません"
 
 msgid "the file holds no media data"
 msgstr "ファイルに映像や音声のデータがありません"
+
+msgid "The file is empty, so there is nothing in it to repair. The video may still exist:"
+msgstr "ファイルは空なので、修復できるものがありません。それでも映像は残っているかもしれません。"
 
 msgid "the file is not there"
 msgstr "ファイルが見つかりません"
@@ -1761,6 +1806,9 @@ msgstr "映像トラックがありません"
 msgid "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card."
 msgstr "このファイルには修復できるものがありません。メモリーカードから取り出したものなら、録画はまだカードに残っているかもしれません。"
 
+msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
+msgstr "これらのファイルはメモリーカードにあります。先にコピーし、カードへの録画やフォーマットはしないでください。"
+
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "このカメラの.DATはまだ修復できません"
 
@@ -1772,6 +1820,9 @@ msgstr "このファイルは修復できません"
 
 msgid "This file has a header but none of the recording's data."
 msgstr "このファイルには先頭部分だけがあり、録画データがありません。"
+
+msgid "This file holds no video, but the recording may still be on the card. Don't record on the card or format it."
+msgstr "このファイルに映像はありませんが、録画はまだカードに残っているかもしれません。カードへの録画やフォーマットはしないでください。"
 
 msgid "This file holds only zeros: the recording was never written into it."
 msgstr "このファイルの中身はゼロだけです。録画は書き込まれていません。"
@@ -1943,6 +1994,12 @@ msgstr "ガイド"
 
 msgid "web browsers and screen recorders"
 msgstr "ウェブブラウザや画面録画アプリ"
+
+msgid "What to do right now"
+msgstr "今すぐすること"
+
+msgid "What to Do with a Damaged Card…"
+msgstr "カードが壊れたときは…"
 
 msgid "What was checked"
 msgstr "確認した内容"

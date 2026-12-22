@@ -49,6 +49,7 @@ pub fn Empty() -> impl IntoView {
                     <span>{icon(icons::SHIELD, "")}{t!("Originals untouched")}</span>
                     <span>{icon(icons::LOCK, "")}{t!("Nothing uploaded")}</span>
                 </div>
+                <p class="advp">{t!("Lost or damaged a recording?")}" "<crate::advice::Link/></p>
             </div>
             <ol class="how" aria-label=t!("How it works")>
                 <li><b>{t!("Drop the folder")}</b><span>{t!("A card, a folder or single files. Nothing is changed and nothing leaves this computer.")}</span></li>

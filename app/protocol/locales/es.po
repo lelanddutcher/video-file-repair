@@ -309,6 +309,9 @@ msgstr "Haz clic en un archivo para ver qué se encontró, qué se perdió y qu�
 msgid "Clip used: {why}"
 msgstr "Clip usado: {why}"
 
+msgid "Close"
+msgstr "Cerrar"
+
 msgid "Close (Esc)"
 msgstr "Cerrar (Esc)"
 
@@ -336,8 +339,14 @@ msgstr "Copiar detalles"
 msgid "Copy details"
 msgstr "Copiar detalles"
 
+msgid "Copy it to your computer and repair the copy. Keep the card as it is until you have your video."
+msgstr "Cópiela al ordenador y repare la copia. Deje la tarjeta como está hasta que tenga su vídeo."
+
 msgid "Copy the file to your computer's internal drive first (a card recovery tool can help), then repair the copy."
 msgstr "Copia primero el archivo al disco interno del ordenador (una herramienta de recuperación puede ayudar) y repara la copia."
+
+msgid "Copy the whole card"
+msgstr "Copie toda la tarjeta"
 
 msgid "Could not repair"
 msgstr "No se pudo reparar"
@@ -377,6 +386,12 @@ msgstr "Diagnóstico"
 
 msgid "Does not apply"
 msgstr "No se aplica"
+
+msgid "Don't format it or “repair” it"
+msgstr "No la formatee ni la «repare»"
+
+msgid "Don't record on it. A new video can take the place of the lost one."
+msgstr "No grabe en ella. Un vídeo nuevo puede ocupar el lugar del perdido."
 
 msgid "Done"
 msgstr "Listo"
@@ -669,8 +684,14 @@ msgstr "Ocultar {app}"
 msgid "How it works"
 msgstr "Cómo funciona"
 
+msgid "If a file shows 0 bytes"
+msgstr "Si un archivo tiene 0 bytes"
+
 msgid "If it still fails, make a full copy of the card with a recovery tool (such as ddrescue or PhotoRec), then repair the {file} from that copy."
 msgstr "Si vuelve a fallar, haz una copia completa de la tarjeta con una herramienta de recuperación (como ddrescue o PhotoRec) y repara el {file} desde esa copia."
+
+msgid "If the camera or the computer offers that, say no."
+msgstr "Si la cámara o el ordenador lo propone, diga que no."
 
 msgid "If they were recorded in the same mode as this {file}, this may be a fault in FootageFix, not in your clips."
 msgstr "Si se grabaron en el mismo modo que este {file}, puede ser un fallo de FootageFix y no de tus clips."
@@ -680,6 +701,9 @@ msgstr "Si se grabó con una videocámara profesional Sony (FX6, FX9, F55, PMW),
 
 msgid "If you are sure these clips match, please report it (Copy details, then a GitHub issue)."
 msgstr "Si estás seguro de que estos clips coinciden, informa de ello (Copiar detalles y una incidencia en GitHub)."
+
+msgid "If you can never film it again, ask a data recovery company before you try more tools."
+msgstr "Si no podrá volver a grabarlo, consulte a una empresa de recuperación de datos antes de probar más programas."
 
 msgid "If you have a healthy clip from the same camera, recorded with the same settings, choose it and try again. Otherwise, you can offer this file as a sample so a later version can repair it."
 msgstr "Si tienes un clip sano de la misma cámara, grabado con los mismos ajustes, elígelo e inténtalo de nuevo. Si no, puedes ofrecer este archivo como muestra para que una versión futura pueda repararlo."
@@ -759,6 +783,9 @@ msgstr "Mantener el ordenador activo"
 msgid "Keep the Mac awake"
 msgstr "Mantener el Mac activo"
 
+msgid "Keep the original file. If it came from a memory card, don't record on the card or format it yet."
+msgstr "Conserve el archivo original. Si viene de una tarjeta de memoria, no grabe todavía en ella ni la formatee."
+
 msgid "Keep the parts that play"
 msgstr "Conservar las partes que se reproducen"
 
@@ -806,6 +833,9 @@ msgstr "Buscando un clip sano…"
 
 msgid "Lost"
 msgstr "Perdido"
+
+msgid "Lost or damaged a recording?"
+msgstr "¿Grabación perdida o dañada?"
 
 msgid "Lost {time}"
 msgstr "Perdido: {time}"
@@ -1044,6 +1074,12 @@ msgstr "cámaras antiguas"
 msgid "older web downloads"
 msgstr "descargas web antiguas"
 
+msgid "On the card, the video can be there without its file. A normal copy leaves it out. Make an image of the card (a copy of every part of it) and search the image. The guide shows how."
+msgstr "En la tarjeta, el vídeo puede estar sin su archivo. Una copia normal no lo incluye. Haga una imagen de la tarjeta (una copia de todas sus partes) y busque en ella. La guía explica cómo."
+
+msgid "On your computer, a copy may have failed. Look for the original on the card or the phone and copy it again."
+msgstr "En el ordenador, puede que fallara una copia. Busque el original en la tarjeta o el teléfono y cópielo otra vez."
+
 msgid "One sound track could not be recovered."
 msgstr "No se pudo recuperar una pista de sonido."
 
@@ -1073,6 +1109,9 @@ msgstr "Ábrelo en un programa que lo decodifique por hardware o crea una copia 
 
 msgid "Open Recent"
 msgstr "Abrir recientes"
+
+msgid "Open the guide"
+msgstr "Abrir la guía"
 
 msgid "open-source apps"
 msgstr "apps de código abierto"
@@ -1491,6 +1530,9 @@ msgstr "Detener"
 msgid "Stop reading; files not read yet leave the job"
 msgstr "Dejar de leer; los archivos aún no leídos salen del trabajo"
 
+msgid "Stop using the card"
+msgstr "Deje de usar la tarjeta"
+
 msgid "Stopped"
 msgstr "Detenido"
 
@@ -1592,6 +1634,9 @@ msgstr "el archivo no tiene un índice legible"
 
 msgid "the file holds no media data"
 msgstr "el archivo no contiene datos de vídeo ni sonido"
+
+msgid "The file is empty, so there is nothing in it to repair. The video may still exist:"
+msgstr "El archivo está vacío, así que no hay nada que reparar en él. El vídeo puede existir todavía:"
 
 msgid "the file is not there"
 msgstr "el archivo no está ahí"
@@ -1761,6 +1806,9 @@ msgstr "no hay pista de vídeo"
 msgid "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card."
 msgstr "En este archivo no hay nada que reparar. Si viene de una tarjeta de memoria, la grabación puede seguir en la tarjeta."
 
+msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
+msgstr "Estos archivos están en una tarjeta de memoria. Cópiela primero, y no grabe en ella ni la formatee."
+
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "El .DAT de esta cámara aún no se puede reparar"
 
@@ -1772,6 +1820,9 @@ msgstr "Este archivo no se puede reparar"
 
 msgid "This file has a header but none of the recording's data."
 msgstr "Este archivo tiene cabecera, pero ningún dato de la grabación."
+
+msgid "This file holds no video, but the recording may still be on the card. Don't record on the card or format it."
+msgstr "Este archivo no contiene vídeo, pero la grabación puede seguir en la tarjeta. No grabe en la tarjeta ni la formatee."
 
 msgid "This file holds only zeros: the recording was never written into it."
 msgstr "Este archivo solo contiene ceros: la grabación nunca se escribió en él."
@@ -1943,6 +1994,12 @@ msgstr "Recorrido"
 
 msgid "web browsers and screen recorders"
 msgstr "navegadores web y grabadores de pantalla"
+
+msgid "What to do right now"
+msgstr "Qué hacer ahora mismo"
+
+msgid "What to Do with a Damaged Card…"
+msgstr "Qué hacer con una tarjeta dañada…"
 
 msgid "What was checked"
 msgstr "Qué se comprobó"

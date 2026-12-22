@@ -170,6 +170,14 @@ rule is the same as DATfix's (`engine/output.rs`).
 Each output is planned when its repair starts, so the space checks are current. Two repairs never
 get the same name: names in work are held in a shared set.
 
+## First aid
+
+`JobView::on_card` is true when a dropped file or folder is on a camera memory card (the same test
+as above). The page then asks the person to copy the card first and not to record on it or format
+it. `FileDetail::nothing_recorded` is true for a file with no recording in it (0 bytes, only zeros,
+or a header with nothing after it). `app/ui/shell/src/advice.rs` shows the advice, and the user
+guide has the same steps ("What to do right now").
+
 ## Saved job
 
 The job is saved as JSON in the app's data folder (`job/job.json`, plus one detail file per file

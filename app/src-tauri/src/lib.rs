@@ -214,6 +214,7 @@ pub fn run() {
             job::commands::file_previews,
             job::commands::reveal,
             job::commands::open_file,
+            menu::open_page,
             job::commands::settings_get,
             job::commands::settings_set,
             job::commands::settings_choose_folder,
