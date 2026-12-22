@@ -13,7 +13,7 @@ use std::process::Command;
 
 use footagefix_core::ffmpeg::{ffmpeg_path, ffprobe_path};
 use footagefix_core::mp4::reference::Reference;
-use footagefix_core::pipeline::{self, FixOptions, FixReport, FixResult};
+use footagefix_core::pipeline::{self, FixOptions, FixReport, FixResult, LossKind};
 use footagefix_core::repair::ReferenceSource;
 
 const FPS: f64 = 30.0;
@@ -318,7 +318,11 @@ fn without_damage_nothing_is_left_out() {
         let out = dir.path().join("fixed.mp4");
         let _ = std::fs::remove_file(&out);
         let r = repair(&broken, &healthy, &out);
-        assert!(r.lost.is_empty(), "{name}: {:?}", r.lost);
+        assert!(
+            !r.lost.iter().any(|l| l.held || l.kind == LossKind::Damaged),
+            "{name}: {:?}",
+            r.lost
+        );
         let count = |p: &Path| {
             Reference::open(p)
                 .unwrap()

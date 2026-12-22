@@ -1080,16 +1080,13 @@ pub fn write_rebuild<R: ReadAt + ?Sized>(
     // Without per-frame durations every rebuilt frame gets the same duration; give it the
     // reference's mean frame rate, not its most common frame duration. Per-frame durations
     // are in the reference's own timescale, which must then stay.
-    let per_frame = built
-        .plans
-        .iter()
-        .any(|p| p.ref_track == built.video_index && !p.ticks.is_empty());
-    let exact_video = exact_rate(&reference.tracks[built.video_index]).filter(|_| !per_frame);
+    let own_lengths = matches!(built.frame_timing, FrameTiming::Headers { .. });
+    let steady_video = (!own_lengths).then(|| steady_track(&reference.tracks[built.video_index]));
     let outputs: Vec<TrackOutput> = built
         .plans
         .iter()
         .map(|p| TrackOutput {
-            ref_track: match &exact_video {
+            ref_track: match &steady_video {
                 Some(v) if p.ref_track == built.video_index => v,
                 _ => &reference.tracks[p.ref_track],
             },
@@ -1628,8 +1625,7 @@ pub fn build_output<R: ReadAt + ?Sized>(
     let mut frames: Vec<FrameInfo> = Vec::with_capacity(vp.sample_count as usize);
     let mut damaged = 0u64;
     let video_dur = {
-        let t = &reference.tracks[video_index];
-        let t = exact_rate(t).unwrap_or_else(|| t.clone());
+        let t = steady_track(&reference.tracks[video_index]);
         t.mean_delta / t.timescale.max(1) as f64
     };
     // Where the picture stands still over lost frames (`holes`): the scan's time hints say so.
@@ -1761,7 +1757,12 @@ pub fn build_output<R: ReadAt + ?Sized>(
     };
     let audio = super::audiofit::fit_audio(&mut plans, reference, video_index, &clock, &mut holds);
     if let Some(vp) = plans.iter_mut().find(|p| p.ref_track == video_index) {
-        hold_frames(vp, &holds, timing.shift_frames, reference, video_index);
+        let places = held_places(&frames, &holds, timing.shift_frames > 0);
+        let delta = match frame_timing {
+            FrameTiming::Headers { .. } => reference.tracks[video_index].sample_delta,
+            _ => steady_track(&reference.tracks[video_index]).sample_delta,
+        };
+        hold_frames(vp, &places, timing.shift_frames, delta);
     }
     Ok(Built {
         holds,
@@ -1776,32 +1777,108 @@ pub fn build_output<R: ReadAt + ?Sized>(
     })
 }
 
-/// Makes the frame before each hold last longer.
-fn hold_frames(
-    vp: &mut TrackPlan,
-    holds: &[Hold],
-    shift: u32,
-    reference: &Reference,
-    video_index: usize,
-) {
-    if holds.is_empty() {
-        return;
+/// The video track as a rebuild writes it when every frame gets the same length: a standard rate
+/// exactly ([`exact_rate`]), else the clip's mean frame length, finely enough written.
+fn steady_track(t: &RefTrack) -> RefTrack {
+    if let Some(v) = exact_rate(t) {
+        return v;
     }
-    let n = vp.sample_count as usize;
-    if vp.ticks.is_empty() {
-        vp.steps = vec![1; n];
-        for h in holds {
-            vp.steps[h.frame] += h.extra.min(u32::MAX as u64 / 2) as u32;
+    let mut v = t.clone();
+    if t.sample_delta > 0 && (t.mean_delta - t.sample_delta as f64).abs() > t.mean_delta * 1e-4 {
+        let fine = (90_000 / t.timescale.max(1)).max(1);
+        v.timescale = t.timescale * fine;
+        v.sample_delta = (t.mean_delta * fine as f64).round().max(1.0) as u32;
+        v.mean_delta = v.sample_delta as f64;
+    }
+    v
+}
+
+/// Frames missing in display order: `(display place of the picture that stays, frames)`.
+///
+/// A hold lies between two frames in decode order, but frames are not shown in that order: of
+/// the pictures lost, some belong before a picture that was decoded earlier, and the ones left
+/// out after a fresh start belong before it. The pictures' own count says where places are
+/// empty; the rest of each hold lies between the last picture before the damage and the first
+/// one after it.
+fn held_places(frames: &[FrameInfo], holds: &[Hold], counted: bool) -> Vec<(usize, u64)> {
+    if !counted {
+        return holds.iter().map(|h| (h.frame, h.extra)).collect();
+    }
+    let mut shown: Vec<usize> = (0..frames.len()).collect();
+    shown.sort_by_key(|&i| (frames[i].order, i));
+    let step = {
+        let mut d: Vec<i64> = shown
+            .windows(2)
+            .filter(|w| frames[w[0]].order.0 == frames[w[1]].order.0)
+            .map(|w| frames[w[1]].order.1 - frames[w[0]].order.1)
+            .filter(|&d| d > 0)
+            .collect();
+        d.sort_unstable();
+        d.get(d.len() / 2).copied().unwrap_or(1)
+    };
+    let mut out: Vec<(usize, u64)> = Vec::new();
+    // One count of pictures after another (from one restart to the next).
+    let mut first = 0usize;
+    while first < shown.len() {
+        let sequence = frames[shown[first]].order.0;
+        let end = first
+            + shown[first..]
+                .iter()
+                .take_while(|&&i| frames[i].order.0 == sequence)
+                .count();
+        // The frames of one count follow each other in decode order too.
+        let inside: u64 = holds
+            .iter()
+            .filter(|h| h.frame >= first && h.frame + 1 < end)
+            .map(|h| h.extra)
+            .sum();
+        let after: u64 = holds
+            .iter()
+            .filter(|h| h.frame + 1 == end)
+            .map(|h| h.extra)
+            .sum();
+        let near = |i: usize| holds.iter().any(|h| i.abs_diff(h.frame) <= NEAR_HOLD);
+        let mut empty = 0u64;
+        for k in first..end.saturating_sub(1) {
+            let (a, b) = (shown[k], shown[k + 1]);
+            let gap = (frames[b].order.1 - frames[a].order.1) / step.max(1) - 1;
+            if gap > 0 && (near(a) || near(b)) {
+                let gap = (gap as u64).min(inside + after - empty.min(inside + after));
+                if gap > 0 {
+                    out.push((k, gap));
+                    empty += gap;
+                }
+            }
         }
+        if inside > empty && first > 0 {
+            out.push((first - 1, inside - empty));
+        }
+        let rest = after.saturating_sub(empty.saturating_sub(inside));
+        if rest > 0 {
+            out.push((end - 1, rest));
+        }
+        first = end;
+    }
+    out
+}
+
+/// Pictures this close to a hold in decode order can have an empty place next to them.
+const NEAR_HOLD: usize = 32;
+
+/// Makes the pictures before lost ones last longer. `places` are display places and `shift` is
+/// how many frames later than decoded the first picture is shown: the writer looks up display
+/// times in the decode times, `shift` frames further on.
+fn hold_frames(vp: &mut TrackPlan, places: &[(usize, u64)], shift: u32, delta: u32) {
+    let n = vp.sample_count as usize;
+    if places.is_empty() || n == 0 {
         return;
     }
-    // With a length for each frame, display times are looked up in the decode times (the
-    // writer's rule), `shift` frames later: the long one must sit where the held picture is
-    // shown.
-    let delta = reference.tracks[video_index].sample_delta as u64;
-    for h in holds {
-        let i = (h.frame + shift as usize).min(n - 1);
-        let t = vp.ticks[i] as u64 + h.extra * delta;
+    if vp.ticks.is_empty() {
+        vp.ticks = vec![delta; n];
+    }
+    for &(k, extra) in places {
+        let i = (k + shift as usize).min(n - 1);
+        let t = vp.ticks[i] as u64 + extra * delta as u64;
         vp.ticks[i] = t.min(u32::MAX as u64) as u32;
     }
 }
@@ -1809,6 +1886,55 @@ fn hold_frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_pictures_leave_their_own_place_empty() {
+        let f = |sequence, poc| FrameInfo {
+            order: (sequence, poc),
+            ..Default::default()
+        };
+        let hold = |frame, extra| Hold {
+            frame,
+            extra,
+            ..Hold::default()
+        };
+        // Decoded: 0, 8, 4, [2 lost], 6, 16, ... The picture 0 stays for the lost 2.
+        let frames = [
+            f(0, 0),
+            f(0, 8),
+            f(0, 4),
+            f(0, 6),
+            f(0, 16),
+            f(0, 12),
+            f(0, 10),
+            f(0, 14),
+        ];
+        assert_eq!(held_places(&frames, &[hold(2, 1)], true), [(0, 1)]);
+        // Decoded: 0, 8, 4, [2, 6 and five more lost], then a new count. Two of the seven lost
+        // pictures belong before 8, which is the last one shown before the damage.
+        let frames = [
+            f(0, 0),
+            f(0, 8),
+            f(0, 4),
+            f(1, 0),
+            f(1, 2),
+            f(1, 4),
+            f(1, 6),
+            f(1, 8),
+        ];
+        assert_eq!(
+            held_places(&frames, &[hold(2, 7)], true),
+            [(0, 1), (1, 1), (2, 5)]
+        );
+        // Three pictures left out after a fresh start are shown before it.
+        let frames = [f(0, 0), f(0, 2), f(1, 0), f(1, 2), f(1, 4), f(1, 6)];
+        assert_eq!(
+            held_places(&frames, &[hold(1, 4), hold(2, 3)], true),
+            [(1, 4), (1, 3)]
+        );
+        // Frames shown in decode order.
+        assert_eq!(held_places(&frames, &[hold(1, 4)], false), [(1, 4)]);
+    }
 
     #[test]
     fn video_ticks_take_listed_lengths_and_refuse_a_foreign_timescale() {
