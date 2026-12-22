@@ -219,6 +219,53 @@ fn a_running_command_hides_the_output_folder() {
     assert!(!shown.contains(s.out.to_str().unwrap()), "{shown}");
 }
 
+/// The time a repair took says something about the file. No tool may show the result before
+/// the next full step.
+#[test]
+fn no_tool_shows_a_result_early() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    for _ in 0..3 {
+        let args =
+            json!({ "file": broken, "clip": clip, "check": "none", "method": "generic_scan" });
+        let before = c.ok("compare_attempts", json!({ "file": broken }));
+        let before = before["attempts"].as_array().unwrap().len();
+        let job = c.ok("try_repair", args)["job"].clone();
+        loop {
+            // First the attempts, then the job: a result may not be there while it runs.
+            let shown = c.ok("compare_attempts", json!({ "file": broken }));
+            let state = c.ok("job_status", json!({ "job": job }));
+            let shown = shown["attempts"].as_array().unwrap().len();
+            if state["state"] == "finished" {
+                break;
+            }
+            assert_eq!(
+                shown, before,
+                "a result was shown while its job runs: {state}"
+            );
+        }
+    }
+}
+
+/// Small windows must not turn "in which twentieth" into a finer scale.
+#[test]
+fn a_window_does_not_sharpen_the_bands() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    c.repair(json!({
+        "file": broken, "clip": clip, "method": "generic_scan", "check": "full",
+        "skip_start_percent": 40, "skip_end_percent": 40
+    }));
+    let a = c.ok("compare_attempts", json!({ "file": broken }));
+    let r = &a["attempts"][0]["result"];
+    assert_eq!(r["outcome"], "repaired", "{r}");
+    // A fifth of the file: 4 of 20 parts.
+    let bands = r["bands"].as_array().unwrap().len();
+    assert!(bands <= 4, "{bands} parts for a fifth of the file");
+}
+
 /// The person put another file in the place of an accepted result. The agent takes the result
 /// back: the person's file stays.
 #[test]
@@ -363,4 +410,41 @@ fn an_unreadable_file_is_tried_again() {
     mode(0o600);
     let mut c = Client::new(s.start());
     c.pair();
+}
+
+/// A program that was killed in the middle of an attempt does not give the attempt back, and
+/// tells the same facts again. Reopening a file does not reset the count either.
+#[test]
+fn a_restart_gives_no_attempts_back() {
+    let Some(s) = small() else { return };
+    let start = || {
+        let mut c = s.start();
+        c.args(["--attempts", "2"]);
+        c
+    };
+    let mut c = Client::new(start());
+    let (broken, _) = c.pair();
+    let first = c.ok("diagnose", json!({ "file": broken }));
+    assert_eq!(first["attempts_left"], 2);
+    let job = c.ok("try_repair", json!({ "file": broken }))["job"].clone();
+    while c.ok("job_status", json!({ "job": job }))["state"] == "waiting" {}
+    c.child.kill().unwrap();
+    c.child.wait().unwrap();
+
+    let mut c = Client::new(start());
+    c.wait_until_read();
+    let second = c.ok("diagnose", json!({ "file": broken }));
+    assert_eq!(second["attempts_left"], 1);
+    assert_eq!(second["facts"], first["facts"]);
+    c.ok("resume_job", json!({ "job": job }));
+    c.wait_for_job(&job);
+    c.ok(
+        "reject",
+        json!({ "file": broken, "reason": "not_repairable" }),
+    );
+    c.ok("reopen", json!({ "file": broken }));
+    assert_eq!(
+        c.call("try_repair", json!({ "file": broken })),
+        Err("no_attempts_left".into())
+    );
 }

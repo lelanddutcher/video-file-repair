@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -53,7 +53,7 @@ pub(crate) struct Inner {
     moved: Condvar,
     /// The running item's cancel flag and percent.
     cancel: Mutex<Option<Arc<AtomicBool>>>,
-    percent: AtomicU32,
+    percent: Mutex<Progress>,
     /// Files still to be read.
     reading: AtomicBool,
     closing: AtomicBool,
@@ -62,6 +62,43 @@ pub(crate) struct Inner {
     pub(crate) connections: AtomicU64,
     folders: Vec<PathBuf>,
     _lock: std::fs::File,
+}
+
+/// How far the running attempt is. An answer shows the value of the last full step of time
+/// ([`Level::publish_tick_ms`]): how fast a file moves on says something about it.
+struct Progress {
+    start: Instant,
+    tick: u128,
+    step: u128,
+    now: u32,
+    shown: u32,
+}
+
+impl Progress {
+    fn new(tick_ms: u64) -> Progress {
+        Progress {
+            start: Instant::now(),
+            tick: tick_ms.into(),
+            step: 0,
+            now: 0,
+            shown: 0,
+        }
+    }
+
+    /// `at` is the time since the start.
+    fn shown(&mut self, at: Duration) -> u32 {
+        let step = at.as_millis() / self.tick;
+        if step > self.step {
+            (self.step, self.shown) = (step, self.now);
+        }
+        self.shown
+    }
+
+    fn set(&mut self, at: Duration, percent: u32) {
+        // First what the last step showed, then the new value.
+        self.shown(at);
+        self.now = percent;
+    }
 }
 
 /// A running broker. Clones share it.
@@ -127,7 +164,7 @@ impl Broker {
             state: Mutex::new(s),
             moved: Condvar::new(),
             cancel: Mutex::new(None),
-            percent: AtomicU32::new(0),
+            percent: Mutex::new(Progress::new(1000)),
             reading: AtomicBool::new(true),
             closing: AtomicBool::new(false),
             links,
@@ -174,7 +211,13 @@ impl Broker {
     }
 
     pub(crate) fn percent(&self) -> u32 {
-        self.0.percent.load(Ordering::Relaxed)
+        let mut p = self.progress();
+        let at = p.start.elapsed();
+        p.shown(at)
+    }
+
+    fn progress(&self) -> MutexGuard<'_, Progress> {
+        self.0.percent.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Stops the running attempt and the worker, and removes the links. Unfinished jobs can be
@@ -312,22 +355,30 @@ impl Broker {
         let started = Instant::now();
         let cancel = Arc::new(AtomicBool::new(false));
         *self.0.cancel.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
-        self.0.percent.store(0, Ordering::Relaxed);
+        let tick = self.state().level.publish_tick_ms();
+        *self.progress() = Progress::new(tick);
         let done = self.try_item(job, n, &cancel);
-        let level = self.state().level;
-        // How long it took says something about the file: report only at the next full step.
-        if matches!(done, Some((_, ItemState::Done))) {
-            let tick = level.publish_tick_ms();
+        // How long it took says something about the file: report only at the next full step. The
+        // attempt goes into the session after that, so no other tool shows it early.
+        if matches!(done, Some(Some(_))) {
             let over = started.elapsed().as_millis() as u64 % tick;
             std::thread::sleep(Duration::from_millis(tick - over));
         }
         let mut s = self.state();
-        if let Some(item) = s.jobs.get_mut(job).and_then(|j| j.items.get_mut(n)) {
-            match done {
-                Some((attempt, state)) => (item.attempt, item.state) = (attempt, state),
-                // Cancelled: it waits until the job is resumed.
-                None => item.state = ItemState::Waiting,
+        let (attempt, state) = match done {
+            Some(Some((id, mut a))) => {
+                let file = a.file.clone();
+                a.number = s.attempts.values().map(|a| a.number).max().unwrap_or(0) + 1;
+                s.attempts.insert(id.clone(), a);
+                prune(&mut s, &file, KEEP);
+                (Some(id), ItemState::Done)
             }
+            Some(None) => (None, ItemState::Skipped),
+            // Cancelled: it waits until the job is resumed.
+            None => (None, ItemState::Waiting),
+        };
+        if let Some(item) = s.jobs.get_mut(job).and_then(|j| j.items.get_mut(n)) {
+            (item.attempt, item.state) = (attempt, state);
         }
         let _ = s.save();
         drop(s);
@@ -335,14 +386,14 @@ impl Broker {
         self.0.moved.notify_all();
     }
 
-    /// Runs one attempt. `None` when it was cancelled.
+    /// Runs one attempt. `None` when it was cancelled, `Some(None)` when it was skipped.
     fn try_item(
         &self,
         job: &Id,
         n: usize,
         cancel: &Arc<AtomicBool>,
-    ) -> Option<(Option<Id>, ItemState)> {
-        let skip = Some((None, ItemState::Skipped));
+    ) -> Option<Option<(Id, Attempt)>> {
+        let skip = Some(None);
         let id = Id::random(IdKind::Attempt);
         let (file, request, real, out, level, clip) = {
             let mut s = self.state();
@@ -391,31 +442,30 @@ impl Broker {
             name: real.file_name().map(|n| n.to_string_lossy().into_owned()),
             level,
             cancel: cancel.clone(),
-            progress: &|p| self.0.percent.store(p.min(99), Ordering::Relaxed),
+            progress: &|p| {
+                let mut g = self.progress();
+                let at = g.start.elapsed();
+                g.set(at, p.min(99));
+            },
         });
         // A cancelled attempt still counts: its progress was shown.
         let done = done?;
-        let mut s = self.state();
+        let s = self.state();
         let blocked = || schema::RESULT.seal(attempt::failed("other").result, level, &*s);
         let result = schema::RESULT
             .seal(done.result, level, &*s)
             .or_else(|_| blocked())
             .expect("the fixed result matches its schema");
-        let number = s.attempts.values().map(|a| a.number).max().unwrap_or(0) + 1;
-        s.attempts.insert(
-            id.clone(),
-            Attempt {
-                file: file.clone(),
-                number,
-                request,
-                result,
-                score: done.score,
-                complete: done.complete,
-                kept: done.written,
-            },
-        );
-        prune(&mut s, &file, KEEP);
-        Some((Some(id), ItemState::Done))
+        let attempt = Attempt {
+            file,
+            number: 0,
+            request,
+            result,
+            score: done.score,
+            complete: done.complete,
+            kept: done.written,
+        };
+        Some(Some((id, attempt)))
     }
 
     // ---- What the tools do ------------------------------------------------------------------
@@ -772,4 +822,24 @@ pub(crate) fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
         }
     }
     Ok(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_shows_only_full_steps() {
+        let mut p = Progress::new(1000);
+        let at = Duration::from_millis;
+        p.set(at(300), 20);
+        assert_eq!(p.shown(at(999)), 0);
+        assert_eq!(p.shown(at(1000)), 20);
+        p.set(at(1400), 35);
+        assert_eq!(p.shown(at(1999)), 20);
+        // Set after the step: the answer shows the value at the step.
+        p.set(at(2100), 60);
+        assert_eq!(p.shown(at(2900)), 35);
+        assert_eq!(p.shown(at(9000)), 60);
+    }
 }

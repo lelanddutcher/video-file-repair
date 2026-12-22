@@ -125,9 +125,12 @@ and combine the answers. Three things prevent that:
    there is nothing to average away.
 2. **There is no "read" tool.** No tool takes a byte offset, a frame number or a time. The only
    request that varies what is measured is a repair attempt. Its settings are choices from short
-   lists, and the window to scan moves in steps of 5 % (`strict`: 10 %).
+   lists, and the window to scan moves in steps of 5 % (`strict`: 10 %). The result of a small
+   window is cut into fewer bands, one for each 5 % (10 %) of the file, so windows do not
+   sharpen the picture.
 3. **Attempts are counted.** Each file has a limit: 24 attempts (`strict`: 8). The person can raise
-   it (`--attempts`). A cancelled attempt counts too.
+   it (`--attempts`). A cancelled attempt counts too. The count is saved before the attempt
+   starts, so a restart or a crash does not give it back.
 
 So there is a hard ceiling. Each leaf has a known number of possible values, so each answer has
 a largest possible information content: the sum of log2 of those numbers. The ceiling for a file
@@ -136,9 +139,16 @@ is the facts, plus the clip checks, plus the limit times one attempt. The progra
 **1 KB for `standard` and 256 bytes for `strict`** (today: 815 and 222 bytes). One small thumbnail needs more than that, and most of
 those bits are spent on facts that say nothing about content.
 
-What stays open is **time**: how long an attempt takes depends on the file. The broker shows
-progress in steps of 5 % and reports an attempt as finished only at the next whole second (`strict`: 5 s).
-This reduces the channel. It does not close it.
+The ceiling is for one file in one session. These things start a new count, and only the person
+can do them: `forget`, another output folder, and a file that was changed, renamed or copied. An
+agent that keeps its notes can add the two counts together. A healthy clip lends its settings to
+the repairs of other files, so their results also say a little about those settings.
+
+What stays open is **time**, which the ceiling does not include: how long an attempt takes depends
+on the file. The broker reports an attempt as finished, and its progress (in steps of 5 %), only
+at the next whole second (`strict`: 5 s). No tool shows a result earlier. Reading a file, and the
+first `structure_map` and `find_clips` for it, happen once and are not delayed. This reduces the
+channel. It does not close it.
 
 ## 7. The tools
 
