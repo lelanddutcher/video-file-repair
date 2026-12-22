@@ -289,6 +289,9 @@ pub struct RemuxPlan {
     /// Boxes left out because they could not be cut correctly.
     pub dropped_boxes: Vec<String>,
     pub unwrapped: bool,
+    /// Samples left out because the index places them outside the file while later ones are
+    /// inside it: the index is damaged there.
+    pub misplaced: usize,
 }
 
 /// A run of video frames a remux left out.
@@ -357,6 +360,26 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
         .ok_or("the index has no video track")?;
     // Samples inside the file, per track.
     let mut keep: Vec<usize> = tracks.iter().map(|t| t.samples_within(limit)).collect();
+    // A cut takes every sample from some place on. When later samples are inside the file, the
+    // file is whole there and the index entry is wrong: leave out only the samples it names.
+    let mut misplaced = 0usize;
+    let mut bad: Vec<Vec<u32>> = vec![Vec::new(); tracks.len()];
+    for (i, t) in tracks.iter().enumerate() {
+        let inside = |s: usize| {
+            t.offsets[s]
+                .checked_add(t.sizes[s] as u64)
+                .is_some_and(|e| e <= limit)
+        };
+        let end = (keep[i]..t.len())
+            .rposition(inside)
+            .map_or(keep[i], |k| keep[i] + k + 1);
+        bad[i] = (keep[i]..end)
+            .filter(|&s| !inside(s))
+            .map(|s| s as u32)
+            .collect();
+        misplaced += bad[i].len();
+        keep[i] = end;
+    }
     keep[video] = tracks[video].closed_prefix(keep[video]);
     if keep[video] == 0 {
         return Err("no video frame of the index is inside the file".into());
@@ -364,14 +387,20 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
     let mut masks: Vec<Vec<bool>> = keep.iter().map(|&n| vec![true; n]).collect();
     let mut gaps = Vec::new();
     for (i, t) in tracks.iter().enumerate() {
-        let Some((_, list)) = damaged.iter().find(|(id, _)| *id == t.track_id) else {
+        let mut list = std::mem::take(&mut bad[i]);
+        if let Some((_, l)) = damaged.iter().find(|(id, _)| *id == t.track_id) {
+            list.extend(l);
+            list.sort_unstable();
+            list.dedup();
+        }
+        if list.is_empty() {
             continue;
-        };
+        }
         if i == video {
             let sync = sync_samples(&moov.children()[t.moov_index]);
-            gaps = drop_damaged_gops(t, &mut masks[i], list, sync.as_deref());
+            gaps = drop_damaged_gops(t, &mut masks[i], &list, sync.as_deref());
         } else {
-            for &s in list {
+            for &s in &list {
                 if let Some(m) = masks[i].get_mut(s as usize) {
                     *m = false;
                 }
@@ -402,13 +431,15 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
     let mut copy_start = u64::MAX;
     let mut copy_end = 0u64;
     for (t, m) in tracks.iter().zip(&masks) {
-        let (Some(first), Some(last)) = (m.iter().position(|&k| k), m.iter().rposition(|&k| k))
-        else {
+        if !m.iter().any(|&k| k) {
             dropped_tracks.push(format!("track {} ({})", t.track_id, t.handler));
             continue;
-        };
-        copy_start = copy_start.min(t.offsets[first]);
-        copy_end = copy_end.max(t.offsets[last] + t.sizes[last] as u64);
+        }
+        // Every sample, not the first and the last: a damaged index can be out of order.
+        for (s, _) in m.iter().enumerate().filter(|(_, k)| **k) {
+            copy_start = copy_start.min(t.offsets[s]);
+            copy_end = copy_end.max(t.offsets[s] + t.sizes[s] as u64);
+        }
     }
     if copy_start >= copy_end {
         return Err("nothing to copy".into());
@@ -460,6 +491,7 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
         dropped_tracks,
         dropped_boxes,
         unwrapped: tracks.iter().any(|t| t.wrapped),
+        misplaced,
     })
 }
 
@@ -730,7 +762,7 @@ fn build_elst_entries(edits: &[(u64, i64)]) -> Atom {
 }
 
 /// `(segment duration, media time)` of an edit list with exactly one edit.
-fn single_edit(p: &[u8]) -> Option<(u64, i64)> {
+pub(super) fn single_edit(p: &[u8]) -> Option<(u64, i64)> {
     let mut r = ByteReader::new(p);
     let version = r.u8().ok()?;
     r.skip(3).ok()?;

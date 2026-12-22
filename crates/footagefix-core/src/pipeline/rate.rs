@@ -228,6 +228,9 @@ pub struct Decision {
     pub rate: Option<FrameRate>,
     /// Best first; the rate in use is the first one when anything speaks for it.
     pub likely: Vec<LikelyRate>,
+    /// The rate in use is more than a guess: the sound agrees with it, or there is no sound to
+    /// ask and the recording or a healthy clip names it.
+    pub sure: bool,
 }
 
 /// Picks the rate from the sound first, then what the recording says, then healthy clips.
@@ -293,7 +296,17 @@ pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
         }
     }
     let current = known.current.map(|c| c.rate);
+    let sure = likely.first().is_some_and(|l| match measured {
+        Some(m) => (l.rate.fps() / m.fps - 1.0).abs() <= m.error,
+        None => match l.basis {
+            RateBasis::Recording => true,
+            // Clips of several rates beside the recording leave it open.
+            RateBasis::Clip => likely.iter().filter(|k| k.basis == RateBasis::Clip).count() == 1,
+            _ => false,
+        },
+    });
     Decision {
+        sure,
         rate: likely
             .first()
             .map(|l| l.rate)

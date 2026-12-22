@@ -22,6 +22,9 @@ pub enum LossKind {
     Damaged,
     /// A whole track (a sound track, a second angle) was left out.
     Track,
+    /// Nothing says how long the frames last: the picture may play at the wrong speed or drift
+    /// from the sound.
+    Timing,
     /// Anything else: data no track claimed, a shortfall no other loss explains.
     #[default]
     Other,
@@ -248,6 +251,9 @@ impl FixReport {
                 r.summary.push(n.clone());
             }
         }
+        if let Some(n) = d.decode.whole_file.as_ref().and_then(|w| w.sentence()) {
+            r.summary.push(n);
+        }
         r.diagnosis = Some(Box::new(d));
         r
     }
@@ -410,6 +416,12 @@ impl FixReport {
                 "Recovered {} of about {} ({} frames).",
                 clock(s.video_seconds),
                 clock(total),
+                s.video_frames
+            )
+        } else if !r.lost.is_empty() && r.lost.iter().all(|l| l.kind == LossKind::Timing) {
+            format!(
+                "Recovered {} ({} frames); how long each frame lasts is not known.",
+                clock(s.video_seconds),
                 s.video_frames
             )
         } else if !r.lost.is_empty() {

@@ -139,6 +139,8 @@ pub struct Expectation {
     /// Sound against picture length before the sound was fitted to the picture. After
     /// fitting they agree by construction, so only these show a wrong frame rate.
     pub raw_lengths: Option<crate::repair::RawLengths>,
+    /// The strategy knows that the file holds more than it recovered: another one may get it.
+    pub short: bool,
 }
 
 impl Expectation {
@@ -492,7 +494,22 @@ pub fn fix_with(
         diagnosis: Box::new(d.clone()),
     });
     if d.is_healthy() {
-        return Ok(FixReport::nothing_to_repair(d));
+        // The index and the first and last seconds say nothing about the pictures between them.
+        // Nobody may hear "healthy" about a file with a hole in the middle.
+        if ctx.decode && d.container != crate::diagnose::Container::CardImage {
+            events(&PipelineEvent::Note {
+                strategy: None,
+                message: "playing the file to look for damage".into(),
+            });
+            diagnose::play_through(&mut d, Some(&ctx.cancel));
+            if ctx.cancelled() {
+                return Err(Error::Cancelled);
+            }
+        }
+        if d.is_healthy() {
+            return Ok(FixReport::nothing_to_repair(d));
+        }
+        d.strategies = plan(&d, &ctx, strategies);
     }
     // A card image writes into a folder, not one output file.
     let expanding = d

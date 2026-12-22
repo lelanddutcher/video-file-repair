@@ -400,6 +400,7 @@ impl Strategy for GenericScan {
         let clip_bytes = reference_byte_rate(&reference);
         let mut likely: Vec<LikelyRate> = Vec::new();
         let mut varies = false;
+        let mut sure = true;
         let timed = !fragment_durations(&src, &scan).is_empty();
         let mut new_rate = None;
         if !timed {
@@ -481,6 +482,7 @@ impl Strategy for GenericScan {
             let decision = rate::decide(sound, &known);
             new_rate = decision.rate;
             likely = decision.likely;
+            sure = decision.sure;
             if let Some(l) = likely.first().filter(|_| new_rate.is_some()) {
                 notes.push(format!(
                     "the frame rate is taken to be {} fps. {}",
@@ -842,6 +844,26 @@ impl Strategy for GenericScan {
                 .iter()
                 .map(|b| format!("{b} was not rebuilt")),
         );
+        // Say so when the picture may play at the wrong speed or drift from the sound. A rate the
+        // person chose settles the speed, not the unevenness.
+        if matches!(built.frame_timing, FrameTiming::Constant { .. })
+            && (varies || !(sure || chosen.is_some()))
+        {
+            losses.push(
+                Loss::new(
+                    None,
+                    if varies {
+                        "How long each frame lasts was saved only in the lost index, and this \
+                         camera does not give every frame the same length. The sound can be out \
+                         of step with the picture in places."
+                    } else {
+                        "Nothing in the file says how many frames a second it has. The picture \
+                         may play at the wrong speed."
+                    },
+                )
+                .kind(LossKind::Timing),
+            );
+        }
         Ok(Outcome::Candidate(Candidate {
             strategy: id,
             path: out.to_path_buf(),
@@ -853,6 +875,7 @@ impl Strategy for GenericScan {
                 covered_bytes: Some(covered_bytes.min(media_bytes)),
                 bitrate_seconds,
                 raw_lengths: built.audio.raw.clone(),
+                ..Default::default()
             },
             losses,
             dropped_bytes: unassigned,

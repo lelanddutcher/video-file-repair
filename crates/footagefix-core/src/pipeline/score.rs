@@ -555,7 +555,10 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
             let at_end = d.damage > 0
                 && all_shown
                 && !d.spans.is_empty()
-                && d.spans.iter().all(|(a, _)| *a >= video_seconds - 1.5);
+                // In a recording of a second or two that would be all of it.
+                && d.spans
+                    .iter()
+                    .all(|(a, _)| *a >= (video_seconds - 1.5).max(video_seconds * 0.5));
             let damage = if at_end { 0 } else { d.damage };
             let pts = 250.0 * (1.0 - damage as f64 / 20.0).max(0.0);
             let at = d
@@ -666,7 +669,7 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
     );
 
     let total = parts.iter().map(|p| p.points).sum();
-    let complete = duration_full && frames_exact && decode_clean && sync_ok;
+    let complete = duration_full && frames_exact && decode_clean && sync_ok && !expected.short;
     let mut explain: Vec<String> = parts
         .iter()
         .map(|p| format!("{} {}/{}: {}", p.name, p.points, p.max, p.note))

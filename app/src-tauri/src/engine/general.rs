@@ -1080,8 +1080,14 @@ fn confirm_players(o: &mut FixOutcome, results: &[footagefix_core::playability::
             }
     });
     if let Some(r) = failing {
-        q.level = "mostly";
-        q.label = "Recovered".into();
+        // A codec a player lacks takes nothing from the recording. Broken pictures do.
+        let broken = !matches!(&r.plays, Plays::No { reason } if !reason.is_damage());
+        q.level = if broken { "partly" } else { "mostly" };
+        q.label = if broken {
+            "Partly recovered (a player shows broken pictures or stops)".into()
+        } else {
+            "Recovered".into()
+        };
         q.note = Some(decision::sentence(r));
     }
 }
@@ -1245,7 +1251,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
             return FixOutcome {
                 result: "healthy",
                 output: None,
-                quality: None,
+                quality: unproven(r),
                 headline,
                 recovered_seconds: None,
                 expected_seconds: None,
@@ -1428,6 +1434,23 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
     }
 }
 
+/// The label of a file with nothing to repair when the check leaves something open: a file too
+/// large to play in full, a codec whose decoders hide broken pictures, no decoder here.
+fn unproven(r: &FixReport) -> Option<Quality> {
+    let note = r
+        .diagnosis
+        .as_ref()?
+        .decode
+        .whole_file
+        .as_ref()?
+        .sentence()?;
+    Some(Quality {
+        level: "unproven",
+        label: "no damage found, but not every kind can be ruled out".into(),
+        note: Some(note),
+    })
+}
+
 /// The plain quality label.
 ///
 /// - **Fully recovered**: nothing is missing.
@@ -1435,7 +1458,8 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
 ///   end. Everything the file holds came back; the end was never in it. The row shows a note
 ///   ("ends early · last 3.3 s never saved").
 /// - **Partly recovered**: recorded data inside the file is lost: a damaged stretch, a track
-///   left out, data no track claimed, frames that do not decode, or a low score.
+///   left out, data no track claimed, frames that do not decode, frame lengths nobody knows, or a
+///   low score.
 pub fn quality(
     recovered: f64,
     expected: Option<f64>,
@@ -1507,8 +1531,10 @@ pub fn quality(
         "sound lost at the start".into()
     } else if errors > 0 {
         "a few frames may show glitches".into()
-    } else if !inside.is_empty() {
+    } else if inside.iter().any(|l| l.kind != LossKind::Timing) {
         "some data could not be placed".into()
+    } else if !inside.is_empty() {
+        "the picture may be out of step with the sound".into()
     } else if let Some(r) = score.and_then(weakest_part) {
         r.into()
     } else {
