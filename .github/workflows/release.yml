@@ -1,32 +1,15 @@
-# NOT USED FOR BUILDS. FootageFix builds and checks run on local machines, not on
-# GitHub-hosted runners (maintainer decision, 2026-11-30): scripts/release-local.sh builds a
-# release and scripts/check-local.sh runs the pull-request checks. See docs/dev/releasing.md.
-# This workflow is disabled on GitHub and kept only as a reference for what those scripts do.
-# Its only trigger is a manual workflow_dispatch; do not add push, pull_request or tag triggers.
+# Builds the Windows release files on GitHub: the setup .exe, the .msi and the CLI zip.
 #
-# Builds every FootageFix release asset that the README promises.
-#
-#   FootageFix_<v>_macos_universal.dmg               desktop app, Apple silicon + Intel
-#   FootageFix_<v>_windows_x64-setup.exe             desktop app installer (NSIS)
-#   FootageFix_<v>_windows_x64_en-US.msi             desktop app installer (MSI), extra
-#   footagefix-cli-<v>-aarch64-apple-darwin.tar.gz   CLI + README.md + LICENSE
-#   footagefix-cli-<v>-x86_64-apple-darwin.tar.gz
-#   footagefix-cli-<v>-x86_64-pc-windows-msvc.zip
-#   ffmpeg-<f>.tar.xz, dav1d-<d>.tar.xz, build-ffmpeg.sh
-#                                                the source of the bundled LGPL ffmpeg sidecars
-#   SHA256SUMS.txt                               checksum of every file above
-#
-# The desktop apps carry ffmpeg and ffprobe as Tauri sidecars, built by ffmpeg.yml
-# (docs/dev/ffmpeg-bundling.md). The source assets above are how the release meets the LGPL.
-#
-# Triggers (historical): a `v*` tag built a draft GitHub Release; a manual run built a dry run
-# named 0.0.0-dev+<short sha>. scripts/release-local.sh now does both (`--draft-release`, `--dev`).
-#
-# Signing is off until certificates exist. The commented `env` block in the "Build desktop app"
-# step lists the secrets to add (see docs/dev/rust-learnings.md, "Signing and notarization").
+# Runs for a version tag (v1.2.3) or by hand (a dry run named 0.0.0-dev+<short sha>). It publishes
+# nothing and uses no secrets: the files are a workflow artifact. scripts/release-local.sh
+# --windows-from-github downloads them, builds, signs and notarizes the macOS app on the
+# maintainer's Mac, and makes the draft release. The Apple certificate and the update-signing key
+# never come to GitHub. See docs/dev/releasing.md.
 name: release
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -36,309 +19,103 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  RUST_VERSION: 1.100.0
+
 jobs:
-  version:
-    runs-on: ubuntu-latest
+  ffmpeg:
+    uses: ./.github/workflows/ffmpeg.yml
+
+  # The web page is WebAssembly, the same on every system, so it is built once on Linux.
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.v.outputs.version }}
+    env:
+      TRUNK_VERSION: 0.22.2
+      TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
     steps:
-      - uses: actions/checkout@v5
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
       - name: Work out the version and check it matches the tag
         id: v
-        shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            # tauri.conf.json has no "version" field today, so Tauri uses the crate version.
-            tauri_version="$(jq -r '.version // empty' app/src-tauri/tauri.conf.json)"
-            [[ -n "$tauri_version" ]] || tauri_version="$(cargo metadata --no-deps --format-version 1 \
-              | jq -r '.packages[] | select(.name == "footagefix-app") | .version')"
-            fail=0
-            check() {
-              if [[ "$2" != "$version" ]]; then
-                echo "::error::$1 version is '$2', but the tag says '$version'"; fail=1
-              else
-                echo "$1 version $2 matches the tag"
-              fi
-            }
-            check "Tauri app (app/src-tauri/tauri.conf.json)" "$tauri_version"
-            check "app/package.json" "$(jq -r .version app/package.json)"
-            for crate in footagefix footagefix-core footagefix-app; do
-              check "crate $crate" "$(cargo metadata --no-deps --format-version 1 \
-                | jq -r --arg n "$crate" '.packages[] | select(.name == $n) | .version')"
-            done
-            if (( fail )); then
-              echo "::error::Bump the versions (Cargo.toml [workspace.package], app/package.json) or fix the tag."
-              exit 1
-            fi
+          meta="$(cargo metadata --locked --no-deps --format-version 1)"
+          app="$(jq -r .version app/package.json)"
+          for crate in footagefix footagefix-core footagefix-app; do
+            v="$(jq -r --arg n "$crate" '.packages[] | select(.name == $n) | .version' <<<"$meta")"
+            [[ "$v" == "$app" ]] || { echo "::error::$crate is $v, app/package.json is $app"; exit 1; }
+          done
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$app" ]] || { echo "::error::tag $GITHUB_REF_NAME, but the version is $app"; exit 1; }
+            version="$app"
           else
             version="0.0.0-dev+$(git rev-parse --short=7 HEAD)"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Release version: $version"
-
-  ffmpeg:
-    uses: ./.github/workflows/ffmpeg.yml
-
-  build:
-    needs: [version, ffmpeg]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            # One universal app for Apple silicon and Intel Macs. The universal build compiles
-            # both architectures, so the CLI for each one reuses those compiled dependencies.
-            app-target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            cli-targets: aarch64-apple-darwin x86_64-apple-darwin
-          - os: windows-latest
-            app-target: x86_64-pc-windows-msvc
-            rust-targets: x86_64-pc-windows-msvc
-            cli-targets: x86_64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          targets: ${{ matrix.rust-targets }}
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: release-${{ matrix.app-target }}
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
-      - name: Install web dependencies
-        working-directory: app
-        run: npm ci
-
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
-        with:
-          name: ffmpeg-${{ matrix.app-target }}
-          path: app/src-tauri/binaries
-
-      # Artifacts lose the executable bit.
-      - name: Make the ffmpeg sidecars executable
-        shell: bash
-        run: chmod 755 app/src-tauri/binaries/* && ls -l app/src-tauri/binaries
-
-      # GitHub sets CI=true, which makes Tauri skip the Finder layout script in the .dmg step
-      # (it needs Finder automation rights). The .dmg is plain but valid.
-      # tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars (`bundle.externalBin`).
-      #
-      # The bundling step fails now and then on the hosted runners for reasons outside the
-      # repo: bundle_dmg.sh (hdiutil) on macOS, and a bad download of the WiX or NSIS tools on
-      # Windows ("hash mismatch of downloaded file"). The same commit builds on the next try,
-      # so retry. Compiled code is reused, so a retry costs only the bundling. --verbose
-      # keeps bundle_dmg.sh's own output in the log.
-      - name: Build desktop app
-        working-directory: app
-        shell: bash
+      - name: Install Trunk
         run: |
-          set -uo pipefail
-          for attempt in 1 2 3; do
-            npx tauri build --verbose --target ${{ matrix.app-target }} \
-              --config src-tauri/tauri.ffmpeg.conf.json && exit 0
-            echo "::warning::tauri build failed (attempt $attempt of 3)"
-            if [[ "$RUNNER_OS" == "macOS" ]]; then
-              # Detach any image a failed bundle_dmg.sh left mounted, and drop its scratch image.
-              hdiutil info | awk '/^\/dev\/disk/ && /Apple_HFS/ {print $1}' \
-                | xargs -n1 hdiutil detach -force 2>/dev/null || true
-              rm -f ../target/${{ matrix.app-target }}/release/bundle/macos/rw.*.dmg
-            fi
-            sleep 30
-          done
-          exit 1
-        # To sign and notarize, uncomment this block and add the repository secrets.
-        # env:
-        #   # macOS signing and notarization
-        #   APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}            # base64 .p12
-        #   APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        #   APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}  # "Developer ID Application: ..."
-        #   APPLE_ID: ${{ secrets.APPLE_ID }}
-        #   APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}                  # app-specific password
-        #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        #   # Windows: set bundle.windows.certificateThumbprint (or signCommand) in
-        #   # tauri.conf.json and import the certificate in a step before this one.
-
-      # Tauri copies the sidecars straight into the bundles. They are not left next to the
-      # app binary in target/<triple>/release, so check the bundles themselves.
-      - name: Check the macOS app carries ffmpeg and ffprobe
-        if: runner.os == 'macOS'
-        shell: bash
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TRUNK_SHA256  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$HOME/.cargo/bin" trunk
+      - name: Web build
+        working-directory: app/ui
+        run: trunk build --release --locked
+      - name: Pack the source, the page and the updater
         run: |
           set -euo pipefail
-          dir=target/universal-apple-darwin/release/bundle/macos/FootageFix.app/Contents
-          for b in ffmpeg ffprobe; do
-            test -x "$dir/MacOS/$b"
-            lipo "$dir/MacOS/$b" -verify_arch arm64 x86_64
-          done
-          test -f "$dir/Resources/THIRD_PARTY_NOTICES.md"
-          ls -l "$dir/MacOS"
-
-      # NSIS: 7-Zip lists the files inside the setup .exe.
-      # MSI: an administrative install unpacks the files without installing anything.
-      - name: Check the Windows installers carry ffmpeg and ffprobe
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $bundle = 'target/x86_64-pc-windows-msvc/release/bundle'
-          $setup = Get-ChildItem "$bundle/nsis/FootageFix_*_x64-setup.exe" | Select-Object -First 1
-          $listing = 7z l -ba $setup.FullName
-          if ($LASTEXITCODE -ne 0) { throw "7z could not read $($setup.Name)" }
-          foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
-            if (-not ($listing | Select-String -SimpleMatch -Quiet $b)) { throw "$b is missing from $($setup.Name)" }
-          }
-          $listing | Select-String -SimpleMatch '.exe'
-          $msi = Get-ChildItem "$bundle/msi/FootageFix_*_x64_en-US.msi" | Select-Object -First 1
-          $unpack = Join-Path $env:RUNNER_TEMP 'msi-unpack'
-          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$unpack`"")
-          if ($p.ExitCode -ne 0) { throw "msiexec /a failed with exit code $($p.ExitCode)" }
-          foreach ($b in 'ffmpeg.exe', 'ffprobe.exe') {
-            $f = Get-ChildItem -Recurse -File -Path $unpack -Filter $b | Select-Object -First 1
-            if (-not $f -or $f.Length -lt 1MB) { throw "$b is missing from $($msi.Name)" }
-            "$($msi.Name): $($f.FullName) $($f.Length) bytes"
-          }
-
-      - name: Build command-line tool
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=()
-          for t in ${{ matrix.cli-targets }}; do args+=(--target "$t"); done
-          cargo build --release --locked -p footagefix "${args[@]}"
-
-      - name: Collect and rename assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          one() {  # exactly one file must match, or the build is wrong
-            # shellcheck disable=SC2206  # $1 is a glob on purpose
-            local matches=( $1 )
-            if [[ ${#matches[@]} -ne 1 || ! -f "${matches[0]}" ]]; then
-              echo "::error::expected one file for '$1', found: ${matches[*]}" >&2; exit 1
-            fi
-            echo "${matches[0]}"
-          }
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            cp "$(one 'target/universal-apple-darwin/release/bundle/dmg/FootageFix_*_universal.dmg')" \
-              "dist/FootageFix_${VERSION}_macos_universal.dmg"
-            for t in ${{ matrix.cli-targets }}; do
-              stage="$RUNNER_TEMP/cli-$t"
-              mkdir -p "$stage"
-              cp "target/$t/release/footagefix" README.md LICENSE "$stage/"
-              tar -czf "dist/footagefix-cli-${VERSION}-$t.tar.gz" -C "$stage" footagefix README.md LICENSE
-            done
-          else
-            bundle=target/x86_64-pc-windows-msvc/release/bundle
-            cp "$(one "$bundle/nsis/FootageFix_*_x64-setup.exe")" "dist/FootageFix_${VERSION}_windows_x64-setup.exe"
-            cp "$(one "$bundle/msi/FootageFix_*_x64_en-US.msi")" "dist/FootageFix_${VERSION}_windows_x64_en-US.msi"
-            t=x86_64-pc-windows-msvc
-            stage="$RUNNER_TEMP/cli-$t"
-            mkdir -p "$stage"
-            cp "target/$t/release/footagefix.exe" README.md LICENSE "$stage/"
-            (cd "$stage" && 7z a -tzip -bd "$GITHUB_WORKSPACE/dist/footagefix-cli-${VERSION}-$t.zip" footagefix.exe README.md LICENSE)
-          fi
-          ls -l dist
-
-      - uses: actions/upload-artifact@v6
+          mkdir in
+          git archive --format=tar -o in/src.tar HEAD
+          tar -rf in/src.tar app/dist
+          FOOTAGEFIX_UPDATER_CACHE="$RUNNER_TEMP/updater" scripts/fetch-updater.sh win in
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bundle-${{ matrix.app-target }}
-          path: dist/*
+          name: windows-source
+          path: in/*
           if-no-files-found: error
           retention-days: 3
 
-  release:
-    needs: [version, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write   # only used on a tag, to create the draft release
+  windows:
+    needs: [ffmpeg, source]
+    runs-on: windows-2025
+    timeout-minutes: 60
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.source.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/download-artifact@v6
+      # Only for the build script; the source it builds comes from the "source" job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          pattern: bundle-*
-          path: dist
-          merge-multiple: true
-
-      # LGPL 2.1 section 6: the source of the bundled ffmpeg travels with the binaries.
-      - name: Add the ffmpeg source
-        run: scripts/build-ffmpeg.sh sources dist
-
-      - name: Check names and write SHA256SUMS.txt
-        shell: bash
-        working-directory: dist
-        run: |
-          set -euo pipefail
-          for f in \
-            "FootageFix_${VERSION}_macos_universal.dmg" \
-            "FootageFix_${VERSION}_windows_x64-setup.exe" \
-            "FootageFix_${VERSION}_windows_x64_en-US.msi" \
-            "footagefix-cli-${VERSION}-aarch64-apple-darwin.tar.gz" \
-            "footagefix-cli-${VERSION}-x86_64-apple-darwin.tar.gz" \
-            "footagefix-cli-${VERSION}-x86_64-pc-windows-msvc.zip" \
-            ffmpeg-*.tar.xz dav1d-*.tar.xz build-ffmpeg.sh; do
-            [[ -s "$f" ]] || { echo "::error::missing asset $f"; exit 1; }
-          done
-          sha256sum -- * | LC_ALL=C sort -k2 > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
-          ls -l
-
-      - uses: actions/upload-artifact@v6
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          name: footagefix-release-${{ env.VERSION }}
-          path: dist/*
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-source
+          path: build/in
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-x86_64-pc-windows-msvc
+          path: build/in
+      - name: Build the installers and the command-line tool
+        shell: powershell
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-build.ps1
+          -Mode release -Work build -Archive build\in\src.tar -Sidecars build\in -Version $env:VERSION
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release
+          path: build/out/*
           if-no-files-found: error
           retention-days: 14
-
-      - name: Write release notes
-        shell: bash
-        run: |
-          python3 -I - "$VERSION" "${GITHUB_REF_NAME}" <<'PY'
-          import re, sys
-          version, tag = sys.argv[1], sys.argv[2]
-          readme = open("README.md", encoding="utf-8").read()
-          # The table from the README's "Supported formats" section.
-          parts = readme.split("## Supported formats", 1)
-          if len(parts) != 2:
-              sys.exit("README.md has no '## Supported formats' section")
-          section = parts[1].split("\n## ", 1)[0]
-          table = "\n".join(l for l in section.splitlines() if l.startswith("|"))
-          if not table:
-              sys.exit("README.md has no Supported formats table")
-          notes = open(".github/workflows/release-notes.md", encoding="utf-8").read()
-          notes = (notes.replace("{{VERSION}}", version)
-                        .replace("{{TAG}}", tag)
-                        .replace("{{FORMATS}}", "## Supported formats\n\n" + table))
-          open("release-notes.md", "w", encoding="utf-8").write(notes)
-          PY
-          cat release-notes.md
-
-      - name: Create draft GitHub Release
-        if: github.ref_type == 'tag'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --verify-tag \
-            --title "FootageFix $VERSION" \
-            --notes-file release-notes.md

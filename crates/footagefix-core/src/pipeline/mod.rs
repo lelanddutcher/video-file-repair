@@ -178,6 +178,8 @@ pub struct ExpandedItem {
 
 /// What a strategy produced.
 #[derive(Debug)]
+// One value per strategy run, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub enum Outcome {
     Candidate(Candidate),
     /// New inputs to repair one by one (a card image's recordings).

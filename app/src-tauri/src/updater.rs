@@ -222,7 +222,9 @@ mod imp {
             macro_rules! sym {
                 ($name:literal, $ty:ty) => {
                     match GetProcAddress(h, concat!($name, "\0").as_ptr()) {
-                        Some(f) => std::mem::transmute::<_, $ty>(f),
+                        Some(f) => {
+                            std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(f)
+                        }
                         None => return false,
                     }
                 };
