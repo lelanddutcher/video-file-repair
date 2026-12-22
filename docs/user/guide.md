@@ -134,10 +134,11 @@ colour, and the app follows the system's "reduce motion" setting.
 In the Strips, each bar fills the row at its own length; the length is printed beside it.
 **To scale** draws every bar on one time scale instead.
 
-AVCHD files (`.MTS`, `.M2TS`), HDV (`.m2t`) and `.ts` recordings need no healthy clip. The new
-file is an MP4, or a MOV when the recording has uncompressed sound or MPEG-2 video.
+AVCHD files (`.MTS`, `.M2TS`), HDV (`.m2t`), `.ts` recordings and MXF files need no healthy clip.
+The new file is an MP4, or a MOV when the recording has uncompressed sound, MPEG-2 video or an
+editing format. For MXF it is always a MOV.
 
-FootageFix cannot repair some formats yet: MXF, ProRes RAW and others. It says so, and it links
+FootageFix cannot repair some formats yet: ProRes RAW and others. It says so, and it links
 to a form where you can offer a sample file.
 
 For a Canon `.DAT` with every option, click **Canon .DAT with more options…** on the first

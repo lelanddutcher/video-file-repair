@@ -845,6 +845,13 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
         });
     }
     notes.dedup();
+    if found.iter().any(|f| f.1 == Item::Data) {
+        notes.push(
+            "The data stream of the recording (captions or camera data) is not copied into the \
+             new file."
+                .into(),
+        );
+    }
     let rate = rate.unwrap_or_else(|| {
         notes.push(
             "The file no longer says its frame rate. 25 pictures a second are used; this is a \
