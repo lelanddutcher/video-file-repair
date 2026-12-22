@@ -5,6 +5,7 @@
 #[path = "common/streams.rs"]
 mod streams;
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use footagefix_core::diagnose::{self, Container, VerdictKind};
@@ -124,11 +125,21 @@ fn damages(ts: &Ts, least: f64) -> Vec<(&'static str, Vec<u8>, Expect)> {
         some,
     ));
     // Single packets gone here and there: each can cost the rest of its group of pictures.
+    // Only picture packets: a lost table or padding packet does no harm.
+    let mut count: HashMap<u16, u32> = HashMap::new();
+    ts.packets
+        .iter()
+        .for_each(|p| *count.entry(ts.pid(p)).or_default() += 1);
+    let picture = count.into_iter().max_by_key(|c| c.1).unwrap().0;
     let kept: Vec<Vec<u8>> = ts
         .packets
         .iter()
-        .filter(|_| rng.next() % 4000 != 0)
-        .cloned()
+        .enumerate()
+        .filter(|(i, p)| {
+            let one_of_two = i.abs_diff(n / 3) < 40 || i.abs_diff(n * 3 / 4) < 40;
+            !(ts.pid(p) == picture && (one_of_two && i % 40 == 0 || rng.next() % 6000 == 0))
+        })
+        .map(|(_, p)| p.clone())
         .collect();
     assert!(kept.len() < n);
     v.push((
