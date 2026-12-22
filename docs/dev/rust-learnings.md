@@ -487,9 +487,9 @@ Notes from making the engine survive hostile input and hostile environments. The
 
 ## Releasing
 
-Releases are built on local machines by `scripts/release-local.sh`; the procedure is in
-`docs/dev/releasing.md`. The GitHub `release` workflow it replaced is disabled and kept only as a
-reference. Versioning still works the same way: `tauri.conf.json` has no `version` field, so the
+`scripts/release-local.sh` builds and signs the Mac files on the maintainer's Mac and takes the
+Windows files from the GitHub `release` workflow; the procedure is in `docs/dev/releasing.md`.
+Versioning: `tauri.conf.json` has no `version` field, so the
 app version is the workspace version in `Cargo.toml`, and it must equal `app/package.json`. A dry
 run names the files `0.0.0-dev+<short sha>`; the binaries keep the `Cargo.toml` version (WiX
 refuses a non-numeric pre-release in an MSI version).

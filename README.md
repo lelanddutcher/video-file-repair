@@ -249,6 +249,12 @@ cd app && npm ci && npx tauri build          # desktop app (builds app/ui with T
 Ask in [Discussions](https://github.com/lelanddutcher/video-file-repair/discussions). They are public, so do not post private
 file names or attach footage.
 
+## Code signing policy
+
+The Mac app is signed and notarized. The Windows app is not signed yet; we plan to apply to the
+[SignPath Foundation](https://signpath.org/) for free signing. Who approves releases, how they are
+built and what the app sends: [code signing policy](docs/code-signing-policy.md).
+
 ## Contributing
 
 The most useful thing you can send is a real broken file from a format marked "Needs
