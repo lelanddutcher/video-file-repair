@@ -196,7 +196,8 @@ The check has limits:
   the agent itself runs as the person, the check is satisfied and the boundary does not exist.
 - It is made once, when the agent connects.
 - A drive must keep to its permissions. macOS ignores ownership on external drives and disk
-  images by default: every user then counts as the owner. FUSE and Windows network drives make
+  images by default: on APFS and exFAT every user then counts as the owner, and can open a folder
+  with mode 700. FUSE and Windows network drives make
   their own rules. Such a folder counts as open.
 - It knows common administrator groups, not each rule in `/etc/sudoers`.
 - Links in the input folder are left out, because they can lead to a file in an open folder.

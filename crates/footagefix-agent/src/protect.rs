@@ -141,7 +141,8 @@ fn statfs(p: &Path) -> Option<libc::statfs> {
 }
 
 /// macOS ignores the owner of files on external drives and disk images by default. Each user
-/// then sees himself as the owner of everything, and can open it.
+/// then sees himself as the owner of everything, and can open it. (Seen on APFS and exFAT with
+/// macOS 26. HFS+ still kept other users out; it counts as open all the same.)
 #[cfg(target_os = "macos")]
 fn keeps_rights(p: &Path) -> bool {
     statfs(p).is_some_and(|s| s.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 == 0)
