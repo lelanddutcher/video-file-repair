@@ -20,8 +20,9 @@ only read; every repair is a new file. No re-encoding.
 ## Where it came from
 
 FootageFix began as DATfix, which rebuilds Canon `.DAT` files from the recovery index (`repi`)
-Canon writes into the media stream (`docs/format/canon-dat-format.md`). DATfix's engine is the
-`canon_repi` and `builtin_profile` strategies here. Its corpus result (36 real `.DAT` files from
+Canon writes into the media stream (`docs/format/canon-dat-format.md`). That engine is
+the `canon_repi` and `builtin_profile` strategies here. Since December 2026 both apps use one copy
+of it, the crate `canon-dat` in `lelanddutcher/dat-file-repair` (`docs/design/pipeline.md` §2). Its corpus result (36 real `.DAT` files from
 the R5 Mark II, R5 and R3, 72 of 72 repairs passed) is in `docs/testing/corpus-results.md`.
 
 ## How a repair works
@@ -87,7 +88,7 @@ every check in `AGENTS.md` moves a format to "Works".
 
 ## Workspace
 
-- Media lives outside the repo (`$FOOTAGEFIX_CORPUS`, `$FOOTAGEFIX_SCAN_GENERAL`,
+- Media lives outside the repo (`$FOOTAGEFIX_SCAN_GENERAL`, `$FOOTAGEFIX_SCAN_CORPUS`,
   `$FOOTAGEFIX_SAMPLES`). Test copies are read only.
 - Originals are never written to. We copy, then work on the copy.
 - Research scripts live under `tools/`; media never enters git.

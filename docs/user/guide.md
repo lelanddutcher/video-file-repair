@@ -425,6 +425,11 @@ The report gives only the id, the outcome, the repair method, the score and the 
 that you gave, as above. It does not check the result in QuickTime Player or Windows Media
 Player, and it does not ask the computer for its processor name.
 
+### Let an AI agent do the work
+
+The report above is for people who help you. To let an AI agent repair a whole folder without
+seeing names, paths or contents, use [agent mode](agent.md).
+
 ## Recover a 0-byte or missing `.DAT`
 
 A `.DAT` of 0 bytes holds no video, and some cards show no `.DAT` at all after a cut. The

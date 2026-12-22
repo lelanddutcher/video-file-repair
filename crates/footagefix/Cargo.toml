@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 footagefix-core.workspace = true
+footagefix-agent.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

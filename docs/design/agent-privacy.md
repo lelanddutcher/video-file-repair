@@ -1,6 +1,6 @@
 # Agent mode: repair without showing the files
 
-Status: design, 2026-12-22. The code is `crates/footagefix-agent` and `footagefix agent`.
+Status: built, 2026-12-22. The code is `crates/footagefix-agent` and `footagefix agent`.
 The user guide is `docs/user/agent.md`.
 
 ## 1. The problem
@@ -79,7 +79,8 @@ More rules that follow from this:
 - **Crashes** are caught. The panic message, which can hold a path, is replaced by fixed text.
 - **Process list.** On macOS and Linux every user can read every process's arguments (`ps`). The
   broker therefore hands ffmpeg neutral paths (links named by id in a private folder), and starts
-  itself again without the folder in its arguments.
+  itself again without the folder in its arguments (`start` becomes `serve`). Windows does not show
+  arguments to other standard users; real paths are used there.
 
 ## 5. Rule 2: numbers are coarse
 
@@ -117,13 +118,13 @@ and combine the answers. Three things prevent that:
    request that varies what is measured is a repair attempt. Its settings are choices from short
    lists, and the window to scan moves in steps of 5 % (`strict`: 10 %).
 3. **Attempts are counted.** Each file has a limit: 24 attempts (`strict`: 8). The person can raise
-   it (`--attempts`).
+   it (`--attempts`). A cancelled attempt counts too.
 
 So there is a hard ceiling. Each leaf has a known number of possible values, so each answer has
 a largest possible information content: the sum of log2 of those numbers. The ceiling for a file
 is the facts, plus the clip checks, plus the limit times one attempt. The program computes it from the schemas
 (`wire::bits`), `session_info` reports it, and a test fails if it grows past
-**1 KB for `standard` and 256 bytes for `strict`**. One small thumbnail needs more than that, and most of
+**1 KB for `standard` and 256 bytes for `strict`** (today: 815 and 222 bytes). One small thumbnail needs more than that, and most of
 those bits are spent on facts that say nothing about content.
 
 What stays open is **time**: how long an attempt takes depends on the file. The broker shows
