@@ -206,9 +206,10 @@ def main():
     c.end()
     result = out / f"{SECRET}-broken_repaired.MP4"
     check(result.is_file(), "the person has the result under the real name")
-    check(not peek(AGENT, result), "the agent's user cannot open the result")
     spied = [l for l in spy.communicate()[0].splitlines() if l]
     check(not spied, f"the agent's user finds nothing outside the tools: {spied}")
+    # After the watcher: this command shows the name in the process list.
+    check(not peek(AGENT, result), "the agent's user cannot open the result")
     check(SECRET not in seen and str(work) not in seen, "no name and no path in the answers")
     socket = b.ticket.split("@")[1]
     ls = as_user(AGENT, "ls", os.path.dirname(socket))
