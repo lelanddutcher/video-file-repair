@@ -288,13 +288,14 @@ fn usual_gap(gaps: &[Gap]) -> u64 {
     b[b.len() / 2]
 }
 
-/// The distance between keyframes, when nine in ten away from any damage are the same.
+/// The distance between keyframes, when it is the same everywhere away from damage, as cameras
+/// write it. An encoder that also starts a group at a scene change gives no such distance.
 fn key_interval(keys: &[bool], gaps: &[Gap], damaged: &[bool]) -> Option<usize> {
     let at: Vec<usize> = (0..keys.len()).filter(|&i| keys[i]).collect();
     let clean = |a: usize, b: usize| {
         (a + 1..=b).all(|i| gaps[i].zeros < ZEROS) && !damaged[a..b].contains(&true)
     };
-    let mut steps: Vec<usize> = at
+    let steps: Vec<usize> = at
         .windows(2)
         .filter(|w| clean(w[0], w[1]))
         .map(|w| w[1] - w[0])
@@ -302,10 +303,8 @@ fn key_interval(keys: &[bool], gaps: &[Gap], damaged: &[bool]) -> Option<usize> 
     if steps.len() < 3 {
         return None;
     }
-    steps.sort_unstable();
-    let mid = steps[steps.len() / 2];
-    let same = steps.iter().filter(|&&s| s == mid).count();
-    (mid > 1 && same * 10 >= steps.len() * 9).then_some(mid)
+    let first = steps[0];
+    (first > 1 && steps.iter().all(|&s| s == first)).then_some(first)
 }
 
 /// Makes the frames lost between two keyframes fill whole keyframe intervals: the bytes only
