@@ -322,6 +322,7 @@ pub(crate) fn output_dir(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     dir.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
