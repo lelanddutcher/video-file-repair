@@ -304,8 +304,8 @@ usual rates as buttons, likely ones first with a reason (`job/rates.rs`). Pressi
 `FixOptions::frame_rate` into a new file; the first file stays. The choice is saved with the job
 (`FileRec::frame_rate`).
 
-`rates::likely` is the place to read rates that the engine works out from the sound or from clips
-beside the file. It returns none today.
+`rates::likely` reads the rates that the engine works out from the sound, the recording and clips
+beside the file (`FixReport::likely_rates`).
 
 ## Languages
 

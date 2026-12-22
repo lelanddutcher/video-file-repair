@@ -40,7 +40,9 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
 | `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
+| `pipeline/holes.rs` | Damage inside a scanned recording: which frames can still be shown and how much time is missing (§4.3). |
 | `pipeline/picture.rs` | Finds H.264/HEVC picture settings that decode the frames (§4.1). |
+| `pipeline/rate.rs` | Works out the frame rate from the sound, the recording and healthy clips (`generic-scan.md` §4.6). |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
 | `lib.rs` | `HOST`, `init()` and the re-exports of the shared engine. |
@@ -262,10 +264,11 @@ settings itself, in this order:
    clips, one per distinct set of sample entries. Never the input, hidden files, or a
    FootageFix output (`_repaired` in the name, or inside a work folder).
 4. **The stream's own settings.** In-band VPS/SPS/PPS (renders, some drones) become an
-   `hev1`/`avc3` entry; the SPS's VUI gives the frame rate (29.97 fps when it is missing) and
+   `hev1`/`avc3` entry; the SPS's VUI gives the frame rate and
    its cropping the picture size. A ProRes frame header gives the size, chroma format and
    frame rate. Audio is guessed from a short list (AAC 48/44.1 kHz mono/stereo, 16-bit and
-   24-bit PCM); after the scan the AAC rate that makes the sound as long as the picture wins.
+   24-bit PCM). Two rates can be missing then, the frame rate and the AAC sample rate; how they
+   are settled is in `generic-scan.md` §4.6.
 5. **The built-in profile bank** (`profiles/general.json`, 133 modes of iPhone, iPad, Mac,
    GoPro, DJI, Sony, Insta360, Panasonic, Canon, Nikon, Fujifilm and Blackmagic). A profile is
    a healthy original's `ftyp` and its `moov` stripped to one template per track: the sample
@@ -336,6 +339,37 @@ payload, or a silent AAC-LC frame for one or two channels; a loss in the report)
 
 Frames before the first keyframe need a picture that is gone (a damaged start): they are left
 out (`generic::drop_before_first_keyframe`) instead of decoding with errors.
+
+### 4.3 Damage inside a recording
+
+A zeroed or overwritten block takes some frames away. The frames after it are intact, but many are
+drawn from a picture that is gone. `pipeline/holes.rs` runs after the scan and:
+
+1. **leaves out damaged frames**: a run of zeros inside a NAL unit or a ProRes picture (the check
+   that also reads indexed files, `diagnose/datacheck.rs`);
+2. **leaves out frames that need a lost picture, and no others.** An HEVC frame lists the pictures
+   it needs (the short-term reference picture set of its first slice). H.264 reference frames are
+   numbered (`frame_num`), so a missing one shows as a jump; then everything up to the next IDR
+   picture, or the next I picture with a recovery point, is left out. ProRes frames stand alone.
+   Without a trace of damage (zeros in a frame, or unclaimed bytes between two frames) nothing is
+   left out. When the references do not add up away from any damage (2 % of the frames or more),
+   the settings do not describe them well enough; then only the simple rule holds: after 64 KiB of
+   zeros or more, go on at the next keyframe;
+3. **works out the lost time.** The unclaimed bytes at the file's own rate give a rough number of
+   frames. Where every undamaged group of pictures has the same length, the frames between the
+   two keyframes around the hole must fill whole groups, which makes the number exact.
+
+The last good picture then stands still over that time, so everything after the hole keeps its place.
+Pictures are not shown in decode order: the places the lost ones leave empty are found with the
+pictures' own count (`generic::held_places`).
+
+**The sound** loses another length than the picture. `audiofit::missing_sound` measures how far the
+sound runs ahead of the picture on both sides of the hole (up to 16 chunks each). Less lead after it
+means sound is gone: silence takes its place at the point where the data stops. More lead means the
+hold is too short: it is made longer. Sound found inside the hole is kept.
+
+The report has one loss per hole with `held` set and its span. Tests: `tests/damage_inside.rs`
+(every picture is compared with the whole clip by checksum and time).
 
 Runner rules:
 
@@ -588,7 +622,8 @@ that holds it exactly (30000 and 1001 for 29.97); the writer writes that timesca
 `mdhd`. Other rates keep the reference's timing.
 
 That rate is a guess when nothing in the file says how long each frame lasted
-(`FrameTiming::Constant`). A person who knows the rate can give it (`FixOptions::frame_rate`);
+(`FrameTiming::Constant`). `pipeline/rate.rs` makes the best of it (`generic-scan.md` §4.6) and
+lists every rate that something speaks for in `FixReport::likely_rates`. A person who knows the rate can give it (`FixOptions::frame_rate`);
 the rebuild then uses it and reports `FrameTiming::Chosen`. When the recording's own fragment
 headers survived, they win over the given rate.
 

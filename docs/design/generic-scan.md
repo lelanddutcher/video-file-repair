@@ -174,8 +174,27 @@ it, and says so in the report (`FixReport::frame_timing`):
    10th percentile) are within 0.75 to 1.5 times the clip's frame length. Otherwise the
    headers are in another timescale or another rate. The output keeps the clip's timescale,
    and `stts` lists each frame's length (`TrackPlan::ticks`).
-3. **Otherwise** every frame gets the clip's mean frame length (`exact_rate`). The report
-   says the timing is estimated (`FrameTiming::Constant`), and so does the app's inspector. It
+3. **Otherwise** every frame gets the same length. `pipeline/rate.rs` picks the rate, in this
+   order of trust:
+   - *The sound.* Cameras write sound and picture side by side. The number of frames before each
+     piece of sound, against the length of the sound before it, is a line; its slope is the frame
+     rate. It needs 8 pieces over 3 s, and its error must be under 2 %. A clip's or profile's
+     rate that lies within the error stays. One that is more than 1 % outside it is replaced by
+     the standard rate that fits; so is 30 by 29.97 when the error is under 0.04 % (about two
+     minutes of sound). When the camera varies its frame length and no standard rate fits, the
+     measured mean is used: it keeps picture and sound together.
+   - *What the recording says itself*: the rate in ProRes frame headers or in parameter sets
+     repeated in the stream. When the clip's own stream states the same rate, the clip's index
+     decides (it knows how slow motion was meant to play).
+   - *Healthy clips* beside the recording with the same codec and picture size, then the
+     built-in profile.
+
+   Two guesses never rest on each other. When neither the frame rate nor the sample rate of AAC
+   sound is known, the sound counts only if one pair of standard rates fits (24, 25, 30, 50 or 60
+   frames with 48 or 44.1 kHz do not collide). `FixReport::likely_rates` lists each rate that
+   something speaks for, with the reason, and the app asks with them.
+
+   The report still says the timing is estimated (`FrameTiming::Constant`), and so does the app's inspector. It
    adds that the clip itself varies its frame length when it does (`reference_varies`).
 
 Measured on an iPhone 14 Pro Max copy with no index (7 min 48 s, 14,063 frames): all 14,063
@@ -562,8 +581,8 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
   scanner skips `moof` boxes it meets in the data. The rebuild reads them only for frame
   lengths (section 4.6).
 - Frame lengths survive only in headers inside the media data (iPhone). Other phones, screen
-  recorders and Macs keep none in the data, so their rebuilds use a constant rate and are
-  marked as estimated.
+  recorders and Macs keep none in the data, so their rebuilds use a constant rate (the mean the
+  sound shows) and are marked as estimated. Inside the clip the sound can still drift a little.
 - Audio codecs with no known structure (ALAC, MP3 in MP4, ...) are not scanned; their bytes
   can end up next to AAC chunks.
 - Canon family B without a layout: stale buffer copies of a frame start, a few KiB before the
