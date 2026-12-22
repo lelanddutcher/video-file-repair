@@ -8,14 +8,10 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+canon-dat.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-memchr = "2"
-
-# File system type and free space of the output drive (see `volume.rs`).
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
 
 # The Apple check (`playability/apple.rs`): AVFoundation in a helper process.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -27,7 +23,6 @@ objc2-media-toolbox = { version = "0.3", default-features = false, features = ["
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTProfessionalVideoWorkflow", "VTUtilities", "VTDecompressionSession", "objc2-core-media"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 # The Windows check (`playability/media_foundation.rs`): Media Foundation in a helper process.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 

@@ -442,6 +442,7 @@ pub fn fix_with(
     strategies: &[Box<dyn Strategy>],
     events: &mut dyn FnMut(&PipelineEvent),
 ) -> Result<FixReport> {
+    crate::init();
     let out_dir = opts
         .out_dir
         .clone()
@@ -667,7 +668,14 @@ fn run(
             Err(e) => {
                 let _ = std::fs::remove_file(&out);
                 let m = e.user_message_for(file_kind(&d.path).as_deref());
-                let reason = format!("{}. {}", m.title, m.message).trim().to_string();
+                let mut reason = format!("{}. {}", m.title, m.message).trim().to_string();
+                // "Use this clip anyway" and it still does not fit: say so, and why.
+                if opts.repair.force_reference && matches!(e, Error::Incompatible { .. }) {
+                    for r in &m.reasons {
+                        reason.push(' ');
+                        reason.push_str(r);
+                    }
+                }
                 events(&PipelineEvent::StrategyFailed {
                     strategy: s.id(),
                     reason: reason.clone(),
