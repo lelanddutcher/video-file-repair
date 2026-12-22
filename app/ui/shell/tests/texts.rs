@@ -12,7 +12,7 @@ fn sources() -> Vec<(String, String)> {
         .filter(|p| p.extension().is_some_and(|e| e == "rs"))
         .map(|p| {
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            let text = std::fs::read_to_string(&p).unwrap();
+            let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
             (name, without_tests(&text))
         })
         .collect();
