@@ -61,6 +61,11 @@ also for a single word.
 - Buttons and column names have little room. Prefer the shorter word.
 - In code, wrap every text in `t!`, `tf!` or `tn!` (`app/protocol/src/i18n.rs` explains them) and
   add it to all three files. A machine translation is fine for a start; say so in the pull request.
+- Sentences the repair engine writes stay English in the code; the app finds their translation by
+  the English words, with `{name}` for each value. When you add or change one that people see, add
+  it to the three files. Technical detail may stay English: list it in
+  `app/src-tauri/tests/texts_in_english.txt`. `cargo test -p footagefix-app --test texts` tells you
+  which sentence is missing.
 - `cargo test --manifest-path app/ui/Cargo.toml --workspace` fails when a text has no translation.
   `cd app && npm ci && npm run check:languages` draws every screen in every language and fails
   when a text is cut off (build the page first; it needs a Playwright browser:

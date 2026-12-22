@@ -160,6 +160,8 @@ pub struct Catalog {
 
 /// Fixed letters a pattern needs before [`message`] trusts it. "{a}: {b}" would match anything.
 const MIN_WEIGHT: usize = 4;
+/// "{first} and {second}" has fewer; it is tried only inside another text.
+const MIN_INNER_WEIGHT: usize = 3;
 
 /// Reads the `msgid` and `msgstr` pairs of a `.po` file. Entries without a translation and the
 /// header are left out.
@@ -242,7 +244,7 @@ impl Catalog {
                 .flat_map(|p| p.chars())
                 .filter(|c| c.is_alphabetic())
                 .count();
-            if !names.is_empty() && weight >= MIN_WEIGHT {
+            if !names.is_empty() && weight >= MIN_INNER_WEIGHT {
                 patterns.push(Pattern {
                     key: id,
                     parts,
@@ -357,7 +359,12 @@ fn translate(c: &Catalog, l: Lang, text: &str, depth: u8) -> (String, bool) {
     if depth > 3 {
         return (text.to_string(), false);
     }
-    for p in &c.patterns {
+    let min = if depth == 0 {
+        MIN_WEIGHT
+    } else {
+        MIN_INNER_WEIGHT
+    };
+    for p in c.patterns.iter().filter(|p| p.weight >= min) {
         if let Some(vals) = capture(&p.parts, t) {
             // A value never runs over a sentence's end, and a short pattern ("{maker} camera")
             // takes short values only: else it would swallow a sentence it does not know.
@@ -402,6 +409,18 @@ fn translate(c: &Catalog, l: Lang, text: &str, depth: u8) -> (String, bool) {
             let (r, rest_ok) = translate(c, l, tail, depth);
             let gap = if l == Lang::Ja { "" } else { " " };
             return (format!("{h}{gap}{r}"), rest_ok);
+        }
+    }
+    // A title used as a sentence ("No permission."), and clauses joined with "; ".
+    if let Some(e) = t.strip_suffix('.').and_then(|t| c.get(t)) {
+        let stop = if l == Lang::Ja { "。" } else { "." };
+        return (format!("{e}{stop}"), true);
+    }
+    if let Some((a, b)) = t.split_once("; ") {
+        let (a, ok) = translate(c, l, a, depth + 1);
+        let (b, rest_ok) = translate(c, l, b, depth + 1);
+        if ok || rest_ok {
+            return (format!("{a}; {b}"), ok && rest_ok);
         }
     }
     (text.to_string(), false)
@@ -531,6 +550,36 @@ pub fn count(n: usize) -> String {
 // ---------------------------------------------------------------------------------------------
 // Reading the sources (for the tests of this crate, the shell and the back-end)
 // ---------------------------------------------------------------------------------------------
+
+/// The plain sentences of a Rust source that no entry covers, as they would look finished, with
+/// `7` for every value. Test modules, comments and words that never reach a person (`skip`) are
+/// left out. Used by tests only.
+pub fn uncovered(source: &str, skip: &[&str]) -> Vec<String> {
+    let code = source.split("#[cfg(test)]\nmod ").next().unwrap_or("");
+    let code: String = code
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    let code = code.replace("'\"'", "");
+    let mut out: Vec<String> = literals(&code)
+        .filter(|t| {
+            let words = t
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|w| w.len() > 1 && w.chars().skip(1).all(char::is_lowercase))
+                .count();
+            words >= 2 && t.contains(' ') && !skip.iter().any(|s| t.contains(s))
+        })
+        .map(|t| {
+            let (parts, _) = split(&t);
+            parts.join("7").trim().to_string()
+        })
+        .filter(|t| !message_in(Lang::De, t).1)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
 
 /// The texts a Rust source marks with `t!`, `tf!`, `tn!` and `key!`. Used by tests only.
 pub fn marked_texts(source: &str) -> Vec<String> {

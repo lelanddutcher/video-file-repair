@@ -86,6 +86,11 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
         for (const e of errors) problems.add(`${at}: page error: ${e}`);
         for (const b of bad) problems.add(`${at}: ${b}`);
         for (const t of texts) if (cat[t] && cat[t] !== t) problems.add(`${lang}: still English: "${t}" (${name})`);
+        // Sentences of the engine with no entry stay English: in German they show themselves.
+        if (lang === "de")
+          for (const t of texts)
+            if (/\b(the|this|was|with|is|and|of)\b/.test(t) && !/\b(der|die|das|ist|und|mit|von|was)\b/i.test(t) && !/^\d+:\d\d /.test(t))
+              problems.add(`${lang}: not translated: "${t.slice(0, 160)}" (${name})`);
         if (shots) await page.screenshot({ path: `${shots}/${name}-${lang}-${width}-${theme}-${engine}.png` });
         drawn++;
         await page.close();
