@@ -143,6 +143,10 @@ pub fn Inspector() -> impl IntoView {
             .as_ref()
             .and_then(|o| o.timing.clone())
             .filter(|_| st.is_outcome());
+        let rate = o
+            .as_ref()
+            .and_then(|o| o.rate.clone())
+            .filter(|_| matches!(st, Status::Recovered | Status::Partly));
         let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
         let range = o.as_ref().and_then(|o| {
             let rec = o.recovered_seconds?;
@@ -171,6 +175,7 @@ pub fn Inspector() -> impl IntoView {
                     </div>
                 })}
                 {timing.map(|t| view! { <p class="tnote">{message(&t)}</p> })}
+                {rate.map(|q| view! { <crate::rate::Ask id=r.id q=q/> })}
                 {lost.into_iter().filter(|l| l.from.is_some() && !l.audio_only).take(3).map(|l| {
                     let cut = l.kind == job_protocol::LossKind::Cutoff;
                     view! {

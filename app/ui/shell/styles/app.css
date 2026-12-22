@@ -284,3 +284,16 @@ button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visi
 .report pre{flex:1 1 auto;min-height:120px;max-height:46vh;overflow:auto;padding:10px 12px;border-radius:8px;background:var(--well);color:var(--tx);font:400 11.5px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .report .advb{align-items:center;margin-top:2px}
 .report .news{flex:1;font:500 12px var(--font);color:var(--tx2)}
+
+/* ===== "Which frame rate did you film at?" (rate.rs) ===== */
+.rates{margin-top:12px;padding-top:11px;border-top:1px solid var(--line);font:400 12px/1.45 var(--font);color:var(--tx2)}
+.rates>b{display:block;font:600 12.5px/1.35 var(--font);color:var(--tx)}
+.rates ul{list-style:none;margin:6px 0 0;display:grid;gap:3px}
+.rbs{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:8px 0 7px}
+.rbs span{font:400 11.5px var(--font);color:var(--tx2);margin-left:3px}
+.rate{min-width:34px;height:26px;padding:0 8px;border-radius:6px;background:var(--raised);box-shadow:0 0 0 1px var(--line2);font:500 12px var(--mono);color:var(--tx);cursor:pointer}
+.rate:hover{background:var(--ac-soft)}
+.rate.likely{box-shadow:0 0 0 1.5px var(--ac)}
+.rate.now{cursor:default;background:var(--well);color:var(--tx)}
+.rate small{font:500 10.5px var(--font);margin-left:5px;color:var(--tx2)}
+.ow .rates{margin:14px 0 20px;padding:14px 16px;border:0;border-radius:12px;background:var(--panel);box-shadow:0 0 0 1px var(--line)}

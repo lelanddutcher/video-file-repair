@@ -102,6 +102,9 @@ msgstr "カメラの元ファイルではなく、書き出したコピーです
 msgid "An internal error stopped the job."
 msgstr "内部エラーで作業が止まりました。"
 
+msgid "Another rate makes another new file. The files you have stay."
+msgstr "別のフレームレートを選ぶと、もう1つ新しいファイルができます。今あるファイルは残ります。"
+
 msgid "Any camera. Folders are scanned inside out."
 msgstr "どのカメラでも使えます。フォルダは中まですべて調べます。"
 
@@ -450,6 +453,9 @@ msgstr "終端 −{time}"
 msgid "every fragment is complete"
 msgstr "すべての断片が完全です"
 
+msgid "Every frame has the same length: {fps} fps, the rate you chose."
+msgstr "すべてのフレームが同じ長さです：選んだ{fps} fps。"
+
 msgid "every frame is a keyframe"
 msgstr "すべてのコマがキーフレーム"
 
@@ -630,6 +636,9 @@ msgstr "修復後にコマを表示"
 msgid "Frames and sound of repaired files, made for the rows on screen. The oldest go first when the cache is full."
 msgstr "画面に表示中の行について作成した、修復済みファイルのコマと音声です。いっぱいになると古いものから削除されます。"
 
+msgid "frames per second"
+msgstr "フレーム/秒"
+
 msgid "Free up space, or choose another drive to save to."
 msgstr "空き容量を増やすか、別の保存先ドライブを選んでください。"
 
@@ -683,6 +692,9 @@ msgstr "それでも失敗する場合は、復旧ツール（ddrescueやPhotoRe
 
 msgid "If the camera or the computer offers that, say no."
 msgstr "カメラやパソコンにすすめられても、「いいえ」を選んでください。"
+
+msgid "If the sound drifts away from the picture, choose the rate. FootageFix makes a new file with it and keeps this one."
+msgstr "音と映像がずれていくときは、フレームレートを選んでください。FootageFixがその値で新しいファイルを作ります。このファイルは残ります。"
 
 msgid "If they were recorded in the same mode as this {file}, this may be a fault in FootageFix, not in your clips."
 msgstr "この{file}と同じモードで録画した場合は、クリップではなくFootageFix側の問題かもしれません。"
@@ -1065,6 +1077,9 @@ msgstr "まだありません。"
 msgid "Notify me when a long job finishes"
 msgstr "長い作業が終わったら通知する"
 
+msgid "now"
+msgstr "使用中"
+
 msgid "Now: {used}"
 msgstr "現在: {used}"
 
@@ -1181,6 +1196,9 @@ msgstr "予定している方法"
 
 msgid "Players"
 msgstr "再生アプリ"
+
+msgid "Plays in {player}"
+msgstr "{player}で再生できます"
 
 msgid "Plays in {player} ({how})."
 msgstr "{player}で再生できます（{how}）。"
@@ -1310,6 +1328,9 @@ msgstr "不採用: {why}"
 
 msgid "Repair"
 msgstr "修復"
+
+msgid "Repair again at {fps} frames per second"
+msgstr "毎秒{fps}フレームで修復し直す"
 
 msgid "Repair All"
 msgstr "すべて修復"
@@ -1992,6 +2013,9 @@ msgstr "待機中"
 msgid "Waiting to repair"
 msgstr "修復待ち"
 
+msgid "Waiting to repair at the frame rate you chose"
+msgstr "選んだフレームレートでの修復を待っています"
+
 msgid "Waiting to repair with the clip, as asked"
 msgstr "指定のクリップでの修復待ち"
 
@@ -2015,6 +2039,9 @@ msgstr "確認した内容"
 
 msgid "Where repaired files go"
 msgstr "修復したファイルの保存先"
+
+msgid "Which frame rate did you film at?"
+msgstr "撮影時のフレームレートはどれですか？"
 
 msgid "While repairs run"
 msgstr "修復中の動作"
@@ -2045,6 +2072,9 @@ msgstr "{player}では再生できません: {why}（予想）。"
 
 msgid "You can help: offer a broken file and a healthy clip from the same camera, so a later version can repair it."
 msgstr "ご協力ください: 壊れたファイルと同じカメラの正常なクリップを提供いただければ、今後のバージョンで修復できるようになるかもしれません。"
+
+msgid "You chose the frame rate. Is the sound in step now?"
+msgstr "フレームレートを選びました。音は合っていますか？"
 
 msgid "Your display may still turn off."
 msgstr "画面は消えることがあります。"
@@ -2078,6 +2108,9 @@ msgstr "{folder}はカメラのメモリーカード上にあります。"
 
 msgid "{folder} is on the memory card the original is on. FootageFix never writes to the card it is rescuing."
 msgstr "{folder}は元のファイルと同じメモリーカード上にあります。救出中のカードには決して書き込みません。"
+
+msgid "{fps} frames per second, used now"
+msgstr "毎秒{fps}フレーム（使用中）"
 
 msgid "{got}; these files are {want}"
 msgstr "{got}です。これらのファイルは{want}です"

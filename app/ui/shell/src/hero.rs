@@ -202,6 +202,11 @@ fn HeroFor(id: FileId) -> impl IntoView {
                     })
                 }}
                 <Band id=id big=true/>
+                {move || {
+                    let done = matches!(status.get(), Status::Recovered | Status::Partly);
+                    let q = detail.with(|d| d.as_ref()?.outcome.as_ref()?.rate.clone());
+                    q.filter(|_| done).map(|q| view! { <crate::rate::Ask id=id q=q/> })
+                }}
                 <div class="ofs">{tiles}{frames}</div>
             </div>
         </div>

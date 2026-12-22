@@ -485,6 +485,35 @@ pub struct Outcome {
     /// sentence that says so. `None` when the timing came from the recording.
     #[serde(default)]
     pub timing: Option<String>,
+    /// The frame rate is a guess (or was chosen before): what to ask the person.
+    #[serde(default)]
+    pub rate: Option<RateQuestion>,
+}
+
+/// "Which frame rate did you film at?"
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateQuestion {
+    /// The repaired file's rate.
+    pub fps: f64,
+    /// The person chose it.
+    pub chosen: bool,
+    /// Likely rates first.
+    pub choices: Vec<RateChoice>,
+}
+
+/// One answer to a [`RateQuestion`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateChoice {
+    /// What `job_action` gets.
+    pub action: String,
+    pub fps: f64,
+    /// The repaired file has this rate.
+    pub now: bool,
+    /// Why this rate is likely, one sentence. `None` for a usual rate nothing speaks for.
+    #[serde(default)]
+    pub why: Option<String>,
 }
 
 /// Everything the inspector shows about one file. Asked for when a row is selected.

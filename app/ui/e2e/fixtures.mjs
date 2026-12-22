@@ -87,7 +87,7 @@ function file(id, name, status, o = {}) {
       log: ["0:00  Repair started", "0:02  Rebuild the index", "0:09  Checked: 988 of 1000"],
       technical: "missing index",
       players: [
-        { players: "QuickTime Player", plays: "yes", measured: true, text: "Plays in QuickTime Player" },
+        { players: "QuickTime Player", plays: "yes", measured: true, text: "Plays in QuickTime Player (checked here)." },
       ],
       repair: "available",
       ...detail,
@@ -130,7 +130,12 @@ const partly = file(2, "GX010022.MP4", "partly", {
         { label: "Rebuild the index", state: "scored", score: 744, note: "Passed the checks of the repaired file" },
       ],
       timing:
-        "Frame timing is estimated: no record of each frame's length survived, so every frame was given the same length (25 fps).",
+        "Frame timing is estimated: no record of each frame's length survived, so every frame was given the same length (25 fps). Phones and screen recorders vary frame length; if this one did, the sound can drift from the picture.",
+      rate: {
+        fps: 25,
+        chosen: false,
+        choices: [[24000, 1001], [24, 1], [25, 1], [30000, 1001], [30, 1], [50, 1], [60000, 1001], [60, 1]].map(([n, d]) => ({ action: `frame_rate:${n}/${d}`, fps: n / d, now: n === 25, why: null })),
+      },
     }),
   },
 });
