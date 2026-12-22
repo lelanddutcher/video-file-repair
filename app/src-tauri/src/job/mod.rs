@@ -21,11 +21,15 @@
 
 pub mod clips;
 pub mod commands;
+pub mod compare;
 mod export;
 pub mod fingerprint;
 pub mod media;
 mod persist;
+pub mod player;
 mod priority;
+pub mod rates;
+mod report;
 pub mod walk;
 
 #[cfg(test)]
@@ -39,6 +43,7 @@ use std::time::{Duration, Instant};
 
 use footagefix_core::pipeline::LossKind;
 use footagefix_core::repair::ReferenceSource;
+use job_protocol::i18n::{self, LangChoice};
 use job_protocol::{
     Attempt, ClipCheck, ClipSlot, DetailAction, FileDetail, FileId, FileRow, JobEvent, JobView,
     Lost, MethodPlan, Outcome, OutputMode, Phase, PlayerMark, RepairView, ScanView, Settings, Span,
@@ -130,6 +135,12 @@ pub struct FileRec {
     /// the CLI's `--use-anyway` does. Saved with the job, so a reopened job keeps it.
     #[serde(default)]
     pub forced_clip: Option<PathBuf>,
+    /// The frame rate the person chose (`"30000/1001"`): repairs use it ([`rates`]).
+    #[serde(default)]
+    pub frame_rate: Option<String>,
+    /// Results of other methods, to compare ([`compare`]).
+    #[serde(default)]
+    pub others: Vec<compare::Other>,
     /// Times a "Not read" file was read again by itself ([`JobHandle::reread_unread`]).
     #[serde(default)]
     pub read_tries: u8,
@@ -195,6 +206,8 @@ pub struct Job {
     by_path: HashSet<PathBuf>,
     next_id: FileId,
     roots: Vec<PathBuf>,
+    /// A root is on a camera's memory card ([`output::card_root`]).
+    on_card: bool,
     clips: BTreeMap<String, PathBuf>,
     settings: Settings,
     /// Folder walks still running.
@@ -458,6 +471,8 @@ impl Job {
             settings: self.settings.clone(),
             reveal,
             auto_repair: self.auto_repair,
+            on_card: self.on_card,
+            system_language: Some(LangChoice::System.resolve(system_languages())),
         }
     }
 
@@ -512,6 +527,8 @@ impl Job {
                 job_camera: None,
                 use_anyway: Vec::new(),
                 forced_clip: None,
+                frame_rate: None,
+                others: Vec::new(),
                 read_tries: 0,
             },
         );
@@ -731,6 +748,18 @@ impl Job {
     }
 }
 
+/// The computer's languages, most wanted first. Read once: the system tells a running app of a
+/// change only through a restart.
+fn system_languages() -> &'static [String] {
+    static LANGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LANGS.get_or_init(|| sys_locale::get_locales().collect())
+}
+
+/// Sets the program's language from the settings.
+fn use_language(s: &Settings) {
+    i18n::set(s.language.resolve(system_languages()));
+}
+
 /// "Shoot" or "Shoot · Card 2 · +3".
 fn title(roots: &[PathBuf]) -> String {
     let names: Vec<String> = roots
@@ -799,6 +828,7 @@ impl JobHandle {
     /// Loads the saved job (if any) and starts the worker and emitter threads.
     pub fn start(dir: PathBuf, settings_file: PathBuf, fallback: PathBuf) -> JobHandle {
         let settings = persist::load_settings(&settings_file);
+        use_language(&settings);
         let mut job = Job {
             auto_repair: settings.repair_as_found,
             settings,
@@ -887,11 +917,13 @@ impl JobHandle {
     /// Adds dropped or chosen files and folders. Folders are walked on a new thread.
     pub fn add_paths(&self, paths: Vec<PathBuf>) {
         let mut dirs = Vec::new();
+        let on_card = paths.iter().any(|p| output::card_root(p).is_some());
         {
             let mut j = self.lock();
             if j.synthetic {
                 return;
             }
+            j.on_card |= on_card;
             for p in paths {
                 if !j.roots.contains(&p) {
                     j.roots.push(p.clone());
@@ -1580,7 +1612,16 @@ impl JobHandle {
                 file_name(&c)
             ));
         }
-        let settings = self.lock().settings.clone();
+        let (settings, frame_rate) = {
+            let j = self.lock();
+            let rate = j.files.get(&id).and_then(|f| f.frame_rate.as_deref());
+            let rate = rate.and_then(|r| rates::parse(&format!("{}:{r}", rates::ACTION)));
+            (j.settings.clone(), rate)
+        };
+        self.drop_others(Some(id));
+        if let Some(r) = frame_rate {
+            log.push(format!("{}  At {:.3} fps, as asked", stamp(t0), r.fps()));
+        }
         let plan = {
             let promised = self.0.promised.lock().unwrap_or_else(|e| e.into_inner());
             output::plan_output(input, size, &settings, &self.0.fallback, &|p| {
@@ -1632,6 +1673,8 @@ impl JobHandle {
             input,
             reference,
             force,
+            frame_rate,
+            compare::dir_for(&plan.path, size),
             &plan.path,
             cancel,
             false,
@@ -1744,6 +1787,7 @@ impl JobHandle {
                     summary: Vec::new(),
                     error: Some(format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
                     timing: None,
+                    rate: None,
                     complete: None,
                     settings: None,
                     unassigned_bytes: None,
@@ -1753,7 +1797,21 @@ impl JobHandle {
             }
             Ok(o) => {
                 let f = j.files.get_mut(&id).expect("checked");
+                let others: Vec<compare::Other> = o
+                    .alternatives
+                    .iter()
+                    .filter_map(|a| {
+                        let (mut f, mut detail) = (f.clone(), detail.clone());
+                        apply_outcome(&mut f, a, &mut detail);
+                        Some(compare::Other {
+                            path: a.output.clone()?,
+                            row: f.row,
+                            detail,
+                        })
+                    })
+                    .collect();
                 apply_outcome(f, &o, &mut detail);
+                f.others = others;
             }
         }
         let f = &j.files[&id];
@@ -1839,6 +1897,7 @@ impl JobHandle {
             j.settings = s.clone();
             j.view_dirty = true;
         }
+        use_language(&s);
         self.0.work.notify_all();
         persist::save_settings(&self.0.settings_file, &s)
     }
@@ -1852,6 +1911,9 @@ impl JobHandle {
             .any(|f| matches!(f.row.status, Status::Waiting | Status::Repairing));
         if working {
             return false;
+        }
+        for o in j.files.values().flat_map(|f| &f.others) {
+            compare::delete(&o.path);
         }
         j.scan_cancel.store(true, Ordering::Relaxed);
         let settings = j.settings.clone();
@@ -1889,6 +1951,7 @@ impl JobHandle {
         };
         d.output = f.output.as_ref().map(|p| p.display().to_string());
         d.output_notice = f.output_notice.clone();
+        d.others = f.others.len() as u32;
         d.actions = use_anyway_actions(f);
         if f.row.status == Status::Unread {
             d.actions.push(DetailAction {
@@ -1899,6 +1962,127 @@ impl JobHandle {
         }
         d.copy_text = Some(copy_text(&d));
         Some(d)
+    }
+
+    /// Deletes the other results of one file, or of every file.
+    fn drop_others(&self, id: Option<FileId>) {
+        let mut j = self.lock();
+        let mut gone = Vec::new();
+        for f in j.files.values_mut() {
+            if id.is_none_or(|id| id == f.row.id) {
+                gone.append(&mut f.others);
+            }
+        }
+        if !gone.is_empty() {
+            j.save_dirty = true;
+        }
+        drop(j);
+        for o in gone {
+            compare::delete(&o.path);
+        }
+    }
+
+    /// The files the player can show for one file, the kept result first.
+    pub fn play_results(&self, id: FileId) -> Vec<job_protocol::PlayResult> {
+        let Some(src) = self.preview_source(id) else {
+            return Vec::new();
+        };
+        let (row, others) = {
+            let j = self.lock();
+            let Some(f) = j.files.get(&id) else {
+                return Vec::new();
+            };
+            (f.row.clone(), f.others.clone())
+        };
+        let method = |d: &FileDetail| {
+            d.outcome
+                .as_ref()
+                .and_then(|o| o.attempts.iter().find(|a| a.state == "won"))
+                .map(|a| a.label.clone())
+                .unwrap_or_default()
+        };
+        let detail = persist::load_detail(&self.0.dir, id);
+        let first = (
+            src.path,
+            row,
+            detail.as_ref().map(method).unwrap_or_default(),
+        );
+        std::iter::once(first)
+            .chain(
+                others
+                    .into_iter()
+                    .filter(|o| o.path.is_file())
+                    .map(|o| (o.path, o.row, method(&o.detail))),
+            )
+            .enumerate()
+            .map(|(which, (path, row, method))| {
+                let p = player::probe(&path);
+                job_protocol::PlayResult {
+                    which: which as u32,
+                    method,
+                    status: row.status,
+                    note: row.note,
+                    seconds: row.seconds.unwrap_or(0.0),
+                    spans: row.spans,
+                    path: path.display().to_string(),
+                    native: p.native,
+                    turn: p.turn,
+                    sound: p.sound,
+                }
+            })
+            .collect()
+    }
+
+    /// The file of one result ([`JobHandle::play_results`]).
+    pub fn result_path(&self, id: FileId, which: u32) -> Option<PathBuf> {
+        match which.checked_sub(1) {
+            None => self.preview_source(id).map(|s| s.path),
+            Some(n) => self
+                .lock()
+                .files
+                .get(&id)?
+                .others
+                .get(n as usize)
+                .map(|o| o.path.clone()),
+        }
+    }
+
+    /// Keeps another method's result in place of the one kept now, which can still be compared.
+    pub fn keep_other(&self, id: FileId, which: u32) -> Result<(), String> {
+        let gone = "This result is no longer there.";
+        let mut j = self.lock();
+        let f = j.files.get_mut(&id).ok_or(gone)?;
+        let out = f
+            .output
+            .clone()
+            .filter(|_| f.row.status.is_outcome())
+            .ok_or(gone)?;
+        let other = (which as usize)
+            .checked_sub(1)
+            .and_then(|n| f.others.get_mut(n))
+            .ok_or(gone)?;
+        let detail = persist::load_detail(&self.0.dir, id).ok_or(gone)?;
+        compare::swap(&out, &other.path).map_err(|e| {
+            eprintln!("[job] keep another result: {e}");
+            "The files could not be exchanged. Nothing was changed.".to_string()
+        })?;
+        let mut kept = std::mem::replace(&mut other.detail, detail);
+        std::mem::swap(&mut f.row, &mut other.row);
+        kept.log.push(format!("Kept by hand: {}", f.row.line));
+        persist::save_detail(&self.0.dir, &kept);
+        j.touch(id);
+        Ok(())
+    }
+
+    /// "Report this" for one file ([`report`]). Reads the file; call off the main thread.
+    pub fn report(&self, id: FileId, camera: bool) -> Option<job_protocol::ReportText> {
+        let (path, row) = {
+            let j = self.lock();
+            let f = j.files.get(&id)?;
+            (f.path.clone(), f.row.clone())
+        };
+        let detail = self.detail(id)?;
+        Some(report::build(&path, &row, &detail, camera))
     }
 
     /// Runs a back-end action from the inspector ([`FileDetail::actions`]). Returns false
@@ -1936,6 +2120,23 @@ impl JobHandle {
                 f.row.status,
                 Status::Failed | Status::Partly | Status::Recovered | Status::NeedsClip
             );
+            if let Some(rate) = rates::parse(action) {
+                if !matches!(f.row.status, Status::Partly | Status::Recovered) {
+                    return false;
+                }
+                // The file made before stays: the new one gets the next free name.
+                f.frame_rate = Some(format!("{}/{}", rate.num, rate.den));
+                j.paused = false;
+                j.enqueue(&[id]);
+                if let Some(f) = j.files.get_mut(&id) {
+                    f.row.line = "Waiting to repair at the frame rate you chose".into();
+                }
+                j.touch(id);
+                j.save_dirty = true;
+                drop(j);
+                self.0.work.notify_all();
+                return true;
+            }
             match clip {
                 Some(c) if finished => {
                     f.forced_clip = Some(c.clone());
@@ -2153,6 +2354,7 @@ impl JobHandle {
         while self.busy() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
+        self.drop_others(None);
         self.flush();
     }
 
@@ -2221,6 +2423,8 @@ impl JobHandle {
                     job_camera: None,
                     use_anyway: Vec::new(),
                     forced_clip: None,
+                    frame_rate: None,
+                    others: Vec::new(),
                     read_tries: 0,
                 };
                 j.files.insert(i, rec);
@@ -2326,6 +2530,7 @@ fn save_bytes(j: &Job) -> Vec<u8> {
         next_id: j.next_id,
         files: j.files.values().collect(),
         auto_repair: j.auto_repair,
+        on_card: j.on_card,
     })
     .unwrap_or_default()
 }
@@ -2338,12 +2543,17 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     job.ran = saved.ran;
     job.next_id = saved.next_id;
     job.auto_repair = saved.auto_repair;
+    job.on_card = saved.on_card;
     job.auto_check = true;
     let mut again = Vec::new();
     let mut interrupted = 0;
     for mut f in saved.files {
         let id = f.row.id;
         f.row.progress = 0.0;
+        // Left by a crash: closing the app deletes them.
+        for o in f.others.drain(..) {
+            compare::delete(&o.path);
+        }
         match f.row.status {
             Status::Reading => job.diag_q.push_back(id),
             Status::Repairing | Status::Waiting => {
@@ -2367,17 +2577,20 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     if !again.is_empty() {
         job.paused = true;
         job.enqueue(&again);
-        job.notice = Some(format!(
-            "FootageFix closed before this job finished. {} {} will start again when you press \
-             Resume{}.",
-            again.len(),
-            if again.len() == 1 { "file" } else { "files" },
-            if interrupted > 0 {
-                format!(" ({interrupted} had started; their partial files were deleted)")
-            } else {
-                String::new()
-            }
-        ));
+        // Whole sentences, one message each, so each has one translation.
+        let mut notice = String::from("FootageFix closed before this job finished. ");
+        notice.push_str(&match again.len() {
+            1 => "1 file will start again when you press Resume.".to_string(),
+            n => format!("{n} files will start again when you press Resume."),
+        });
+        match interrupted {
+            0 => {}
+            1 => notice.push_str(" 1 had started; its partial file was deleted."),
+            n => notice.push_str(&format!(
+                " {n} had started; their partial files were deleted."
+            )),
+        }
+        job.notice = Some(notice);
     }
     job.snapshot = true;
     if saved.walked {
@@ -2464,6 +2677,8 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         copy_text: None,
         players: Vec::new(),
         repair: None,
+        nothing_recorded: false,
+        others: 0,
     }
 }
 
@@ -2551,6 +2766,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
     };
     detail.players = player_marks(&v.players);
     detail.repair = Some(v.repair.to_string());
+    detail.nothing_recorded = d.nothing_recorded;
     detail.headline = v.headline.clone();
     detail.explanation = v.explanation.clone();
     detail.format = v.format.clone();
@@ -2743,6 +2959,7 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
             .as_ref()
             .map(|e| format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
         timing: o.timing_note.clone(),
+        rate: o.rate.clone(),
         complete: o.complete,
         settings: o.settings.clone(),
         unassigned_bytes: o.unassigned_bytes,
@@ -2970,6 +3187,8 @@ mod tests {
             details: String::new(),
             use_anyway: Vec::new(),
             timing_note: None,
+            rate: None,
+            alternatives: Vec::new(),
             players: Vec::new(),
         };
         let mut d = blank_detail(&rec(1, Status::Partly));
@@ -3021,6 +3240,8 @@ mod tests {
             job_camera: None,
             use_anyway: Vec::new(),
             forced_clip: None,
+            frame_rate: None,
+            others: Vec::new(),
             read_tries: 0,
         }
     }
@@ -3070,6 +3291,7 @@ mod tests {
                 rec(3, Status::Reading),
             ],
             auto_repair: false,
+            on_card: false,
         };
         let mut j = Job::default();
         let rewalk = restore(&mut j, saved);
@@ -3134,6 +3356,8 @@ mod tests {
             details: String::new(),
             use_anyway,
             timing_note: None,
+            rate: None,
+            alternatives: Vec::new(),
             players: Vec::new(),
         }
     }
@@ -3241,6 +3465,7 @@ mod tests {
             summary: Vec::new(),
             error: None,
             timing: None,
+            rate: None,
             complete: Some(true),
             settings: None,
             unassigned_bytes: None,
@@ -3286,6 +3511,78 @@ mod tests {
         apply_outcome(&mut f, &o, &mut d);
         assert_eq!(f.row.status, Status::Recovered);
         assert!(f.use_anyway.is_empty());
+    }
+
+    /// Another method's result can take the place of the kept one: files, row and inspector change
+    /// places, and it can be changed back. The files are gone after the app closes.
+    #[test]
+    fn another_result_can_be_kept_and_is_deleted_at_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let media = dir.path().join("shoot");
+        let hidden = media.join(compare::DIR);
+        std::fs::create_dir_all(&hidden).unwrap();
+        let (out, alt) = (
+            media.join("A_repaired.mp4"),
+            hidden.join("A_repaired.remux.mp4"),
+        );
+        std::fs::write(&out, "first").unwrap();
+        std::fs::write(&alt, "second").unwrap();
+        let store = dir.path().join("job");
+        let mut f = rec(0, Status::Partly);
+        f.output = Some(out.clone());
+        f.row.seconds = Some(20.0);
+        let mut other = rec(0, Status::Recovered);
+        other.row.seconds = Some(21.0);
+        other.row.line = "Fully recovered".into();
+        let mut d = blank_detail(&f);
+        d.headline = "kept first".into();
+        persist::save_detail(&store, &d);
+        d.headline = "the other".into();
+        f.others = vec![compare::Other {
+            path: alt.clone(),
+            row: other.row,
+            detail: d,
+        }];
+        let mut j = Job::default();
+        j.files.insert(0, f);
+        let h = handle(j, store.clone());
+        assert_eq!(h.detail(0).unwrap().others, 1);
+        assert_eq!(h.result_path(0, 1), Some(alt.clone()));
+
+        assert!(h.keep_other(0, 2).is_err());
+        h.keep_other(0, 1).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"second");
+        let d = h.detail(0).unwrap();
+        assert_eq!((d.headline.as_str(), d.others), ("the other", 1));
+        assert_eq!(h.lock().files[&0].row.status, Status::Recovered);
+        assert_eq!(h.lock().files[&0].row.seconds, Some(21.0));
+        // And back.
+        h.keep_other(0, 1).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"first");
+        assert_eq!(h.detail(0).unwrap().headline, "kept first");
+
+        h.shutdown(Duration::ZERO);
+        assert!(!hidden.exists());
+        assert!(out.exists());
+    }
+
+    /// A chosen frame rate queues a repaired file again, is saved with the job, and is refused
+    /// for a file with no result.
+    #[test]
+    fn a_chosen_frame_rate_queues_the_file_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut j = Job::default();
+        j.files.insert(0, rec(0, Status::Recovered));
+        j.files.insert(1, rec(1, Status::Failed));
+        let h = handle(j, dir.path().to_path_buf());
+        assert!(!h.action(1, "frame_rate:25/1"));
+        assert!(!h.action(0, "frame_rate:0/1"));
+        assert!(h.action(0, "frame_rate:30000/1001"));
+        let j = h.lock();
+        assert_eq!(j.files[&0].row.status, Status::Waiting);
+        assert_eq!(j.files[&0].frame_rate.as_deref(), Some("30000/1001"));
+        let saved: persist::Saved = serde_json::from_slice(&save_bytes(&j)).unwrap();
+        assert_eq!(saved.files[0].frame_rate.as_deref(), Some("30000/1001"));
     }
 
     /// Pressing "Use this clip anyway" queues the file with the override; the choice is saved

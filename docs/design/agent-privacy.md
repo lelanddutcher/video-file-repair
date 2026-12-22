@@ -78,9 +78,18 @@ More rules that follow from this:
   request id that JSON-RPC requires.
 - **Crashes** are caught. The panic message, which can hold a path, is replaced by fixed text.
 - **Process list.** On macOS and Linux every user can read every process's arguments (`ps`). The
-  broker therefore hands ffmpeg neutral paths (links named by id in a private folder), and starts
-  itself again without the folder in its arguments (`start` becomes `serve`). Windows does not show
-  arguments to other standard users; real paths are used there.
+  broker therefore hands ffmpeg neutral paths (links named by id in a private folder). When a link
+  cannot be made, the step fails; the real path is never used instead. `start`, `names`, `log` and
+  `forget` start themselves again without the folder in their arguments; for a few milliseconds
+  before that, the command is visible as it was typed. Windows does not show arguments to other
+  standard users; real paths are used there.
+- **Scratch files.** To test a sound track, the engine writes it to a scratch file and gives that to
+  ffprobe; the Canon engine does the same with the first pictures. `/tmp` on Linux is open to every
+  user. So each run gets a new temporary folder that only the person can open, and the broker
+  refuses to work with an open one. The links are in it too. A run that is stopped with Ctrl-C
+  leaves the folder behind, still closed; the next `start`, or `forget`, deletes it.
+- **Socket folder.** It holds the socket and nothing else, because a container gets this folder and
+  its administrator can open everything in it.
 
 ## 5. Rule 2: numbers are coarse
 
@@ -116,9 +125,12 @@ and combine the answers. Three things prevent that:
    there is nothing to average away.
 2. **There is no "read" tool.** No tool takes a byte offset, a frame number or a time. The only
    request that varies what is measured is a repair attempt. Its settings are choices from short
-   lists, and the window to scan moves in steps of 5 % (`strict`: 10 %).
+   lists, and the window to scan moves in steps of 5 % (`strict`: 10 %). The result of a small
+   window is cut into fewer bands, one for each 5 % (10 %) of the file, so windows do not
+   sharpen the picture.
 3. **Attempts are counted.** Each file has a limit: 24 attempts (`strict`: 8). The person can raise
-   it (`--attempts`). A cancelled attempt counts too.
+   it (`--attempts`). A cancelled attempt counts too. The count is saved before the attempt
+   starts, so a restart or a crash does not give it back.
 
 So there is a hard ceiling. Each leaf has a known number of possible values, so each answer has
 a largest possible information content: the sum of log2 of those numbers. The ceiling for a file
@@ -127,9 +139,16 @@ is the facts, plus the clip checks, plus the limit times one attempt. The progra
 **1 KB for `standard` and 256 bytes for `strict`** (today: 815 and 222 bytes). One small thumbnail needs more than that, and most of
 those bits are spent on facts that say nothing about content.
 
-What stays open is **time**: how long an attempt takes depends on the file. The broker shows
-progress in steps of 5 % and reports an attempt as finished only at the next whole second (`strict`: 5 s).
-This reduces the channel. It does not close it.
+The ceiling is for one file in one session. These things start a new count, and only the person
+can do them: `forget`, another output folder, and a file that was changed, renamed or copied. An
+agent that keeps its notes can add the two counts together. A healthy clip lends its settings to
+the repairs of other files, so their results also say a little about those settings.
+
+What stays open is **time**, which the ceiling does not include: how long an attempt takes depends
+on the file. The broker reports an attempt as finished, and its progress (in steps of 5 %), only
+at the next whole second (`strict`: 5 s). No tool shows a result earlier. Reading a file, and the
+first `structure_map` and `find_clips` for it, happen once and are not delayed. This reduces the
+channel. It does not close it.
 
 ## 7. The tools
 
@@ -205,7 +224,8 @@ Outside this design:
 
 `<out>/.footagefix-agent/audit.jsonl` has one line for each message, in both directions, with
 the time and the exact text. All sending goes through one function, which writes the log first. If the log
-cannot be written, nothing is sent. `footagefix agent log <out>` prints it.
+cannot be written, or was deleted, nothing is sent. `footagefix agent log <out>` prints it.
+`forget` refuses while a broker runs, because that broker would go on without a log.
 
 ## 11. Data safety
 
@@ -213,6 +233,10 @@ cannot be written, nothing is sent. `footagefix agent log <out>` prints it.
 - Attempts are new files in the session folder. The three best per file are kept until one is accepted.
 - `accept` moves the attempt to `<out>/<same subfolder>/<name>_repaired.MP4`. If that name is taken by
   a file that this session did not write, the broker adds a number. It never replaces a file.
+- `reopen` and `reject` take an accepted result back. The broker compares size and time first: a
+  file that the person changed or put there stays where it is.
+- Links are not followed in the output folder, and the session folder may not be a link. So no
+  result can land among the originals.
 - The output folder may not be inside the input folder, nor the other way round.
 
 ## 12. For the app

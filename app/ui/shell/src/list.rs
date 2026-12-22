@@ -6,16 +6,18 @@
 //! Beside the scrollbar, a canvas marks problem rows (Failed, Partly, Needs clip, Unsupported,
 //! Repairing) along the whole list; a click or drag on it jumps there.
 
+use job_protocol::i18n::{message, tr};
 use job_protocol::{FileId, Status};
+use job_protocol::{t, tf};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::Derived;
 use crate::clipslot::ClipWell;
 use crate::icons::{self, icon};
 use crate::model::{self, GroupHead, HEAD_H, Item, SortKey, cycle_sort};
 use crate::store::Store;
-use crate::{Derived, tauri};
 
 const OVERSCAN: f64 = 8.0 * model::ROW_H;
 
@@ -75,12 +77,16 @@ pub fn List() -> impl IntoView {
                     Some(s) if s.key == k => Some(if s.ascending { "sc up" } else { "sc dn" }),
                     _ => None,
                 };
-                let cls = format!("h-{} {}", k.label().to_lowercase(), if k.right() { "r" } else { "" });
+                let cls = format!("h-{}", k.label().to_lowercase());
                 view! {
-                    <button class=cls class:on=on on:click=move |_| store.sort.update(|s| *s = cycle_sort(*s, k))>
-                        {k.label()}
-                        {move || dir().map(|c| view! { <svg class=format!("i {c}") viewBox="0 0 16 16" inner_html=icons::CHEV></svg> })}
-                    </button>
+                    <div class=cls role="columnheader" aria-sort=move || match dir() {
+                        Some("sc up") => "ascending",
+                        Some(_) => "descending",
+                        None => "none",
+                    }><button class:r=k.right() class:on=on on:click=move |_| store.sort.update(|s| *s = cycle_sort(*s, k))>
+                        {tr(k.label())}
+                        {move || dir().map(|c| view! { <svg class=format!("i {c}") viewBox="0 0 16 16" aria-hidden="true" inner_html=icons::CHEV></svg> })}
+                    </button></div>
                 }
             })
             .collect_view()
@@ -88,22 +94,23 @@ pub fn List() -> impl IntoView {
 
     view! {
         <div class="wall lv" tabindex="0" node_ref=store.wall
-            role="listbox" aria-label="Files" aria-multiselectable="true"
+            role="grid" aria-label=t!("Files") aria-multiselectable="true"
+            aria-rowcount=move || (d.layout.with(|l| l.items.len()) + 1).to_string()
             aria-activedescendant=move || store.selected.get().map(|id| format!("f{id}"))
             on:scroll=move |ev| {
                 let el = event_target::<web_sys::HtmlElement>(&ev);
                 store.scroll_top.set(el.scroll_top() as f64);
             }>
-            <div class="lh">{header}</div>
+            <div class="lh" role="row" aria-rowindex="1">{header}</div>
             <div class="vs" style=move || format!("height:{}px", d.layout.with(|l| l.total))>
                 <For
                     each=move || visible.get()
                     key=|(i, top, _, item)| (*i, *top as i64, item.key())
-                    children=move |(_, top, h, item)| {
+                    children=move |(i, top, h, item)| {
                         let style = format!("top:{top}px;height:{h}px");
                         match item {
-                            Item::Row(id) => view! { <div class="vi" style=style><Row id=id/></div> }.into_any(),
-                            Item::Group(g) => view! { <div class="vi" style=style><Group head=g/></div> }.into_any(),
+                            Item::Row(id) => view! { <div class="vi" style=style><Row id=id at=i/></div> }.into_any(),
+                            Item::Group(g) => view! { <div class="vi" style=style><Group head=g at=i/></div> }.into_any(),
                             Item::Band(_) | Item::Wall { .. } => ().into_any(),
                         }
                     }
@@ -115,7 +122,7 @@ pub fn List() -> impl IntoView {
 }
 
 #[component]
-fn Row(id: FileId) -> impl IntoView {
+fn Row(id: FileId, at: usize) -> impl IntoView {
     let store = expect_context::<Store>();
     let Some(row) = store.row(id) else {
         return ().into_any();
@@ -123,7 +130,7 @@ fn Row(id: FileId) -> impl IntoView {
     let d = expect_context::<Derived>();
     let sel = move || crate::is_chosen(store, id);
     view! {
-        <div class="lr" class:sel=sel id=format!("f{id}") role="option"
+        <div class="lr" class:sel=sel id=format!("f{id}") role="row" aria-rowindex=(at + 2).to_string()
             aria-selected=move || sel().to_string()
             aria-label=move || row.with(model::spoken)
             style=move || format!("--oc:{}", icons::status_color(row.with(|r| r.status)))
@@ -135,29 +142,25 @@ fn Row(id: FileId) -> impl IntoView {
                     store.selected.set(Some(id));
                 }
             }
-            on:dblclick=move |_| {
-                #[derive(serde::Serialize)]
-                struct A { id: FileId }
-                tauri::fire("open_file", A { id });
-            }>
+            on:dblclick=move |_| crate::player::open(store, id)>
             {move || row.with(|r| {
                 let (stem, ext) = model::split_name(&r.name);
                 let st = r.status;
                 let label = if st == Status::Repairing {
-                    format!("Repairing {}%", (r.progress * 100.0).round() as u32)
+                    tf!("Repairing {n}%", n = (r.progress * 100.0).round() as u32)
                 } else {
-                    st.label().to_string()
+                    tr(st.label()).to_string()
                 };
                 let spin = if icons::spins(st) { "spin" } else { "" };
                 let len = r.seconds.map(model::length_text).unwrap_or_else(|| "—".into());
-                let note = r.note.clone();
+                let note = r.note.as_deref().map(message);
                 view! {
-                    <span class="c-name"><b>{stem.to_string()}</b><i>{ext.to_string()}</i></span>
-                    <span class="c-fold" title=r.folder.clone()>{model::folder_tail(&r.folder).to_string()}</span>
-                    <span class="c-cam">{r.camera.clone()}</span>
-                    <span class="c-size">{model::size_text(r.size)}</span>
-                    <span class="c-len">{len}</span>
-                    <span class="c-st" title=r.line.clone()>
+                    <span class="c-name" role="gridcell"><b>{stem.to_string()}</b><i>{ext.to_string()}</i></span>
+                    <span class="c-fold" role="gridcell" title=r.folder.clone()>{model::folder_tail(&r.folder).to_string()}</span>
+                    <span class="c-cam" role="gridcell">{message(&r.camera)}</span>
+                    <span class="c-size" role="gridcell">{model::size_text(r.size)}</span>
+                    <span class="c-len" role="gridcell">{len}</span>
+                    <span class="c-st" role="gridcell" title=message(&r.line)>
                         {icon(icons::status_icon(st), spin)}<em class="pct">{label}</em>
                         {note.map(|n| view! { <span title=n>{icon(icons::INFO, "nt")}</span> })}
                     </span>
@@ -169,7 +172,7 @@ fn Row(id: FileId) -> impl IntoView {
 }
 
 #[component]
-pub(crate) fn Group(head: GroupHead) -> impl IntoView {
+pub(crate) fn Group(head: GroupHead, at: usize) -> impl IntoView {
     let store = expect_context::<Store>();
     let key = head.key.clone();
     let mix = head
@@ -189,13 +192,13 @@ pub(crate) fn Group(head: GroupHead) -> impl IntoView {
         .well
         .then(|| view! { <ClipWell camera=key.clone() waiting=head.needs_clip/> });
     view! {
-        <div class="gh v" style=format!("height:{}px", if head.well { model::GROUP_H + model::WELL_H } else { model::GROUP_H })>
-            <div class="gt" on:click=toggle>
-                <svg class="i chv" class:o=!head.collapsed viewBox="0 0 16 16" inner_html=icons::CHEV></svg>
-                <b>{head.key.clone()}</b><span class="c">{model::thousands(head.count)}</span>
-                <div class="mb">{mix}</div>
-            </div>
-            {well}
+        <div class="gh v" role="row" aria-rowindex=(at + 2).to_string() style=format!("height:{}px", if head.well { model::GROUP_H + model::WELL_H } else { model::GROUP_H })>
+            <div role="gridcell"><button class="gt" aria-expanded=(!head.collapsed).to_string() on:click=toggle>
+                <svg class="i chv" class:o=!head.collapsed viewBox="0 0 16 16" aria-hidden="true" inner_html=icons::CHEV></svg>
+                <b>{message(&head.key)}</b><span class="c">{model::thousands(head.count)}</span>
+                <span class="mb" aria-hidden="true">{mix}</span>
+            </button>
+            {well}</div>
         </div>
     }
 }
@@ -281,7 +284,8 @@ pub(crate) fn Minimap() -> impl IntoView {
         up.remove();
     });
     view! {
-        <div class="mm"
+        // The arrow keys, Page Up and Page Down do the same from the keyboard.
+        <div class="mm" aria-hidden="true"
             class:drag=move || drag.get().is_some() || store.thumb_demo.get() == Some("drag")
             class:hover=move || store.thumb_demo.get() == Some("hover")
             style=move || if shown() { "" } else { "display:none" }

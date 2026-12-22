@@ -211,6 +211,8 @@ pub struct Context {
     pub canon_index: std::sync::OnceLock<Arc<crate::repi::DatIndex>>,
     /// ffmpeg may be used (off with `--no-decode`).
     pub decode: bool,
+    /// [`FixOptions::frame_rate`].
+    pub frame_rate: Option<generic::FrameRate>,
 }
 
 impl Context {
@@ -293,6 +295,10 @@ pub struct FixOptions {
     pub reference: Option<ReferenceSource>,
     /// Keep losing candidates next to the output as `<stem>_repaired.<strategy>.MP4`.
     pub keep_candidates: bool,
+    /// Keep losing candidates that passed the gates in this folder (made when needed, on the
+    /// output's drive) so a person can compare them: [`FixReport::alternatives`]. The caller
+    /// deletes them. [`FixOptions::keep_candidates`] is not used then.
+    pub keep_dir: Option<PathBuf>,
     /// Run every applicable strategy even after a complete candidate.
     pub try_all: bool,
     /// Replace an existing output.
@@ -303,6 +309,10 @@ pub struct FixOptions {
     pub score: ScoreOptions,
     /// The unindexed-`mdat` scanner; `None` uses [`default_scanner`].
     pub scanner: Option<Arc<dyn UnindexedScanner>>,
+    /// The frame rate a person chose for a recording whose frame timing did not survive
+    /// ([`generic::FrameTiming::Constant`]). Only the frame scan uses it, and only when the
+    /// recording holds no record of its own.
+    pub frame_rate: Option<generic::FrameRate>,
 }
 
 /// The frame scanner for files without an index ([`crate::scan::Scanner`]).
@@ -345,6 +355,7 @@ pub fn planning_context(reference: Option<ReferenceSource>) -> Context {
         cancel: Arc::new(AtomicBool::new(false)),
         canon_index: Default::default(),
         decode: true,
+        frame_rate: None,
     }
 }
 
@@ -482,6 +493,7 @@ pub fn fix_with(
         cancel,
         canon_index: Default::default(),
         decode: opts.score.decode != DecodeMode::Off,
+        frame_rate: opts.frame_rate,
     };
     d.strategies = plan(&d, &ctx, strategies);
     events(&PipelineEvent::Diagnosed {
@@ -700,7 +712,7 @@ fn run(
     let winner = pick_winner(&scored);
     let mut kept = Vec::new();
     let mut output_path = None;
-    for (i, (c, _)) in scored.iter().enumerate() {
+    for (i, (c, score)) in scored.iter().enumerate() {
         if Some(i) == winner {
             if opts.overwrite && output.exists() {
                 let _ = std::fs::remove_file(output);
@@ -713,6 +725,21 @@ fn run(
                 strategy: c.strategy,
                 output: output.to_path_buf(),
             });
+        } else if let Some(dir) = &opts.keep_dir {
+            let alt = alternative_path(
+                &dir.join(output.file_name().unwrap_or_default()),
+                c.strategy,
+            );
+            let moved = score.passed_gates
+                && winner.is_some()
+                && !alt.exists()
+                && std::fs::create_dir_all(dir).is_ok()
+                && std::fs::rename(&c.path, &alt).is_ok();
+            if moved {
+                kept.push((c.strategy, alt));
+            } else {
+                let _ = std::fs::remove_file(&c.path);
+            }
         } else if opts.keep_candidates {
             let alt = alternative_path(output, c.strategy);
             if std::fs::rename(&c.path, &alt).is_ok() {
@@ -731,12 +758,28 @@ fn run(
             a.kept = output_path.clone();
         }
     }
-    Ok(FixReport::from_run(
-        d.clone(),
-        attempts,
-        winner.map(|w| &scored[w]),
-        output_path,
-    ))
+    // Each kept candidate, told as if it had won.
+    let mut alternatives = Vec::new();
+    if opts.keep_dir.is_some() {
+        for s in &scored {
+            let Some((_, path)) = kept.iter().find(|(k, _)| *k == s.0.strategy) else {
+                continue;
+            };
+            let mut told = attempts.clone();
+            for a in &mut told {
+                a.winner = a.strategy == s.0.strategy;
+            }
+            alternatives.push(FixReport::from_run(
+                d.clone(),
+                told,
+                Some(s),
+                Some(path.clone()),
+            ));
+        }
+    }
+    let mut r = FixReport::from_run(d.clone(), attempts, winner.map(|w| &scored[w]), output_path);
+    r.alternatives = alternatives;
+    Ok(r)
 }
 
 fn cleanup(scored: &[(Candidate, Score)]) {

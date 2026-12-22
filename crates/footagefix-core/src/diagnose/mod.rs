@@ -1386,7 +1386,7 @@ fn contents_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
         return (f.repairable && f.complete).then(|| Verdict {
             kind: K::Healthy,
             message: format!(
-                "{name} is {} {what}. Every packet is there and in order. Its picture was not \
+                "{name} is {} {what} whose packets are in order. Its picture was not \
                  decoded, because no FFmpeg was found or it was not asked for.",
                 article(what)
             ),
@@ -1397,15 +1397,16 @@ fn contents_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
             why: WhyUnknown::Uncertain,
         } if f.repairable => end(
             format!(
-                "{name} is {} {what}. Its packets are in order, but FFmpeg prints errors when it \
-                 decodes the start or the end: the data may be damaged.",
+                "{name} is {} {what} whose packets are in order. FFmpeg still prints errors when \
+                 it decodes the start or the end: the data may be damaged.",
                 article(what)
             ),
             K::DamagedData,
         ),
         Plays::No { reason } if reason.is_damage() => end(
             format!(
-                "{name} is {} {what}. Its packets are in order, but its start does not decode.",
+                "{name} is {} {what} whose packets are in order. Its start does not decode: the \
+                 data is damaged.",
                 article(what)
             ),
             K::DamagedData,
@@ -1416,8 +1417,8 @@ fn contents_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
             (early || glitch).then_some(())?;
             end(
                 format!(
-                    "{name} is {} {what}. Its start decodes, but its end does not decode \
-                     cleanly: the file may be cut short.",
+                    "{name} is {} {what} whose packets are in order. Its start decodes, but its \
+                     end does not decode cleanly: the file may be cut short.",
                     article(what)
                 ),
                 if early { K::Truncated } else { K::DamagedData },

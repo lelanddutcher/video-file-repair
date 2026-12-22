@@ -7,6 +7,9 @@
 #[path = "../../footagefix-core/tests/common/mod.rs"]
 mod common;
 
+#[path = "agent_attack/mod.rs"]
+mod attack;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};

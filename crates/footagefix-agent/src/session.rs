@@ -73,6 +73,9 @@ pub enum Decision {
         attempt: Id,
         /// Relative to the output folder.
         output: PathText,
+        /// Size and time of the file when it was accepted: a file that differs is the person's.
+        #[serde(default)]
+        stamp: Option<(u64, u64)>,
     },
     Rejected {
         reason: String,
@@ -208,6 +211,9 @@ pub struct Session {
     pub key: String,
     /// The name of the folder that holds the socket and the neutral links.
     pub link_name: String,
+    /// The private folder of the last run: links and scratch files.
+    #[serde(default)]
+    pub private_dir: Option<PathText>,
     /// Port of the TCP listener, once one was used.
     pub port: Option<u16>,
     /// The group id of each settings key ([`crate::facts::group_key`]).
@@ -277,7 +283,7 @@ pub(crate) fn settle(out: &Path, roots: Vec<Root>) -> Result<(PathBuf, Vec<Root>
             .path()
             .canonicalize()
             .map_err(|e| OpenError::Io("cannot open the input folder", e))?;
-        if p.starts_with(&full) || (p.is_dir() && full.starts_with(&p)) {
+        if inside(&p, &full) || (p.is_dir() && inside(&full, &p)) {
             return Err(OpenError::Folders(
                 "the output folder and the input folder must not contain each other",
             ));
@@ -287,8 +293,33 @@ pub(crate) fn settle(out: &Path, roots: Vec<Root>) -> Result<(PathBuf, Vec<Root>
     Ok((full, inputs))
 }
 
+/// Whether `p` is `folder` or lies in it, also when one folder has two paths (a second mount, or
+/// `/System/Volumes/Data` on macOS). The end of `p` may not exist yet.
+fn inside(p: &Path, folder: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+        let f = id(folder);
+        if f.is_some() && p.ancestors().any(|a| id(a) == f) {
+            return true;
+        }
+    }
+    p.starts_with(folder)
+}
+
+/// Size and modification time in nanoseconds.
+pub(crate) fn stamp(m: &std::fs::Metadata) -> (u64, u64) {
+    let t = m.modified().ok();
+    let t = t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    (m.len(), t.map_or(0, |d| d.as_nanos() as u64))
+}
+
 /// Makes `dir` so that only this user can enter it.
 pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
+    if dir.is_symlink() {
+        return Err(io::Error::other("it is a link to another place"));
+    }
     std::fs::create_dir_all(dir)?;
     set_mode(dir, 0o700)
 }
@@ -334,6 +365,7 @@ impl Session {
                 roots: Vec::new(),
                 key: random_hex(),
                 link_name: format!("footagefix-agent-{}", &random_hex()[..10]),
+                private_dir: None,
                 port: None,
                 groups: BTreeMap::new(),
                 files: BTreeMap::new(),
@@ -444,15 +476,14 @@ impl Session {
                 let Ok(meta) = std::fs::metadata(&p) else {
                     continue;
                 };
-                let size = meta.len();
-                let modified = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos() as u64);
+                let (size, modified) = stamp(&meta);
                 if let Some(id) = seen.get(&p) {
                     if let Some(f) = self.files.get_mut(id) {
-                        if (f.size, f.modified) != (size, modified) {
+                        // A file that could not be read is tried again.
+                        let unread = |c: &Checked| c.word("verdict") == Some("unreadable");
+                        if (f.size, f.modified) != (size, modified)
+                            || f.facts.as_ref().is_some_and(unread)
+                        {
                             (f.size, f.modified) = (size, modified);
                             (f.facts, f.map, f.clips) = (None, None, None);
                             f.lends = false;

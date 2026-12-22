@@ -46,6 +46,8 @@ pub struct Saved {
     /// old manual behaviour.
     #[serde(default)]
     pub auto_repair: bool,
+    #[serde(default)]
+    pub on_card: bool,
 }
 
 /// [`Saved`] with borrowed parts, so a save does not copy the job.
@@ -60,6 +62,7 @@ pub struct SavedRef<'a> {
     pub next_id: FileId,
     pub files: Vec<&'a FileRec>,
     pub auto_repair: bool,
+    pub on_card: bool,
 }
 
 /// Writes `bytes` to `file` through a temporary file and a rename.

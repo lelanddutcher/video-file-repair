@@ -15,11 +15,13 @@
 //! [`model`] holds the logic with no web code (filter, sort, layout, formats); [`store`] holds
 //! the signals; [`tauri`] is the bridge to Rust commands.
 
+pub(crate) mod advice;
 mod band;
 mod bulk;
 mod clipslot;
 pub mod config;
 pub(crate) mod dev;
+pub(crate) mod dialog;
 mod empty;
 mod footer;
 mod header;
@@ -29,9 +31,12 @@ mod inspector;
 mod list;
 pub mod menu;
 pub mod model;
+pub(crate) mod player;
 mod progress;
 mod rail;
+pub(crate) mod rate;
 mod repaint;
+pub(crate) mod report;
 mod settings;
 pub mod store;
 mod strips;
@@ -41,7 +46,9 @@ pub mod tour;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use job_protocol::i18n::{self, Lang, LangChoice};
 use job_protocol::{FileId, JobEvent, Phase, Status};
+use job_protocol::{t, tf, tn};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -105,6 +112,40 @@ fn system_theme() -> Theme {
     if dark { Theme::Dark } else { Theme::Light }
 }
 
+/// The languages the web view reports, most wanted first.
+fn system_languages() -> Vec<String> {
+    web_sys::window()
+        .map(|w| w.navigator().languages())
+        .map(|l| l.iter().filter_map(|v| v.as_string()).collect())
+        .unwrap_or_default()
+}
+
+/// Draws the page in another language. The choice is kept so that the first frame of the next
+/// start, before the back-end answers, is already in it.
+pub fn set_language(store: Store, l: Lang) {
+    use_language(l);
+    store.lang.set(l);
+}
+
+fn use_language(l: Lang) {
+    i18n::set(l);
+    let Some(w) = web_sys::window() else { return };
+    if let Some(el) = w.document().and_then(|d| d.document_element()) {
+        let _ = el.set_attribute("lang", l.code());
+    }
+    if let Ok(Some(s)) = w.local_storage() {
+        let _ = s.set_item("lang", l.code());
+    }
+}
+
+fn first_language() -> Lang {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item("lang").ok().flatten())
+        .and_then(|c| Lang::from_locale(&c))
+        .unwrap_or_else(|| LangChoice::System.resolve(system_languages()))
+}
+
 /// Sets `data-theme` on `<html>`; the CSS tokens follow it.
 pub fn apply_theme(t: Theme) {
     if let Some(el) = web_sys::window()
@@ -123,10 +164,26 @@ pub fn save_theme(t: Theme) {
 
 #[component]
 fn Shell(config: AppConfig) -> impl IntoView {
+    use_language(first_language());
     let store = Store::new(stored_theme().unwrap_or_else(system_theme));
     provide_context(store);
     provide_context(config.clone());
     Effect::new(move |_| apply_theme(store.theme.get()));
+    // The language: the person's choice, else the computer's, as the back-end sees it (a web
+    // view inside an app may report the app's language instead).
+    Effect::new(move |_| {
+        if !store.loaded.get() {
+            return;
+        }
+        let (choice, system) = store.job.with(|j| (j.settings.language, j.system_language));
+        let l = match (choice, system) {
+            (LangChoice::System, Some(l)) => l,
+            _ => choice.resolve(system_languages()),
+        };
+        if l != store.lang.get_untracked() {
+            set_language(store, l);
+        }
+    });
 
     // Camera groups whose clip slot shows although no file strictly needs a clip: a clip would
     // help and the search found one, is looking, or one is in use.
@@ -268,7 +325,10 @@ fn Shell(config: AppConfig) -> impl IntoView {
     let empty = Memo::new(move |_| store.phase() == Phase::Empty);
     let single =
         Memo::new(move |_| store.ids.with(|i| i.len() == 1) && store.phase() != Phase::Scanning);
-    view! {
+    // A new language draws the whole page again: every text is looked up as it is drawn.
+    let page = move || {
+        store.lang.track();
+        view! {
         <div class="app" class:dropzone-on=move || store.dragging.get() && store.drop_target.get().is_none()>
             <header::TitleBar mac=mac/>
             {move || {
@@ -279,9 +339,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
                 } else {
                     view! {
                         <section class="hdr"><header::Header/></section>
-                        <div class="main">
+                        <main class="main">
                             <Show when=move || !store.rail_hidden.get()>
-                                <aside class="rail"><rail::Rail/></aside>
+                                <aside class="rail" aria-label=t!("Cameras and folders")><rail::Rail/></aside>
                             </Show>
                             <div class="wallwrap">
                                 <Show
@@ -294,25 +354,33 @@ fn Shell(config: AppConfig) -> impl IntoView {
                                 <bulk::Bulk/>
                             </div>
                             <Show when=move || store.selected.get().is_some()>
-                                <aside class="insp" aria-label="File details"><inspector::Inspector/></aside>
+                                <aside class="insp" aria-label=t!("File details")><inspector::Inspector/></aside>
                             </Show>
-                        </div>
+                        </main>
                         <footer class="foot"><footer::Footer/></footer>
                     }.into_any()
                 }
             }}
             <progress::Bar/>
             {move || store.flash.get().map(|(text, ok)| view! {
-                <div class="toast" class:bad=!ok role="status">{text}</div>
+                // Spoken through the live region below: one that is there before its text.
+                <div class="toast" class:bad=!ok aria-hidden="true">{text}</div>
             })}
             <tour::Tour/>
             <Show when=move || store.settings_open.get()>
                 <settings::Sheet/>
             </Show>
+            {move || store.playing.get().map(|id| view! { <player::Sheet id=id/> })}
+            {move || store.report.get().map(|id| view! { <report::Sheet id=id/> })}
+            <Show when=move || store.advice_open.get()>
+                <advice::Sheet/>
+            </Show>
             // What screen readers hear: the selected file, and the job's milestones.
             <div class="sr-only" aria-live="polite" aria-atomic="true">{move || store.live.get()}</div>
         </div>
-    }
+        }
+    };
+    view! { {page} }
 }
 
 /// A click on a row: plain selects one file (a second click closes it); ⌘-click (Ctrl-click)
@@ -380,7 +448,15 @@ pub fn is_unknown(camera: &str) -> bool {
 /// + and − zoom, , settings.
 fn keyboard(store: Store, layout: Memo<Layout>) {
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
+        // An open window has the keyboard for itself (`dialog.rs`).
+        if dialog::open() {
+            return;
+        }
         let key = ev.key();
+        let on = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let on_tag = on.as_ref().map(|e| e.tag_name()).unwrap_or_default();
         let typing = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
@@ -453,11 +529,28 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             } else if store.picked.with_untracked(|p| !p.is_empty()) {
                 store.picked.set(BTreeSet::new());
             } else {
-                store.selected.set(None);
+                close_details(store);
             }
             return;
         }
-        if typing {
+        // A list or a slider uses the arrow keys itself; a button, a tab or a link uses Space and
+        // Enter, and the details scroll with the arrow keys.
+        let press = matches!(key.as_str(), " " | "Enter");
+        if typing
+            || on_tag == "SELECT"
+            || (press && matches!(on_tag.as_str(), "BUTTON" | "SUMMARY" | "A"))
+            || on
+                .as_ref()
+                .is_some_and(|e| e.closest(".insp").ok().flatten().is_some())
+        {
+            return;
+        }
+        if key == "Enter" {
+            // From the files to the selected file's details.
+            if store.selected.get_untracked().is_some() {
+                ev.prevent_default();
+                dialog::focus_soon(".insp [role=tab][aria-selected=true]");
+            }
             return;
         }
         let rows = layout.with_untracked(|l| l.rows.clone());
@@ -473,18 +566,10 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
         // On the wall ←/→ move one file and ↑/↓ one line of the wall.
         let step = if m.cols > 1 { m.cols } else { 1 };
         if key == " " {
-            // Space: play the selected file (a repaired or healthy one) in the system player.
-            if let Some(id) = store.selected.get_untracked()
-                && store
-                    .row(id)
-                    .is_some_and(|r| r.with_untracked(|r| thumbs::eligible(r.status)))
-            {
+            // Space: play the selected file (a repaired or healthy one).
+            if let Some(id) = store.selected.get_untracked() {
                 ev.prevent_default();
-                #[derive(serde::Serialize)]
-                struct Id {
-                    id: FileId,
-                }
-                tauri::fire("open_file", Id { id });
+                player::open(store, id);
             }
             return;
         }
@@ -506,6 +591,17 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
     std::mem::forget(handle);
 }
 
+/// Closes the details; the keyboard goes back to the files.
+pub(crate) fn close_details(store: Store) {
+    let inside = web_sys::window()
+        .and_then(|w| w.document()?.active_element())
+        .is_some_and(|e| e.closest(".insp,.band").ok().flatten().is_some());
+    store.selected.set(None);
+    if inside && let Some(w) = store.wall.get_untracked() {
+        let _ = w.focus();
+    }
+}
+
 /// Tells screen readers what changed: the selected file, and the job when it starts, pauses
 /// and ends.
 fn announce(store: Store) {
@@ -521,15 +617,10 @@ fn announce(store: Store) {
         let now = store.job.with(|j| (j.phase, j.repair.paused));
         if prev.is_some_and(|p| p != now) {
             let text = match now {
-                (Phase::Repairing, true) => "Repairs paused".to_string(),
-                (Phase::Repairing, false) => "Repairing".to_string(),
-                (Phase::Done, _) => store.job.with_untracked(|j| {
-                    format!(
-                        "Repairs finished: {} of {} files",
-                        j.repair.done, j.repair.total
-                    )
-                }),
-                (Phase::Ready, _) => "Ready to repair".to_string(),
+                (Phase::Repairing, true) => t!("Repairs paused").to_string(),
+                (Phase::Repairing, false) => t!("Repairing").to_string(),
+                (Phase::Done, _) => finished(store),
+                (Phase::Ready, _) => t!("Ready to repair").to_string(),
                 _ => String::new(),
             };
             if !text.is_empty() {
@@ -538,6 +629,59 @@ fn announce(store: Store) {
         }
         now
     });
+    // Progress, at each tenth: often enough to know it goes on, seldom enough to work beside it.
+    let tenth = Memo::new(move |_| {
+        store.job.with(|j| {
+            (j.phase == Phase::Repairing && !j.repair.paused)
+                .then(|| (j.repair.fraction * 10.0).floor() as u32)
+        })
+    });
+    Effect::new(move |prev: Option<Option<u32>>| {
+        let now = tenth.get();
+        if let (Some(Some(a)), Some(b)) = (prev, now)
+            && b > a
+            && b < 10
+        {
+            let (done, total) = store
+                .job
+                .with_untracked(|j| (j.repair.done, j.repair.total));
+            store.live.set(tf!(
+                "Repairing, {n} percent, {done} of {total} files",
+                n = b * 10,
+                done = done,
+                total = total
+            ));
+        }
+        now
+    });
+}
+
+/// "Repairs finished: 3 recovered, 1 partly recovered, 1 could not be repaired". A job of one file
+/// says that file's result.
+fn finished(store: Store) -> String {
+    let rows: Vec<_> = store.with_rows(|rows| rows.collect());
+    if let [one] = rows.as_slice() {
+        return model::spoken(one);
+    }
+    let count = |s: Status| rows.iter().filter(|r| r.status == s).count();
+    let mut parts = Vec::new();
+    let n = count(Status::Recovered);
+    if n > 0 {
+        parts.push(tn!(n, "{n} recovered", "{n} recovered"));
+    }
+    let n = count(Status::Partly);
+    if n > 0 {
+        parts.push(tn!(n, "{n} partly recovered", "{n} partly recovered"));
+    }
+    let n = count(Status::Failed);
+    if n > 0 {
+        parts.push(tn!(
+            n,
+            "{n} could not be repaired",
+            "{n} could not be repaired"
+        ));
+    }
+    tf!("Repairs finished: {results}", results = parts.join(", "))
 }
 
 /// Selects a row and scrolls it into view.

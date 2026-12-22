@@ -169,6 +169,8 @@ mod tests {
             job_camera: None,
             use_anyway: Vec::new(),
             forced_clip: None,
+            frame_rate: None,
+            others: Vec::new(),
             read_tries: 0,
         }
     }
