@@ -147,11 +147,15 @@ footagefix fix broken.MP4 --reference-dir ./card     # search a folder for a mat
 footagefix fix ./card --out-dir ./repaired           # every video in a folder
 footagefix fix A001.DAT                              # Canon .DAT: clips next to it, then built-in settings
 footagefix scan card.img -o recovered --repair       # lost recordings on a card image
+footagefix agent start ./clips --out ./repaired      # let an AI agent repair them without seeing them
 ```
 
 Run `footagefix --help` or `footagefix <command> --help` for every option. Add `--json` for
 machine-readable output, `--keep-candidates` to keep every method's result, `--try-all` to run
 every method even after one recovered everything.
+
+**AI agents.** In [agent mode](docs/user/agent.md), an AI agent repairs a folder of videos through
+MCP tools. It sees random ids and rounded numbers, never a name, a path, a picture or a sound.
 
 **App.** The desktop app (macOS and Windows): drop the broken video (or a folder of them) and
 press **Repair**. The app says what is wrong in plain words, asks for a healthy clip from the
@@ -266,7 +270,8 @@ FootageFix grew out of **DATfix**
 ([github.com/lelanddutcher/dat-file-repair](https://github.com/lelanddutcher/dat-file-repair)),
 a free tool that repairs Canon `.DAT` files. DATfix's engine, Canon format research, card
 scanner and desktop app are the base of this project, and its Canon support lives on here as
-the `canon_repi` strategy. [untrunc](https://github.com/anthwlock/untrunc) (GPL-2.0) showed
+the `canon_repi` strategy. Both apps share one Canon engine, the `canon-dat` crate in the DATfix
+repository. [untrunc](https://github.com/anthwlock/untrunc) (GPL-2.0) showed
 that an index can be rebuilt from a healthy clip, and first documented Canon's `repi` layout.
 FootageFix learned the format from that work; it contains no untrunc code. Its implementation
 is independent and verified on real files.

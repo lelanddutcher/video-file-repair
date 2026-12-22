@@ -6,12 +6,53 @@
 //! - [`wire`] is the only way to build an answer. Its leaves are listed words, rounded whole
 //!   numbers, yes/no and random ids. There is no leaf for text made at run time.
 //! - [`precision`] rounds the numbers, coarser at [`Level::Strict`].
-//! - [`facts`] turns the engine's diagnosis into such an answer.
+//! - [`facts`] turns the engine's diagnosis into such an answer; `attempt` does it for a repair.
+//! - [`Broker`] holds the real paths and does the work. It answers over the Model Context
+//!   Protocol, on standard input and output or on a local socket.
+//!
+//! An app uses it like this:
+//!
+//! ```no_run
+//! # use footagefix_agent::{Broker, Config, Level, Rules};
+//! let broker = Broker::open(Config {
+//!     inputs: vec!["/films/broken".into()],
+//!     healthy: vec![],
+//!     out: "/films/repaired".into(),
+//!     level: Level::Standard,
+//!     attempts: None,
+//! })?;
+//! broker.on_audit(Box::new(|entry| { /* show it to the person */ }));
+//! let ticket = broker.listen_tcp(0, Rules::default(), std::sync::Arc::new(|protection, refused| {}))?;
+//! // Show `ticket` and `broker.names()` to the person.
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
+mod attempt;
+pub mod audit;
+mod broker;
 pub mod facts;
+mod links;
+mod mcp;
 pub mod precision;
+pub mod protect;
+mod quality;
 pub mod schema;
+pub mod session;
+mod tools;
+mod transport;
 pub mod vocab;
 pub mod wire;
 
+pub use broker::{Broker, Config, MAX_ATTEMPTS, Named, names_of};
+pub use links::BASE_ENV;
 pub use precision::Level;
+pub use transport::{Address, News, Rules, Ticket, relay};
+
+/// Deletes a session: the names, the log, the results that were not accepted. Accepted files
+/// stay.
+pub fn forget(out: &std::path::Path) -> std::io::Result<()> {
+    if let Ok(s) = session::Session::load(out) {
+        links::Links::of(&s).remove();
+    }
+    std::fs::remove_dir_all(session::Session::folder_in(out))
+}
