@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>iPhone Video Will Not Open? How to Repair the MOV</title>
+<meta name="description" content="An iPhone MOV that will not play: find out if it is broken or only needs another player, then rebuild a cut-off file for free on your computer.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/iphone-video-will-not-open/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="iPhone video will not open: how to repair it">
+<meta property="og:description" content="An iPhone MOV that will not play: find out if it is broken or only needs another player, then rebuild a cut-off file for free on your computer.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/iphone-video-will-not-open/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>iPhone video will not open: how to repair it</h1>
+  <p class="lead">An iPhone video that will not open can be a healthy file that your computer cannot play, or a file that was cut off. Check that first. Only a cut-off file needs a repair.</p>
+</section>
+
+<section>
+  <h2>Check that the file is really broken</h2>
+  <ol class="steps">
+    <li><strong>Play the video on the iPhone.</strong> If it plays there, the original is fine and the copy is the problem. Copy it again, by cable if you can.</li>
+    <li><strong>Try another player, such as VLC.</strong> iPhones record in HEVC by default. Older computers may not play it. Apple explains this in <a href="https://support.apple.com/en-us/116944">its HEVC article</a>.</li>
+    <li><strong>Look in Recently Deleted.</strong> In Photos, deleted videos stay there for up to 30 days. See <a href="https://support.apple.com/en-us/124460">Apple's steps</a>.</li>
+    <li><strong>Check the file size.</strong> If the copy is much smaller than the original, the transfer stopped early.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>Repair the file with FootageFix</h2>
+  <ol class="steps">
+    <li><strong>Get one healthy clip.</strong> Use a clip that plays, from the same iPhone or iPad, with the same resolution, frame rate and codec. If you have none, record 10 to 20 seconds with the same settings on a different card.</li>
+    <li><strong>Drop the broken file into FootageFix.</strong> It says what is wrong, and asks for the healthy clip if it needs one.</li>
+    <li><strong>Press Repair, then watch the result.</strong> FootageFix writes a new file and lists anything that was lost. The original file is not changed.</li>
+  </ol>
+  <p>For an iPhone, the healthy clip matters. Record it in the same app, with the same format, resolution and frame rate, and with HDR and Apple ProRes set the same way.</p>
+  <div class="cta">
+    <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
+    <p id="dl-note" class="note">Free and open source, for Mac and Windows. Nothing is uploaded. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md">User guide</a>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>What you can expect</h2>
+  <p>We damaged 37 healthy Apple clips on purpose. All video frames came back in 84 % of cases without a healthy clip and 86 % with one. The share that decoded without an error went from 49 % to 84 % with the clip. We have not yet had a real broken iPhone file from the Camera app to test. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/testing/cutoff-results.md">See the test</a>.</p>
+</section>
+
+<section>
+  <h2>What cannot be recovered</h2>
+  <ul class="steps">
+    <li>A video that the iPhone never saved. If it is not in Photos or in the app that recorded it, there is no file to repair.</li>
+    <li>Anything the camera had not written to the card when it stopped. That is usually the last moment of the recording.</li>
+    <li>Apple's spatial audio track, in a file without an index. The video and the other sound tracks are still rebuilt.</li>
+  </ul>
+  <p>If the repair fails, <a href="https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml">offer the file as a sample</a>. The form is public, so describe the file there and do not attach it. We then agree a private way to send it.</p>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics. The download button asks GitHub&#39;s public API for the newest release.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>

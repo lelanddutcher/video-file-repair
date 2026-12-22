@@ -130,7 +130,7 @@
 <body>
 <header class="top">
   <a class="brand" href="./"><img src="site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
-  <nav><a href="#formats">Formats</a> <a href="#faq">FAQ</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+  <nav><a href="#problems">Problems</a> <a href="#formats">Formats</a> <a href="#faq">FAQ</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
 </header>
 
 <main>
@@ -149,6 +149,22 @@
   <h2>What breaks in a corrupted MP4 file</h2>
   <p>A camera writes video in two parts. The media (the frames and the audio) is written while it records. The index, called the <code>moov</code> atom, says where every frame starts, how long it is and which frames are keyframes. The camera writes it when recording stops. If the recording is cut off, the index is missing or incomplete.</p>
   <p>FootageFix rebuilds the index and writes a new file. It copies the video and audio bytes unchanged, so there is no quality loss. It runs on your computer and never changes the original file.</p>
+</section>
+
+<section id="problems">
+  <h2>Find your problem</h2>
+  <ul class="steps">
+    <li><a href="moov-atom-not-found/">"moov atom not found" from ffmpeg or a player</a></li>
+    <li><a href="camera-battery-died-while-recording/">The camera battery died while recording</a></li>
+    <li><a href="gopro-file-will-not-open/">A GoPro file will not open</a></li>
+    <li><a href="dji-video-will-not-open/">A DJI drone or Osmo video will not open</a></li>
+    <li><a href="iphone-video-will-not-open/">An iPhone or iPad video will not open</a></li>
+    <li><a href="android-video-will-not-open/">An Android phone video will not open</a></li>
+    <li><a href="sony-video-will-not-open/">A Sony camera video will not open</a></li>
+    <li><a href="obs-recording-will-not-open/">An OBS or screen recording was never finished</a></li>
+    <li><a href="0-byte-video-file/">The video file is 0 bytes, or missing</a></li>
+    <li><a href="memory-card-pulled-while-recording/">The memory card was pulled out while recording</a></li>
+  </ul>
 </section>
 
 <section id="moov">
