@@ -1,0 +1,43 @@
+name: A repair that failed or is not right
+description: FootageFix could not repair a video, got only part of it back, or the result does not play as it should.
+title: "[repair] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Your report helps FootageFix repair more files.
+        Keep your original file unchanged until the issue is closed. This page is public: do not
+        attach video files here, and do not write names or places you want to keep private.
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: In the app, click "Report this…" at the file and paste the text here. On the command line, paste the output of `footagefix diagnose --private <file>`. Neither has file names, dates, places or serial numbers in it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: How the recording was cut off or damaged (battery died, card removed, app crashed, copy stopped), and what is wrong with the repaired video, if there is one.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Camera, phone, drone or app
+      placeholder: "Sony FX3, DJI Mini 4 Pro, iPhone 15 Pro, OBS 30"
+  - type: dropdown
+    id: sample
+    attributes:
+      label: Can you share a sample?
+      description: We will agree a private way to send it, and use it only to test FootageFix.
+      options:
+        - Yes, the broken file and a healthy clip from the same camera
+        - Yes, but only the broken file
+        - Yes, but only a healthy clip
+        - No
+    validations:
+      required: true

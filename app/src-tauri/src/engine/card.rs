@@ -1228,6 +1228,7 @@ mod tests {
 
     #[test]
     fn names_are_safe_and_unique() {
+        footagefix_core::init();
         assert_eq!(
             safe_stem("/XFVC/A_0001C809H010203_1422235Q_ABC04.DAT").as_deref(),
             Some("A_0001C809H010203_1422235Q_ABC04")
@@ -1277,6 +1278,7 @@ mod tests {
 
     #[test]
     fn copies_keep_the_card_name_and_share_it_like_the_cli() {
+        footagefix_core::init();
         let report = ScanReport {
             size: 0,
             is_device: false,
