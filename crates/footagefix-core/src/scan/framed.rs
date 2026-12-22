@@ -605,6 +605,15 @@ impl VideoWalker {
         }
     }
 
+    /// Whether a frame of `len` bytes is like the ones seen so far. Self-delimiting frames say
+    /// how long they are in a way that chance does not imitate.
+    pub fn usual(&self, len: u64) -> bool {
+        match self {
+            VideoWalker::Nal(v) => v.usual(len),
+            VideoWalker::Framed(_) => true,
+        }
+    }
+
     pub fn zero_pad(&self, w: &mut Window, pos: u64, limit: u64) -> io::Result<Option<u64>> {
         match self {
             VideoWalker::Nal(v) => v.zero_pad(w, pos, limit),

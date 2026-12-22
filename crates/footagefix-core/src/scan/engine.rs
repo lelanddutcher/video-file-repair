@@ -1517,7 +1517,23 @@ impl<'a, 'p> Engine<'a, 'p> {
                     .count()
                     == 1;
                 let p = mk(start, end, verified, then);
-                if verified && single {
+                // A chunk of a length the reference knows, with a frame right after it, is no
+                // accident. The start found by looking at every byte can be one.
+                let mut known = None;
+                if ending == Ending::Video && single {
+                    for (i, q) in out.iter().enumerate() {
+                        if self.video_ok(q.end, true)? {
+                            known = Some(i);
+                            break;
+                        }
+                    }
+                }
+                if let Some(i) = known {
+                    let mut q = out.remove(i);
+                    q.verified = true;
+                    out.insert(0, q);
+                    out.push(p);
+                } else if verified && single {
                     out.insert(0, p);
                 } else {
                     out.push(p);
@@ -1737,11 +1753,15 @@ impl<'a, 'p> Engine<'a, 'p> {
         // nothing better follows in the window (a chance match inside the audio
         // must not end the chunk early).
         let mut weak: Option<u64> = None;
+        // Sixteen-bit sound holds the start of a frame by chance now and then, with a length far
+        // beyond any frame of this recording: that one is taken last of all.
+        let mut huge: Option<u64> = None;
         while e <= to {
             if e == self.limit {
+                let start = weak.or(huge);
                 return Ok(Some((
-                    weak.unwrap_or(e),
-                    weak.map_or(Ending::Limit, |_| Ending::Video),
+                    start.unwrap_or(e),
+                    start.map_or(Ending::Limit, |_| Ending::Video),
                 )));
             }
             let head = self.w.get(e, 16)?.to_vec();
@@ -1749,10 +1769,13 @@ impl<'a, 'p> Engine<'a, 'p> {
             if let Some((_, v)) = &self.video {
                 if v.prefilter(&head) {
                     if let Some(p) = v.probe_here(&mut self.w, e, self.limit)? {
-                        if p.score >= 4 {
+                        if !v.usual(p.vcl_end - e) {
+                            if huge.is_none() && p.score >= 4 {
+                                huge = Some(e);
+                            }
+                        } else if p.score >= 4 {
                             return Ok(Some((e, Ending::Video)));
-                        }
-                        if weak.is_none() && self.video_ok(e, true)? {
+                        } else if weak.is_none() && self.video_ok(e, true)? {
                             weak = Some(e);
                         }
                     }
@@ -1769,10 +1792,7 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             e += 1;
         }
-        if let Some(w) = weak {
-            return Ok(Some((w, Ending::Video)));
-        }
-        Ok(None)
+        Ok(weak.or(huge).map(|e| (e, Ending::Video)))
     }
 
     // ----- AC-3, Opus, APAC --------------------------------------------------------------

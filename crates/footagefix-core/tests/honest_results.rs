@@ -262,6 +262,51 @@ fn frame_lengths_nobody_knows_are_a_loss() {
     assert!(r.lost.is_empty(), "{:?}", r.lost);
 }
 
+/// Where the packets of a stream (`v:0`, `a:0`) lie, as (offset, size).
+fn places(clip: &Path, stream: &str) -> Vec<(usize, usize)> {
+    let o = Command::new(footagefix_core::ffmpeg::ffprobe_path().unwrap())
+        .args(["-v", "error", "-select_streams", stream])
+        .args(["-show_entries", "packet=pos,size", "-of", "csv=p=0"])
+        .arg(clip)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(',').filter_map(|x| x.parse().ok());
+            let (size, pos) = (f.next()?, f.next()?);
+            Some((pos, size))
+        })
+        .collect()
+}
+
+/// Sixteen-bit sound can hold bytes that read as the start of a frame, with a length that leads
+/// to another frame's start far behind.
+#[test]
+fn the_start_of_a_frame_inside_the_sound_does_not_swallow_the_frames_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let pcm = ["-c:a", "pcm_s16le", "-bf", "0"];
+    let Some(clip) = make(dir.path(), "clip.mov", 8, &pcm) else {
+        return;
+    };
+    let mut b = std::fs::read(&clip).unwrap();
+    let moov = find(&b, b"moov") - 4;
+    let (video, sound) = (places(&clip, "v:0"), places(&clip, "a:0"));
+    let (frame, far) = (video[60].0, video[120].0);
+    let chunk = sound.iter().rfind(|s| s.0 < frame).unwrap().0;
+    let at = chunk + 1601;
+    let head = b[frame + 4..frame + 44].to_vec();
+    b[at..at + 4].copy_from_slice(&((far - at - 4) as u32).to_be_bytes());
+    b[at + 4..at + 44].copy_from_slice(&head);
+    b.truncate(moov);
+    let (r, out) = repair(&b, dir.path(), &clip, "mov");
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    let got = places(&out, "v:0");
+    let sizes = |p: &[(usize, usize)]| p.iter().map(|x| x.1).collect::<Vec<_>>();
+    assert_eq!(sizes(&got), sizes(&video));
+    assert!(r.lost.is_empty(), "{:?}", r.lost);
+}
+
 /// When each picture is shown, in order.
 fn frame_times(clip: &Path) -> Vec<f64> {
     let o = Command::new(footagefix_core::ffmpeg::ffprobe_path().unwrap())

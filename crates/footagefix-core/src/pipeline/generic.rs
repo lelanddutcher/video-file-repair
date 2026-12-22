@@ -374,6 +374,10 @@ impl Strategy for GenericScan {
         if codec.is_none() && vt.codec.0 != *b"av01" {
             drop_unfinished_prores_frame(&src, &mut scan);
         }
+        drop_impossible_frames(
+            &mut scan,
+            templates.iter().position(|t| t.handler.0 == *b"vide"),
+        );
         let mut notes = settings.notes.clone();
         // Frames before the first keyframe refer to a picture that is gone (a damaged or
         // missing start): they cannot be shown, and decoders report errors on them.
@@ -1652,6 +1656,39 @@ pub fn prores_unfinished<R: ReadAt + ?Sized>(src: &R, offset: u64, size: u32) ->
     .is_ok_and(|z| z.len() == PRORES_UNFINISHED_ZEROS as usize && z.iter().all(|&b| b == 0))
 }
 
+/// Leaves out frames that depend on others and are still far larger than every other one. Such a
+/// "frame" is a chance match whose length runs over real frames and sound: what it covers is lost,
+/// and the report has to say so.
+fn drop_impossible_frames(scan: &mut ScanOutput, video: Option<usize>) {
+    const MIN: u32 = 256 << 10;
+    let frames = || scan.samples.iter().filter(|s| Some(s.track) == video);
+    let mut sizes: Vec<u32> = frames().map(|s| s.size).collect();
+    sizes.sort_unstable();
+    // A few of them must not vouch for each other.
+    let Some(&usual) = sizes.len().checked_sub(4).and_then(|i| sizes.get(i)) else {
+        return;
+    };
+    let key = frames().filter(|s| s.keyframe).map(|s| s.size).max();
+    let limit = usual.max(key.unwrap_or(0)).saturating_mul(4).max(MIN);
+    if sizes.len() < 16 || key.is_none() || sizes.last().is_none_or(|&s| s <= limit) {
+        return;
+    }
+    let mut out = Vec::new();
+    scan.samples.retain(|s| {
+        let bad = Some(s.track) == video && !s.keyframe && s.size > limit;
+        if bad {
+            out.push(s.offset..s.offset + s.size as u64);
+        }
+        !bad
+    });
+    scan.notes.push(format!(
+        "{} stretch(es) of data looked like one frame far larger than all others and were left out",
+        out.len()
+    ));
+    scan.unassigned.extend(out);
+    scan.unassigned.sort_by_key(|r| r.start);
+}
+
 /// Leaves out the last ProRes frame when it was only partly written ([`prores_unfinished`]):
 /// it would decode with its lower part missing.
 fn drop_unfinished_prores_frame<R: ReadAt + ?Sized>(src: &R, scan: &mut ScanOutput) {
@@ -2190,6 +2227,33 @@ mod tests {
             ..Default::default()
         };
         assert!(find_gaps(&data, &scan, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_frame_far_larger_than_all_others_is_not_one() {
+        let frame = |i: u64, size: u32, keyframe: bool| ScannedSample {
+            size,
+            keyframe,
+            ..vs(i * 1_000_000)
+        };
+        let scan = |big: ScannedSample| {
+            let mut samples: Vec<_> = (0..40).map(|i| frame(i, 30_000, i % 20 == 0)).collect();
+            samples[25] = big;
+            ScanOutput {
+                samples,
+                ..Default::default()
+            }
+        };
+        let mut s = scan(frame(25, 900_000, false));
+        drop_impossible_frames(&mut s, Some(0));
+        assert_eq!(s.samples.len(), 39);
+        assert_eq!(s.unassigned, vec![25_000_000..25_900_000]);
+        // One large picture that needs no other can be real, and so can a smaller one.
+        for big in [frame(25, 900_000, true), frame(25, 200_000, false)] {
+            let mut s = scan(big);
+            drop_impossible_frames(&mut s, Some(0));
+            assert_eq!(s.samples.len(), 40);
+        }
     }
 
     #[test]
