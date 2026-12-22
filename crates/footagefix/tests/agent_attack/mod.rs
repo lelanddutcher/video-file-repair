@@ -3,6 +3,9 @@
 //! Each test tries one way to get more than the design allows, or to make the program harm the
 //! person's files. The client and the marker files are in `agent.rs`.
 
+// Some tests, and what only they use, are for macOS and Linux.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use super::*;
 
 /// One recording without an index, and the healthy clip that repairs it.
