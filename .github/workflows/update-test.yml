@@ -68,6 +68,7 @@ jobs:
           $ok = $false
           $out = New-Item -ItemType Directory -Force shots
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          Add-Type -Namespace Native -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
           $install = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Install update')
           for ($i = 0; $i -lt 36 -and -not $ok; $i++) {
             Start-Sleep 5
@@ -75,7 +76,7 @@ jobs:
             $button = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $install)
             if ($button) {
               'pressing "Install update"'
-              $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+              [Native.Win]::PostMessage($button.Current.NativeWindowHandle, 0x00F5, 0, 0) | Out-Null # BM_CLICK
             }
             $new = Get-Process footagefix-app -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
             $ok = "$(& $version)".StartsWith($env:TO) -and $new
