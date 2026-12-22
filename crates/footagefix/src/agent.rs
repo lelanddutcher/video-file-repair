@@ -93,11 +93,13 @@ enum Private {
 
 impl Private {
     fn run(self) -> Result<(), String> {
+        // `.` is a good way to name the folder: it says nothing in the process list.
+        let full = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
         match self {
             Private::Start(a) => start(&a),
-            Private::Names(out) => names(&out),
-            Private::Log(out) => log(&out),
-            Private::Forget(out) => footagefix_agent::forget(&out)
+            Private::Names(out) => names(&full(out)),
+            Private::Log(out) => log(&full(out)),
+            Private::Forget(out) => footagefix_agent::forget(&full(out))
                 .map(|()| println!("The session is deleted. Accepted files are still there."))
                 .map_err(|e| format!("cannot delete the session: {e}")),
         }
@@ -157,14 +159,7 @@ fn start(a: &StartArgs) -> Result<(), String> {
     if a.require_separate_user && cfg!(windows) {
         return Err("--require-separate-user works only on macOS and Linux".into());
     }
-    // A debug listing in the engine prints paths to standard error.
-    if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
-        return Err("unset FOOTAGEFIX_SETTINGS_DEBUG first: it prints file names".into());
-    }
-    // The text of a crash can hold a path.
-    std::panic::set_hook(Box::new(|_| {
-        eprintln!("FootageFix: one step failed inside the program; it goes on.");
-    }));
+    crate::private::no_names_on_stderr()?;
     let broker = Broker::open(Config {
         inputs: a.input.clone(),
         healthy: a.healthy.clone(),
@@ -243,7 +238,8 @@ fn listen(
 fn print_start(b: &Broker, a: &StartArgs, ticket: &Ticket) {
     // Complete, because the next commands are typed in another window.
     let out = std::path::absolute(&a.out).unwrap_or_else(|_| a.out.clone());
-    let out = out.display();
+    let quote = if cfg!(windows) { "''" } else { "'\\''" };
+    let out = out.display().to_string().replace('\'', quote);
     println!("FootageFix agent mode is running. Stop it with Ctrl-C; start it again to go on.");
     println!();
     println!("Protection");
@@ -263,29 +259,35 @@ fn print_start(b: &Broker, a: &StartArgs, ticket: &Ticket) {
     println!();
     const SERVER: &str =
         r#"'{"mcpServers":{"footagefix":{"command":"footagefix","args":["agent","connect"]}}}'"#;
+    // `--restricted` leaves out the person's own instructions, hooks and settings, which can name
+    // folders. The folder is a neutral one: Claude Code tells the model where it runs, and a
+    // folder in the person's home shows the account's name. scripts/agent-recipe-test.py runs
+    // these lines as they are.
     println!("Connect Claude Code, with no other tools:");
     if cfg!(windows) {
         // PowerShell. Version 5 drops an empty argument and the quotes inside one, so the
         // tools are turned off with `--tools=` and the server is named in a file.
         println!("  $env:{TICKET_ENV} = '{ticket}'");
-        println!("  mkdir -Force ~\\footagefix-agent; cd ~\\footagefix-agent");
-        println!("  {SERVER} | Set-Content -Encoding ascii footagefix-mcp.json");
+        println!("  {SERVER} | Set-Content -Encoding ascii $env:TEMP\\footagefix-mcp.json");
+        println!("  cd $env:PUBLIC");
         println!(
-            "  claude --tools= --strict-mcp-config --allowedTools mcp__footagefix --mcp-config footagefix-mcp.json"
+            "  claude --restricted --tools= --strict-mcp-config --allowedTools mcp__footagefix --mcp-config $env:TEMP\\footagefix-mcp.json"
         );
     } else {
         println!("  export {TICKET_ENV}='{ticket}'");
-        println!("  mkdir -p ~/footagefix-agent && cd ~/footagefix-agent");
+        println!("  cd \"$(mktemp -d)\"");
         println!(
-            "  claude --tools \"\" --strict-mcp-config --allowedTools \"mcp__footagefix\" --mcp-config \\"
+            "  claude --restricted --tools \"\" --strict-mcp-config --allowedTools \"mcp__footagefix\" --mcp-config \\"
         );
         println!("    {SERVER}");
     }
+    println!("  In Claude Code, do not type a command with ! and do not name your files.");
     println!("  Other set-ups: docs/user/agent.md");
     println!();
     println!("For you, in another window:");
-    println!("  footagefix agent names '{out}'    which id is which file");
-    println!("  footagefix agent log '{out}'      everything the agent was sent");
+    println!("  cd '{out}'");
+    println!("  footagefix agent names .    which id is which file");
+    println!("  footagefix agent log .      everything the agent was sent");
     let _ = std::io::stdout().flush();
 }
 
@@ -311,9 +313,13 @@ fn show(e: &audit::Entry) {
     }
 }
 
-/// An agent chooses this text: nothing in it may control the terminal.
+/// An agent chooses this text: nothing in it may control the terminal or change its order.
 fn clean(s: &str) -> String {
-    let mut t: String = s.chars().filter(|c| !c.is_control()).take(300).collect();
+    let mut t: String = s
+        .chars()
+        .filter(|c| c.is_ascii() && !c.is_control())
+        .take(300)
+        .collect();
     if s.chars().count() > 300 {
         t.push('…');
     }
@@ -338,6 +344,12 @@ fn connect(ticket: Option<String>) -> Result<(), String> {
     })
 }
 
+/// A path for the terminal. A name from somebody else's card can hold control characters.
+fn plain(p: &Path) -> String {
+    let p = p.display().to_string();
+    p.replace(char::is_control, "\u{fffd}")
+}
+
 fn load(out: &Path) -> Result<Session, String> {
     Session::load(out).map_err(|e| e.to_string())
 }
@@ -348,12 +360,12 @@ fn names(out: &Path) -> Result<(), String> {
     let mut o = std::io::stdout().lock();
     for n in &list {
         let state = match (&n.output, n.rejected, n.clip_only) {
-            (Some(p), _, _) => format!("repaired: {}", p.display()),
+            (Some(p), _, _) => format!("repaired: {}", plain(p)),
             (_, true, _) => "closed without a result".into(),
             (_, _, true) => "healthy clip".into(),
             _ => "open".into(),
         };
-        if writeln!(o, "{}  {}\n              {state}", n.id, n.path.display()).is_err() {
+        if writeln!(o, "{}  {}\n              {state}", n.id, plain(&n.path)).is_err() {
             break;
         }
     }

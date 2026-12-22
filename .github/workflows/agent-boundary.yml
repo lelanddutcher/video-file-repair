@@ -1,5 +1,6 @@
 # Agent mode promises that an agent on another user account cannot reach the person's files. This
 # makes such an account on a real macOS and Linux machine and tries. See scripts/agent-boundary-test.py.
+# The second job runs the printed commands for Claude Code. See scripts/agent-recipe-test.py.
 #
 # The same safety rules as ci.yml: a read-only token, no secrets, pinned actions.
 name: agent-boundary
@@ -54,3 +55,33 @@ jobs:
           sudo timeout 300 apt-get install -y -q --no-install-recommends ffmpeg bindfs
       - run: cargo build --locked -p footagefix
       - run: python3 -I scripts/agent-boundary-test.py target/debug/footagefix
+
+  # The commands that `agent start` prints for Claude Code, run as they are printed, in each shell.
+  # Claude Code talks to a server in the test, not to the internet.
+  printed-commands:
+    name: printed commands (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: npm install -g @anthropic-ai/claude-code@2.1.355
+      - run: cargo build --locked -p footagefix
+      - name: bash
+        if: runner.os != 'Windows'
+        run: python3 -I scripts/agent-recipe-test.py target/debug/footagefix bash
+      - name: PowerShell 7
+        if: runner.os == 'Windows'
+        run: python -I scripts/agent-recipe-test.py target/debug/footagefix.exe pwsh
+      - name: Windows PowerShell 5
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: python -I scripts/agent-recipe-test.py target/debug/footagefix.exe powershell
