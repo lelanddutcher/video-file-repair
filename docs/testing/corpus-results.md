@@ -1,7 +1,9 @@
 # Corpus regression and hardening results
 
 > These results come from DATfix, the Canon `.DAT` tool FootageFix grew from. The engine they
-> test is FootageFix's `canon_repi` strategy.
+> test is FootageFix's `canon_repi` strategy. Since December 2026 it is the crate `canon-dat` in
+> `lelanddutcher/dat-file-repair`; the tests and fuzz targets named here moved there, to
+> `crates/canon-dat/tests` and `crates/canon-dat/fuzz`.
 
 Date: 2026-11-26. Branch `feat/hardening`. Binary tested: `98ce494` (release build).
 

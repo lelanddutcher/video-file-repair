@@ -249,17 +249,25 @@ def main():
         must("chmod", "-N", films)
 
         print("\n== macOS: a drive that ignores ownership, as external drives do")
-        image, volume = work / "drive.dmg", pathlib.Path("/Volumes/FFDRIVE")
-        must("hdiutil", "create", "-size", "60m", "-fs", "HFS+", "-volname", "FFDRIVE", image)
-        must("hdiutil", "attach", image, "-owners", "off")
-        far = volume / f"{SECRET}-films"
-        make_files(far)
-        must("chmod", "700", far)
-        opened = peek(AGENT, far / f"{SECRET}-broken.MP4")
-        check(opened, "the agent's user can open an original in a closed folder there")
-        p, _ = protection(AGENT, exe, far, work / "out-far")
-        check(p == "folder_open", f"and FootageFix says so: {p}")
-        run("hdiutil", "detach", "-force", volume)
+        for kind in ("HFS+", "APFS", "ExFAT"):
+            image, volume = work / f"drive-{kind}.dmg", pathlib.Path("/Volumes/FFDRIVE")
+            must("hdiutil", "create", "-size", "60m", "-fs", kind, "-volname", "FFDRIVE", image)
+            must("hdiutil", "attach", image, "-owners", "off")
+            far = volume / f"{SECRET}-films"
+            make_files(far)
+            must("chmod", "700", far)
+            film = far / f"{SECRET}-broken.MP4"
+            print("note ", kind, [l for l in must("mount").splitlines() if "FFDRIVE" in l])
+            for who in (me, AGENT):
+                for a in (["stat", "-f", "%Su %Sp", far], ["head", "-c", "4", film]):
+                    r = as_user(who, *a)
+                    print("note ", who, a[0], r.returncode, repr(r.stdout.strip()), r.stderr.strip())
+            # macOS 26 still kept other users out on HFS+. FootageFix is careful there all the same.
+            if kind != "HFS+":
+                check(peek(AGENT, film), f"{kind}: the agent's user can open an original in a closed folder there")
+            p, _ = protection(AGENT, exe, far, work / f"out-{kind}")
+            check(p == "folder_open", f"and FootageFix says so: {p}")
+            run("hdiutil", "detach", "-force", volume)
     else:
         print("\n== Linux: a drive run by a program (FUSE)")
         if shutil.which("bindfs"):

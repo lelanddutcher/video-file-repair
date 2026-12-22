@@ -149,6 +149,8 @@ enum ProfilesAction {
 }
 
 fn main() -> ExitCode {
+    // First: the shared engine names this app in messages and temporary files.
+    footagefix_core::init();
     // This program also serves as the Apple check's helper (`playability::apple`).
     if footagefix_core::playability::apple::serve_if_asked() {
         return ExitCode::SUCCESS;

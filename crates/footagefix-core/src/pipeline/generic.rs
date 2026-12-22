@@ -423,6 +423,19 @@ impl Strategy for GenericScan {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |t| t.as_secs() + MP4_EPOCH_OFFSET)
         });
+        // The person said which frame rate it was. The recording's own record of each frame's
+        // length, when it survived, is better than that.
+        let chosen = ctx
+            .frame_rate
+            .filter(|_| fragment_durations(&src, &scan).is_empty());
+        if let Some(rate) = chosen {
+            for t in &mut reference.tracks {
+                if t.kind == TrackKind::Video {
+                    (t.timescale, t.sample_delta) = rate.ticks();
+                    t.mean_delta = t.sample_delta as f64;
+                }
+            }
+        }
         // ProRes frames carry their picture size. A healthy clip recorded in another mode
         // gives the wrong size: the rebuilt file takes the frames' own.
         let mut opts = MoovOptions {
@@ -707,7 +720,10 @@ impl Strategy for GenericScan {
             detail: None,
             notes,
             settings: Some(Box::new(settings.source.clone())),
-            timing: Some(Box::new(built.frame_timing.clone())),
+            timing: Some(Box::new(match chosen {
+                Some(rate) => FrameTiming::Chosen { fps: rate.fps() },
+                None => built.frame_timing.clone(),
+            })),
         }))
     }
 }
@@ -980,6 +996,37 @@ pub enum FrameTiming {
     /// `fps` is that rate; `clip_varies` is true when the healthy clip itself varies its
     /// frame length, so this recording probably did too.
     Constant { fps: f64, clip_varies: bool },
+    /// The person said which rate it was ([`FrameRate`]); every frame has the same length.
+    Chosen { fps: f64 },
+}
+
+/// A frame rate that a person chose, as a fraction: 30000/1001 is 29.97.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameRate {
+    pub num: u32,
+    pub den: u32,
+}
+
+impl FrameRate {
+    /// `None` for a rate no camera records (under 1 or over 1000 frames a second).
+    pub fn new(num: u32, den: u32) -> Option<FrameRate> {
+        (den > 0 && num <= 1_000_000 && num >= den && num / den <= 1000)
+            .then_some(FrameRate { num, den })
+    }
+
+    pub fn fps(self) -> f64 {
+        self.num as f64 / self.den as f64
+    }
+
+    /// The timescale and the length of one frame in it. The timescale is 1000 or more, so
+    /// times can be written finely.
+    fn ticks(self) -> (u32, u32) {
+        if self.num >= 1000 {
+            (self.num, self.den)
+        } else {
+            (self.num * 1000, self.den * 1000)
+        }
+    }
 }
 
 impl FrameTiming {
@@ -988,7 +1035,7 @@ impl FrameTiming {
         matches!(self, FrameTiming::Constant { .. })
     }
 
-    /// One plain sentence for the report and the app, when the timing is estimated.
+    /// One plain sentence for the report and the app, when the timing is estimated or chosen.
     pub fn sentence(&self) -> Option<String> {
         match self {
             FrameTiming::Constant { fps, clip_varies } => Some(format!(
@@ -1002,6 +1049,10 @@ impl FrameTiming {
                     "Phones and screen recorders vary frame length; if this one did, the sound \
                      can drift from the picture."
                 }
+            )),
+            FrameTiming::Chosen { fps } => Some(format!(
+                "Every frame has the same length: {} fps, the rate you chose.",
+                crate::layout::fps_text(*fps)
             )),
             _ => None,
         }

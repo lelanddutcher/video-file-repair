@@ -21,6 +21,16 @@ two strategies inside the pipeline. The input is never opened for writing.
 
 ## 2. Modules
 
+The Canon engine and the MP4 and H.264/HEVC code are not in this repository. They are the crate
+`canon-dat` in [`lelanddutcher/dat-file-repair`](https://github.com/lelanddutcher/dat-file-repair), which
+FootageFix shares with DATfix, pinned to one commit in the root `Cargo.toml`. `footagefix-core`
+re-exports its modules under the old paths (`footagefix_core::repair`, `layout`, `mp4`, …).
+
+- To change Canon repair: change it there, with its tests, then move `rev` here, run
+  `cargo update -p canon-dat` and the tests. Its guide is `docs/dev/canon-dat.md` there.
+- Every program calls `footagefix_core::init()` first. It gives the engine this app's name, links
+  and ffmpeg lookup (`HOST` in `lib.rs`). Tests that use the engine directly call it too.
+
 | Module (`crates/footagefix-core/src/`) | Holds |
 |---|---|
 | `diagnose/` | `Diagnosis` and `diagnose()`: container, vendor, bitstream, decode check, verdict, advice. |
@@ -32,6 +42,7 @@ two strategies inside the pipeline. The input is never opened for writing.
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
+| `lib.rs` | `HOST`, `init()` and the re-exports of the shared engine. |
 | `mp4/remux.rs` | Truncates and re-points an existing `moov`'s sample tables. |
 | `scan/` | **Owned by another agent.** The generic unindexed-`mdat` scanner (implements §7). |
 
@@ -315,6 +326,9 @@ Runner rules:
   applicable strategy anyway.
 - The winner is renamed to the output path. Losers are deleted, or moved next to the output as
   `<stem>_repaired.<strategy>.MP4` with `--keep-candidates`. The work folder is removed.
+  With `FixOptions::keep_dir` the losers that passed the gates go to that folder instead, and
+  `FixReport::alternatives` reports each one as if it had won. The app uses this to let a person
+  compare results; the caller deletes the files.
 - A strategy error is recorded as a failed attempt; the next strategy runs. Cancel deletes
   everything the run wrote.
 
@@ -550,6 +564,11 @@ the audio drifted by that much). `generic::exact_rate` snaps the mean rate to th
 standard rate (NTSC `n × 1000/1001` or whole, within 0.02 %) and gives the track a timescale
 that holds it exactly (30000 and 1001 for 29.97); the writer writes that timescale into
 `mdhd`. Other rates keep the reference's timing.
+
+That rate is a guess when nothing in the file says how long each frame lasted
+(`FrameTiming::Constant`). A person who knows the rate can give it (`FixOptions::frame_rate`);
+the rebuild then uses it and reports `FrameTiming::Chosen`. When the recording's own fragment
+headers survived, they win over the given rate.
 
 ## 9. How the Canon code maps in
 

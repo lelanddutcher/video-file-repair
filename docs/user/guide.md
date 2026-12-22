@@ -3,6 +3,34 @@
 > Most of this guide is about Canon `.DAT` files. For any other video (MP4, MOV, GoPro, DJI,
 > iPhone, Insta360), start with [Repair any video](#repair-any-video).
 
+## What to do right now
+
+Do this first when a recording is lost or will not open. The app shows the same list: click
+**What to do right now** on the first screen, at a file that could not be repaired, or in the
+**Help** menu (**What to Do with a Damaged Card…**).
+
+1. **Stop using the card.** Do not record on it. A new video can take the place of the lost one.
+2. **Do not format it, and do not "repair" it.** If the camera or the computer offers that, say no.
+3. **Copy the whole card** to your computer, and repair the copy. Keep the card as it is until you
+   have your video. FootageFix never writes to a card: when the original is on one, the repaired
+   file goes to the folder in Settings.
+
+### If a file shows 0 bytes
+
+The file is empty, so there is nothing in it to repair. The video may still exist.
+
+- **The file is on your computer.** The copy may have failed. Look for the original on the card or
+  the phone and copy it again.
+- **The file is on the card.** The video can be on the card without its file. A normal copy leaves
+  it out. Make an image of the card, which is a copy of every part of it, and search the image:
+  - Canon cameras: `footagefix scan` searches the image. See
+    [Recover a 0-byte or missing `.DAT`](#recover-a-0-byte-or-missing-dat), which also shows how to
+    make the image. The app itself does not have this search yet.
+  - Other cameras: use [PhotoRec](https://www.cgsecurity.org), which is free. Save what it finds to
+    another disk, never to the card. If a recovered video does not open, drop it on FootageFix.
+
+If you can never film it again, ask a data recovery company before you try more tools.
+
 ## Repair any video
 
 1. Open FootageFix. Drop the broken video on the window, or click to choose it. You can also
@@ -22,6 +50,26 @@
    - how much was recovered, and a bar that marks any lost or damaged part;
    - **Show in Finder** (or **Show in Explorer**), **Play** and **Save as…**;
    - under **Details**, the score of every method FootageFix tried.
+
+### Which frame rate?
+
+Sometimes nothing in a broken file says how long each picture was shown. FootageFix then takes the
+rate of a healthy clip, says that the timing is estimated, and asks **Which frame rate did you film
+at?**. Play the repaired video first. If the sound drifts away from the picture, press the rate the
+camera was set to. FootageFix makes a new file at that rate and keeps the first one.
+
+### Report a result
+
+A report helps FootageFix repair more kinds of files. Every file that failed, came back only in
+part or is not supported has a **Report this…** button.
+
+1. Click it. The window shows the whole report. It holds the result, the methods that were tried,
+   and how the file is built (sizes, codecs, counts). It has no file or folder names, dates,
+   places, serial numbers, picture or sound.
+2. Untick **Say which camera made it** if you do not want to name the camera model.
+3. Click **Copy and open the form**. Your browser opens an empty form on GitHub. Paste the text.
+
+FootageFix sends nothing by itself. The form is public, so read it before you post it.
 
 ### A folder of many files
 
@@ -66,6 +114,11 @@ example a locked card), FootageFix asks where to save before it starts.
 Click the gear in the title bar, or **Save to** in the footer, or press ⌘, (Ctrl+, on
 Windows). Changes are saved at once.
 
+- **Language**: English, Spanish, German or Japanese. **Same as the computer** (the default)
+  follows the system's language; for any other system language the app shows English. Spanish,
+  German and Japanese are machine translations: corrections are welcome (`CONTRIBUTING.md`,
+  "Translations"). Logs, copied details and saved reports stay in English, so that anyone who
+  helps you can read them.
 - **Save repaired files**: next to each original (the default), or all in one folder.
 - **New jobs**: **Repair as files are found** (on by default; see above).
 - **Repairs at once**: 1 to 4. More is faster on fast drives. While files are still being read,
@@ -105,6 +158,9 @@ Items that cannot act now are grey. For example, **Pause** works only while repa
 |---|---|
 | ↑ ↓ | Select the next or previous file (on the barcode wall, ← → too) |
 | Page Up, Page Down, Home, End | Jump |
+| Tab, ⇧Tab | Go to the next or previous control |
+| Enter | Go from the selected file to its details; Esc goes back |
+| ← → | Change the tab, when one has the focus |
 | Space | Play the selected repaired file |
 | Esc | Close the walkthrough, the settings, the picked files, then the details |
 | ⌘O | Open a folder |
@@ -130,6 +186,9 @@ Items that cannot act now are grey. For example, **Pause** works only while repa
 On Windows, use Ctrl instead of ⌘. Screen readers hear each file's name, outcome, length, loss
 and camera, and when a job starts, pauses and ends. The outcome icons differ in shape as well as
 colour, and the app follows the system's "reduce motion" setting.
+
+On a Mac, Tab goes to every button only while **Keyboard navigation** is on (System Settings →
+Keyboard). Option+Tab does the same without it.
 
 In the Strips, each bar fills the row at its own length; the length is printed beside it.
 **To scale** draws every bar on one time scale instead.

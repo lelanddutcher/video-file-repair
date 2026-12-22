@@ -7,7 +7,8 @@
 //! fits, else the slot says why not in a few words. Once a clip is used, the group's files are
 //! read again with it and, after a repair has run, repaired again ("Retry with a clip").
 
-use job_protocol::{ClipCheck, ClipSlot};
+use job_protocol::i18n::message;
+use job_protocol::{ClipCheck, ClipSlot, t, tf, tn};
 use leptos::prelude::*;
 
 use crate::icons::{self, icon};
@@ -41,14 +42,24 @@ pub fn camera_at(at: Option<(f64, f64)>) -> Option<String> {
 /// Checks a clip for a group and uses it when it fits; says the result.
 pub fn use_clip(store: Store, camera: String, path: String) {
     let name = file_name(&path);
-    store.say(format!("Checking {name}…"), true);
+    store.say(tf!("Checking {name}…", name = name), true);
     leptos::task::spawn_local(async move {
         let r: Result<ClipCheck, String> =
             tauri::invoke("job_use_clip", &UseArg { camera, path }).await;
         match r {
-            Ok(c) if c.ok => store.say(format!("Using {name}: {}", c.why), true),
-            Ok(c) => store.say(format!("{name} does not fit: {}", c.why), false),
-            Err(e) => store.say(e, false),
+            Ok(c) if c.ok => store.say(
+                tf!("Using {name}: {why}", name = name, why = message(&c.why)),
+                true,
+            ),
+            Ok(c) => store.say(
+                tf!(
+                    "{name} does not fit: {why}",
+                    name = name,
+                    why = message(&c.why)
+                ),
+                false,
+            ),
+            Err(e) => store.say(message(&e), false),
         }
     });
 }
@@ -59,10 +70,13 @@ pub fn choose_clip(store: Store, camera: String) {
         let r: Result<Option<ClipCheck>, String> =
             tauri::invoke("job_choose_clip", &CameraArg { camera }).await;
         match r {
-            Ok(Some(c)) if c.ok => store.say(format!("Clip used: {}", c.why), true),
-            Ok(Some(c)) => store.say(format!("That clip does not fit: {}", c.why), false),
+            Ok(Some(c)) if c.ok => store.say(tf!("Clip used: {why}", why = message(&c.why)), true),
+            Ok(Some(c)) => store.say(
+                tf!("That clip does not fit: {why}", why = message(&c.why)),
+                false,
+            ),
             Ok(None) => {}
-            Err(e) => store.say(e, false),
+            Err(e) => store.say(message(&e), false),
         }
     });
 }
@@ -90,39 +104,41 @@ pub fn ClipWell(camera: String, waiting: usize) -> impl IntoView {
             }
         };
         let refused = s.refused.clone().map(|r| {
-            view! { <div class="wr" title=r.clone()>{icon(icons::INFO, "")}{format!("Not used: {r}")}</div> }
+            view! { <div class="wr" title=r.clone()>{icon(icons::INFO, "")}{tf!("Not used: {why}", why = message(&r))}</div> }
         });
         if let Some(c) = s.clip.clone() {
             return view! {
-                <div class="wl">{icon(icons::FULL, "")}"Healthy clip"</div>
+                <div class="wl">{icon(icons::FULL, "")}{t!("Healthy clip")}</div>
                 <span class="nm2" title=c.clone()>{file_name(&c)}</span>
-                <a class="alt" on:click=choose>"Change…"</a>
+                <button class="alt" on:click=choose>{t!("Change…")}</button>
                 {refused}
             }
             .into_any();
         }
         if s.searching {
             return view! {
-                <div class="wl">{icon(icons::ACTIVE, "spin")}"Looking for a healthy clip…"</div>
-                <div class="slot">"or drop one here"</div>
-                <a class="alt" on:click=choose>"Choose…"</a>
+                <div class="wl">{icon(icons::ACTIVE, "spin")}{t!("Looking for a healthy clip…")}</div>
+                <div class="slot">{t!("or drop one here")}</div>
+                <button class="alt" on:click=choose>{t!("Choose…")}</button>
             }
             .into_any();
         }
         let head = match (waiting, s.helps) {
-            (1, _) => "1 needs a healthy clip".to_string(),
-            (n, _) if n > 1 => format!("{n} need a healthy clip"),
-            (_, 1) => "1 file: a healthy clip helps".to_string(),
-            (_, h) => format!("{h} files: a healthy clip helps"),
+            (n, _) if n > 0 => tn!(n, "{n} needs a healthy clip", "{n} need a healthy clip"),
+            (_, h) => tn!(
+                h as usize,
+                "{n} file: a healthy clip helps",
+                "{n} files: a healthy clip helps"
+            ),
         };
         match s.suggested.clone() {
             Some(path) => {
-                let why = s.found_why.clone().unwrap_or_default();
+                let why = message(&s.found_why.clone().unwrap_or_default());
                 let camera2 = camera.clone();
                 let p2 = path.clone();
                 view! {
                     <div class="wl">{icon(icons::NEEDS, "")}{head}</div>
-                    <span class="found" title=format!("{path}\n{why}")>"Found: "<b>{file_name(&path)}</b></span>
+                    <span class="found" title=format!("{path}\n{why}")>{t!("Found:")}" "<b>{file_name(&path)}</b></span>
                     <button class="go" title=why.clone()
                         on:click=move |ev| {
                             ev.stop_propagation();
@@ -130,8 +146,8 @@ pub fn ClipWell(camera: String, waiting: usize) -> impl IntoView {
                             struct ClipArgs { camera: String, clip: Option<String> }
                             tauri::fire("job_set_clip", ClipArgs { camera: camera2.clone(), clip: Some(p2.clone()) });
                         }>
-                        {icon(icons::PLUS, "")}"Use"</button>
-                    <a class="alt" on:click=choose>"Change…"</a>
+                        {icon(icons::PLUS, "")}{t!("Use")}</button>
+                    <button class="alt" on:click=choose>{t!("Change…")}</button>
                     {refused}
                 }
                 .into_any()
@@ -139,14 +155,18 @@ pub fn ClipWell(camera: String, waiting: usize) -> impl IntoView {
             None => {
                 let checked = s.checked;
                 let note = if checked > 0 {
-                    format!("none of {checked} clips nearby fits · drop one here")
+                    tn!(
+                        checked as usize,
+                        "the {n} clip nearby does not fit · drop one here",
+                        "none of {n} clips nearby fits · drop one here"
+                    )
                 } else {
-                    "drop a clip from the same camera here".to_string()
+                    t!("drop a clip from the same camera here").to_string()
                 };
                 view! {
                     <div class="wl">{icon(icons::NEEDS, "")}{head}</div>
                     <div class="slot">{note}</div>
-                    <a class="alt" on:click=choose>"Choose…"</a>
+                    <button class="alt" on:click=choose>{t!("Choose…")}</button>
                     {refused}
                 }
                 .into_any()

@@ -58,17 +58,44 @@ jobs:
               --url "http://127.0.0.1:8765/$($setup.Name)" --signature $env:SIGNATURE --length $setup.Length `
               --installer-args '/P /R /UPDATE'
             if ($LASTEXITCODE) { throw 'cannot write the test feed' }
-            Start-Process python -ArgumentList '-I', '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'new'
+            Start-Process python -ArgumentList '-I', '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'new' `
+              -RedirectStandardError feed.log -RedirectStandardOutput feed.out
             Start-Sleep 3
             $env:FOOTAGEFIX_UPDATE_FEED = 'http://127.0.0.1:8765/appcast.xml'
           }
           $env:FOOTAGEFIX_DEV_UPDATE = 'install'
           $old = Start-Process -PassThru $exe
           $ok = $false
-          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+          $out = New-Item -ItemType Directory -Force shots
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          Add-Type -Namespace Native -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+          $install = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Install update')
+          for ($i = 0; $i -lt 36 -and -not $ok; $i++) {
             Start-Sleep 5
+            # The update waits for the person to press this button.
+            $button = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $install)
+            if ($button) {
+              'pressing "Install update"'
+              [Native.Win]::PostMessage($button.Current.NativeWindowHandle, 0x00F5, 0, 0) | Out-Null # BM_CLICK
+            }
             $new = Get-Process footagefix-app -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
             $ok = "$(& $version)".StartsWith($env:TO) -and $new
+            if ($i % 4 -eq 0) {
+              "$(($i + 1) * 5) s: version $(& $version); windows: $((Get-Process | Where-Object MainWindowTitle | ForEach-Object { "$($_.ProcessName) '$($_.MainWindowTitle)'" }) -join ', ')"
+              $b = [Windows.Forms.SystemInformation]::VirtualScreen
+              $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
+              [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$out/$i.png")
+            }
           }
+          if (Test-Path feed.log) { Get-Content feed.log }
           "after the update: $(& $version); running: $((Get-Process footagefix-app -ErrorAction SilentlyContinue).Id)"
+          Get-Process footagefix-app, python -ErrorAction SilentlyContinue | Stop-Process -Force
           if (-not $ok) { throw "the app did not update to $env:TO and restart" }
+      # Pictures of our own app on an empty machine, to see where an update stopped.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: update-test-screens
+          path: shots
+          retention-days: 3
