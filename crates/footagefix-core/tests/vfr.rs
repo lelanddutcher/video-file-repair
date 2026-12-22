@@ -219,8 +219,10 @@ fn without_fragment_headers_the_timing_is_marked_estimated() {
         "{:?}",
         r.summary
     );
-    // Every frame got the same length.
-    let got = durations(&out);
+    // Every frame got the same length. The last one has no step to measure, and ffprobe 6 reports
+    // one tick for it.
+    let mut got = durations(&out);
+    got.pop();
     assert!(
         got.windows(2).all(|w| (w[0] - w[1]).abs() < 1e-5),
         "{got:?}"
