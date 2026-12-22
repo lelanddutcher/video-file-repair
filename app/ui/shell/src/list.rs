@@ -13,11 +13,11 @@ use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::Derived;
 use crate::clipslot::ClipWell;
 use crate::icons::{self, icon};
 use crate::model::{self, GroupHead, HEAD_H, Item, SortKey, cycle_sort};
 use crate::store::Store;
-use crate::{Derived, tauri};
 
 const OVERSCAN: f64 = 8.0 * model::ROW_H;
 
@@ -142,11 +142,7 @@ fn Row(id: FileId, at: usize) -> impl IntoView {
                     store.selected.set(Some(id));
                 }
             }
-            on:dblclick=move |_| {
-                #[derive(serde::Serialize)]
-                struct A { id: FileId }
-                tauri::fire("open_file", A { id });
-            }>
+            on:dblclick=move |_| crate::player::open(store, id)>
             {move || row.with(|r| {
                 let (stem, ext) = model::split_name(&r.name);
                 let st = r.status;

@@ -303,6 +303,8 @@ pub struct FixOutcome {
     pub timing_note: Option<String>,
     /// What to ask about the frame rate ([`crate::job::rates`]).
     pub rate: Option<job_protocol::RateQuestion>,
+    /// The results of other methods, each as if it had won ([`crate::job::compare`]).
+    pub alternatives: Vec<FixOutcome>,
     /// The repaired file's players, measured on this computer (and the rules for the rest), as
     /// the inspector shows them for any file. Empty when there is no repaired file.
     pub players: Vec<PlayerLine>,
@@ -973,6 +975,7 @@ pub fn fix_file(
         reference,
         force,
         None,
+        None,
         output,
         cancel,
         want_previews,
@@ -989,6 +992,7 @@ pub fn fix_file_with_source(
     reference: ReferenceSource,
     force: bool,
     frame_rate: Option<FrameRate>,
+    keep_dir: Option<PathBuf>,
     output: &Path,
     cancel: Arc<AtomicBool>,
     want_previews: bool,
@@ -1006,6 +1010,7 @@ pub fn fix_file_with_source(
             ..Default::default()
         },
         frame_rate,
+        keep_dir,
         ..Default::default()
     };
     let report = pipeline::fix(input, &opts, &mut |ev| forward(ev, on_progress))
@@ -1014,9 +1019,25 @@ pub fn fix_file_with_source(
         if let Some(o) = &report.output {
             let _ = std::fs::remove_file(o);
         }
+        for a in report.alternatives.iter().filter_map(|a| a.output.as_ref()) {
+            crate::job::compare::delete(a);
+        }
         return Err(AppError::cancelled());
     }
-    let mut outcome = outcome(&report);
+    let mut result = measured(&report);
+    result.alternatives = report.alternatives.iter().map(measured).collect();
+    if want_previews {
+        if let (Some(out), Some(secs)) = (&result.output, result.recovered_seconds) {
+            on_progress(FixProgress::Previews);
+            result.previews = previews(out, secs, result.video_frames);
+        }
+    }
+    Ok(result)
+}
+
+/// The outcome of a report, with the players measured on the repaired file.
+fn measured(report: &FixReport) -> FixOutcome {
+    let mut outcome = outcome(report);
     // The repaired file is diagnosed like any file: its players are measured on this computer.
     let repaired = outcome.output.as_deref().and_then(|out| {
         let opts = footagefix_core::diagnose::DiagnoseOptions {
@@ -1029,14 +1050,7 @@ pub fn fix_file_with_source(
         outcome.players = player_lines(d);
         confirm_players(&mut outcome, &d.playability.results);
     }
-    if !want_previews {
-        return Ok(outcome);
-    }
-    if let (Some(out), Some(secs)) = (&outcome.output, outcome.recovered_seconds) {
-        on_progress(FixProgress::Previews);
-        outcome.previews = previews(out, secs, outcome.video_frames);
-    }
-    Ok(outcome)
+    outcome
 }
 
 /// "Fully recovered" needs the repaired file to play in the players this person probably uses,
@@ -1252,6 +1266,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 use_anyway,
                 timing_note: None,
                 rate: None,
+                alternatives: Vec::new(),
                 players: Vec::new(),
             };
         }
@@ -1331,6 +1346,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 use_anyway,
                 timing_note: None,
                 rate: None,
+                alternatives: Vec::new(),
                 players: Vec::new(),
             };
         }
@@ -1407,6 +1423,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         use_anyway,
         timing_note,
         rate,
+        alternatives: Vec::new(),
         players: Vec::new(),
     }
 }

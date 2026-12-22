@@ -29,9 +29,9 @@ const outcome = (o) => ({
   endsEarly: null,
   explain: [],
   attempts: [
-    { label: "Rebuild the index", state: "won", score: 988, note: "Passed the checks of the repaired file" },
+    { label: "Find every frame and rebuild the file", state: "won", score: 988, note: "Passed the checks of the repaired file" },
     {
-      label: "Fix the index",
+      label: "Fix the file's table of contents",
       state: "skipped",
       score: null,
       note: "an earlier, less invasive strategy already recovered everything",
@@ -77,8 +77,8 @@ function file(id, name, status, o = {}) {
       ],
       warnings: [],
       methods: [
-        { label: "Rebuild the index", state: "ready", why: "the index is missing" },
-        { label: "Fix the index", state: "no", why: "there is no index to fix" },
+        { label: "Find every frame and rebuild the file", state: "ready", why: "the index is missing" },
+        { label: "Fix the file's table of contents", state: "no", why: "there is no index to fix" },
       ],
       clip: null,
       output: null,
@@ -126,8 +126,8 @@ const partly = file(2, "GX010022.MP4", "partly", {
         { message: "damaged data", seconds: 0.6, from: 17.0, to: 17.6, held: false, kind: "damaged" },
       ],
       attempts: [
-        { label: "Fix the index", state: "won", score: 812, note: "Passed the checks of the repaired file" },
-        { label: "Rebuild the index", state: "scored", score: 744, note: "Passed the checks of the repaired file" },
+        { label: "Fix the file's table of contents", state: "won", score: 812, note: "Passed the checks of the repaired file" },
+        { label: "Find every frame and rebuild the file", state: "scored", score: 744, note: "Passed the checks of the repaired file" },
       ],
       timing:
         "Frame timing is estimated: no record of each frame's length survived, so every frame was given the same length (25 fps). Phones and screen recorders vary frame length; if this one did, the sound can drift from the picture.",
@@ -149,7 +149,7 @@ const failed = file(3, "C0007_interview_with_a_rather_long_file_name.MP4", "fail
       recoveredSeconds: null,
       complete: null,
       attempts: [
-        { label: "Rebuild the index", state: "failed", score: null, note: "The scan found no video frames in the file." },
+        { label: "Find every frame and rebuild the file", state: "failed", score: null, note: "The scan found no video frames in the file." },
       ],
       error:
         "FootageFix could not repair this file\nEvery repair method FootageFix tried failed. Nothing was saved, and your file was not changed.\nIf you have a healthy clip from the same camera, recorded with the same settings, choose it and try again. Otherwise, you can offer this file as a sample so a later version can repair it.",
@@ -214,6 +214,29 @@ function scenario(phase, files, job = {}) {
   });
 }
 
+/** What the player shows for `partly`: the kept result and one of another method. */
+const play = (native = false) => [
+  { which: 0, method: "Fix the file's table of contents", status: "partly", note: null, seconds: 21.8, spans: partly.row.spans, path: partly.detail.output, native, turn: 0, sound: true },
+  {
+    which: 1,
+    method: "Find every frame and rebuild the file",
+    status: "partly",
+    note: null,
+    seconds: 19.4,
+    spans: [{ from: 8.2, to: 12.9, kind: "damaged" }],
+    path: "/Volumes/Work/Harbour film/Card A/DCIM/100MEDIA/.footagefix-compare/2-1.mp4",
+    native,
+    turn: 0,
+    sound: true,
+  },
+];
+const playing = (native) => {
+  const s = scenario("done", [partly]);
+  s.files[2].detail.others = 1;
+  s.play = clone(play(native));
+  return s;
+};
+
 /** Scenario name -> data, and what to do once it is drawn. */
 export const scenarios = {
   empty: { data: () => scenario("empty", [], { clips: [] }) },
@@ -271,6 +294,9 @@ export const scenarios = {
   list: { data: () => scenario("done", all), open: "list,row:2" },
   failed: { data: () => scenario("done", all), open: "list,row:3" },
   report: { data: () => scenario("done", [failed]), open: ".rep" },
+  player: { data: () => playing(false), open: ".btn.play" },
+  // The web view says it can play the file but cannot: segments take over.
+  playerFallback: { data: () => playing(true), open: ".btn.play" },
   hero: { data: () => scenario("done", [partly]) },
   heroFailed: { data: () => scenario("done", [failed]) },
 };

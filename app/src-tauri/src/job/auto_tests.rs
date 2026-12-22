@@ -41,6 +41,7 @@ fn rec(id: FileId, folder: &str, status: Status) -> FileRec {
         use_anyway: Vec::new(),
         forced_clip: None,
         frame_rate: None,
+        others: Vec::new(),
         read_tries: 0,
     }
 }
