@@ -14,7 +14,8 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ("footagefix-smoke-" + [Guid]::NewG
 New-Item -ItemType Directory $work | Out-Null
 $ffmpeg = (Get-Command ffmpeg).Source
 $ffprobe = (Get-Command ffprobe).Source
-$fullVersion = $Version -replace '-dev.*$', ''
+# A dry run (0.0.0-dev+sha) names the files only; the app keeps the version in package.json.
+$appVersion = (Get-Content (Join-Path $PSScriptRoot '..\app\package.json') -Raw | ConvertFrom-Json).version
 
 Step 'Make a healthy clip and a copy cut off before its index'
 $ref = Join-Path $work 'healthy.mp4'; $src = Join-Path $work 'source.mp4'; $cut = Join-Path $work 'cut.mp4'
@@ -36,7 +37,7 @@ Check ($p.ExitCode -eq 0) 'setup exit code 0'
 $dir = Join-Path $env:LOCALAPPDATA 'FootageFix'
 foreach ($f in 'footagefix-app.exe', 'ffmpeg.exe', 'ffprobe.exe', 'WinSparkle.dll', 'uninstall.exe') { Check (Test-Path "$dir\$f") "installed $f" }
 $app = Get-Item "$dir\footagefix-app.exe"
-Check ($app.VersionInfo.ProductVersion -like "$fullVersion*") "app version $($app.VersionInfo.ProductVersion)"
+Check ($app.VersionInfo.ProductVersion -like "$appVersion*") "app version $($app.VersionInfo.ProductVersion)"
 & "$dir\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
 Check ($LASTEXITCODE -eq 0) 'the bundled ffmpeg runs'
 
