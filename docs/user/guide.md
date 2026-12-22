@@ -363,6 +363,8 @@ for a healthy clip from the same camera in those places. In private mode:
   four-letter code at the start of the file. Some codes name a file format (`isom`, `mp42`,
   `qt  `). Others name a camera maker: `CAEP` is Canon, `XAVC` is Sony. The report keeps them
   because they decide which repair method fits. To hide the maker, use `--strict` (below).
+- `????` in place of any four-letter code that FootageFix does not know. Such a code comes from
+  the file, so it could spell part of a name.
 - Where the usable data stops, as a byte offset and a percentage of the file.
 - The likely cause, in one fixed sentence.
 - Which repair methods apply.
