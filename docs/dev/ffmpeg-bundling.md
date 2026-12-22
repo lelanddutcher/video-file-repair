@@ -61,6 +61,8 @@ users are expected to install ffmpeg themselves.
   - the `null` output, and the two encoders it needs (`wrapped_avframe`, `pcm_s16le`);
   - the JPEG encoder (`mjpeg`) and the `image2pipe` output, for the two preview frames the
     result screen shows (`ffmpeg -ss <t> -i out.mp4 -frames:v 1 -c:v mjpeg -f image2pipe -`).
+  - the `rawvideo` encoder: the repair engine reads one decoded picture to see whether a
+    keyframe fills it, which tells a right HEVC picture size from a wrong one.
     It is FFmpeg's own LGPL code and needs no library;
   - the filters ffmpeg inserts on its own (format conversion, resampling).
 - `--disable-autodetect` keeps the build from picking up whatever libraries the build machine
