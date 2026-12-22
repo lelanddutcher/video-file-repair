@@ -31,6 +31,7 @@ mod inspector;
 mod list;
 pub mod menu;
 pub mod model;
+pub(crate) mod player;
 mod progress;
 mod rail;
 pub(crate) mod rate;
@@ -369,6 +370,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
             <Show when=move || store.settings_open.get()>
                 <settings::Sheet/>
             </Show>
+            {move || store.playing.get().map(|id| view! { <player::Sheet id=id/> })}
             {move || store.report.get().map(|id| view! { <report::Sheet id=id/> })}
             <Show when=move || store.advice_open.get()>
                 <advice::Sheet/>
@@ -564,18 +566,10 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
         // On the wall ←/→ move one file and ↑/↓ one line of the wall.
         let step = if m.cols > 1 { m.cols } else { 1 };
         if key == " " {
-            // Space: play the selected file (a repaired or healthy one) in the system player.
-            if let Some(id) = store.selected.get_untracked()
-                && store
-                    .row(id)
-                    .is_some_and(|r| r.with_untracked(|r| thumbs::eligible(r.status)))
-            {
+            // Space: play the selected file (a repaired or healthy one).
+            if let Some(id) = store.selected.get_untracked() {
                 ev.prevent_default();
-                #[derive(serde::Serialize)]
-                struct Id {
-                    id: FileId,
-                }
-                tauri::fire("open_file", Id { id });
+                player::open(store, id);
             }
             return;
         }
