@@ -40,6 +40,8 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
 | `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
+| `pipeline/rewrap.rs` | The `Rewrap` strategy, and the extension of the new file (MP4 or MOV). |
+| `container/` | Containers other than MP4 and MOV: reading what is left of a damaged one and writing its streams into a new file. `ts.rs` reads AVCHD and transport streams ([format notes](../format/transport-streams.md)), `mxf.rs` MXF ([format notes](../format/mxf.md)), `mkv.rs` and `avi.rs` MKV, WebM and AVI ([format notes](../format/matroska-avi.md)). |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
 | `lib.rs` | `HOST`, `init()` and the re-exports of the shared engine. |
@@ -65,6 +67,8 @@ pub struct Diagnosis {
     pub video: Option<VideoFacts>,      // codec, profile, size, fps, chroma, bit depth,
                                         // NAL length size, in-band VPS/SPS/PPS
     pub audio: Option<String>,          // "4 x 24-bit PCM 48 kHz", "AAC stereo"
+    pub contents: Option<container::Facts>, // what a container other than MP4/MOV holds,
+                                        // and what is wrong with it
     pub decode: DecodeSupport,          // ffmpeg found? first frame decodes? hardware note
     pub estimate: Option<Estimate>,     // { seconds, frames, basis } — what a full repair
                                         // should recover
@@ -160,8 +164,8 @@ family, measured (`docs/design/playability.md`). Lines that a decoder prints whe
 seek point that is not a keyframe (`ffmpeg::is_seek_noise`) are ignored in the last-seconds run.
 A file is also cut short when its header states more than it holds: more frames than decode
 (an AVI header counts every frame), or more bytes than the file has (`vlc::stated_len`: AVI,
-ASF/WMV, Matroska/WebM). For a container FootageFix cannot repair (MKV, MXF, AVI, MPEG-TS, WMV,
-FLV, Ogg), a clean result makes the file `Healthy`; damage, or a cut end, keeps it
+ASF/WMV, Matroska/WebM). For a container FootageFix cannot repair (WMV, FLV,
+Ogg), a clean result makes the file `Healthy`; damage, or a cut end, keeps it
 `Unsupported` with the reason. MP4 and MOV keep their own checks above.
 
 **Minor faults.** A file whose index lists samples past its end is `Truncated`, unless every
@@ -236,6 +240,7 @@ Order (least invasive first):
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
 | 5 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
 | 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
+| 7 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.3): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
@@ -314,6 +319,33 @@ payload, or a silent AAC-LC frame for one or two channels; a loss in the report)
 
 Frames before the first keyframe need a picture that is gone (a damaged start): they are left
 out (`generic::drop_before_first_keyframe`) instead of decoding with errors.
+
+### 4.3 Other containers (`container/`)
+
+An MP4 without its index has to be searched for frames. The containers here were made to be
+written while the recording goes on: every packet says which stream it belongs to and, mostly,
+when it plays. The repair reads the packets it can trust and writes a new file.
+
+1. **Read** (one module per container): packets, streams, time stamps, and the places where data
+   is missing.
+2. **Cut** (`video.rs`, `audio.rs`): the bytes of a stream become pictures and sound frames.
+   Each picture knows whether decoding can start at it, whether others are built on it, and
+   whether the pictures it is built on are there.
+3. **Plan** (`build.rs`): stretches of continuous time follow each other. Pictures that cannot
+   be decoded are left out; the last good one holds. Missing sound becomes silence. Losses get
+   their place and length.
+4. **Write**: the media data is written while reading, and the index at the end, so memory use
+   does not grow with the file's media.
+5. **Check** (`check.rs`): with ffmpeg, the new file is decoded, frames with errors are left out,
+   and the file is written again. At most 6 rounds and 10 minutes, for files up to 2 GB.
+
+The new file is an MP4 when all its streams are at home there, else a MOV (PCM sound, MPEG-2 and
+editing codecs). `pipeline::output_name` and the app's output planning ask
+`rewrap::output_extension` for the extension.
+
+Problems in `contents` map to the verdict: `damaged_data` → `DamagedData`, `damaged_index` →
+`DamagedIndex`, `unfinished` → `MissingIndex`, `cut_off` → `Truncated`. A file with no problem
+whose first second or last two do not decode gets `DamagedData` or `Truncated` from that check.
 
 Runner rules:
 
@@ -414,6 +446,7 @@ inside the file. Where each strategy places its losses:
 | `remux` | Samples the index lists past the end of the file | Damaged stretches left out (held picture) |
 | `remux` (fragmented) | The cut part of the last fragment | — |
 | `canon_repi` | The group the camera stopped in | Each timeline gap at its frame position (held picture) |
+| `rewrap` | The unfinished last picture | Lost or damaged pictures (held picture) and sound, each with its place |
 | `generic_scan` | `mdat` declares more bytes than the file holds (missing bytes at this file's data rate); data after the last frame that holds no whole frame; sound never written at the end | Frames before the first keyframe; stretches of 256 KiB of zeros or 1 MiB of unreadable data between frames (`find_gaps`), placed after the frames before them; sound lost at the start |
 
 More than 12 unreadable stretches that are not zeros are a track the scan does not know (spatial

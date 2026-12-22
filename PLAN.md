@@ -55,7 +55,11 @@ every check in `AGENTS.md` moves a format to "Works".
 | MP4/MOV without index, ProRes + PCM/AAC | `generic_scan` (self-delimiting `icpf` frames) | Damaged copies of 4 DJI and Apple originals (21 of 22 cases score 900–1000, every frame found); real: 4 pass every check (999–1000), 1 iPhone ProRes copy at 836 (AAC timing) |
 | MP4 without index, AV1 + AAC | `generic_scan` (OBU walk) | Damaged copies of 9 GoPro, DJI and Apple originals: every `no_moov` copy 950–1000, every frame; real: 1 encode at 999, 1 transcoder temp file fails (settings differ from the reference) |
 | AC-3, E-AC-3, constant-bit-rate Opus audio | `generic_scan` | ffmpeg fixtures only; no corpus file has them |
-| MXF, BRAW, ProRes RAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
+| AVCHD, HDV and other MPEG transport streams | `rewrap` (`container/`) | Lab: 50 of 50 damaged copies of 5 ffmpeg recordings, every recovered picture identical; field-coded H.264 with public conformance streams; no real broken file yet |
+| MXF (OP1a and OPAtom) | `rewrap` (`container/mxf.rs`) | Lab: 96 of 96 damaged copies of 11 ffmpeg recordings, every recovered picture identical; no real broken file yet |
+| MKV and WebM | `rewrap` (`container/mkv.rs`) | Lab: 81 of 81 damaged copies of 9 ffmpeg recordings, every recovered picture identical; no real broken file yet |
+| AVI | `rewrap` (`container/avi.rs`) | Lab: 40 of 40 damaged copies of 5 ffmpeg recordings, every recovered picture identical; no real broken file yet |
+| BRAW, ProRes RAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
 
 ## Open work
 
@@ -73,7 +77,7 @@ every check in `AGENTS.md` moves a format to "Works".
 3. **Several video tracks in one file.** The scanner follows one video track; a reference with
    two (one per lens or angle) rebuilds only the first and says so. Needs a real sample.
    Insta360 X-series files hold one lens each and are not affected.
-4. **MXF** (Sony XAVC Intra, Canon XF, broadcast cameras) is diagnosed but not repaired.
+4. **MXF, AVCHD, MKV, WebM and AVI** repair only in the lab so far: real broken files are needed.
 5. **Audio the scan cannot split, and AV1 after damage.**
    - Apple APAC (spatial audio on recent iPhones) is blocked: Apple publishes no
      specification, and its packets carry no sync word or length. The track is left out and

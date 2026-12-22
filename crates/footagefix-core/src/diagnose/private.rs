@@ -485,6 +485,19 @@ fn state_name(a: &Applicability) -> &'static str {
 fn cause(d: &Diagnosis) -> &'static str {
     use VerdictKind as K;
     let m = d.mp4.as_ref();
+    if let Some((p, _)) = d.contents.as_ref().and_then(|f| f.problems.first()) {
+        use crate::container::Problem;
+        return match p {
+            Problem::DamagedData => "Packets are missing or overwritten inside the file.",
+            Problem::DamagedIndex => {
+                "The tables that say what is where in the file are missing or do not fit."
+            }
+            Problem::Unfinished => {
+                "The recording stopped before the file was finished. Its packets are in the file."
+            }
+            Problem::CutOff => "The file ends too early. The end was cut off.",
+        };
+    }
     match d.verdict.kind {
         K::Healthy => "The structure is complete. Nothing needs repair.",
         K::HealthyButHard => {

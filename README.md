@@ -59,6 +59,7 @@ It tries every repair method that applies and keeps the best result:
 | `remux` | The index is there but lists data past the end of the file (cut-off copy or download). | Nothing. |
 | `canon_repi` | A Canon `.DAT` file. Canon writes a recovery index into the media stream. | A healthy clip from the same camera, or the built-in settings. |
 | `generic_scan` | No index at all (recording cut off before the camera wrote it). FootageFix finds every frame and audio packet in the data. | One healthy clip from the same camera with the same settings. |
+| `rewrap` | A damaged AVCHD or MPEG transport stream (`.MTS`, `.M2TS`, `.m2t`, `.ts`) MXF, MKV, WebM or AVI recording. FootageFix reads the pictures and the sound that are left and writes them into a new MP4 or MOV. | Nothing. |
 | `card_carve` | A raw image of a Canon camera's memory card. Finds 0-byte, deleted or missing Canon recordings. Other cameras are not supported. | The card image. |
 
 Each result is checked with ffmpeg (decode, duration, frame count, audio sync, keyframes) and
@@ -90,6 +91,8 @@ The screenshots use invented file names and data.
 
 **Works** means real broken files of that kind were repaired and passed every check (frame
 count, a clean full decode, audio and video the same length, frames looked at).
+**Lab** means copies of healthy recordings that we damaged on purpose were repaired and passed
+every check, but no real broken file has been tried yet.
 **Not supported yet** means FootageFix cannot repair that kind of file today; it says so
 instead of guessing. **Needs community samples** means we have no real broken file of that
 kind. Many of these
@@ -124,9 +127,11 @@ camera. Some groups are small, so read those numbers as a rough guide
 | Nikon, Fujifilm `.MOV`/`.MP4` (H.264/HEVC) | Needs community samples | Cut-off test, 5 cases each: every frame and clean decode 100 % for Nikon, 80 % for Fujifilm, with or without a healthy clip. |
 | Android phones (Samsung, Pixel and others) | Needs community samples | Not tested, and there are no built-in settings for any Android phone. A healthy clip from the same phone is needed. |
 | Screen recorders and editors (H.264/HEVC renders that never finished) | Partial | 2 real unfinished renders: an H.264 Premiere render repaired (score 900); an HEVC proxy recovered all its frames but with decode errors (score 600). |
-| AVCHD `.MTS`/`.M2TS` (camcorders) | Not supported yet | Recognised and reported, not repaired. |
-| MXF (Sony XAVC Intra, Canon XF, broadcast cameras) | Not supported yet | Recognised and reported, not repaired. |
-| ProRes RAW, VP9 | Not supported yet | FootageFix says so instead of guessing. |
+| AVCHD `.MTS`/`.M2TS` (camcorders), HDV `.m2t`, MPEG `.ts` | **Lab** (versions after 0.1.1) | 50 of 50 damaged copies repaired: five recordings made with FFmpeg (H.264, HEVC and MPEG-2 with AC-3, LPCM, AAC and MPEG sound), each damaged in ten ways (cut off, zeroed, overwritten, packets lost, packet sizes mixed, tables missing, clock jumps). Every recovered picture is identical to the original and in its place. No healthy clip is needed ([details](docs/format/transport-streams.md)). |
+| MXF (Sony XDCAM and XAVC, Canon XF, Panasonic P2, Avid, ProRes recorders) | **Lab** (versions after 0.1.1) | 96 of 96 damaged copies repaired: 11 recordings made with FFmpeg (MPEG-2 4:2:2, H.264 4:2:2, AVC-Intra, DNxHD, DNxHR and ProRes; OP1a and OPAtom), each damaged in eight or nine ways (never finished, cut off, zeroed, overwritten, header or index lost, data lost). Every recovered picture is identical to the original and in its place. The result is a MOV with the start timecode. No healthy clip is needed ([details](docs/format/mxf.md)). |
+| MKV and WebM (OBS, screen recorders, web browsers) | **Lab** (versions after 0.1.1) | 81 of 81 damaged copies repaired: nine recordings made with FFmpeg (H.264, HEVC, AV1, VP9, VP8, MPEG-4, MPEG-2, ProRes and Motion JPEG with seven kinds of sound), each damaged in nine ways (never finished, cut off, zeroed, overwritten, seek table or data lost). Every recovered picture is identical to the original and in its place. No healthy clip is needed ([details](docs/format/matroska-avi.md)). |
+| AVI (older cameras, dash cameras, capture cards) | **Lab** (versions after 0.1.1) | 40 of 40 damaged copies repaired: five recordings made with FFmpeg (DivX, Motion JPEG, H.264, DV), each damaged in eight ways. With the index lost and data missing in the middle, the length of the gap is a guess. No healthy clip is needed ([details](docs/format/matroska-avi.md)). |
+| ProRes RAW, VP9 in an MP4 | Not supported yet | FootageFix says so instead of guessing. |
 | Apple spatial audio (APAC) and variable-bit-rate Opus audio | Not supported yet | In a file without an index these tracks cannot be split; they are left out and the report says so. The video and other tracks are still rebuilt. |
 
 Codecs the frame scan understands: H.264, HEVC, ProRes and AV1 video; AAC, PCM, AC-3, E-AC-3
