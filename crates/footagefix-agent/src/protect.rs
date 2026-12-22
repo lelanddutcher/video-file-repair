@@ -117,7 +117,7 @@ fn has_acl(p: &Path) -> bool {
 /// Whether `ls -lde` lists a rule that gives a right. The rules follow the first line. The `+`
 /// in the first line is no sign: `@` takes its place when the folder has extended attributes.
 /// Rules that only deny are common (each home folder has one) and let nobody in.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 fn lets_in(ls: &[u8]) -> bool {
     let text = String::from_utf8_lossy(ls);
     // A name with a line break in it can only add lines, never hide one.

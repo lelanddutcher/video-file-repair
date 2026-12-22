@@ -269,7 +269,7 @@ def main():
             check(peek(AGENT, far / broken.name), "the agent's user can open an original in a closed folder there")
             p, _ = protection(AGENT, exe, far, work / "out-far")
             check(p == "folder_open", f"FootageFix does not trust it: {p}")
-            must("sudo", "-n", "umount", far)
+            run("sudo", "-n", "umount", "-l", far)
 
     print("\n== su in the person's own terminal")
     # A program that gets the person's terminal can type into it.
