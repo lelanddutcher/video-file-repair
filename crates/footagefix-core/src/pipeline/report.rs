@@ -92,6 +92,14 @@ impl Loss {
     }
 }
 
+/// This many damage messages for each picture mean that the picture is broken all over, not in a
+/// few places.
+const MANY_BROKEN: f64 = 0.2;
+/// The report's sentence for it.
+pub const MANY_BROKEN_MESSAGE: &str = "Many pictures in the repaired file are broken. Either the \
+     picture settings do not fit this recording, and a healthy clip from the same camera helps, or \
+     its data is damaged.";
+
 /// What happened to one strategy.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -396,6 +404,11 @@ impl FixReport {
                     ),
                 ));
             }
+        }
+        let damage = s.decode.as_ref().map_or(0, |d| d.damage);
+        if damage as f64 >= (s.video_frames as f64 * MANY_BROKEN).max(3.0) {
+            r.lost
+                .push(Loss::new(None, MANY_BROKEN_MESSAGE).kind(LossKind::Damaged));
         }
         let lost_s: f64 = r
             .lost

@@ -1226,6 +1226,79 @@ impl InBandSpec {
     }
 }
 
+/// The sample rate of a track of plain AAC (AAC-LC) at 48 or 44.1 kHz.
+pub fn plain_aac_rate(r: &Reference) -> Option<u32> {
+    let t = r.tracks.iter().find(|t| t.codec.0 == *b"mp4a")?;
+    let trak = r.moov.children().get(t.moov_index)?;
+    let stsd = trak
+        .find(&[b"mdia", b"minf", b"stbl", b"stsd"])?
+        .payload()?;
+    aac_config_at(stsd).map(|(_, rate)| rate)
+}
+
+/// Where the AAC settings of an `stsd` start, and the sample rate they name.
+fn aac_config_at(stsd: &[u8]) -> Option<(usize, u32)> {
+    let esds = stsd.windows(4).position(|w| w == b"esds")? + 8;
+    (esds..stsd.len()).find_map(|i| {
+        if stsd[i] != 5 {
+            return None;
+        }
+        // The length takes one byte, or four with the first three 0x80.
+        let n = i
+            + 1
+            + stsd[i + 1..]
+                .iter()
+                .take(3)
+                .take_while(|&&b| b == 0x80)
+                .count();
+        let (len, a, b) = (*stsd.get(n)?, *stsd.get(n + 1)?, *stsd.get(n + 2)?);
+        if !(2..=5).contains(&len) || a >> 3 != 2 {
+            return None;
+        }
+        match (a & 7) << 1 | b >> 7 {
+            3 => Some((n + 1, 48_000)),
+            4 => Some((n + 1, 44_100)),
+            _ => None,
+        }
+    })
+}
+
+/// The same settings with the other AAC sample rate (48 or 44.1 kHz). The two share their coding
+/// tables, so frames of one read well as the other and only play at the wrong speed.
+pub fn with_plain_aac_rate(r: &Reference, rate: u32) -> Option<Reference> {
+    let index: u8 = match rate {
+        48_000 => 3,
+        44_100 => 4,
+        _ => return None,
+    };
+    let mut moov = r.moov.clone();
+    for t in r.tracks.iter().filter(|t| t.codec.0 == *b"mp4a") {
+        let trak = moov.children_mut().get_mut(t.moov_index)?;
+        let stsd = trak.find_mut(&[b"mdia", b"minf", b"stbl", b"stsd"])?;
+        let mut p = stsd.payload()?.to_vec();
+        let (at, old) = aac_config_at(&p)?;
+        p[at] = (p[at] & !7) | index >> 1;
+        p[at + 1] = (p[at + 1] & 0x7f) | (index & 1) << 7;
+        // The sample entry names the rate too, in 16.16 fixed point.
+        let named = p.get_mut(8 + 32..8 + 36)?;
+        if named == (old << 16).to_be_bytes() {
+            named.copy_from_slice(&(rate << 16).to_be_bytes());
+        }
+        *stsd = Atom::leaf(b"stsd", p);
+        let mdhd = trak.find_mut(&[b"mdia", b"mdhd"])?;
+        let mut h = mdhd.payload()?.to_vec();
+        let at = if *h.first()? == 1 { 20 } else { 12 };
+        let scale = h.get_mut(at..at + 4)?;
+        // Sound counted in another unit than its own samples is left alone.
+        if scale != old.to_be_bytes() {
+            return None;
+        }
+        scale.copy_from_slice(&rate.to_be_bytes());
+        *mdhd = Atom::leaf(b"mdhd", h);
+    }
+    Reference::from_parts(&r.path, r.file_size, r.ftyp.clone(), moov).ok()
+}
+
 fn pcm_trak(p: PcmCand) -> Atom {
     match p {
         PcmCand::Twos16 => synth::pcm_trak(2, synth::PcmKind::Twos),

@@ -1515,7 +1515,11 @@ pub fn quality(
         .filter_map(|l| l.seconds)
         .sum();
     let held = inside.iter().any(|l| l.held);
-    let reason = if damaged > 0.0 {
+    let broken =
+        (lost.iter()).any(|l| l.message == footagefix_core::pipeline::report::MANY_BROKEN_MESSAGE);
+    let reason = if broken {
+        "many pictures are broken".into()
+    } else if damaged > 0.0 {
         format!(
             "{} of damaged video {}",
             short_clock(damaged),

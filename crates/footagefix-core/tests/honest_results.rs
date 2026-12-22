@@ -230,3 +230,35 @@ fn frame_lengths_nobody_knows_are_a_loss() {
     let (r, _) = repair(&b[..moov], dir.path(), &clip, "mp4");
     assert!(r.lost.is_empty(), "{:?}", r.lost);
 }
+
+/// AAC at 48 and 44.1 kHz reads the same and only plays at another speed: the settings can be
+/// changed from one to the other and back.
+#[test]
+fn the_rate_of_aac_settings_can_be_changed() {
+    use footagefix_core::mp4::reference::Reference;
+    use footagefix_core::pipeline::settings::{plain_aac_rate, with_plain_aac_rate};
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["mp4", "mov"] {
+        let Some(clip) = make(
+            dir.path(),
+            &format!("clip.{ext}"),
+            1,
+            &["-c:a", "aac", "-ar", "48000"],
+        ) else {
+            return;
+        };
+        let r = Reference::open(&clip).unwrap();
+        assert_eq!(plain_aac_rate(&r), Some(48_000));
+        let other = with_plain_aac_rate(&r, 44_100).unwrap();
+        assert_eq!(plain_aac_rate(&other), Some(44_100));
+        let sound = |r: &Reference| {
+            r.tracks
+                .iter()
+                .find(|t| t.codec.0 == *b"mp4a")
+                .map(|t| t.timescale)
+        };
+        assert_eq!(sound(&other), Some(44_100));
+        let back = with_plain_aac_rate(&other, 48_000).unwrap();
+        assert_eq!(back.moov.to_bytes(), r.moov.to_bytes());
+    }
+}

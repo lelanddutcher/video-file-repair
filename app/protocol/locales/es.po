@@ -912,6 +912,12 @@ msgstr "Haz una copia con un nombre que termine en .MP4 y ábrela en cualquier r
 msgid "Make a report without names, places or dates"
 msgstr "Crear un informe sin nombres, lugares ni fechas"
 
+msgid "many pictures are broken"
+msgstr "muchas imágenes están rotas"
+
+msgid "Many pictures in the repaired file are broken. Either the picture settings do not fit this recording, and a healthy clip from the same camera helps, or its data is damaged."
+msgstr "Muchas imágenes del archivo reparado están rotas. O bien los ajustes de imagen no corresponden a esta grabación, y ayuda un clip sano de la misma cámara, o bien sus datos están dañados."
+
 msgid "may not play smoothly"
 msgstr "puede no ir fluido"
 

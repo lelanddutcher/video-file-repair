@@ -458,6 +458,30 @@ impl Strategy for GenericScan {
                     }
                 }
             }
+            // A built-in profile's sound can be of the other rate. The picture tells: at the right
+            // one, the frame rate is one that cameras have.
+            if settings.source.kind == SettingsKind::BuiltinProfile {
+                let assumed = super::settings::plain_aac_rate(&reference);
+                if let Some((m, assumed)) = sound.zip(assumed) {
+                    let other = rate::joint(m, assumed).filter(|p| p.0 != assumed);
+                    let own = rate::rate_of(&reference.tracks[vi])
+                        .is_some_and(|r| (r.fps() / m.fps - 1.0).abs() <= m.error);
+                    if let Some((rate, _)) = other.filter(|_| !own && !settings.varies) {
+                        if let Some(r) = super::settings::with_plain_aac_rate(&reference, rate) {
+                            reference = r;
+                            templates = templates_from(&reference);
+                            sound = Some(Measured {
+                                fps: m.fps * rate as f64 / assumed as f64,
+                                ..m
+                            });
+                            notes.push(format!(
+                                "the AAC sound is {rate} Hz: at that rate it is as long as the \
+                                 picture"
+                            ));
+                        }
+                    }
+                }
+            }
             let track = &reference.tracks[vi];
             varies = settings.varies || reference_varies(track);
             let basis = match settings.source.kind {

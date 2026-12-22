@@ -912,6 +912,12 @@ msgstr "コピーを作り、名前の末尾を.MP4にして再生アプリで�
 msgid "Make a report without names, places or dates"
 msgstr "名前・場所・日付を含まない報告を作ります"
 
+msgid "many pictures are broken"
+msgstr "多くの映像が壊れています"
+
+msgid "Many pictures in the repaired file are broken. Either the picture settings do not fit this recording, and a healthy clip from the same camera helps, or its data is damaged."
+msgstr "修復したファイルの多くの映像が壊れています。映像の設定がこの録画に合っていないか（同じカメラの正常なクリップがあれば改善します）、データ自体が壊れています。"
+
 msgid "may not play smoothly"
 msgstr "滑らかに再生できないことがあります"
 
