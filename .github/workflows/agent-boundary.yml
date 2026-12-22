@@ -85,6 +85,8 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false # only main saves caches, see ci.yml
       - run: npm install -g @anthropic-ai/claude-code@2.1.355
       - run: cargo build --locked -p footagefix
       - name: bash
