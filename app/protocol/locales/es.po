@@ -1938,6 +1938,9 @@ msgstr "Los ajustes sirven para este {file}, pero la cámara ordenó el vídeo d
 msgid "the sound and the picture end at different times"
 msgstr "el sonido y la imagen terminan en momentos distintos"
 
+msgid "The sound found lasts {n} s longer than the pictures found. Pictures are missing, or some of their data was taken for sound."
+msgstr "El sonido encontrado dura {n} s más que las imágenes encontradas. Faltan imágenes, o parte de sus datos se tomó por sonido."
+
 msgid "The sound is as long as the picture at this rate."
 msgstr "Con esta frecuencia, el sonido dura lo mismo que la imagen."
 

@@ -34,6 +34,9 @@ pub struct AudioFit {
     /// written.
     pub losses: Vec<(f64, f64, String)>,
     pub notes: Vec<String>,
+    /// Seconds of sound found past the last picture that the camera's habit of writing sound ahead
+    /// does not explain: pictures are missing, or picture data was taken for sound.
+    pub excess: Option<f64>,
     /// Sound against picture length as found, before any change: the audio track that
     /// differs most from the video.
     pub raw: Option<crate::repair::RawLengths>,
@@ -497,6 +500,18 @@ pub fn fit_audio(
         let want = (video_seconds / adur).round() as u64;
         let have = p.duration_units();
         if have > want {
+            // The camera is ahead by its usual lead, and by one more stretch of sound at a cut.
+            let stretch = ref_runs(reference, p.ref_track)
+                .and_then(|r| r.iter().map(|r| r.1).max())
+                .map_or(0.0, |n| n as f64 * adur);
+            let usual = match camera {
+                Some(lead) => lead.max(0.0) + stretch + MAX_SPREAD,
+                None => RAW_SLACK_SECONDS,
+            };
+            let over = (have - want) as f64 * adur - usual;
+            if over > 0.0 {
+                fit.excess = Some(fit.excess.unwrap_or(0.0).max(over + usual));
+            }
             // A sample can last longer than one unit (see `wait`).
             let mut at = 0u64;
             let whole = p.steps.iter().take_while(|&&s| {

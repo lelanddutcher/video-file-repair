@@ -1938,6 +1938,9 @@ msgstr "設定はこの{file}に合いますが、カメラの記録の並べ方
 msgid "the sound and the picture end at different times"
 msgstr "音声と映像の終わりがずれています"
 
+msgid "The sound found lasts {n} s longer than the pictures found. Pictures are missing, or some of their data was taken for sound."
+msgstr "見つかった音声は、見つかった映像より {n} 秒長くなっています。映像が欠けているか、映像データの一部が音声と判断されています。"
+
 msgid "The sound is as long as the picture at this rate."
 msgstr "このフレームレートで音声と映像の長さが一致します。"
 

@@ -853,6 +853,15 @@ impl Strategy for GenericScan {
                 );
             }
         }
+        if let Some(over) = built.audio.excess {
+            losses.push(Loss::new(
+                None,
+                format!(
+                    "The sound found lasts {over:.1} s longer than the pictures found. Pictures \
+                     are missing, or some of their data was taken for sound."
+                ),
+            ));
+        }
         for (from, to, m) in &built.audio.losses {
             // Output time to recording time: sound lost at the start sits at 0; the end that
             // was never written sits at the end of what was recovered.
