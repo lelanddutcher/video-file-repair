@@ -304,23 +304,37 @@ impl<'a> Elements<'a> {
         }))
     }
 
-    /// Whether `n` elements in a row start at `at` (fewer at the end of the file).
-    fn row(&mut self, mut at: u64, n: usize) -> io::Result<bool> {
-        for _ in 0..n {
+    /// Follows up to `n` elements in a row from `at`: how many there are, and whether the last
+    /// one reaches past the end of the file. `None` when one of them does not belong here.
+    fn row(&mut self, mut at: u64, n: usize) -> io::Result<Option<(usize, bool)>> {
+        for k in 0..n {
             if at >= self.w.size {
-                break;
+                return Ok(Some((k, at > self.w.size)));
             }
             let Some(e) = self.element(at)? else {
-                return Ok(false);
+                return Ok(None);
             };
             at = if e.open() { e.data } else { e.end() };
         }
-        Ok(true)
+        Ok(Some((n, false)))
+    }
+
+    /// Whether the file goes on at `at`. The ids of the small elements are single bytes that
+    /// also stand in any data by chance, so what comes after them must fit too.
+    fn goes_on(&mut self, at: u64) -> io::Result<bool> {
+        Ok(match self.element(at)? {
+            None => false,
+            Some(e) if e.id > 0xffff || matches!(e.id, SIMPLE_BLOCK | BLOCK_GROUP) => true,
+            Some(_) => self.row(at, 3)?.is_some_and(|r| !r.1),
+        })
     }
 
     /// The next place in `from..to` where the row goes on.
     fn search(&mut self, from: u64, to: u64) -> io::Result<Option<u64>> {
         let mut at = from;
+        // The last block of a cut-off file reaches past its end, and so does a chance hit with
+        // an absurd length. Such a row counts only when there is no better one.
+        let mut last: Option<(usize, u64)> = None;
         while at < to {
             let b = self.w.get(at, READ.min((to - at) as usize))?.to_vec();
             for (i, w) in b.iter().enumerate() {
@@ -333,13 +347,18 @@ impl<'a> Elements<'a> {
                     0xa3 | 0xa0 => b.get(i + 1).is_none_or(|&x| x >= 0x08),
                     _ => false,
                 };
-                if hit && self.row(p, 4)? {
-                    return Ok(Some(p));
+                if !hit {
+                    continue;
+                }
+                match self.row(p, 4)? {
+                    Some((_, false)) => return Ok(Some(p)),
+                    Some((n, true)) if last.is_none_or(|l| n > l.0) => last = Some((n, p)),
+                    _ => {}
                 }
             }
             at += b.len() as u64;
         }
-        Ok(None)
+        Ok(last.map(|l| l.1))
     }
 
     fn next(&mut self) -> io::Result<Option<Step>> {
@@ -376,7 +395,7 @@ impl<'a> Elements<'a> {
         }
         // Damage inside this element, or bytes missing in it: the next one is not where it
         // should be.
-        if end < size && self.element(end)?.is_none() || end > size {
+        if end < size && !self.goes_on(end)? || end > size {
             whole = false;
             if let Some(p) = self.search(e.data, end.min(size))? {
                 self.pos = p;
@@ -1277,7 +1296,7 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
                             whole: true,
                             ..codecs::Stamp::default()
                         };
-                        let mut broken = super::intra::hollow(&data);
+                        let mut broken = false;
                         let _ = r.take(&data, at, &mut |p| {
                             broken |= p.broken;
                             Ok(())
@@ -1452,6 +1471,58 @@ mod tests {
         assert_eq!(sizes(6, &b), [4, 5, 7]);
         // More than there is.
         assert_eq!(sizes(2, &[1, 200, 0]), Vec::<usize>::new());
+    }
+
+    /// A simple block of track 1 with `n` bytes of data, and what its length says.
+    fn simple(time: i16, n: usize, says: usize) -> Vec<u8> {
+        let len = (says as u32 + 4) | 0x1000_0000;
+        let mut b = vec![0xa3];
+        b.extend(len.to_be_bytes());
+        b.push(0x81);
+        b.extend(time.to_be_bytes());
+        b.push(0x80);
+        b.resize(b.len() + n, 0x55);
+        b
+    }
+
+    fn blocks(d: &(dyn ReadAt + Sync)) -> Vec<(i16, bool)> {
+        let mut e = Elements::new(d, vec![1]);
+        let mut out = Vec::new();
+        while let Some(s) = e.next().unwrap() {
+            if let Step::Block(b) = s {
+                out.push((b.time, b.whole));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn chance_bytes_do_not_pass_for_elements() {
+        let row = |from: i16| (from..from + 6).flat_map(|t| simple(t, 300, 300));
+        // Bytes are gone inside block 6, so it ends inside block 7, where two bytes look like
+        // a small element.
+        let mut d: Vec<u8> = row(0).collect();
+        d.extend(simple(6, 200, 300));
+        let next = d.len();
+        d.extend(simple(7, 300, 300));
+        d[next + 100..next + 102].copy_from_slice(&[0xab, 0x90]);
+        d.extend(row(8));
+        let b = blocks(&d);
+        assert_eq!(b[6], (6, false), "{b:?}");
+        assert_eq!(b.iter().filter(|x| x.1).count(), 13, "{b:?}");
+        // Inside the damage, bytes look like a block that ends far behind the end of the file.
+        let mut d: Vec<u8> = row(0).collect();
+        d.extend([0x55; 50]);
+        d.extend(simple(9999, 100, 5_000_000));
+        d.extend(row(8));
+        let b = blocks(&d);
+        assert_eq!(b.len(), 12, "{b:?}");
+        assert!(b.iter().all(|x| x.0 < 14), "{b:?}");
+        // The last block of a cut-off file is still found after damage.
+        let mut d: Vec<u8> = row(0).collect();
+        d.extend([0x55; 50]);
+        d.extend(simple(8, 100, 300));
+        assert_eq!(blocks(&d).last(), Some(&(8, false)));
     }
 
     #[test]
