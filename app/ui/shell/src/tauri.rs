@@ -22,6 +22,9 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = invoke, catch)]
     async fn tauri_invoke(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
 
+    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = convertFileSrc, catch)]
+    fn convert_file_src(path: &str) -> Result<String, JsValue>;
+
     /// `invoke` without waiting: the message leaves at once (used from the panic hook).
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = invoke, catch)]
     fn tauri_invoke_now(cmd: &str, args: JsValue) -> Result<js_sys::Promise, JsValue>;
@@ -56,6 +59,18 @@ fn js_error(e: JsValue) -> String {
 pub async fn invoke<A: Serialize, R: DeserializeOwned>(cmd: &str, args: &A) -> Result<R, String> {
     let v = tauri_invoke(cmd, to_js(args)).await.map_err(js_error)?;
     serde_wasm_bindgen::from_value(v).map_err(|e| e.to_string())
+}
+
+/// [`invoke`] for a command that answers with bytes.
+pub async fn invoke_bytes<A: Serialize>(cmd: &str, args: &A) -> Result<Vec<u8>, String> {
+    let v = tauri_invoke(cmd, to_js(args)).await.map_err(js_error)?;
+    Ok(js_sys::Uint8Array::new(&v).to_vec())
+}
+
+/// The address the web view reads a file on disk from (the asset protocol). The back-end must
+/// have allowed the file.
+pub fn file_url(path: &str) -> String {
+    convert_file_src(path).unwrap_or_default()
 }
 
 /// Calls a command and ignores its result; errors go to the console.

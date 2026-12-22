@@ -1,0 +1,76 @@
+# Fuzz targets for footagefix-core (cargo-fuzz, libFuzzer). Guide: docs/testing/fuzzing.md.
+#
+#   scripts/fuzz.sh 60            # every target for 60 seconds, from synthetic seeds
+#   scripts/fuzz.sh 600 scan      # one target
+#
+# Not a member of the main workspace, so stable builds never see it. The Canon index, the slice
+# headers and the reference parser have their own targets next to their code, in the canon-dat
+# crate (lelanddutcher/dat-file-repair, crates/canon-dat/fuzz).
+[package]
+name = "footagefix-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+name = "limits"
+path = "src/limits.rs"
+test = false
+doctest = false
+
+[dependencies]
+libfuzzer-sys = "0.4"
+footagefix-core = { path = ".." }
+job-protocol = { path = "../../../app/protocol" }
+serde_json = "1"
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "diagnose"
+path = "fuzz_targets/diagnose.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mp4_index"
+path = "fuzz_targets/mp4_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scan"
+path = "fuzz_targets/scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec_units"
+path = "fuzz_targets/codec_units.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fix"
+path = "fuzz_targets/fix.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saved_files"
+path = "fuzz_targets/saved_files.rs"
+test = false
+doc = false
+bench = false

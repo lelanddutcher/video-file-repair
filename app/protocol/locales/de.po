@@ -333,6 +333,9 @@ msgstr "Details schließen"
 msgid "Close Window"
 msgstr "Fenster schließen"
 
+msgid "Compare results"
+msgstr "Ergebnisse vergleichen"
+
 msgid "Complete: nothing more can be recovered from this file."
 msgstr "Vollständig: Mehr lässt sich aus dieser Datei nicht retten."
 
@@ -675,6 +678,9 @@ msgstr "vollständig dekodiert"
 msgid "Fully recovered"
 msgstr "Vollständig gerettet"
 
+msgid "Go to a damaged place"
+msgstr "Zu einer beschädigten Stelle springen"
+
 msgid "Header missing"
 msgstr "Dateikopf fehlt"
 
@@ -822,8 +828,14 @@ msgstr "Lassen Sie {file} unverändert. Bitte melden Sie es, damit eine spätere
 msgid "Keep the {file} unchanged. Please share a sample in a GitHub issue ({link}) so a later version of FootageFix can support this camera."
 msgstr "Lassen Sie {file} unverändert. Bieten Sie bitte in einem GitHub-Issue ({link}) ein Muster an, damit eine spätere Version diese Kamera unterstützt."
 
+msgid "Keep this one"
+msgstr "Dieses behalten"
+
 msgid "Keep up to"
 msgstr "Höchstens"
+
+msgid "Kept"
+msgstr "Wird behalten"
 
 msgid "Language"
 msgstr "Sprache"
@@ -854,6 +866,9 @@ msgstr "Liste"
 
 msgid "Loading frames…"
 msgstr "Bilder werden geladen…"
+
+msgid "Loading the preview…"
+msgstr "Vorschau wird geladen…"
 
 msgid "Log"
 msgstr "Protokoll"
@@ -993,6 +1008,9 @@ msgstr "Keine Berechtigung"
 msgid "no picture"
 msgstr "kein Bild"
 
+msgid "No picture came out of this part of the file."
+msgstr "Aus diesem Teil der Datei kam kein Bild."
+
 msgid "No player can open it: {why}."
 msgstr "Kein Player kann die Datei öffnen: {why}."
 
@@ -1010,6 +1028,9 @@ msgstr "Noch passt keine Methode zu dieser Datei. Es wurde nichts gespeichert, u
 
 msgid "no sound"
 msgstr "kein Ton"
+
+msgid "No sound in this file"
+msgstr "Kein Ton in dieser Datei"
 
 msgid "No video was saved in this {file}"
 msgstr "Kein Video gespeichert ({file})"
@@ -1058,6 +1079,9 @@ msgstr "Nicht in dieser Datei"
 
 msgid "not in this file"
 msgstr "nicht in dieser Datei"
+
+msgid "Not playing properly?"
+msgstr "Wird nicht richtig abgespielt?"
 
 msgid "Not read"
 msgstr "Nicht gelesen"
@@ -1158,6 +1182,9 @@ msgstr "Anleitung öffnen"
 msgid "open-source apps"
 msgstr "Open-Source-Apps"
 
+msgid "Opening…"
+msgstr "Wird geöffnet…"
+
 msgid "or drop one here"
 msgstr "oder hier einen ablegen"
 
@@ -1221,6 +1248,18 @@ msgstr "Handys und Bildschirmrekorder haben wechselnde Bildlängen; war das hier
 msgid "Planned methods"
 msgstr "Geplante Methoden"
 
+msgid "Play"
+msgstr "Abspielen"
+
+msgid "Play and compare"
+msgstr "Abspielen und vergleichen"
+
+msgid "Play from just before this place"
+msgstr "Ab kurz vor dieser Stelle abspielen"
+
+msgid "Play or pause (Space)"
+msgstr "Abspielen oder pausieren (Leertaste)"
+
 msgid "Players"
 msgstr "Player"
 
@@ -1245,6 +1284,9 @@ msgstr "Spielt ab."
 msgid "Please use Copy details and report this as a bug."
 msgstr "Bitte verwenden Sie „Details kopieren“ und melden Sie den Fehler."
 
+msgid "Position"
+msgstr "Position"
+
 msgid "Preview"
 msgstr "Vorschau"
 
@@ -1259,6 +1301,9 @@ msgstr "Größe des Vorschau-Caches"
 
 msgid "Preview frames and sound of repaired and healthy files (made for the rows on screen)"
 msgstr "Bilder und Ton reparierter und intakter Dateien (für die sichtbaren Zeilen)"
+
+msgid "Preview, lower quality"
+msgstr "Vorschau, geringere Qualität"
 
 msgid "Previews"
 msgstr "Vorschau"
@@ -1460,6 +1505,9 @@ msgstr "Reparierte Dateien speichern"
 
 msgid "Save the report"
 msgstr "Bericht speichern"
+
+msgid "Save this result as the repaired file. You can change it back until you close the app."
+msgstr "Speichert dieses Ergebnis als reparierte Datei. Bis du die App schließt, kannst du zurückwechseln."
 
 msgid "Save to"
 msgstr "Sichern in"
@@ -1713,6 +1761,9 @@ msgstr "die Datei brach im letzten Fragment ab; die vollständigen bleiben erhal
 msgid "the file's own index"
 msgstr "dem Index der Datei"
 
+msgid "The files could not be exchanged. Nothing was changed."
+msgstr "Die Dateien konnten nicht getauscht werden. Nichts wurde geändert."
+
 msgid "The filters hide every file in this job."
 msgstr "Die Filter blenden alle Dateien dieses Auftrags aus."
 
@@ -1781,6 +1832,9 @@ msgstr "der Ordner des Originals schreibgeschützt ist"
 
 msgid "The part of this file that tells players where the video is has been damaged."
 msgstr "Der Teil dieser Datei, der Playern sagt, wo das Video liegt, ist beschädigt."
+
+msgid "The preview needs ffmpeg, which is missing from this install."
+msgstr "Die Vorschau braucht ffmpeg, das in dieser Installation fehlt."
 
 msgid "The recording is not in this file, so there is nothing to rebuild."
 msgstr "Die Aufnahme ist nicht in dieser Datei, es gibt also nichts neu aufzubauen."
@@ -1878,6 +1932,9 @@ msgstr "es gibt keine Videospur"
 msgid "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card."
 msgstr "In dieser Datei gibt es nichts zu reparieren. Stammt sie von einer Speicherkarte, kann die Aufnahme noch dort sein."
 
+msgid "There is nothing to play."
+msgstr "Es gibt nichts abzuspielen."
+
 msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
 msgstr "Diese Dateien liegen auf einer Speicherkarte. Kopieren Sie sie zuerst, nehmen Sie nichts darauf auf und formatieren Sie sie nicht."
 
@@ -1886,6 +1943,9 @@ msgstr "Diese Kamera hat wechselnde Bildlängen, diese Aufnahme also wohl auch: 
 
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "Die .DAT-Datei dieser Kamera lässt sich noch nicht reparieren"
+
+msgid "This computer's built-in player cannot show this format, so you see a small copy. The repaired file has the full quality."
+msgstr "Der eingebaute Player dieses Computers kann dieses Format nicht zeigen, deshalb siehst du eine kleine Kopie. Die reparierte Datei hat die volle Qualität."
 
 msgid "This file already plays"
 msgstr "Diese Datei spielt bereits"
@@ -1958,6 +2018,12 @@ msgstr "Diese Aufnahme brach ab, bevor die Kamera sie fertig gespeichert hatte."
 
 msgid "This recording was cut off before the camera or app finished saving it."
 msgstr "Diese Aufnahme brach ab, bevor die Kamera oder App sie fertig gespeichert hatte."
+
+msgid "This result is kept now."
+msgstr "Dieses Ergebnis wird jetzt behalten."
+
+msgid "This result is no longer there."
+msgstr "Dieses Ergebnis ist nicht mehr vorhanden."
 
 msgid "This starts every file that is ready. Repaired copies are new files. Your originals are never changed."
 msgstr "Startet alle Dateien, die bereit sind. Reparierte Kopien sind neue Dateien. Ihre Originale werden nie verändert."
@@ -2325,6 +2391,9 @@ msgstr "{status}, {n} Dateien"
 msgid "{things} in"
 msgstr "{things} in"
 
+msgid "{time} cut out"
+msgstr "{time} herausgeschnitten"
+
 msgid "{time} lost"
 msgstr "{time} verloren"
 
@@ -2345,6 +2414,12 @@ msgstr "{time} gerettet"
 
 msgid "{time} skipped"
 msgstr "{time} übersprungen"
+
+msgid "{time}: picture stands still"
+msgstr "{time}: Bild steht still"
+
+msgid "{time}: sound missing"
+msgstr "{time}: Ton fehlt"
 
 msgid "~ {time} left"
 msgstr "noch ~ {time}"

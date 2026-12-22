@@ -345,14 +345,17 @@ fn result(
             sync.map(|x| Val::near(Grid::SyncMs, level, x * 1000.0)),
         );
     if decode.is_some() || looks.is_some() {
-        f.put("bands", bands(level, s.video_seconds, spans, looks));
+        // A scan of a part of the file gets that part of the bands. Otherwise small windows
+        // would show the file on a finer scale.
+        let left = 100 - u32::from(a.request.skip_start) - u32::from(a.request.skip_end);
+        let n = (level.bands() * left as usize / 100).max(1);
+        f.put("bands", bands(n, s.video_seconds, spans, looks));
     }
     f.done()
 }
 
 /// The worst thing in each part of the result.
-fn bands(level: Level, seconds: f64, errors: &[(f64, f64)], looks: Option<&Looks>) -> Val {
-    let n = level.bands();
+fn bands(n: usize, seconds: f64, errors: &[(f64, f64)], looks: Option<&Looks>) -> Val {
     let list = (0..n).map(|i| {
         let (a, b) = (
             seconds * i as f64 / n as f64,

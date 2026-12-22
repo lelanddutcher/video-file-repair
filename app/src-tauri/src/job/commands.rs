@@ -6,17 +6,18 @@ use std::path::PathBuf;
 
 use job_protocol::i18n::{self, message};
 use job_protocol::{
-    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, ReportText,
-    Settings, ThumbEvent, Waveform,
+    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, PlayResult, Preview,
+    ReportText, Settings, ThumbEvent, Waveform,
 };
 use job_protocol::{t, tf};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::JobHandle;
 use super::media::Media;
+use super::player::{Part, Player};
 use crate::engine::general;
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -231,6 +232,66 @@ fn export_to(
 #[tauri::command]
 pub fn file_detail(job: State<'_, JobHandle>, id: FileId) -> Option<FileDetail> {
     job.detail(id)
+}
+
+/// Opens the player on a file: what it can show. The web view may read these files, and no
+/// others, from now on.
+#[tauri::command]
+pub async fn player_open(
+    app: AppHandle,
+    job: State<'_, JobHandle>,
+    id: FileId,
+) -> Result<Vec<PlayResult>, String> {
+    let job = job.inner().clone();
+    let all = tauri::async_runtime::spawn_blocking(move || job.play_results(id))
+        .await
+        .map_err(err)?;
+    for r in all.iter().filter(|r| r.native) {
+        app.asset_protocol_scope()
+            .allow_file(&r.path)
+            .map_err(err)?;
+    }
+    Ok(all)
+}
+
+/// A few seconds of a result as small frames and plain sound ([`Player::segment`]).
+#[tauri::command]
+pub async fn player_segment(
+    job: State<'_, JobHandle>,
+    player: State<'_, Player>,
+    id: FileId,
+    which: u32,
+    part: Part,
+) -> Result<tauri::ipc::Response, String> {
+    let path = job
+        .result_path(id, which)
+        .ok_or("This result is no longer there.")?;
+    let player = player.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || player.segment(&path, &part))
+        .await
+        .map_err(err)?
+        .map(tauri::ipc::Response::new)
+}
+
+/// The player closed: the segment in work is stopped.
+#[tauri::command]
+pub fn player_close(player: State<'_, Player>) {
+    player.stop();
+}
+
+/// Keeps another method's result.
+#[tauri::command]
+pub async fn player_keep(
+    job: State<'_, JobHandle>,
+    player: State<'_, Player>,
+    id: FileId,
+    which: u32,
+) -> Result<(), String> {
+    player.stop();
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.keep_other(id, which))
+        .await
+        .map_err(err)?
 }
 
 /// The text of "Report this" for one file.

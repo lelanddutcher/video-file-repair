@@ -41,6 +41,7 @@ fn rec(id: FileId, folder: &str, status: Status) -> FileRec {
         use_anyway: Vec::new(),
         forced_clip: None,
         frame_rate: None,
+        others: Vec::new(),
         read_tries: 0,
     }
 }
@@ -463,4 +464,76 @@ fn a_crash_in_the_middle_of_the_scan_resumes_without_repeats() {
         }
     }
     h2.shutdown(Duration::from_secs(5));
+}
+
+/// A job file changed at random must be refused or restored, never stop the app: it would then
+/// stop at every start. The cargo-fuzz targets cannot reach it (docs/testing/fuzzing.md).
+#[test]
+fn a_damaged_job_file_never_stops_the_app() {
+    let mut j = auto_job();
+    for (id, status) in [
+        (0, Status::Waiting),
+        (1, Status::Reading),
+        (2, Status::Repairing),
+        (3, Status::Recovered),
+    ] {
+        j.files.insert(id, rec(id, "A", status));
+    }
+    let whole = save_bytes(&j);
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n.max(1) as u64) as usize
+    };
+    let numbers = [
+        "-1",
+        "18446744073709551615",
+        "4294967295",
+        "1e308",
+        "null",
+        "\"\"",
+    ];
+    let digits: Vec<usize> = (0..whole.len())
+        .filter(|&i| whole[i].is_ascii_digit() && matches!(whole[i - 1], b':' | b'['))
+        .collect();
+    let mut restored = 0;
+    for _ in 0..20_000 {
+        let mut d = whole.clone();
+        for _ in 0..1 + random(3) {
+            let at = random(d.len());
+            match random(5) {
+                0 => d[at] ^= 1 << random(8),
+                1 => d.truncate(at.max(1)),
+                2 => {
+                    let end = (at + random(200)).min(d.len());
+                    let block = d[at..end].to_vec();
+                    d.splice(at..at, block);
+                }
+                // Another number where a number was: the file stays valid JSON.
+                _ => {
+                    let at = digits[random(digits.len())];
+                    if d.get(at).is_some_and(u8::is_ascii_digit) {
+                        let end = d[at..].iter().take_while(|b| b.is_ascii_digit()).count() + at;
+                        d.splice(at..end, numbers[random(numbers.len())].bytes());
+                    }
+                }
+            }
+        }
+        let Ok(saved) = serde_json::from_slice::<persist::Saved>(&d) else {
+            continue;
+        };
+        restored += 1;
+        let mut back = Job::default();
+        restore(&mut back, saved);
+        back.auto_queue(Instant::now());
+        let _ = (back.view(), back.rows());
+        assert!(back.repair_q.iter().all(|id| back.files.contains_key(id)));
+        assert!(!save_bytes(&back).is_empty());
+    }
+    assert!(
+        restored > 1000,
+        "only {restored} damaged files were still a job"
+    );
 }

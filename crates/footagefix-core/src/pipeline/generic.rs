@@ -147,10 +147,9 @@ pub fn templates_from(reference: &Reference) -> Vec<TrackTemplate> {
                 sample_entry(reference, i)
                     .and_then(|e| crate::scan::entry::pcm_frame_bytes(&e, t.codec))
                     .or_else(|| {
-                        t.audio
-                            .as_ref()
-                            .map(|a| a.channels * a.bits_per_sample.div_ceil(8))
-                            .filter(|&b| b > 0)
+                        t.audio.as_ref().and_then(|a| {
+                            crate::scan::entry::frame_bytes(a.channels, a.bits_per_sample)
+                        })
                     })
                     .or(Some(t.fixed_sample_size).filter(|&b| b > 0))
             } else {

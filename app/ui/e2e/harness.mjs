@@ -33,7 +33,7 @@ export async function draw(browser, url, scenario, { lang = "en", theme = "light
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("console", (m) => m.type() === "error" && !/404|thumb:|ERR_UNKNOWN_URL_SCHEME|unsupported URL/i.test(m.text()) && errors.push(m.text()));
+  page.on("console", (m) => m.type() === "error" && !/404|thumb:|ERR_UNKNOWN_URL_SCHEME|unsupported URL|URL can.t be shown/i.test(m.text()) && errors.push(m.text()));
   const data = scenario.data();
   data.job.settings.language = lang;
   await page.addInitScript(

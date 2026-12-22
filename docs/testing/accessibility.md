@@ -18,6 +18,7 @@ The script draws every main screen with invented files, in light and dark, and f
 - Tab does not reach a control, or the control does not show that it has the focus;
 - Settings does not take the focus, keep it while open and give it back;
 - the arrow keys, Enter, Esc or Space do not do what the user guide says;
+- the player cannot be used without a mouse (play, jump to damage, compare, keep, close);
 - progress or the final result is not announced.
 
 `npm run check:languages` finds text that is cut off or lies over other text.

@@ -685,7 +685,7 @@ fn bank_candidates(family: Option<&str>) -> Vec<&'static bank::GeneralProfile> {
     bank::bank()
         .iter()
         .filter(|p| {
-            let f = family_of(crate::FourCC::from_slice(p.codec.as_bytes()));
+            let f = family_of(p.fourcc());
             match family {
                 Some(fam) => f == fam,
                 // Frames the walk does not recognize: AV1 (deliberately unrecognized) or

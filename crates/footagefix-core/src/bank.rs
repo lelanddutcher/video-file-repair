@@ -72,13 +72,23 @@ impl GeneralProfile {
         )
     }
 
+    /// The codec as a box type. A bank from a file may hold any text, so a short name is
+    /// filled up with spaces.
+    pub fn fourcc(&self) -> crate::FourCC {
+        let mut c = *b"    ";
+        for (to, from) in c.iter_mut().zip(self.codec.bytes()) {
+            *to = from;
+        }
+        crate::FourCC(c)
+    }
+
     /// "Apple iPhone 12 Pro, HEVC 1920x1080 29.97 fps".
     pub fn plain(&self) -> String {
         format!(
             "{} {}, {} {}x{} {} fps",
             self.make,
             self.model.replace('_', " "),
-            crate::diagnose::codec_name(crate::FourCC::from_slice(self.codec.as_bytes())),
+            crate::diagnose::codec_name(self.fourcc()),
             self.width,
             self.height,
             crate::layout::fps_text(self.fps)
@@ -102,6 +112,9 @@ pub fn bank() -> &'static [GeneralProfile] {
 fn from_hex(s: &str) -> Result<Vec<u8>, String> {
     if s.len() % 2 != 0 {
         return Err("odd hex length".into());
+    }
+    if !s.is_ascii() {
+        return Err("not hex".into());
     }
     (0..s.len())
         .step_by(2)
@@ -375,6 +388,26 @@ pub fn merge(into: &mut Vec<GeneralProfile>, p: GeneralProfile) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by fuzzing (`fuzz/fuzz_targets/saved_files.rs`): a character of two bytes in a
+    /// profile's hex text was cut in half, and the program stopped.
+    #[test]
+    fn text_that_is_not_hex_is_an_error() {
+        assert!(from_hex("a\u{51a}b").is_err());
+        assert!(from_hex("zz").is_err());
+        assert_eq!(from_hex("00ff"), Ok(vec![0, 255]));
+    }
+
+    /// Found by fuzzing: a codec name under four characters stopped the program.
+    #[test]
+    fn a_short_codec_name_is_not_a_crash() {
+        let mut p = serde_json::to_value(&bank()[0]).unwrap();
+        for codec in ["", "a", "\u{51a}", "avc1x"] {
+            p["codec"] = codec.into();
+            let p: GeneralProfile = serde_json::from_value(p.clone()).unwrap();
+            assert!(!p.plain().is_empty());
+        }
+    }
 
     #[test]
     fn a_varying_phone_keeps_the_rate_it_aims_at() {
