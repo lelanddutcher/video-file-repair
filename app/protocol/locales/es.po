@@ -21,6 +21,15 @@ msgstr "No se pudo abrir 1 carpeta (sin permiso, o el disco no respondió), así
 msgid "1 had started; its partial file was deleted."
 msgstr "1 ya había empezado; se borró su archivo parcial."
 
+msgid "23.98p or 24p"
+msgstr "23.98p o 24p"
+
+msgid "29.97p or 30p"
+msgstr "29.97p o 30p"
+
+msgid "59.94p or 60p"
+msgstr "59.94p o 60p"
+
 msgid "a Canon recording file without its index"
 msgstr "un archivo de grabación Canon sin su índice"
 
@@ -176,6 +185,9 @@ msgstr "Buscar actualizaciones…"
 
 msgid "Check that it is the .DAT file from a Canon camera card."
 msgstr "Comprueba que sea el archivo .DAT de una tarjeta de cámara Canon."
+
+msgid "Check that it is the MP4 file from a Canon camera card."
+msgstr "Compruebe que sea el archivo MP4 de la tarjeta de una cámara Canon."
 
 msgid "Check that the card or drive is still connected and has free space, then try again."
 msgstr "Comprueba que la tarjeta o el disco siga conectado y tenga espacio, e inténtalo de nuevo."
@@ -420,6 +432,9 @@ msgstr "termina antes · últimos {time} no están en este archivo"
 msgid "ends −{time}"
 msgstr "final −{time}"
 
+msgid "Even used anyway, this clip does not fit: its timing shows it was recorded at another frame rate or in another recording mode. Choose a clip recorded in the same mode as this .DAT."
+msgstr "Ni usándolo de todos modos sirve este clip: sus tiempos muestran que se grabó con otra frecuencia de imagen u otro modo. Elija un clip grabado en el mismo modo que este .DAT."
+
 msgid "every fragment is complete"
 msgstr "todos los fragmentos están completos"
 
@@ -566,6 +581,9 @@ msgstr "FootageFix necesita un clip sano para estar seguro"
 
 msgid "FootageFix only repairs the .DAT files that Canon cameras leave when a recording is cut off."
 msgstr "FootageFix solo repara los .DAT que dejan las cámaras Canon cuando se corta una grabación."
+
+msgid "FootageFix only repairs the MP4 files that Canon cameras leave when a recording is cut off."
+msgstr "Aquí FootageFix solo repara los archivos MP4 que dejan las cámaras Canon cuando se corta una grabación."
 
 msgid "FootageFix turned away {clips} on its frame-rate or recording-mode check, and that check can be wrong. Nothing was saved, and your file was not changed."
 msgstr "FootageFix descartó {clips} al comprobar la velocidad de fotogramas o el modo de grabación, y esa comprobación puede equivocarse. No se guardó nada y tu archivo no se modificó."
@@ -1467,6 +1485,9 @@ msgstr "Detener"
 msgid "Stop reading; files not read yet leave the job"
 msgstr "Dejar de leer; los archivos aún no leídos salen del trabajo"
 
+msgid "Stopped"
+msgstr "Detenido"
+
 msgid "Stopped. Ready to repair"
 msgstr "Detenido. Listo para reparar"
 
@@ -1904,6 +1925,9 @@ msgstr "En espera de reparación"
 
 msgid "Waiting to repair with the clip, as asked"
 msgstr "En espera de reparación con el clip elegido"
+
+msgid "Wake or reconnect the drive, then try again."
+msgstr "Active o vuelva a conectar la unidad e inténtelo otra vez."
 
 msgid "Wake or reconnect the drive. FootageFix reads the file again when it can."
 msgstr "Activa o vuelve a conectar el disco. FootageFix leerá el archivo de nuevo cuando pueda."
