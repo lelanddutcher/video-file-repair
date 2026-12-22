@@ -1,7 +1,9 @@
 //! The footer: what the person can do in each state. "Save to" opens the Settings sheet
 //! (`settings.rs`).
 
+use job_protocol::i18n::tr;
 use job_protocol::{ExportFormat, OutputMode, Phase, Status};
+use job_protocol::{t, tf, tn};
 use leptos::prelude::*;
 
 use crate::config::AppConfig;
@@ -21,7 +23,7 @@ pub fn Footer() -> impl IntoView {
 
     let save_place = move || {
         store.job.with(|j| match j.settings.output {
-            OutputMode::NextToOriginal => "Next to originals".to_string(),
+            OutputMode::NextToOriginal => t!("Next to originals").to_string(),
             OutputMode::Folder => j
                 .settings
                 .folder
@@ -29,13 +31,14 @@ pub fn Footer() -> impl IntoView {
                 .unwrap_or_else(|| fallback.to_string()),
         })
     };
-    let safe = || view! { <div class="badge">{icon(icons::SHIELD, "")}"Originals untouched"</div> };
+    let safe =
+        || view! { <div class="badge">{icon(icons::SHIELD, "")}{t!("Originals untouched")}</div> };
     let count = move |s: Status| d.counts.with(|c| c.by_status.get(&s).copied().unwrap_or(0));
     // "Repair as files are found" for this job; shown while files are still being found.
     let auto_toggle = move || {
         let on = store.job.with(|j| j.auto_repair);
         view! {
-            <label class="chk auto" title="Repairs start while the folder is still being read">
+            <label class="chk auto" title=t!("Repairs start while the folder is still being read")>
                 <input type="checkbox" prop:checked=on on:change=move |ev| {
                     #[derive(serde::Serialize)]
                     struct A { on: bool }
@@ -43,7 +46,7 @@ pub fn Footer() -> impl IntoView {
                     store.job.update(|j| { j.auto_repair = on; j.settings.repair_as_found = on; });
                     tauri::fire("job_set_auto", A { on });
                 }/>
-                <span>"Repair as files are found"</span>
+                <span>{t!("Repair as files are found")}</span>
             </label>
         }
     };
@@ -60,10 +63,10 @@ pub fn Footer() -> impl IntoView {
                     {auto_toggle()}
                     <div class="sp"></div>
                     {(auto && paused).then(|| view! {
-                        <button class="btn" on:click=move |_| tauri::fire("job_resume", tauri::NoArgs {})>{icon(icons::PLAY, "")}"Resume repairs"</button>
+                        <button class="btn" on:click=move |_| tauri::fire("job_resume", tauri::NoArgs {})>{icon(icons::PLAY, "")}{t!("Resume repairs")}</button>
                     })}
-                    <button class="btn" on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>"Cancel"</button>
-                    {(!auto).then(|| view! { <button class="btn pri lg" disabled=true>"Repair all"</button> })}
+                    <button class="btn" on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>{t!("Cancel")}</button>
+                    {(!auto).then(|| view! { <button class="btn pri lg" disabled=true>{t!("Repair all")}</button> })}
                 }
                 .into_any()
             }
@@ -71,17 +74,17 @@ pub fn Footer() -> impl IntoView {
                 let n = count(Status::Ready);
                 let nc = count(Status::NeedsClip);
                 view! {
-                    <button class="save" title="Where repaired files go" on:click=move |_| store.settings_open.update(|o| *o = !*o)>
-                        <b>"Save to"</b><span>{save_place}</span></button>
+                    <button class="save" title=t!("Where repaired files go") on:click=move |_| store.settings_open.update(|o| *o = !*o)>
+                        <b>{t!("Save to")}</b><span>{save_place}</span></button>
                     {safe()}
                     <div class="sp"></div>
-                    {(nc > 0).then(|| view! { <span class="badge" style="color:var(--ac-tx)">{icon(icons::NEEDS, "")}{format!("{} waiting on a clip", thousands(nc))}</span> })}
+                    {(nc > 0).then(|| view! { <span class="badge" style="color:var(--ac-tx)">{icon(icons::NEEDS, "")}{tn!(nc, "{n} waiting on a clip", "{n} waiting on a clip")}</span> })}
                     {(n == 0 && j.repair.total > 0).then(|| view! {
-                        <button class="btn" on:click=move |_| export(ExportFormat::Csv)>{icon(icons::DOWN, "")}"Report CSV"</button>
+                        <button class="btn" on:click=move |_| export(ExportFormat::Csv)>{icon(icons::DOWN, "")}{t!("Report CSV")}</button>
                     })}
-                    <button class="btn" title="Start a new, empty job" on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>"New job"</button>
+                    <button class="btn" title=t!("Start a new, empty job") on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>{t!("New job")}</button>
                     <button class="btn pri lg" disabled=n == 0 on:click=move |_| tauri::fire("job_start", tauri::NoArgs {})>
-                        {format!("Repair {}", thousands(n))}</button>
+                        {tf!("Repair {n}", n = thousands(n))}</button>
                 }
                 .into_any()
             }
@@ -91,30 +94,30 @@ pub fn Footer() -> impl IntoView {
                 let r = j.repair.clone();
                 let pct = (r.fraction * 100.0).floor();
                 let eta = if r.paused {
-                    "paused".to_string()
+                    t!("paused").to_string()
                 } else {
                     r.eta_seconds
-                        .map(|s| format!("~ {} left", model::eta_text(s)))
+                        .map(|s| tf!("~ {time} left", time = model::eta_text(s)))
                         .unwrap_or_default()
                 };
                 view! {
                     {scanning.then(auto_toggle)}
                     <div class="pc">{format!("{pct}%")}</div>
                     <div class="prog">
-                        <div class="pb" role="progressbar" aria-label="Repair progress" aria-valuemin="0" aria-valuemax="100"
+                        <div class="pb" role="progressbar" aria-label=t!("Repair progress") aria-valuemin="0" aria-valuemax="100"
                             aria-valuenow=pct.to_string()><i style=format!("width:{}%", r.fraction * 100.0)></i></div>
                         <span class="pn">{thousands(r.done as usize)}" "<span>{format!("/ {}", thousands(r.total as usize))}</span></span>
                         <span class="pn"><span>{eta}</span></span>
                     </div>
                     {if r.paused {
-                        view! { <button class="btn" on:click=move |_| tauri::fire("job_resume", tauri::NoArgs {})>{icon(icons::PLAY, "")}"Resume"</button> }.into_any()
+                        view! { <button class="btn" on:click=move |_| tauri::fire("job_resume", tauri::NoArgs {})>{icon(icons::PLAY, "")}{t!("Resume")}</button> }.into_any()
                     } else {
-                        view! { <button class="btn" on:click=move |_| tauri::fire("job_pause", tauri::NoArgs {})>{icon(icons::PAUSE, "")}"Pause"</button> }.into_any()
+                        view! { <button class="btn" on:click=move |_| tauri::fire("job_pause", tauri::NoArgs {})>{icon(icons::PAUSE, "")}{t!("Pause")}</button> }.into_any()
                     }}
-                    <button class="btn" on:click=move |_| tauri::fire("job_stop", tauri::NoArgs {})>{icon(icons::STOP, "")}"Stop"</button>
+                    <button class="btn" on:click=move |_| tauri::fire("job_stop", tauri::NoArgs {})>{icon(icons::STOP, "")}{t!("Stop")}</button>
                     {scanning.then(|| view! {
-                        <button class="btn" title="Stop reading; files not read yet leave the job"
-                            on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>"Cancel scan"</button>
+                        <button class="btn" title=t!("Stop reading; files not read yet leave the job")
+                            on:click=move |_| tauri::fire("job_cancel_scan", tauri::NoArgs {})>{t!("Cancel scan")}</button>
                     })}
                 }
                 .into_any()
@@ -126,12 +129,12 @@ pub fn Footer() -> impl IntoView {
                 let reveal = j.reveal.clone();
                 view! {
                     <div class="sum">{icon(icons::FULL, "")}
-                        <span><b style="color:var(--tx)">{thousands(ok)}</b>{format!(" of {} recovered", thousands(all))}</span>
+                        <span>{tf!("{n} of {all} recovered", n = thousands(ok), all = thousands(all))}</span>
                         {(j.repair.elapsed_seconds > 0).then(|| view! { <span style="color:var(--tx3)">{format!("· {took}")}</span> })}</div>
                     {safe()}
                     <div class="sp"></div>
-                    <button class="btn" title="Start a new, empty job" on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>"New job"</button>
-                    <button class="btn" on:click=move |_| export(ExportFormat::Csv)>{icon(icons::DOWN, "")}"Report CSV"</button>
+                    <button class="btn" title=t!("Start a new, empty job") on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>{t!("New job")}</button>
+                    <button class="btn" on:click=move |_| export(ExportFormat::Csv)>{icon(icons::DOWN, "")}{t!("Report CSV")}</button>
                     <button class="btn pri lg" on:click=move |_| {
                         #[derive(serde::Serialize)]
                         struct A { id: Option<u32>, path: Option<String> }
@@ -139,7 +142,7 @@ pub fn Footer() -> impl IntoView {
                             Some(id) => tauri::fire("reveal", A { id: Some(id), path: None }),
                             None => tauri::fire("reveal", A { id: None, path: reveal.clone() }),
                         }
-                    }>{icon(icons::REVEAL, "")}{reveal_label}</button>
+                    }>{icon(icons::REVEAL, "")}{tr(reveal_label)}</button>
                 }
                 .into_any()
             }

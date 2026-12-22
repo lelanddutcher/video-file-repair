@@ -8,8 +8,23 @@
 # Tests that need real recordings print "not set; skipping". Media never goes to GitHub.
 name: ci
 
+#
+# GitHub gives the whole account a few macOS runners at a time, so macOS jobs wait. To wait less
+# without testing less:
+#   - a pull request that changes only documents starts no job (`main` always does);
+#   - macOS starts after the "interface" job (90 seconds), so a push that is replaced at once or
+#     fails the format check never takes a macOS runner;
+#   - when several merges reach `main` close together, the newest one is tested, not each of them;
+#   - only `main` saves build caches. Caches from pull requests filled GitHub's 10 GB and pushed
+#     out the macOS cache of `main`, and the macOS jobs then compiled everything again.
 on:
   pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "!.github/ISSUE_TEMPLATE/**"
+      - THIRD_PARTY_NOTICES.md # the app shows it, so it is compiled in
   push:
     branches: [main]
   workflow_dispatch:
@@ -18,12 +33,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  # On main nothing running is stopped, but a waiting run is replaced by a newer one.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Test builds are unoptimized by default, and the scanner tests then take over a minute each.
+  # Overflow checks and debug assertions stay on.
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
   # Pinned, so a new Rust release cannot break an open pull request. Raise it on purpose.
   RUST_VERSION: 1.100.0
 
@@ -47,6 +66,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/ui
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Trunk
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/trunk.tar.gz" \
@@ -66,10 +86,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, windows-2025, ubuntu-24.04]
+        os: [windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    steps:
+    steps: &rust-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -78,6 +98,8 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Most engine tests make their own small clips with ffmpeg (libx264, libx265).
       - name: Install ffmpeg (macOS)
@@ -130,7 +152,14 @@ jobs:
         shell: bash
         run: |
           grep -iE 'skipp(ed|ing)' "$RUNNER_TEMP/test.log" | grep -vE '^test |\.\.\. ' | sort | uniq -c | tee "$RUNNER_TEMP/skipped.txt" || true
-          { echo "### Skipped on ${{ matrix.os }}"; echo '```'; cat "$RUNNER_TEMP/skipped.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Skipped on $RUNNER_OS"; echo '```'; cat "$RUNNER_TEMP/skipped.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if grep -iE 'no ffmpeg|ffmpeg (is )?not (installed|found)|libx264, libx265' "$RUNNER_TEMP/skipped.txt"; then
             echo "::error::tests that need ffmpeg were skipped"; exit 1
           fi
+
+  rust-macos:
+    name: rust (macos-26)
+    needs: interface
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps: *rust-steps

@@ -13,6 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod i18n;
+
 /// A file's number inside its job. Stable for the life of the job, also after a restart.
 pub type FileId = u32;
 
@@ -319,6 +321,8 @@ pub struct Settings {
     /// (`docs/design/job-model.md`, "Repair as files are found"). Off: the person presses
     /// "Repair N" when the scan ends.
     pub repair_as_found: bool,
+    /// The interface's language.
+    pub language: i18n::LangChoice,
 }
 
 impl Default for Settings {
@@ -332,6 +336,7 @@ impl Default for Settings {
             preview_cache_mb: 500,
             check_updates: true,
             repair_as_found: true,
+            language: i18n::LangChoice::System,
         }
     }
 }
@@ -363,6 +368,13 @@ pub struct JobView {
     /// began; the footer's toggle changes it; Stop turns it off).
     #[serde(default)]
     pub auto_repair: bool,
+    /// Some of the files are on a camera's memory card, not on a copy of it.
+    #[serde(default)]
+    pub on_card: bool,
+    /// The computer's language, when the app speaks it (English when it does not). `None` from
+    /// a back-end that does not say: the page asks the web view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_language: Option<i18n::Lang>,
 }
 
 /// What the back-end streams to the page.
@@ -429,7 +441,7 @@ pub struct Track {
 }
 
 /// A repair's result, for the inspector.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     /// "Fully recovered", "Mostly recovered (…)", "Partly recovered (…)", "Could not repair".
@@ -473,10 +485,39 @@ pub struct Outcome {
     /// sentence that says so. `None` when the timing came from the recording.
     #[serde(default)]
     pub timing: Option<String>,
+    /// The frame rate is a guess (or was chosen before): what to ask the person.
+    #[serde(default)]
+    pub rate: Option<RateQuestion>,
+}
+
+/// "Which frame rate did you film at?"
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateQuestion {
+    /// The repaired file's rate.
+    pub fps: f64,
+    /// The person chose it.
+    pub chosen: bool,
+    /// Likely rates first.
+    pub choices: Vec<RateChoice>,
+}
+
+/// One answer to a [`RateQuestion`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateChoice {
+    /// What `job_action` gets.
+    pub action: String,
+    pub fps: f64,
+    /// The repaired file has this rate.
+    pub now: bool,
+    /// Why this rate is likely, one sentence. `None` for a usual rate nothing speaks for.
+    #[serde(default)]
+    pub why: Option<String>,
 }
 
 /// Everything the inspector shows about one file. Asked for when a row is selected.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
     pub id: FileId,
@@ -521,6 +562,47 @@ pub struct FileDetail {
     /// Can FootageFix repair it: "notNeeded", "available", "needsClip" or "notYet".
     #[serde(default)]
     pub repair: Option<String>,
+    /// The file holds no recording at all: 0 bytes, only zeros, or a header with nothing
+    /// after it.
+    #[serde(default)]
+    pub nothing_recorded: bool,
+    /// Results of other methods that can be compared with this one.
+    #[serde(default)]
+    pub others: u32,
+}
+
+/// What the player can show for one file (`player_open`): the kept result first, then the results
+/// of other methods.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayResult {
+    /// 0 is the file that is kept; `player_keep` takes the others.
+    pub which: u32,
+    /// The method that made it ("Fix the file's table of contents"); empty for a healthy file.
+    pub method: String,
+    pub status: Status,
+    pub note: Option<String>,
+    /// The result's length in seconds.
+    pub seconds: f64,
+    pub spans: Vec<Span>,
+    /// The file, for the web view's own player.
+    pub path: String,
+    /// The web view can probably play it.
+    pub native: bool,
+    /// Degrees to turn preview frames clockwise.
+    pub turn: u32,
+    pub sound: bool,
+}
+
+/// "Report this": a text about one file that is safe to post in public (`report.rs` in the
+/// back-end builds it), and the issue form it belongs in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportText {
+    /// Always English: the people who read it do.
+    pub text: String,
+    /// The issue form, for `open_report_form`.
+    pub form: String,
 }
 
 /// One player family in [`FileDetail::players`].

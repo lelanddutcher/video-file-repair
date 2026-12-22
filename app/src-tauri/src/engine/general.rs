@@ -30,6 +30,7 @@ use std::time::Duration;
 use footagefix_core::Error as CoreError;
 use footagefix_core::diagnose::{Container, Diagnosis, VerdictKind};
 use footagefix_core::ffmpeg;
+use footagefix_core::pipeline::generic::FrameRate;
 use footagefix_core::pipeline::{
     self, Applicability, AttemptState, FixOptions, FixReport, FixResult, Loss, LossKind,
     PipelineEvent, Score, StrategyId,
@@ -40,6 +41,7 @@ use footagefix_core::volume;
 use serde::Serialize;
 
 use super::{AppError, AppResult, file_name};
+use crate::job::rates;
 
 /// The issue form that asks for one broken file and one healthy clip from the same camera.
 pub const SAMPLES_ISSUE_URL: &str = concat!(
@@ -299,6 +301,10 @@ pub struct FixOutcome {
     pub use_anyway: Vec<PathBuf>,
     /// One sentence when the frame timing is estimated (every frame given the same length).
     pub timing_note: Option<String>,
+    /// What to ask about the frame rate ([`crate::job::rates`]).
+    pub rate: Option<job_protocol::RateQuestion>,
+    /// The results of other methods, each as if it had won ([`crate::job::compare`]).
+    pub alternatives: Vec<FixOutcome>,
     /// The repaired file's players, measured on this computer (and the rules for the rest), as
     /// the inspector shows them for any file. Empty when there is no repaired file.
     pub players: Vec<PlayerLine>,
@@ -331,6 +337,8 @@ pub fn diagnose_file(path: &Path, clip: Option<&Path>) -> AppResult<FileDiagnosi
 #[derive(Clone, Debug)]
 pub struct JobDiagnosis {
     pub view: FileDiagnosis,
+    /// The file holds no recording: 0 bytes, only zeros, or a header with nothing after it.
+    pub nothing_recorded: bool,
     /// Short tags ("Cut off before saving", "A clip helps").
     pub tags: Vec<String>,
     /// The camera or maker the engine recognised ("Canon EOS R5 Mark II", "GoPro camera").
@@ -411,6 +419,7 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
         .as_deref()
         .and_then(footagefix_core::diagnose::device::ftyp_signature);
     Ok(JobDiagnosis {
+        nothing_recorded: mdat_empty || d.verdict.kind == VerdictKind::Empty,
         signature,
         // A file exported by an app names the app ("Exported with FFmpeg").
         camera: d.camera.clone().or_else(|| d.device.name()),
@@ -971,6 +980,8 @@ pub fn fix_file(
         input,
         reference,
         force,
+        None,
+        None,
         output,
         cancel,
         want_previews,
@@ -986,6 +997,8 @@ pub fn fix_file_with_source(
     input: &Path,
     reference: ReferenceSource,
     force: bool,
+    frame_rate: Option<FrameRate>,
+    keep_dir: Option<PathBuf>,
     output: &Path,
     cancel: Arc<AtomicBool>,
     want_previews: bool,
@@ -1002,6 +1015,8 @@ pub fn fix_file_with_source(
             force_reference: force && matches!(reference, ReferenceSource::File(_)),
             ..Default::default()
         },
+        frame_rate,
+        keep_dir,
         ..Default::default()
     };
     let report = pipeline::fix(input, &opts, &mut |ev| forward(ev, on_progress))
@@ -1010,9 +1025,25 @@ pub fn fix_file_with_source(
         if let Some(o) = &report.output {
             let _ = std::fs::remove_file(o);
         }
+        for a in report.alternatives.iter().filter_map(|a| a.output.as_ref()) {
+            crate::job::compare::delete(a);
+        }
         return Err(AppError::cancelled());
     }
-    let mut outcome = outcome(&report);
+    let mut result = measured(&report);
+    result.alternatives = report.alternatives.iter().map(measured).collect();
+    if want_previews {
+        if let (Some(out), Some(secs)) = (&result.output, result.recovered_seconds) {
+            on_progress(FixProgress::Previews);
+            result.previews = previews(out, secs, result.video_frames);
+        }
+    }
+    Ok(result)
+}
+
+/// The outcome of a report, with the players measured on the repaired file.
+fn measured(report: &FixReport) -> FixOutcome {
+    let mut outcome = outcome(report);
     // The repaired file is diagnosed like any file: its players are measured on this computer.
     let repaired = outcome.output.as_deref().and_then(|out| {
         let opts = footagefix_core::diagnose::DiagnoseOptions {
@@ -1025,14 +1056,7 @@ pub fn fix_file_with_source(
         outcome.players = player_lines(d);
         confirm_players(&mut outcome, &d.playability.results);
     }
-    if !want_previews {
-        return Ok(outcome);
-    }
-    if let (Some(out), Some(secs)) = (&outcome.output, outcome.recovered_seconds) {
-        on_progress(FixProgress::Previews);
-        outcome.previews = previews(out, secs, outcome.video_frames);
-    }
-    Ok(outcome)
+    outcome
 }
 
 /// "Fully recovered" needs the repaired file to play in the players this person probably uses,
@@ -1219,6 +1243,7 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
     let details = serde_json::to_string_pretty(r).unwrap_or_default();
     let use_anyway = r.use_anyway_clips();
     let timing_note = r.frame_timing.as_ref().and_then(|t| t.sentence());
+    let rate = rates::question(r.frame_timing.as_ref(), &rates::likely(r));
     let headline = r.summary.first().cloned().unwrap_or_default();
 
     match r.result {
@@ -1246,6 +1271,8 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 details,
                 use_anyway,
                 timing_note: None,
+                rate: None,
+                alternatives: Vec::new(),
                 players: Vec::new(),
             };
         }
@@ -1324,6 +1351,8 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
                 details,
                 use_anyway,
                 timing_note: None,
+                rate: None,
+                alternatives: Vec::new(),
                 players: Vec::new(),
             };
         }
@@ -1399,6 +1428,8 @@ pub fn outcome(r: &FixReport) -> FixOutcome {
         details,
         use_anyway,
         timing_note,
+        rate,
+        alternatives: Vec::new(),
         players: Vec::new(),
     }
 }
@@ -2021,6 +2052,21 @@ mod tests {
         j.resize(20_000, 0);
         assert!(!looks_blank(&j));
         assert!(!looks_blank(b"not a jpeg"));
+    }
+
+    #[test]
+    fn a_file_with_no_recording_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes, nothing) in [
+            ("empty.MP4", Vec::new(), true),
+            ("zeros.MP4", vec![0u8; 1 << 20], true),
+            ("notes.MP4", b"just some words in a file".repeat(100), false),
+        ] {
+            let p = dir.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let d = diagnose_for_job(&p, None).unwrap();
+            assert_eq!(d.nothing_recorded, nothing, "{name}: {}", d.view.headline);
+        }
     }
 
     #[test]

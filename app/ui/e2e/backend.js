@@ -1,0 +1,114 @@
+// A stand-in for the Rust back-end, for checks of the page in a plain browser. It puts
+// `window.__TAURI__` in place before the page starts and answers with the scenario's data
+// (`fixtures.mjs`). Every name, camera and folder is invented. The page's own types reject a
+// wrong shape, and the check fails on any console error, so these answers stay honest.
+(function (scenario) {
+  const calls = (window.__calls = []);
+  let channel = null;
+  const rows = () => Object.values(scenario.files).map((f) => f.row);
+  const send = (type) => channel && channel.onmessage({ type, job: scenario.job, files: rows() });
+  window.__emit = (change) => {
+    change(scenario);
+    send("changed");
+  };
+  // What `player::pack` makes: fps, sound rate, work in ms, frame count; each JPEG with its
+  // length; then 16-bit stereo sound.
+  const segment = async (part) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 180 });
+    const g = canvas.getContext("2d");
+    const [fps, rate, n] = [12, 8000, Math.round(part.seconds * 12)];
+    const jpegs = [];
+    for (let i = 0; i < n; i++) {
+      const t = part.from + i / fps;
+      const sky = g.createLinearGradient(0, 0, 0, 180);
+      sky.addColorStop(0, "#24405f");
+      sky.addColorStop(1, "#c98f5a");
+      g.fillStyle = sky;
+      g.fillRect(0, 0, 320, 180);
+      g.fillStyle = "#f3d27a";
+      g.beginPath();
+      g.arc(20 + t * 11, 60, 14, 0, 7);
+      g.fill();
+      g.fillStyle = "#33463a";
+      g.fillRect(0, 130, 320, 50);
+      jpegs.push(new Uint8Array(await (await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8))).arrayBuffer()));
+    }
+    const sound = part.sound ? Math.round(part.seconds * rate) * 4 : 0;
+    const out = new DataView(new ArrayBuffer(16 + jpegs.reduce((s, j) => s + 4 + j.length, 0) + sound));
+    [fps, rate, 40, n].forEach((v, i) => out.setUint32(i * 4, v, true));
+    let at = 16;
+    for (const j of jpegs) {
+      out.setUint32(at, j.length, true);
+      new Uint8Array(out.buffer).set(j, at + 4);
+      at += 4 + j.length;
+    }
+    return out.buffer;
+  };
+  const answers = {
+    job_subscribe: (a) => {
+      channel = a.onEvent;
+      setTimeout(() => send("snapshot"), 0);
+      return null;
+    },
+    settings_set: (a) => {
+      scenario.job.settings = a.settings;
+      setTimeout(() => send("changed"), 0);
+      return null;
+    },
+    file_detail: (a) => (scenario.files[a.id] || {}).detail || null,
+    file_previews: (a) => (scenario.files[a.id] || {}).previews || [],
+    file_waveform: (a) => (scenario.files[a.id] || {}).wave || null,
+    file_report: (a) => ({
+      form: "repair-report.yml",
+      text: [
+        "FootageFix 0.1.1, macos aarch64",
+        "Result: Failed",
+        ...(a.camera ? ["Camera: Sony ILCE-7M4"] : []),
+        "Diagnosis: This recording was cut off before the camera or app finished saving it.",
+        "",
+        "Repair",
+        "  Rebuild the index: failed",
+        "    The scan found no video frames in the file.",
+        "  Healthy clip used: no",
+        "",
+        "File",
+        "  MP4 or MOV video (mp4)",
+        "  505000000 bytes; missing_index: the index (moov) is missing",
+        "  box ftyp at 0, 28 bytes",
+        "  box mdat at 28, 504999972 bytes, cut off",
+        "  index: missing",
+        "  methods that apply: generic_scan (needs a clip)",
+      ].join("\n"),
+    }),
+    // The kept result plays as segments; `scenario.play` holds what the player may show.
+    player_open: () => scenario.play || [],
+    player_segment: (a) => segment(a.part),
+    player_keep: (a) => {
+      const all = scenario.play;
+      const [kept, other] = [all[0], all.find((r) => r.which === a.which)];
+      scenario.play = [{ ...other, which: 0 }, ...all.slice(1).map((r) => (r === other ? { ...kept, which: a.which } : r))];
+      return null;
+    },
+    previews_cache_info: () => ({ bytes: 48300000, files: 212 }),
+    previews_clear: () => ({ bytes: 0, files: 0 }),
+    update_available: () => true,
+    dev_autorun: () => null,
+    job_retry: (a) => (a.ids || []).length,
+    job_action: () => true,
+    ...(window.__answers || {}),
+  };
+  window.__TAURI__ = {
+    core: {
+      convertFileSrc: (path) => "asset://localhost/" + encodeURIComponent(path),
+      Channel: class {
+        onmessage() {}
+      },
+      invoke: async (cmd, args) => {
+        calls.push([cmd, args]);
+        const f = answers[cmd];
+        return f ? f(args || {}) : null;
+      },
+    },
+    event: { listen: async () => () => {} },
+  };
+});

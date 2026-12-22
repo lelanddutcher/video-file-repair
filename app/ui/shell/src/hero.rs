@@ -3,13 +3,16 @@
 //! tiles, two frames from the repaired file (middle and last GOP), and Show in Finder / Retry
 //! with a clip.
 
+use job_protocol::i18n::{message, number, tr};
 use job_protocol::{FileDetail, FileId, Phase, Preview, Status};
+use job_protocol::{t, tf};
 use leptos::prelude::*;
 
 use crate::band::{self, Band};
 use crate::config::AppConfig;
 use crate::footer::Footer;
 use crate::icons::{self, icon};
+use crate::inspector::advice;
 use crate::model;
 use crate::store::Store;
 use crate::tauri;
@@ -57,18 +60,18 @@ fn HeroFor(id: FileId) -> impl IntoView {
         row.with(|r| {
             let st = r.status;
             let label = match st {
-                Status::Recovered if r.note.is_some() => "Recovered".to_string(),
-                Status::Recovered => "Fully recovered".to_string(),
-                Status::Partly => "Partly recovered".to_string(),
-                Status::Repairing => format!("Repairing {}%", (r.progress * 100.0).round() as u32),
-                s => s.label().to_string(),
+                Status::Recovered if r.note.is_some() => t!("Recovered").to_string(),
+                Status::Recovered => t!("Fully recovered").to_string(),
+                Status::Partly => t!("Partly recovered").to_string(),
+                Status::Repairing => tf!("Repairing {n}%", n = (r.progress * 100.0).round() as u32),
+                s => tr(s.label()).to_string(),
             };
             let video = detail.with(|d| {
                 d.as_ref()
                     .and_then(|d| d.tracks.iter().find(|t| t.kind == "video"))
                     .map(|t| t.text.clone())
             });
-            let mut facts = vec![r.camera.clone()];
+            let mut facts = vec![message(&r.camera)];
             facts.extend(video);
             if let Some(s) = r.bar_seconds() {
                 facts.push(model::secs(s));
@@ -77,10 +80,10 @@ fn HeroFor(id: FileId) -> impl IntoView {
             let spin = if icons::spins(st) { "spin" } else { "" };
             view! {
                 <div class="oh">
-                    <div><div class="on">{r.name.clone()}</div><div class="os">{facts.join(" · ")}</div></div>
+                    <div><h1 class="on">{r.name.clone()}</h1><div class="os">{facts.join(" · ")}</div></div>
                     <div class="op" style=format!("--oc:{}", icons::status_color(st))>{icon(icons::status_icon(st), spin)}{label}</div>
                 </div>
-                {r.note.clone().map(|n| view! { <div class="onote">{icon(icons::INFO, "")}{n}</div> })}
+                {r.note.clone().map(|n| view! { <div class="onote">{icon(icons::INFO, "")}{message(&n)}</div> })}
             }
         })
     };
@@ -95,31 +98,34 @@ fn HeroFor(id: FileId) -> impl IntoView {
                 .iter()
                 .filter(|s| !s.audio_only && s.kind != job_protocol::LossKind::Cutoff)
                 .take(2)
-                .map(|s| format!("{:.2}–{:.2} s", s.from, s.to))
+                .map(|s| format!("{}–{}", number(&format!("{:.2}", s.from)), number(&format!("{:.2} s", s.to))))
                 .collect();
             let lost_tile = if t.damaged > 0.0 {
                 view! {
-                    <div class="ot lost"><span>"Lost"</span><b>{model::secs(t.damaged)}</b><em>{damaged.join(", ")}</em></div>
+                    <div class="ot lost"><span>{t!("Lost")}</span><b>{model::secs(t.damaged)}</b><em>{damaged.join(", ")}</em></div>
                 }
                 .into_any()
             } else if t.cutoff > 0.0 {
                 view! {
                     <div class="ot cut"><span>{band::cut_words(r).1}</span><b>{model::secs(t.cutoff)}</b>
-                        <em>{format!("after {} · {}", model::secs(t.recovered),
-                            if band::cut_words(r).0 == "never saved" { "the recording stopped" } else { "the copy stopped" })}</em></div>
+                        <em>{if band::copy_stopped(r) {
+                            tf!("after {time} · the copy stopped", time = model::secs(t.recovered))
+                        } else {
+                            tf!("after {time} · the recording stopped", time = model::secs(t.recovered))
+                        }}</em></div>
                 }
                 .into_any()
             } else if done {
-                view! { <div class="ot"><span>"Lost"</span><b>"0 s"</b><em class="ok">"Nothing missing"</em></div> }.into_any()
+                view! { <div class="ot"><span>{t!("Lost")}</span><b>"0\u{a0}s"</b><em class="ok">{t!("Nothing missing")}</em></div> }.into_any()
             } else {
-                let line = r.line.clone();
-                view! { <div class="ot"><span>"Diagnosis"</span><em class="dx">{line}</em></div> }.into_any()
+                let line = message(&r.line);
+                view! { <div class="ot"><span>{t!("Diagnosis")}</span><em class="dx">{line}</em></div> }.into_any()
             };
             let rec_tile = if done {
-                view! { <div class="ot"><span>"Recovered"</span><b>{model::secs(t.recovered)}</b></div> }.into_any()
+                view! { <div class="ot"><span>{t!("Recovered")}</span><b>{model::secs(t.recovered)}</b></div> }.into_any()
             } else {
                 let len = r.seconds.map(model::secs).unwrap_or_else(|| "—".into());
-                view! { <div class="ot"><span>"Length"</span><b>{len}</b></div> }.into_any()
+                view! { <div class="ot"><span>{t!("Length")}</span><b>{len}</b></div> }.into_any()
             };
             view! { {rec_tile}{lost_tile} }
         })
@@ -130,9 +136,9 @@ fn HeroFor(id: FileId) -> impl IntoView {
         let done = status.get().is_outcome() && status.get() != Status::Failed;
         if p.is_empty() {
             let text = if done {
-                "Loading frames…"
+                t!("Loading frames…")
             } else {
-                "Frames after the repair"
+                t!("Frames after the repair")
             };
             return view! {
                 <div class="ot pvf empty"><span>{text}</span></div>
@@ -143,11 +149,11 @@ fn HeroFor(id: FileId) -> impl IntoView {
         p.into_iter()
             .map(|p| {
                 let img = match p.image {
-                    Some(src) => view! { <img src=src alt=p.label.clone()/> }.into_any(),
-                    None => view! { <div class="nof">"NO FRAME"</div> }.into_any(),
+                    Some(src) => view! { <img src=src alt=message(&p.label)/> }.into_any(),
+                    None => view! { <div class="nof">{t!("NO FRAME")}</div> }.into_any(),
                 };
                 view! {
-                    <figure class="ot pvf">{img}<figcaption>{format!("{} · {}", p.label, model::clock(p.at_seconds))}</figcaption></figure>
+                    <figure class="ot pvf">{img}<figcaption>{format!("{} · {}", message(&p.label), model::clock(p.at_seconds))}</figcaption></figure>
                 }
             })
             .collect_view()
@@ -163,24 +169,31 @@ fn HeroFor(id: FileId) -> impl IntoView {
         let camera = row.with(|r| r.camera.clone());
         let retry = matches!(st, Status::Partly | Status::Failed);
         view! {
-            <div class="badge">{icon(icons::SHIELD, "")}"Originals untouched"</div>
+            <div class="badge">{icon(icons::SHIELD, "")}{t!("Originals untouched")}</div>
             <div class="sp"></div>
-            <button class="btn" title="Start a new, empty job" on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>"New job"</button>
+            <button class="btn" title=t!("Start a new, empty job") on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>{t!("New job")}</button>
+            {crate::thumbs::eligible(st).then(|| {
+                let others = detail.with(|d| d.as_ref().map_or(0, |d| d.others));
+                view! { <crate::player::Button id=id others=others/> }
+            })}
+            {crate::report::wanted(st).then(|| view! { <crate::report::Button id=id/> })}
             {retry.then(|| view! {
-                <button class="btn" title="Choose a healthy clip from the same camera, then repair again"
+                <button class="btn" title=t!("Choose a healthy clip from the same camera, then repair again")
                     on:click=move |_| crate::clipslot::choose_clip(store, camera.clone())>
-                    {icon(icons::RETRY, "")}"Retry with a clip"</button>
+                    {icon(icons::RETRY, "")}{t!("Retry with a clip")}</button>
             })}
             <button class="btn pri lg" disabled=st == Status::Failed
-                on:click=move |_| tauri::fire("reveal", Id { id })>{icon(icons::REVEAL, "")}{reveal_label}</button>
+                on:click=move |_| tauri::fire("reveal", Id { id })>{icon(icons::REVEAL, "")}{tr(reveal_label)}</button>
         }
         .into_any()
     };
 
     view! {
-        <div class="one">
+        <div class="one" role="main">
             <div class="ow">
+                <crate::advice::CardNotice/>
                 {head}
+                {move || advice(status.get(), detail.with(|d| d.as_ref().is_some_and(|d| d.nothing_recorded)))}
                 {move || {
                     let camera = row.with(|r| r.camera.clone());
                     let needs = status.get() == Status::NeedsClip;
@@ -193,6 +206,11 @@ fn HeroFor(id: FileId) -> impl IntoView {
                     })
                 }}
                 <Band id=id big=true/>
+                {move || {
+                    let done = matches!(status.get(), Status::Recovered | Status::Partly);
+                    let q = detail.with(|d| d.as_ref()?.outcome.as_ref()?.rate.clone());
+                    q.filter(|_| done).map(|q| view! { <crate::rate::Ask id=id q=q/> })
+                }}
                 <div class="ofs">{tiles}{frames}</div>
             </div>
         </div>

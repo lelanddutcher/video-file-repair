@@ -77,6 +77,11 @@ The `ci` workflow runs on every pull request and on every push to `main`:
 - Many tests make their own small clips with ffmpeg, and skip themselves when there is none. The
   `rust` job installs ffmpeg and **fails** if such a test was skipped. Its summary lists the tests
   that were skipped for another reason, such as a missing private recording.
+- A pull request that changes only documents (`docs/`, `*.md`) starts no job, so it has no checks to
+  wait for.
+- The macOS job starts after `interface`, because macOS runners are few. When merges reach `main`
+  close together, only the newest waiting one is tested. For a commit in between, run
+  `gh workflow run ci.yml --ref <branch or tag>`.
 - The Rust and Trunk versions are pinned at the top of the workflow. Raise them in their own pull
   request.
 

@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use job_protocol::i18n::{self, Lang};
 use job_protocol::{FileId, FileRow, JobEvent, JobView, Phase, Status};
 use leptos::html;
 use leptos::prelude::*;
@@ -97,8 +98,17 @@ pub struct Store {
     /// slot) are made under it, so they are not disposed when the row scrolls away.
     pub owner: StoredValue<Option<Owner>, LocalStorage>,
     pub theme: RwSignal<Theme>,
+    /// The language the page is drawn in. Change it with [`crate::set_language`].
+    pub lang: RwSignal<Lang>,
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
+    /// The file in the player (`player.rs`).
+    pub playing: RwSignal<Option<FileId>>,
+    /// The file whose "Report this" window is open (`report.rs`).
+    pub report: RwSignal<Option<FileId>>,
+    /// "What to do right now" is open (`advice.rs`).
+    pub advice_open: RwSignal<bool>,
+    pub card_notice_hidden: RwSignal<bool>,
     /// The scrollbar thumb's state for screenshots (dev runs only): "hover" or "drag".
     pub thumb_demo: RwSignal<Option<&'static str>>,
     /// Preview frames being made now (the progress bar).
@@ -199,8 +209,13 @@ impl Store {
             drop_target: RwSignal::new(None),
             owner: StoredValue::new_local(Owner::current()),
             theme: RwSignal::new(theme),
+            lang: RwSignal::new(i18n::current()),
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
+            playing: RwSignal::new(None),
+            report: RwSignal::new(None),
+            advice_open: RwSignal::new(false),
+            card_notice_hidden: RwSignal::new(false),
             thumb_demo: RwSignal::new(None),
             preview_work: RwSignal::new(None),
             rail_hidden: RwSignal::new(stored_flag("railHidden", false)),
@@ -395,6 +410,7 @@ impl Store {
     /// A message at the bottom of the window for a few seconds.
     pub fn say(&self, text: impl Into<String>, ok: bool) {
         let text = text.into();
+        self.live.set(text.clone());
         self.flash.set(Some((text.clone(), ok)));
         let flash = self.flash;
         leptos::task::spawn_local(async move {

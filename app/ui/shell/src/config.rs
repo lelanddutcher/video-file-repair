@@ -1,7 +1,11 @@
 //! What differs between the apps that use this shell. FootageFix and DATfix each pass one
 //! `AppConfig` to [`crate::mount`]; everything else is shared (SCOPE §3.4, option A).
 
-/// One app's settings for the shell.
+use job_protocol::key;
+
+/// One app's settings for the shell. The texts are English and shown through the translation
+/// layer (`job_protocol::i18n`): an app with texts of its own adds its `.po` entries with
+/// `i18n::add_catalogs`.
 #[derive(Clone, Debug)]
 pub struct AppConfig {
     /// The product name in the title bar.
@@ -27,9 +31,9 @@ impl AppConfig {
         AppConfig {
             name: "FootageFix",
             icon: "icon.svg",
-            noun: "videos",
-            drop_title: "Drop videos or folders",
-            drop_line: "Any camera. Folders are scanned inside out.",
+            noun: key!("videos"),
+            drop_title: key!("Drop videos or folders"),
+            drop_line: key!("Any camera. Folders are scanned inside out."),
             cameras: true,
             fallback_label: fallback_label(),
             reveal_label: reveal_label(),
@@ -56,9 +60,9 @@ pub fn reveal_label() -> &'static str {
         .and_then(|w| w.navigator().user_agent().ok())
         .unwrap_or_default();
     if ua.contains("Windows") {
-        "Show in Explorer"
+        key!("Show in Explorer")
     } else {
-        "Show in Finder"
+        key!("Show in Finder")
     }
 }
 

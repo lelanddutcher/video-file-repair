@@ -25,7 +25,8 @@ tauri-build = { version = "2", features = [] }
 footagefix-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = [] }
+# `protocol-asset`: the player gives the web view a repaired file to play (job/player.rs).
+tauri = { version = "2", features = ["protocol-asset"] }
 # Native "Open file" / "Save as" / "Choose folder" dialogs.
 tauri-plugin-dialog = "2"
 # "Show in Finder/Explorer" and "Play" (open with the default app).
@@ -36,6 +37,8 @@ tauri-plugin-notification = "2"
 fs4 = "1"
 # The job's types, shared with the Leptos front-end (app/ui).
 job-protocol = { path = "../protocol" }
+# The computer's languages (MIT or Apache-2.0).
+sys-locale = "0.3"
 # Parallel folder walk with ignore rules (the walker inside ripgrep).
 ignore = "0.4"
 
