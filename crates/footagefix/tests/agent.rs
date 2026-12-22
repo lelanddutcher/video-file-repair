@@ -459,7 +459,7 @@ fn nothing_private_reaches_the_agent() {
         let mut c = Client::new(f.start(level));
         let info = c.wait_until_read();
         assert_eq!(info["level"], if strict { "strict" } else { "standard" });
-        assert_eq!(info["protection"], "not_checked");
+        assert_eq!(info["protection"], "none");
         // Only macOS and Linux can close the folder with the last file (see `files`).
         let count = if cfg!(unix) { 10 } else { 11 };
         assert_eq!(info["files"], count);

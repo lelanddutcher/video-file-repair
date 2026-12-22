@@ -10,7 +10,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::broker::Broker;
 use crate::mcp::{self, Conn};
@@ -189,7 +189,13 @@ fn greet<S: Stream>(b: &Broker, mut s: S, rules: Rules, news: &News) -> io::Resu
     // Byte by byte, so that nothing after the first line is taken.
     let mut hello = Vec::new();
     let mut one = [0u8];
-    while hello.len() < 200 && s.read(&mut one)? == 1 && one[0] != b'\n' {
+    let start = Instant::now();
+    // The limit above is for each byte: slow senders must not hold every connection.
+    while start.elapsed() < Duration::from_secs(10)
+        && hello.len() < 200
+        && s.read(&mut one)? == 1
+        && one[0] != b'\n'
+    {
         hello.push(one[0]);
     }
     let want = format!("{HELLO}{}", b.state().key);
@@ -242,11 +248,10 @@ fn accept<S: Stream>(
 }
 
 impl Broker {
-    /// Serves one client on this process's standard input and output, until the input ends.
+    /// Serves one client on this process's standard input and output, until the input ends. That
+    /// client started this program, so it runs as the same user and knows the folder.
     pub fn serve_stdio(&self) -> io::Result<()> {
-        let c = Conn {
-            protection: "not_checked",
-        };
+        let c = Conn { protection: "none" };
         serve(self, &c, io::stdin().lock(), io::stdout().lock())
     }
 
