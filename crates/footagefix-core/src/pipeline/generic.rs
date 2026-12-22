@@ -453,7 +453,7 @@ impl Strategy for GenericScan {
                 }
             }
             let track = &reference.tracks[vi];
-            varies = reference_varies(track);
+            varies = settings.varies || reference_varies(track);
             let basis = match settings.source.kind {
                 SettingsKind::BuiltinProfile => Some(RateBasis::Profile),
                 // Without a stated rate these settings hold a placeholder.

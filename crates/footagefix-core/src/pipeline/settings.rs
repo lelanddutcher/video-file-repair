@@ -97,6 +97,8 @@ pub struct Settings {
     /// The audio was not described by any clip or profile: AAC sample rate chosen by default
     /// and corrected after the scan ([`InBandSpec::with_rate`]).
     pub inband: Option<InBandSpec>,
+    /// The camera varies its frame length, as its built-in profile says.
+    pub varies: bool,
     pub notes: Vec<String>,
 }
 
@@ -223,6 +225,7 @@ pub fn resolve(
                 own_recording: false,
                 creation_time: None,
                 inband: None,
+                varies: p.varies,
                 notes: Vec::new(),
             },
             2,
@@ -440,6 +443,7 @@ fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Setti
         own_recording: false,
         creation_time: None,
         inband: None,
+        varies: false,
         notes: Vec::new(),
     }
 }
@@ -820,6 +824,7 @@ fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Optio
         own_recording: true,
         creation_time,
         inband: None,
+        varies: false,
         notes: vec![format!(
             "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
              and date are used"
@@ -1405,6 +1410,7 @@ fn inband_candidates(
                 own_recording: false,
                 creation_time: None,
                 inband: matches!(audio, Some(InBandAudio::Aac { .. })).then(|| spec.clone()),
+                varies: false,
                 notes: Vec::new(),
             },
             1,
