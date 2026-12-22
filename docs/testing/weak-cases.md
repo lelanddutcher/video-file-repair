@@ -21,7 +21,7 @@ fails, which is honest. The one exception is entry 5.
    says "no audio track" and "nothing more can be recovered". The size of the media data shows that there is
    more.
 3. **Damaged data in files that are not checked is called healthy.** `zero-middle` for fragmented MP4 (all three), MKV,
-   MXF, AVI and `av1-opus-25.mp4`; `flip-media` for 19 of 30 files. A person is told that nothing is wrong, and half of
+   AVI and `av1-opus-25.mp4`; `flip-media` for 19 of 30 files. A person is told that nothing is wrong, and half of
    the pictures or more are broken or missing. The first-second and last-seconds decode does not see the middle.
 4. **`h264-pcm16-25.mov` without an index loses 55 of 200 frames** (`no-index`, `no-header`, `cut`), and the label says that
    the recording "ends early". The same picture with 24-bit sound or AAC gets every frame, so the scanner probably places
@@ -50,7 +50,14 @@ fails, which is honest. The one exception is entry 5.
     The index at the end of a `zero-start` file is whole.
 12. **A fragmented file without its first index** fails, also with a clip.
 13. **Six flipped bits in the index** stop the repair of 6 of 23 files. `h264-pcm16-25.mov` gets 181 broken pictures.
-14. **MPEG-TS, MKV, MXF and AVI** get no repair yet (work in progress in other branches).
+14. **MKV and AVI** get no repair yet (work in progress in #108).
+
+## Since the first run
+
+- MPEG transport streams (#91) and MXF (#105) are repaired: every possible picture for `cut`, `zero-start` and
+  `zero-middle`, or all but two. `flip-media` shows 5 to 35 broken pictures.
+- A transport stream cut at 60 % says "Recovered (ends 0.0 s early: not in this file)". Nothing in the file tells how long the
+  recording was, so the label cannot know the 3 s that are missing, but "0.0 s" reads as if it did.
 
 ## Found beside the matrix
 
