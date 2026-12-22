@@ -205,6 +205,8 @@ pub struct Context {
     pub canon_index: std::sync::OnceLock<Arc<crate::repi::DatIndex>>,
     /// ffmpeg may be used (off with `--no-decode`).
     pub decode: bool,
+    /// [`FixOptions::frame_rate`].
+    pub frame_rate: Option<generic::FrameRate>,
 }
 
 impl Context {
@@ -297,6 +299,10 @@ pub struct FixOptions {
     pub score: ScoreOptions,
     /// The unindexed-`mdat` scanner; `None` uses [`default_scanner`].
     pub scanner: Option<Arc<dyn UnindexedScanner>>,
+    /// The frame rate a person chose for a recording whose frame timing did not survive
+    /// ([`generic::FrameTiming::Constant`]). Only the frame scan uses it, and only when the
+    /// recording holds no record of its own.
+    pub frame_rate: Option<generic::FrameRate>,
 }
 
 /// The frame scanner for files without an index ([`crate::scan::Scanner`]).
@@ -338,6 +344,7 @@ pub fn planning_context(reference: Option<ReferenceSource>) -> Context {
         cancel: Arc::new(AtomicBool::new(false)),
         canon_index: Default::default(),
         decode: true,
+        frame_rate: None,
     }
 }
 
@@ -468,6 +475,7 @@ pub fn fix_with(
         cancel,
         canon_index: Default::default(),
         decode: opts.score.decode != DecodeMode::Off,
+        frame_rate: opts.frame_rate,
     };
     d.strategies = plan(&d, &ctx, strategies);
     events(&PipelineEvent::Diagnosed {
