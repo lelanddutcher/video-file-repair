@@ -9,10 +9,11 @@
 #                    version in Cargo.toml. Without --dev the version is the one in Cargo.toml
 #                    and app/package.json, which must agree.
 #   --version <v>    Fail unless the app and crate versions equal <v> (a release check).
-#   --windows-from-github
-#                    Take the Windows assets from the `release` workflow run for this commit
-#                    (a pushed v* tag starts one; with --dev, start it by hand) instead of the
-#                    Windows build host. Waits for the run and fails unless all of it passed.
+#   --from-github
+#                    Take the Windows assets, the unsigned Mac app and the Mac CLI from the
+#                    `release` workflow run for this commit (a pushed v* tag starts one; with
+#                    --dev, start it by hand). Waits for the run and fails unless all of it
+#                    passed. Nothing is compiled here; needs --sign.
 #   --skip-windows   Build only the macOS assets. The run is then incomplete and gets no
 #                    SHA256SUMS.txt.
 #   --sign           Sign and notarize the macOS app with scripts/release-macos.sh. Needs
@@ -53,12 +54,12 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/lib-local.sh"
 be_background "$0" "$@"
 
-DEV=0 WANT_VERSION="" WINDOWS=1 WIN_GITHUB=0 SIGN=0 DRAFT=0 OUT_ROOT="$ROOT/dist"
+DEV=0 WANT_VERSION="" WINDOWS=1 GITHUB=0 SIGN=0 DRAFT=0 OUT_ROOT="$ROOT/dist"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dev) DEV=1 ;;
     --version) WANT_VERSION="${2:?--version needs a value}"; shift ;;
-    --windows-from-github) WIN_GITHUB=1 ;;
+    --from-github) GITHUB=1 ;;
     --skip-windows) WINDOWS=0 ;;
     --sign) SIGN=1 ;;
     --draft-release) DRAFT=1 ;;
@@ -68,6 +69,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+[ $GITHUB = 0 ] || { [ $SIGN = 1 ] && [ $WINDOWS = 1 ]; } || die "--from-github needs --sign, and not --skip-windows"
 [ $DRAFT = 0 ] || [ $DEV = 0 ] || die "--draft-release needs a real version, not --dev"
 [ $DRAFT = 0 ] || [ $WINDOWS = 1 ] || die "--draft-release needs the Windows assets"
 
@@ -80,8 +82,9 @@ cd "$ROOT"
 
 # ---- 1. Preflight: clean tree, versions, tools ---------------------------------------------
 step "Preflight"
-need git cargo rustup npm trunk jq lipo hdiutil shasum python3
-[ $WINDOWS = 0 ] || [ $WIN_GITHUB = 1 ] || need x86_64-w64-mingw32-objdump
+need git cargo jq lipo hdiutil shasum python3
+[ $GITHUB = 1 ] || need rustup npm trunk
+[ $WINDOWS = 0 ] || [ $GITHUB = 1 ] || need x86_64-w64-mingw32-objdump
 [ -z "$(git status --porcelain)" ] || { git status --short; die "the working tree is not clean; commit or stash first"; }
 scripts/fetch-updater.sh fetch | sed 's/^/  /'
 SHA="$(git rev-parse HEAD)"
@@ -111,10 +114,10 @@ if [ $DRAFT = 1 ]; then
   git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null ||
     die "tag v$VERSION is not on GitHub yet: git push origin v$VERSION"
 fi
-if [ $WINDOWS = 1 ] && [ $WIN_GITHUB = 1 ]; then
+if [ $GITHUB = 1 ]; then
   need gh
-  WIN_RUN="$(gh run list --workflow release.yml --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-  [ -n "$WIN_RUN" ] || die "no release workflow run for $SHORT on GitHub (push the tag, or: gh workflow run release.yml --ref <branch>)"
+  GH_RUN="$(gh run list --workflow release.yml --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+  [ -n "$GH_RUN" ] || die "no release workflow run for $SHORT on GitHub (push the tag, or: gh workflow run release.yml --ref <branch>)"
 elif [ $WINDOWS = 1 ]; then
   win_ps "'windows host ok'" >/dev/null || die "cannot reach the Windows build host $(win_host) by ssh"
 fi
@@ -125,7 +128,7 @@ rm -rf "$OUT" "$LOGS"
 mkdir -p "$OUT" "$LOGS"
 echo "FootageFix $VERSION from $SHORT -> $OUT"
 if [ $WINDOWS = 0 ]; then echo "Windows: skipped"
-elif [ $WIN_GITHUB = 1 ]; then echo "Windows: GitHub run $WIN_RUN"
+elif [ $GITHUB = 1 ]; then echo "Windows: GitHub run $GH_RUN"
 else echo "Windows host: $(win_host)"; fi
 
 trap 'stop_gate_watcher; print_timings' EXIT
@@ -184,9 +187,10 @@ sidecars() { # target: build into the cache unless it is there
   check_sidecars "$t" "$dir"
 }
 
+if [ $GITHUB = 0 ]; then
 step "ffmpeg sidecars (cache $CACHE)"
 timed "ffmpeg sidecars, macOS" - sidecars "$MAC_TARGET"
-if [ $WINDOWS = 1 ] && [ $WIN_GITHUB = 0 ]; then timed "ffmpeg sidecars, Windows" - sidecars "$WIN_TARGET"; fi
+if [ $WINDOWS = 1 ]; then timed "ffmpeg sidecars, Windows" - sidecars "$WIN_TARGET"; fi
 mkdir -p app/src-tauri/binaries
 rm -f app/src-tauri/binaries/ff*-*
 cp -p "$CACHE/$MAC_TARGET"/ff*-* app/src-tauri/binaries/
@@ -196,6 +200,7 @@ chmod 755 app/src-tauri/binaries/*
 step "Web page (trunk build)"
 gate_wait
 timed "web page (trunk build)" - build_web
+fi
 
 # ---- 3. Windows, on the build host, in the background ---------------------------------------
 windows_build() {
@@ -218,30 +223,36 @@ windows_build() {
   done
   echo "download: $(( $(date +%s) - t0 ))s"
 }
-windows_from_github() {
-  local tmp f
-  # Exits non-zero when any job failed, the installer smoke test included.
-  gh run watch "$WIN_RUN" --interval 30 --exit-status >/dev/null
-  tmp="$(mktemp -d -t footagefix-gh)"
-  gh run download "$WIN_RUN" -n windows-release -D "$tmp"
-  for f in "FootageFix_${VERSION}_windows_x64-setup.exe" "FootageFix_${VERSION}_windows_x64_en-US.msi" \
-    "footagefix-cli-${VERSION}-$WIN_TARGET.zip"; do
-    mv "$tmp/$f" "$OUT/$f"
-    chmod 644 "$OUT/$f"
-  done
-  rm -rf "$tmp"
-}
 WIN_PID=""
-if [ $WINDOWS = 1 ]; then
+if [ $WINDOWS = 1 ] && [ $GITHUB = 0 ]; then
   step "Windows build started (log: $LOGS/windows.log)"
   WIN_T0=$(date +%s)
-  if [ $WIN_GITHUB = 1 ]; then WIN_BUILD=windows_from_github; else WIN_BUILD=windows_build; fi
-  (set -e; $WIN_BUILD) >"$LOGS/windows.log" 2>&1 &
+  windows_build >"$LOGS/windows.log" 2>&1 &
   WIN_PID=$!
+fi
+
+# ---- 3b. Everything from GitHub ------------------------------------------------------------
+from_github() {
+  # Exits non-zero when any job failed, the installer smoke test included.
+  gh run watch "$GH_RUN" --interval 30 --exit-status >/dev/null
+  gh run download "$GH_RUN" -n windows-release -D "$LOGS/github"
+  gh run download "$GH_RUN" -n macos-unsigned -D "$LOGS/github"
+  mv "$LOGS/github/"*_windows_* "$LOGS/github/"footagefix-cli-* "$OUT/"
+  chmod 644 "$OUT"/*
+  export FOOTAGEFIX_UNSIGNED_APP="$LOGS/github/FootageFix-unsigned.app.tar.gz"
+}
+if [ $GITHUB = 1 ]; then
+  step "Wait for GitHub run $GH_RUN, then download"
+  from_github
 fi
 
 # ---- 4. macOS -------------------------------------------------------------------------------
 mac_app() {
+  if [ $GITHUB = 1 ]; then
+    scripts/release-macos.sh "$LOGS/signed"
+    cp "$LOGS"/signed/FootageFix_*_macos_universal.dmg "$OUT/FootageFix_${VERSION}_macos_universal.dmg"
+    return
+  fi
   gate_wait
   rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
   (cd app && npm ci --no-audit --no-fund)
@@ -285,8 +296,10 @@ mac_cli() {
 
 step "macOS app (log: $LOGS/macos-app.log)"
 timed "macOS app + dmg" "$LOGS/macos-app.log" mac_app
-step "macOS CLI (log: $LOGS/macos-cli.log)"
-timed "macOS CLI (2 targets)" "$LOGS/macos-cli.log" mac_cli
+if [ $GITHUB = 0 ]; then
+  step "macOS CLI (log: $LOGS/macos-cli.log)"
+  timed "macOS CLI (2 targets)" "$LOGS/macos-cli.log" mac_cli
+fi
 
 # ---- 5. Contents checks ---------------------------------------------------------------------
 # `lipo -verify_arch` with two architectures fails on recent macOS ("requires exactly one input
@@ -332,7 +345,7 @@ if [ -n "$WIN_PID" ]; then
   step "Wait for the Windows build"
   if wait "$WIN_PID"; then
     printf '%-34s %6ss %s\n' "Windows (upload+build+download)" "$(( $(date +%s) - WIN_T0 ))" ok >>"$TIMINGS_FILE"
-    grep -E '^(upload|remote build|download):' "$LOGS/windows.log" | sed 's/^/  /' || true
+    grep -E '^(upload|remote build|download):' "$LOGS/windows.log" | sed 's/^/  /'
   else
     printf '%-34s %6ss %s\n' "Windows (upload+build+download)" "$(( $(date +%s) - WIN_T0 ))" FAILED >>"$TIMINGS_FILE"
     tail -40 "$LOGS/windows.log" >&2
@@ -341,6 +354,8 @@ if [ -n "$WIN_PID" ]; then
   # The installer contents were checked on the Windows host (7-Zip listing of the setup .exe,
   # administrative unpack of the .msi). Show that part of the log.
   sed -n '/Check that the installers/,/Build the command-line tool/p' "$LOGS/windows.log" | grep -E 'ffmpeg|ffprobe|WinSparkle|NOTICES' | sed 's/^/  /' || true
+fi
+if [ $WINDOWS = 1 ]; then
   unzip -Z1 "$OUT/footagefix-cli-${VERSION}-$WIN_TARGET.zip" | sort | tr '\n' ' ' | grep -q '^LICENSE README.md footagefix.exe $' ||
     die "the Windows CLI zip has the wrong contents"
   echo "  Windows CLI zip: footagefix.exe README.md LICENSE"
