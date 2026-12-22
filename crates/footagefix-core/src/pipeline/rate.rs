@@ -442,10 +442,10 @@ mod tests {
     fn lost_frames_end_a_run() {
         let mut s = scan(25.0, 40, 0.0);
         // A hole of 100 frames after 20 s, found frames numbered with it.
-        let mut n = 0i64;
-        for x in s.samples.iter_mut().filter(|x| x.track == 0) {
+        let frames = s.samples.iter_mut().filter(|x| x.track == 0);
+        for (n, x) in frames.enumerate() {
+            let n = n as i64;
             x.time_hint = Some((n + if n >= 500 { 100 } else { 0 }) * 40);
-            n += 1;
         }
         let m = measure(&s, 0, 1, 40, |_| 1024.0 / 48000.0).unwrap();
         assert!((m.fps / 25.0 - 1.0).abs() <= m.error);
