@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build every FootageFix release asset on local machines: macOS on this Mac, Windows on a
-# Windows build host reached by ssh. It replaces the old GitHub release workflow; the procedure
-# is in docs/dev/releasing.md.
+# Build every FootageFix release asset: macOS on this Mac (signing needs its keychain), Windows
+# from GitHub's `release` workflow or on a Windows build host reached by ssh. The procedure is in
+# docs/dev/releasing.md.
 #
 # Usage: scripts/release-local.sh [options]
 #
@@ -9,6 +9,10 @@
 #                    version in Cargo.toml. Without --dev the version is the one in Cargo.toml
 #                    and app/package.json, which must agree.
 #   --version <v>    Fail unless the app and crate versions equal <v> (a release check).
+#   --windows-from-github
+#                    Take the Windows assets from the `release` workflow run for this commit
+#                    (a pushed v* tag starts one; with --dev, start it by hand) instead of the
+#                    Windows build host. Waits for the run and fails unless all of it passed.
 #   --skip-windows   Build only the macOS assets. The run is then incomplete and gets no
 #                    SHA256SUMS.txt.
 #   --sign           Sign and notarize the macOS app with scripts/release-macos.sh. Needs
@@ -49,11 +53,12 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/lib-local.sh"
 be_background "$0" "$@"
 
-DEV=0 WANT_VERSION="" WINDOWS=1 SIGN=0 DRAFT=0 OUT_ROOT="$ROOT/dist"
+DEV=0 WANT_VERSION="" WINDOWS=1 WIN_GITHUB=0 SIGN=0 DRAFT=0 OUT_ROOT="$ROOT/dist"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dev) DEV=1 ;;
     --version) WANT_VERSION="${2:?--version needs a value}"; shift ;;
+    --windows-from-github) WIN_GITHUB=1 ;;
     --skip-windows) WINDOWS=0 ;;
     --sign) SIGN=1 ;;
     --draft-release) DRAFT=1 ;;
@@ -75,7 +80,8 @@ cd "$ROOT"
 
 # ---- 1. Preflight: clean tree, versions, tools ---------------------------------------------
 step "Preflight"
-need git cargo rustup npm trunk jq lipo hdiutil shasum python3 x86_64-w64-mingw32-objdump
+need git cargo rustup npm trunk jq lipo hdiutil shasum python3
+[ $WINDOWS = 0 ] || [ $WIN_GITHUB = 1 ] || need x86_64-w64-mingw32-objdump
 [ -z "$(git status --porcelain)" ] || { git status --short; die "the working tree is not clean; commit or stash first"; }
 scripts/fetch-updater.sh fetch | sed 's/^/  /'
 SHA="$(git rev-parse HEAD)"
@@ -105,7 +111,11 @@ if [ $DRAFT = 1 ]; then
   git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null ||
     die "tag v$VERSION is not on GitHub yet: git push origin v$VERSION"
 fi
-if [ $WINDOWS = 1 ]; then
+if [ $WINDOWS = 1 ] && [ $WIN_GITHUB = 1 ]; then
+  need gh
+  WIN_RUN="$(gh run list --workflow release.yml --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+  [ -n "$WIN_RUN" ] || die "no release workflow run for $SHORT on GitHub (push the tag, or: gh workflow run release.yml --ref <branch>)"
+elif [ $WINDOWS = 1 ]; then
   win_ps "'windows host ok'" >/dev/null || die "cannot reach the Windows build host $(win_host) by ssh"
 fi
 
@@ -114,7 +124,9 @@ LOGS="$OUT_ROOT/$VERSION.logs"
 rm -rf "$OUT" "$LOGS"
 mkdir -p "$OUT" "$LOGS"
 echo "FootageFix $VERSION from $SHORT -> $OUT"
-echo "Windows host: $([ $WINDOWS = 1 ] && win_host || echo skipped)"
+if [ $WINDOWS = 0 ]; then echo "Windows: skipped"
+elif [ $WIN_GITHUB = 1 ]; then echo "Windows: GitHub run $WIN_RUN"
+else echo "Windows host: $(win_host)"; fi
 
 trap 'stop_gate_watcher; print_timings' EXIT
 start_gate_watcher
@@ -174,7 +186,7 @@ sidecars() { # target: build into the cache unless it is there
 
 step "ffmpeg sidecars (cache $CACHE)"
 timed "ffmpeg sidecars, macOS" - sidecars "$MAC_TARGET"
-if [ $WINDOWS = 1 ]; then timed "ffmpeg sidecars, Windows" - sidecars "$WIN_TARGET"; fi
+if [ $WINDOWS = 1 ] && [ $WIN_GITHUB = 0 ]; then timed "ffmpeg sidecars, Windows" - sidecars "$WIN_TARGET"; fi
 mkdir -p app/src-tauri/binaries
 rm -f app/src-tauri/binaries/ff*-*
 cp -p "$CACHE/$MAC_TARGET"/ff*-* app/src-tauri/binaries/
@@ -206,11 +218,25 @@ windows_build() {
   done
   echo "download: $(( $(date +%s) - t0 ))s"
 }
+windows_from_github() {
+  local tmp f
+  # Exits non-zero when any job failed, the installer smoke test included.
+  gh run watch "$WIN_RUN" --interval 30 --exit-status >/dev/null
+  tmp="$(mktemp -d -t footagefix-gh)"
+  gh run download "$WIN_RUN" -n windows-release -D "$tmp"
+  for f in "FootageFix_${VERSION}_windows_x64-setup.exe" "FootageFix_${VERSION}_windows_x64_en-US.msi" \
+    "footagefix-cli-${VERSION}-$WIN_TARGET.zip"; do
+    mv "$tmp/$f" "$OUT/$f"
+    chmod 644 "$OUT/$f"
+  done
+  rm -rf "$tmp"
+}
 WIN_PID=""
 if [ $WINDOWS = 1 ]; then
-  step "Windows build started on $(win_host) (log: $LOGS/windows.log)"
+  step "Windows build started (log: $LOGS/windows.log)"
   WIN_T0=$(date +%s)
-  windows_build >"$LOGS/windows.log" 2>&1 &
+  if [ $WIN_GITHUB = 1 ]; then WIN_BUILD=windows_from_github; else WIN_BUILD=windows_build; fi
+  (set -e; $WIN_BUILD) >"$LOGS/windows.log" 2>&1 &
   WIN_PID=$!
 fi
 
@@ -306,7 +332,7 @@ if [ -n "$WIN_PID" ]; then
   step "Wait for the Windows build"
   if wait "$WIN_PID"; then
     printf '%-34s %6ss %s\n' "Windows (upload+build+download)" "$(( $(date +%s) - WIN_T0 ))" ok >>"$TIMINGS_FILE"
-    grep -E '^(upload|remote build|download):' "$LOGS/windows.log" | sed 's/^/  /'
+    grep -E '^(upload|remote build|download):' "$LOGS/windows.log" | sed 's/^/  /' || true
   else
     printf '%-34s %6ss %s\n' "Windows (upload+build+download)" "$(( $(date +%s) - WIN_T0 ))" FAILED >>"$TIMINGS_FILE"
     tail -40 "$LOGS/windows.log" >&2
@@ -375,7 +401,7 @@ appcast_add() { # feed os file [extra appcast.py args]
   python3 -I scripts/appcast.py --feed "$in" --out "$feed" --version "$VERSION" --os "$os" \
     --url "$APPCAST_BASE/$file" --signature "$sig" --length "$len" \
     --notes-url "https://github.com/lelanddutcher/video-file-repair/releases/tag/v$VERSION" "$@"
-  echo "  $feed: $file signed ($len bytes)"
+  echo "  $feed: $file signed ($len bytes), signature $sig"
 }
 if [ $DEV = 0 ]; then
   step "Sign the update archives and write the appcast"

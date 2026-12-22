@@ -1,0 +1,74 @@
+# Tests a real Windows update: installs a published version, lets the app update itself, and
+# checks the new version. Run it by hand (docs/dev/releasing.md, "Testing an update").
+#
+#   Before a release: give the run id of the `release` workflow that built the new version and the
+#     signature that release-local.sh printed. The files are served on the test machine itself.
+#   After a release: leave both empty. The old app then uses the live update feed.
+name: update-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Published version to start from
+        default: 0.1.0
+        required: true
+      to:
+        description: Version it must update to
+        required: true
+      run_id:
+        description: Run id of the release workflow (empty = live feed)
+      signature:
+        description: sparkle:edSignature of the new setup .exe (with run_id)
+
+permissions:
+  contents: read
+  actions: read # to download the other run's artifact
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      RUN_ID: ${{ inputs.run_id }}
+      SIGNATURE: ${{ inputs.signature }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Update from the old version to the new one
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download "v$env:FROM" -p '*-setup.exe' -D old
+          if ($LASTEXITCODE) { throw 'cannot download the old version' }
+          Start-Process -Wait (Get-Item old/*-setup.exe).FullName -ArgumentList '/S'
+          $exe = "$env:LOCALAPPDATA\FootageFix\footagefix-app.exe"
+          $version = { (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion }
+          "installed: $(& $version)"
+          if (-not "$(& $version)".StartsWith($env:FROM)) { throw 'the old version did not install' }
+          if ($env:RUN_ID) {
+            gh run download $env:RUN_ID -n windows-release -D new
+            if ($LASTEXITCODE) { throw 'cannot download the new version' }
+            $setup = Get-Item "new/FootageFix_$($env:TO)_windows_x64-setup.exe"
+            python -I scripts/appcast.py --feed - --out new/appcast.xml --version $env:TO --os windows `
+              --url "http://127.0.0.1:8765/$($setup.Name)" --signature $env:SIGNATURE --length $setup.Length `
+              --installer-args '/P /R /UPDATE'
+            if ($LASTEXITCODE) { throw 'cannot write the test feed' }
+            Start-Process python -ArgumentList '-I', '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'new'
+            Start-Sleep 3
+            $env:FOOTAGEFIX_UPDATE_FEED = 'http://127.0.0.1:8765/appcast.xml'
+          }
+          $env:FOOTAGEFIX_DEV_UPDATE = 'install'
+          $old = Start-Process -PassThru $exe
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep 5
+            $new = Get-Process footagefix-app -ErrorAction SilentlyContinue | Where-Object Id -ne $old.Id
+            $ok = "$(& $version)".StartsWith($env:TO) -and $new
+          }
+          "after the update: $(& $version); running: $((Get-Process footagefix-app -ErrorAction SilentlyContinue).Id)"
+          if (-not $ok) { throw "the app did not update to $env:TO and restart" }
