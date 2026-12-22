@@ -215,7 +215,7 @@ pub const RESULT: Kind = Kind::Object(&[
     optional(
         "bands",
         Kind::List(&Kind::Word(v::RESULT_BANDS), Max::Bands),
-        "The result cut into equal lengths of time, and the worst thing in each.",
+        "The result cut into equal lengths of time, and the worst thing in each. With a window, fewer parts.",
     ),
 ]);
 
