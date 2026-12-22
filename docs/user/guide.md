@@ -66,6 +66,11 @@ example a locked card), FootageFix asks where to save before it starts.
 Click the gear in the title bar, or **Save to** in the footer, or press ⌘, (Ctrl+, on
 Windows). Changes are saved at once.
 
+- **Language**: English, Spanish, German or Japanese. **Same as the computer** (the default)
+  follows the system's language; for any other system language the app shows English. Spanish,
+  German and Japanese are machine translations: corrections are welcome (`CONTRIBUTING.md`,
+  "Translations"). Logs, copied details and saved reports stay in English, so that anyone who
+  helps you can read them.
 - **Save repaired files**: next to each original (the default), or all in one folder.
 - **New jobs**: **Repair as files are found** (on by default; see above).
 - **Repairs at once**: 1 to 4. More is faster on fast drives. While files are still being read,

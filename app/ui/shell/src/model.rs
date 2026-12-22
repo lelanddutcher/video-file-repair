@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 
-use job_protocol::{FileId, FileRow, LossKind, Phase, Span, Status};
+use job_protocol::i18n::{self, message, number, tr};
+use job_protocol::{FileId, FileRow, LossKind, Phase, Span, Status, key, t, tf};
 
 /// Row height of the list, in CSS pixels. Matches `.lr { height: 28px }`.
 pub const ROW_H: f64 = 28.0;
@@ -225,6 +226,18 @@ pub fn frame_tiles(
 /// The text beside a strip: "−6.3 s" for lost time inside the file, "ends −3.3 s" for a
 /// recording that stopped early, nothing when nothing is lost.
 pub fn loss_text(r: &FileRow) -> Option<(String, bool)> {
+    let (damaged, cut) = losses(r);
+    if damaged > 0.05 {
+        Some((format!("\u{2212}{}", secs(damaged)), false))
+    } else if cut > 0.05 {
+        Some((tf!("ends \u{2212}{time}", time = secs(cut)), true))
+    } else {
+        None
+    }
+}
+
+/// Seconds of picture lost inside the file, and at an end that was never saved.
+fn losses(r: &FileRow) -> (f64, f64) {
     let damaged: f64 = r
         .spans
         .iter()
@@ -237,20 +250,14 @@ pub fn loss_text(r: &FileRow) -> Option<(String, bool)> {
         .filter(|s| !s.audio_only && s.kind == LossKind::Cutoff)
         .map(|s| s.to - s.from)
         .sum();
-    if damaged > 0.05 {
-        Some((format!("\u{2212}{}", secs(damaged)), false))
-    } else if cut > 0.05 {
-        Some((format!("ends \u{2212}{}", secs(cut)), true))
-    } else {
-        None
-    }
+    (damaged, cut)
 }
 
 /// A strip's length: "0.6 s" under ten seconds (a clock would say "0:01"), else "0:17",
 /// "15:05", "1:02:03".
 pub fn length_text(s: f64) -> String {
     if s < 10.0 {
-        format!("{s:.1} s")
+        number(&format!("{s:.1} s"))
     } else {
         clock(s)
     }
@@ -260,35 +267,33 @@ pub fn length_text(s: f64) -> String {
 /// GoPro HERO6 Black, folder DCIM/100GOPRO".
 pub fn spoken(r: &FileRow) -> String {
     let state = match r.status {
-        Status::Partly => "Partly recovered",
-        Status::NeedsClip => "Needs a healthy clip",
-        Status::Failed => "Could not repair",
-        s => s.label(),
+        Status::Partly => t!("Partly recovered"),
+        Status::NeedsClip => t!("Needs a healthy clip"),
+        Status::Failed => t!("Could not repair"),
+        s => tr(s.label()),
     };
     let mut parts = vec![r.name.clone(), state.to_string()];
     if r.status == Status::Repairing {
-        parts.push(format!("{} percent", (r.progress * 100.0).round() as u32));
+        parts.push(tf!("{n} percent", n = (r.progress * 100.0).round() as u32));
     }
     if let Some(s) = r.seconds {
         parts.push(length_text(s));
     }
-    if let Some((t, cut)) = loss_text(r) {
-        let t = t.replace('\u{2212}', "");
-        parts.push(if cut {
-            t.replace("ends ", "ends early by ")
-        } else {
-            format!("{t} lost")
-        });
+    let (damaged, cut) = losses(r);
+    if damaged > 0.05 {
+        parts.push(tf!("{time} lost", time = secs(damaged)));
+    } else if cut > 0.05 {
+        parts.push(tf!("ends early by {time}", time = secs(cut)));
     }
-    parts.push(r.camera.clone());
-    parts.push(format!("folder {}", folder_tail(&r.folder)));
+    parts.push(message(&r.camera));
+    parts.push(tf!("folder {name}", name = folder_tail(&r.folder)));
     parts.join(", ")
 }
 
 /// "6.3 s", "1:04".
 pub fn secs(s: f64) -> String {
     if s < 60.0 {
-        format!("{s:.1} s")
+        number(&format!("{s:.1} s"))
     } else {
         clock(s)
     }
@@ -325,7 +330,7 @@ pub fn ruler_ticks(total: f64) -> Vec<(f64, bool)> {
 /// A ruler label: "0:05", "1:02:00"; tenths below 10 s steps are not needed.
 pub fn tick_label(t: f64) -> String {
     if (t - t.round()).abs() > 1e-6 {
-        format!("{t:.1} s")
+        number(&format!("{t:.1} s"))
     } else {
         clock(t)
     }
@@ -372,12 +377,12 @@ impl SortKey {
 
     pub fn label(self) -> &'static str {
         match self {
-            SortKey::Name => "Name",
-            SortKey::Folder => "Folder",
-            SortKey::Camera => "Camera",
-            SortKey::Size => "Size",
-            SortKey::Length => "Length",
-            SortKey::Status => "Status",
+            SortKey::Name => key!("Name"),
+            SortKey::Folder => key!("Folder"),
+            SortKey::Camera => key!("Camera"),
+            SortKey::Size => key!("Size"),
+            SortKey::Length => key!("Length"),
+            SortKey::Status => key!("Status"),
         }
     }
 
@@ -979,21 +984,13 @@ pub fn folder_tree<'a>(
 
 /// `1,284`.
 pub fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    i18n::count(n)
 }
 
 /// `178 MB`, `1.3 GB`, `529 GB` (decimal units, as Finder shows them).
 pub fn size_text(bytes: u64) -> String {
     let b = bytes as f64;
-    if b >= 1e12 {
+    number(&if b >= 1e12 {
         format!("{:.1} TB", b / 1e12)
     } else if b >= 1e10 {
         format!("{:.0} GB", b / 1e9)
@@ -1005,7 +1002,7 @@ pub fn size_text(bytes: u64) -> String {
         format!("{:.0} KB", b / 1e3)
     } else {
         format!("{bytes} B")
-    }
+    })
 }
 
 /// `0:39`, `2:27`, `1:04:05`.
@@ -1022,11 +1019,15 @@ pub fn clock(seconds: f64) -> String {
 /// `about 5 min`, `under a minute`, `1 h 20 min`.
 pub fn eta_text(seconds: u64) -> String {
     if seconds < 60 {
-        "under a minute".into()
+        t!("under a minute").into()
     } else if seconds < 3600 {
-        format!("{} min", seconds.div_ceil(60))
+        tf!("{m} min", m = seconds.div_ceil(60))
     } else {
-        format!("{} h {} min", seconds / 3600, (seconds % 3600) / 60)
+        tf!(
+            "{h} h {m} min",
+            h = seconds / 3600,
+            m = (seconds % 3600) / 60
+        )
     }
 }
 

@@ -6,7 +6,9 @@
 //! Beside the scrollbar, a canvas marks problem rows (Failed, Partly, Needs clip, Unsupported,
 //! Repairing) along the whole list; a click or drag on it jumps there.
 
+use job_protocol::i18n::{message, tr};
 use job_protocol::{FileId, Status};
+use job_protocol::{t, tf};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -78,7 +80,7 @@ pub fn List() -> impl IntoView {
                 let cls = format!("h-{} {}", k.label().to_lowercase(), if k.right() { "r" } else { "" });
                 view! {
                     <button class=cls class:on=on on:click=move |_| store.sort.update(|s| *s = cycle_sort(*s, k))>
-                        {k.label()}
+                        {tr(k.label())}
                         {move || dir().map(|c| view! { <svg class=format!("i {c}") viewBox="0 0 16 16" inner_html=icons::CHEV></svg> })}
                     </button>
                 }
@@ -88,7 +90,7 @@ pub fn List() -> impl IntoView {
 
     view! {
         <div class="wall lv" tabindex="0" node_ref=store.wall
-            role="listbox" aria-label="Files" aria-multiselectable="true"
+            role="listbox" aria-label=t!("Files") aria-multiselectable="true"
             aria-activedescendant=move || store.selected.get().map(|id| format!("f{id}"))
             on:scroll=move |ev| {
                 let el = event_target::<web_sys::HtmlElement>(&ev);
@@ -144,20 +146,20 @@ fn Row(id: FileId) -> impl IntoView {
                 let (stem, ext) = model::split_name(&r.name);
                 let st = r.status;
                 let label = if st == Status::Repairing {
-                    format!("Repairing {}%", (r.progress * 100.0).round() as u32)
+                    tf!("Repairing {n}%", n = (r.progress * 100.0).round() as u32)
                 } else {
-                    st.label().to_string()
+                    tr(st.label()).to_string()
                 };
                 let spin = if icons::spins(st) { "spin" } else { "" };
                 let len = r.seconds.map(model::length_text).unwrap_or_else(|| "—".into());
-                let note = r.note.clone();
+                let note = r.note.as_deref().map(message);
                 view! {
                     <span class="c-name"><b>{stem.to_string()}</b><i>{ext.to_string()}</i></span>
                     <span class="c-fold" title=r.folder.clone()>{model::folder_tail(&r.folder).to_string()}</span>
-                    <span class="c-cam">{r.camera.clone()}</span>
+                    <span class="c-cam">{message(&r.camera)}</span>
                     <span class="c-size">{model::size_text(r.size)}</span>
                     <span class="c-len">{len}</span>
-                    <span class="c-st" title=r.line.clone()>
+                    <span class="c-st" title=message(&r.line)>
                         {icon(icons::status_icon(st), spin)}<em class="pct">{label}</em>
                         {note.map(|n| view! { <span title=n>{icon(icons::INFO, "nt")}</span> })}
                     </span>
@@ -192,7 +194,7 @@ pub(crate) fn Group(head: GroupHead) -> impl IntoView {
         <div class="gh v" style=format!("height:{}px", if head.well { model::GROUP_H + model::WELL_H } else { model::GROUP_H })>
             <div class="gt" on:click=toggle>
                 <svg class="i chv" class:o=!head.collapsed viewBox="0 0 16 16" inner_html=icons::CHEV></svg>
-                <b>{head.key.clone()}</b><span class="c">{model::thousands(head.count)}</span>
+                <b>{message(&head.key)}</b><span class="c">{model::thousands(head.count)}</span>
                 <div class="mb">{mix}</div>
             </div>
             {well}

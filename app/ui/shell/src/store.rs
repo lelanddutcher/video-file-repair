@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use job_protocol::i18n::{self, Lang};
 use job_protocol::{FileId, FileRow, JobEvent, JobView, Phase, Status};
 use leptos::html;
 use leptos::prelude::*;
@@ -97,6 +98,8 @@ pub struct Store {
     /// slot) are made under it, so they are not disposed when the row scrolls away.
     pub owner: StoredValue<Option<Owner>, LocalStorage>,
     pub theme: RwSignal<Theme>,
+    /// The language the page is drawn in. Change it with [`crate::set_language`].
+    pub lang: RwSignal<Lang>,
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
     /// The scrollbar thumb's state for screenshots (dev runs only): "hover" or "drag".
@@ -199,6 +202,7 @@ impl Store {
             drop_target: RwSignal::new(None),
             owner: StoredValue::new_local(Owner::current()),
             theme: RwSignal::new(theme),
+            lang: RwSignal::new(i18n::current()),
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
             thumb_demo: RwSignal::new(None),

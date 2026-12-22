@@ -23,7 +23,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use job_protocol::i18n::{message, tr};
 use job_protocol::{FileId, FileRow, Status, ThumbSet};
+use job_protocol::{t, tn};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -453,7 +455,7 @@ pub fn Strips() -> impl IntoView {
 
     view! {
         <div class=move || format!("wall sv {}", zoom_class()) tabindex="0" node_ref=store.wall
-            role="listbox" aria-label="Files" aria-multiselectable="true"
+            role="listbox" aria-label=t!("Files") aria-multiselectable="true"
             aria-activedescendant=active
             on:scroll=move |ev| {
                 let el = event_target::<web_sys::HtmlElement>(&ev);
@@ -533,9 +535,9 @@ fn StripRow(id: FileId) -> impl IntoView {
     let sel = move || crate::is_chosen(store, id);
     let title = move || {
         row.with(|r| {
-            let mut t = format!("{} · {}", r.name, r.status.label());
+            let mut t = format!("{} · {}", r.name, tr(r.status.label()));
             if let Some(n) = &r.note {
-                t.push_str(&format!(" · {n}"));
+                t.push_str(&format!(" · {}", message(n)));
             }
             t
         })
@@ -554,10 +556,10 @@ fn StripRow(id: FileId) -> impl IntoView {
                 let tag = match (st, &loss) {
                     (Status::Repairing, _) => Some((format!("{}%", (r.progress * 100.0).round() as u32), false)),
                     (_, Some(l)) => Some(l.clone()),
-                    (Status::Failed | Status::Unsupported | Status::NeedsClip, None) => Some((st.label().to_string(), false)),
+                    (Status::Failed | Status::Unsupported | Status::NeedsClip, None) => Some((tr(st.label()).to_string(), false)),
                     _ => None,
                 };
-                let sub = format!("{} · {}", r.camera, model::folder_tail(&r.folder));
+                let sub = format!("{} · {}", message(&r.camera), model::folder_tail(&r.folder));
                 view! {
                     <span class="st">{icon(icons::status_icon(st), spin)}</span>
                     <span class="nm"><b>{r.name.clone()}</b><span>{sub}</span></span>
@@ -656,7 +658,11 @@ fn WallBlock(ids: Vec<FileId>, cols: usize, pitch: f64) -> impl IntoView {
         let i = line * cols + col.min(cols - 1);
         rows.with_value(|r| r.get(i).map(|x| x.0))
     };
-    let label = format!("{} files as bars; use the arrow keys to move", ids.len());
+    let label = tn!(
+        ids.len(),
+        "{n} file as a bar; use the arrow keys to move",
+        "{n} files as bars; use the arrow keys to move"
+    );
     view! {
         <canvas class="wallc" node_ref=canvas role="img" aria-label=label
             style=format!("height:{}px", ids.len().div_ceil(cols) as f64 * pitch)
@@ -668,7 +674,7 @@ fn WallBlock(ids: Vec<FileId>, cols: usize, pitch: f64) -> impl IntoView {
             on:mousemove=move |ev| {
                 let t = at(&ev)
                     .and_then(|id| store.row(id))
-                    .map(|r| r.with_untracked(|r| format!("{} · {}", r.name, r.status.label())))
+                    .map(|r| r.with_untracked(|r| format!("{} · {}", r.name, tr(r.status.label()))))
                     .unwrap_or_default();
                 if let Some(c) = canvas.get_untracked() {
                     let _ = c.set_attribute("title", &t);

@@ -1,6 +1,8 @@
 //! The rail: the camera list and the folder tree, with counts. A click filters the list; a
 //! second click clears the filter.
 
+use job_protocol::i18n::message;
+use job_protocol::t;
 use leptos::prelude::*;
 
 use crate::Derived;
@@ -74,10 +76,10 @@ pub fn Rail() -> impl IntoView {
 
     view! {
         {cfg.cameras.then(|| view! {
-            <div class="rlab">"Cameras"<em>{move || d.counts.with(|c| c.cameras.len())}</em></div>
+            <div class="rlab">{t!("Cameras")}<em>{move || d.counts.with(|c| c.cameras.len())}</em></div>
             {cameras}
         })}
-        <div class="rlab" style="margin-top:6px">"Folders"<em>{move || thousands(d.counts.get().folders)}</em></div>
+        <div class="rlab" style="margin-top:6px">{t!("Folders")}<em>{move || thousands(d.counts.get().folders)}</em></div>
         {folders}
     }
 }
@@ -102,7 +104,7 @@ where
     let on = move || filter.get().as_deref() == Some(k2.as_str());
     let chevron = match toggle {
         Some(t) => view! {
-            <span class="tw" role="button" aria-label="Show or hide" on:click=move |ev| {
+            <span class="tw" role="button" aria-label=t!("Show or hide") on:click=move |ev| {
                 ev.stop_propagation();
                 t();
             }>
@@ -113,7 +115,7 @@ where
         None => view! { <span style="width:12px;flex:none"></span> }.into_any(),
     };
     let pad = format!("padding-left:{}px", 8 + line.depth * 13);
-    let title = line.key.trim_start_matches(CAMERA_GROUP).to_string();
+    let title = message(line.key.trim_start_matches(CAMERA_GROUP));
     view! {
         <div class="ri" class:on=on style=pad on:click=move |_| {
             filter.update(|f| {
@@ -122,7 +124,7 @@ where
         }>
             {chevron}
             {icons::icon(icon, "f")}
-            <span class="nm" title=title>{line.label.clone()}</span>
+            <span class="nm" title=title>{message(&line.label)}</span>
             <span class="n">{thousands(line.count)}</span>
         </div>
     }

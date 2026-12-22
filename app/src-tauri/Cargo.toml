@@ -36,6 +36,8 @@ tauri-plugin-notification = "2"
 fs4 = "1"
 # The job's types, shared with the Leptos front-end (app/ui).
 job-protocol = { path = "../protocol" }
+# The computer's languages (MIT or Apache-2.0).
+sys-locale = "0.3"
 # Parallel folder walk with ignore rules (the walker inside ripgrep).
 ignore = "0.4"
 

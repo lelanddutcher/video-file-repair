@@ -10,7 +10,9 @@
 //! A label too wide for its span (a short cut-off end) sits above the lane, its right edge on
 //! the span's end, instead of being clipped by the lane's edge.
 
+use job_protocol::i18n::{message, number, tr};
 use job_protocol::{FileDetail, FileId, FileRow, LossKind, Span, Status, Waveform};
+use job_protocol::{t, tf};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -57,7 +59,7 @@ fn pct(x: f64) -> String {
 /// "9.01 s", "1:04.2".
 fn mark(t: f64) -> String {
     if t < 60.0 {
-        format!("{t:.2} s")
+        number(&format!("{t:.2} s"))
     } else {
         let m = (t / 60.0).floor();
         format!("{}:{:04.1}", m as u64, t - m * 60.0)
@@ -85,16 +87,20 @@ pub struct Totals {
     pub cutoff: f64,
 }
 
+/// The end is missing because a copy or download stopped, not the recording.
+pub fn copy_stopped(r: &FileRow) -> bool {
+    r.note
+        .as_deref()
+        .is_some_and(|n| n.contains("not in this file"))
+}
+
 /// How a cut-off end is named: "never saved" (the recording stopped), or "not in this file"
 /// (a copy or download stopped; the back-end says so in the row's note).
 pub fn cut_words(r: &FileRow) -> (&'static str, &'static str) {
-    if r.note
-        .as_deref()
-        .is_some_and(|n| n.contains("not in this file"))
-    {
-        ("not in this file", "Not in this file")
+    if copy_stopped(r) {
+        (t!("not in this file"), t!("Not in this file"))
     } else {
-        ("never saved", "Never saved")
+        (t!("never saved"), t!("Never saved"))
     }
 }
 
@@ -198,10 +204,10 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
         row.with(|r| {
             let st = r.status;
             let label = match st {
-                Status::Recovered if r.note.is_some() => "Recovered".to_string(),
-                Status::Recovered => "Fully recovered".to_string(),
-                Status::Partly => "Partly recovered".to_string(),
-                s => s.label().to_string(),
+                Status::Recovered if r.note.is_some() => t!("Recovered").to_string(),
+                Status::Recovered => t!("Fully recovered").to_string(),
+                Status::Partly => t!("Partly recovered").to_string(),
+                s => tr(s.label()).to_string(),
             };
             let total = r.bar_seconds().unwrap_or(0.0);
             let fps = fps_of(detail.get().as_ref());
@@ -209,11 +215,11 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
                 <div class="bh">
                     <span class="tg">{icon(icons::status_icon(st), if icons::spins(st) { "spin" } else { "" })}{label}</span>
                     <b>{r.name.clone()}</b>
-                    <span class="sub">{r.camera.clone()}</span>
-                    {r.note.clone().map(|n| view! { <span class="note">{n}</span> })}
+                    <span class="sub">{message(&r.camera)}</span>
+                    {r.note.clone().map(|n| view! { <span class="note">{message(&n)}</span> })}
                     <span class="sp"></span>
                     <span class="tc">{model::timecode(total, fps)}</span>
-                    <button class="xb" title="Close (Esc)" on:click=move |ev| {
+                    <button class="xb" title=t!("Close (Esc)") on:click=move |ev| {
                         ev.stop_propagation();
                         store.selected.set(None);
                     }>{icon(icons::X, "")}</button>
@@ -280,7 +286,7 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
                 if s.kind == LossKind::Cutoff {
                     format!("{cut_word} · \u{2212}{}", model::secs(w))
                 } else if s.held {
-                    format!("\u{2212}{} · held", model::secs(w))
+                    tf!("\u{2212}{time} · held", time = model::secs(w))
                 } else {
                     format!("\u{2212}{}", model::secs(w))
                 }
@@ -374,10 +380,10 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
             });
             let left_lanes = left_out
                 .into_iter()
-                .map(|t| view! { <div class="tk x"><span>{icon(icons::AUDIO, "")}{t}</span></div> })
+                .map(|t| view! { <div class="tk x"><span>{icon(icons::AUDIO, "")}{message(&t)}</span></div> })
                 .collect_view();
             if unplaced {
-                let why = r.line.clone();
+                let why = message(&r.line);
                 return view! {
                     <div class="tl">
                         <div class="tracks"><div class="tk v none"><div class="sp all"><em>{why}</em></div></div></div>
@@ -419,10 +425,10 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
             let outcome = r.status.is_outcome() && r.status != Status::Failed;
             view! {
                 <div class="legend">
-                    {outcome.then(|| view! { <span><i class="o"></i>{format!("Recovered {}", model::secs(t.recovered))}</span> })}
-                    {(t.damaged > 0.0).then(|| view! { <span><i class="l"></i>{format!("Lost {}", model::secs(t.damaged))}</span> })}
+                    {outcome.then(|| view! { <span><i class="o"></i>{tf!("Recovered {time}", time = model::secs(t.recovered))}</span> })}
+                    {(t.damaged > 0.0).then(|| view! { <span><i class="l"></i>{tf!("Lost {time}", time = model::secs(t.damaged))}</span> })}
                     {(t.cutoff > 0.0).then(|| view! { <span><i class="c"></i>{format!("{cut_label} {}", model::secs(t.cutoff))}</span> })}
-                    {(!outcome).then(|| view! { <span class="m">{r.line.clone()}</span> })}
+                    {(!outcome).then(|| view! { <span class="m">{message(&r.line)}</span> })}
                     <span class="sp2"></span>
                     <span class="m">{meta}</span>
                 </div>

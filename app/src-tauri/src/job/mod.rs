@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 
 use footagefix_core::pipeline::LossKind;
 use footagefix_core::repair::ReferenceSource;
+use job_protocol::i18n::{self, LangChoice};
 use job_protocol::{
     Attempt, ClipCheck, ClipSlot, DetailAction, FileDetail, FileId, FileRow, JobEvent, JobView,
     Lost, MethodPlan, Outcome, OutputMode, Phase, PlayerMark, RepairView, ScanView, Settings, Span,
@@ -458,6 +459,7 @@ impl Job {
             settings: self.settings.clone(),
             reveal,
             auto_repair: self.auto_repair,
+            system_language: Some(LangChoice::System.resolve(system_languages())),
         }
     }
 
@@ -723,6 +725,18 @@ impl Job {
     }
 }
 
+/// The computer's languages, most wanted first. Read once: the system tells a running app of a
+/// change only through a restart.
+fn system_languages() -> &'static [String] {
+    static LANGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LANGS.get_or_init(|| sys_locale::get_locales().collect())
+}
+
+/// Sets the program's language from the settings.
+fn use_language(s: &Settings) {
+    i18n::set(s.language.resolve(system_languages()));
+}
+
 /// "Shoot" or "Shoot · Card 2 · +3".
 fn title(roots: &[PathBuf]) -> String {
     let names: Vec<String> = roots
@@ -791,6 +805,7 @@ impl JobHandle {
     /// Loads the saved job (if any) and starts the worker and emitter threads.
     pub fn start(dir: PathBuf, settings_file: PathBuf, fallback: PathBuf) -> JobHandle {
         let settings = persist::load_settings(&settings_file);
+        use_language(&settings);
         let mut job = Job {
             auto_repair: settings.repair_as_found,
             settings,
@@ -1831,6 +1846,7 @@ impl JobHandle {
             j.settings = s.clone();
             j.view_dirty = true;
         }
+        use_language(&s);
         self.0.work.notify_all();
         persist::save_settings(&self.0.settings_file, &s)
     }
@@ -2359,17 +2375,20 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     if !again.is_empty() {
         job.paused = true;
         job.enqueue(&again);
-        job.notice = Some(format!(
-            "FootageFix closed before this job finished. {} {} will start again when you press \
-             Resume{}.",
-            again.len(),
-            if again.len() == 1 { "file" } else { "files" },
-            if interrupted > 0 {
-                format!(" ({interrupted} had started; their partial files were deleted)")
-            } else {
-                String::new()
-            }
-        ));
+        // Whole sentences, one message each, so each has one translation.
+        let mut notice = String::from("FootageFix closed before this job finished. ");
+        notice.push_str(&match again.len() {
+            1 => "1 file will start again when you press Resume.".to_string(),
+            n => format!("{n} files will start again when you press Resume."),
+        });
+        match interrupted {
+            0 => {}
+            1 => notice.push_str(" 1 had started; its partial file was deleted."),
+            n => notice.push_str(&format!(
+                " {n} had started; their partial files were deleted."
+            )),
+        }
+        job.notice = Some(notice);
     }
     job.snapshot = true;
     if saved.walked {

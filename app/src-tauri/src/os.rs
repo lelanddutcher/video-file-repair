@@ -13,7 +13,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use job_protocol::Phase;
+use job_protocol::{Phase, t, tn};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -71,20 +71,28 @@ fn plan(shown: Option<(Phase, u32, bool)>, last_phase: Option<Phase>, t: &OsTick
 fn finished_text(t: &OsTick) -> (String, String) {
     let mut parts = Vec::new();
     if t.recovered > 0 {
-        parts.push(format!("{} recovered", t.recovered));
+        parts.push(tn!(t.recovered as usize, "{n} recovered", "{n} recovered"));
     }
     if t.partly > 0 {
-        parts.push(format!("{} partly recovered", t.partly));
+        parts.push(tn!(
+            t.partly as usize,
+            "{n} partly recovered",
+            "{n} partly recovered"
+        ));
     }
     if t.failed > 0 {
-        parts.push(format!("{} could not be repaired", t.failed));
+        parts.push(tn!(
+            t.failed as usize,
+            "{n} could not be repaired",
+            "{n} could not be repaired"
+        ));
     }
     let body = if parts.is_empty() {
-        "Nothing needed repairing.".to_string()
+        t!("Nothing needed repairing.").to_string()
     } else {
         format!("{}.", parts.join(", "))
     };
-    ("Repairs finished".to_string(), body)
+    (t!("Repairs finished").to_string(), body)
 }
 
 impl State {

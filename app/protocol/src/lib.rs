@@ -13,6 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod i18n;
+
 /// A file's number inside its job. Stable for the life of the job, also after a restart.
 pub type FileId = u32;
 
@@ -319,6 +321,8 @@ pub struct Settings {
     /// (`docs/design/job-model.md`, "Repair as files are found"). Off: the person presses
     /// "Repair N" when the scan ends.
     pub repair_as_found: bool,
+    /// The interface's language.
+    pub language: i18n::LangChoice,
 }
 
 impl Default for Settings {
@@ -332,6 +336,7 @@ impl Default for Settings {
             preview_cache_mb: 500,
             check_updates: true,
             repair_as_found: true,
+            language: i18n::LangChoice::System,
         }
     }
 }
@@ -363,6 +368,10 @@ pub struct JobView {
     /// began; the footer's toggle changes it; Stop turns it off).
     #[serde(default)]
     pub auto_repair: bool,
+    /// The computer's language, when the app speaks it (English when it does not). `None` from
+    /// a back-end that does not say: the page asks the web view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_language: Option<i18n::Lang>,
 }
 
 /// What the back-end streams to the page.

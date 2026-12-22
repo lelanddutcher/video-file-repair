@@ -277,3 +277,17 @@ clip, "Use this clip anyway", with the reason it may be wrong. Pressing it (`job
    lengths disagree.
 
 A new clip for the group (`job_set_clip`) replaces a forced one.
+
+## Languages
+
+The back-end writes every text in English: `line`, `note`, notices, the detail, the log. English is
+also what the saved job, the reports and "Copy details" hold. The page translates as it draws, with
+`job_protocol::i18n` (`app/protocol/src/i18n.rs`): fixed texts by their English words, finished
+sentences by finding the entry they were made from (`Saved in {folder} because {reason}.`). So a
+saved job reopens in whatever language is chosen now, and the engine holds no translations.
+
+- `Settings::language` is the person's choice. `JobView::system_language` is the computer's
+  language as the back-end reads it (a web view inside an app may report the app's own).
+- The back-end translates only what it draws itself: the menu bar, file dialogs, the notification.
+- An app that shares the shell and has texts of its own (DATfix) registers its `.po` files with
+  `i18n::add_catalogs` before `job_shell::mount`.

@@ -41,7 +41,9 @@ pub mod tour;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use job_protocol::i18n::{self, Lang, LangChoice};
 use job_protocol::{FileId, JobEvent, Phase, Status};
+use job_protocol::{t, tf};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -105,6 +107,40 @@ fn system_theme() -> Theme {
     if dark { Theme::Dark } else { Theme::Light }
 }
 
+/// The languages the web view reports, most wanted first.
+fn system_languages() -> Vec<String> {
+    web_sys::window()
+        .map(|w| w.navigator().languages())
+        .map(|l| l.iter().filter_map(|v| v.as_string()).collect())
+        .unwrap_or_default()
+}
+
+/// Draws the page in another language. The choice is kept so that the first frame of the next
+/// start, before the back-end answers, is already in it.
+pub fn set_language(store: Store, l: Lang) {
+    use_language(l);
+    store.lang.set(l);
+}
+
+fn use_language(l: Lang) {
+    i18n::set(l);
+    let Some(w) = web_sys::window() else { return };
+    if let Some(el) = w.document().and_then(|d| d.document_element()) {
+        let _ = el.set_attribute("lang", l.code());
+    }
+    if let Ok(Some(s)) = w.local_storage() {
+        let _ = s.set_item("lang", l.code());
+    }
+}
+
+fn first_language() -> Lang {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item("lang").ok().flatten())
+        .and_then(|c| Lang::from_locale(&c))
+        .unwrap_or_else(|| LangChoice::System.resolve(system_languages()))
+}
+
 /// Sets `data-theme` on `<html>`; the CSS tokens follow it.
 pub fn apply_theme(t: Theme) {
     if let Some(el) = web_sys::window()
@@ -123,10 +159,26 @@ pub fn save_theme(t: Theme) {
 
 #[component]
 fn Shell(config: AppConfig) -> impl IntoView {
+    use_language(first_language());
     let store = Store::new(stored_theme().unwrap_or_else(system_theme));
     provide_context(store);
     provide_context(config.clone());
     Effect::new(move |_| apply_theme(store.theme.get()));
+    // The language: the person's choice, else the computer's, as the back-end sees it (a web
+    // view inside an app may report the app's language instead).
+    Effect::new(move |_| {
+        if !store.loaded.get() {
+            return;
+        }
+        let (choice, system) = store.job.with(|j| (j.settings.language, j.system_language));
+        let l = match (choice, system) {
+            (LangChoice::System, Some(l)) => l,
+            _ => choice.resolve(system_languages()),
+        };
+        if l != store.lang.get_untracked() {
+            set_language(store, l);
+        }
+    });
 
     // Camera groups whose clip slot shows although no file strictly needs a clip: a clip would
     // help and the search found one, is looking, or one is in use.
@@ -268,7 +320,10 @@ fn Shell(config: AppConfig) -> impl IntoView {
     let empty = Memo::new(move |_| store.phase() == Phase::Empty);
     let single =
         Memo::new(move |_| store.ids.with(|i| i.len() == 1) && store.phase() != Phase::Scanning);
-    view! {
+    // A new language draws the whole page again: every text is looked up as it is drawn.
+    let page = move || {
+        store.lang.track();
+        view! {
         <div class="app" class:dropzone-on=move || store.dragging.get() && store.drop_target.get().is_none()>
             <header::TitleBar mac=mac/>
             {move || {
@@ -294,7 +349,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
                                 <bulk::Bulk/>
                             </div>
                             <Show when=move || store.selected.get().is_some()>
-                                <aside class="insp" aria-label="File details"><inspector::Inspector/></aside>
+                                <aside class="insp" aria-label=t!("File details")><inspector::Inspector/></aside>
                             </Show>
                         </div>
                         <footer class="foot"><footer::Footer/></footer>
@@ -312,7 +367,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
             // What screen readers hear: the selected file, and the job's milestones.
             <div class="sr-only" aria-live="polite" aria-atomic="true">{move || store.live.get()}</div>
         </div>
-    }
+        }
+    };
+    view! { {page} }
 }
 
 /// A click on a row: plain selects one file (a second click closes it); ⌘-click (Ctrl-click)
@@ -521,15 +578,16 @@ fn announce(store: Store) {
         let now = store.job.with(|j| (j.phase, j.repair.paused));
         if prev.is_some_and(|p| p != now) {
             let text = match now {
-                (Phase::Repairing, true) => "Repairs paused".to_string(),
-                (Phase::Repairing, false) => "Repairing".to_string(),
+                (Phase::Repairing, true) => t!("Repairs paused").to_string(),
+                (Phase::Repairing, false) => t!("Repairing").to_string(),
                 (Phase::Done, _) => store.job.with_untracked(|j| {
-                    format!(
-                        "Repairs finished: {} of {} files",
-                        j.repair.done, j.repair.total
+                    tf!(
+                        "Repairs finished: {done} of {total} files",
+                        done = j.repair.done,
+                        total = j.repair.total
                     )
                 }),
-                (Phase::Ready, _) => "Ready to repair".to_string(),
+                (Phase::Ready, _) => t!("Ready to repair").to_string(),
                 _ => String::new(),
             };
             if !text.is_empty() {
