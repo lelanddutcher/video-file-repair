@@ -99,11 +99,43 @@ fn find_box(b: &[u8], kind: &[u8; 4]) -> (usize, usize) {
     }
 }
 
+/// Each video frame of `p` in file order: where it starts and ends, and whether it is a keyframe.
+fn frames(p: &Path) -> Vec<(usize, usize, bool)> {
+    let o = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_packets",
+            "-of",
+            "json",
+        ])
+        .args(["-show_entries", "packet=pos,size,flags"])
+        .arg(p)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let number = |x: &Value| x.as_str().unwrap().parse::<usize>().unwrap();
+    v["packets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let at = number(&p["pos"]);
+            let key = p["flags"].as_str().unwrap().starts_with('K');
+            (at, at + number(&p["size"]), key)
+        })
+        .collect()
+}
+
 struct Files {
     tmp: tempfile::TempDir,
     input: PathBuf,
     out: PathBuf,
     before: BTreeMap<PathBuf, Vec<u8>>,
+    /// The frames that are intact in each damaged copy, counted in the source.
+    truth: Vec<(String, u64)>,
 }
 
 impl Drop for Files {
@@ -176,6 +208,19 @@ fn files() -> Option<Files> {
     std::fs::write(input.join(CLOSED).join("SECRET_0010.MP4"), &cut).unwrap();
     std::fs::write(input.join("SECRET_Closed_0011.MP4"), &cut).unwrap();
 
+    let (all, all_front) = (frames(&source), frames(&front));
+    let inside = |v: &[(usize, usize, bool)], end| v.iter().filter(|x| x.1 <= end).count() as u64;
+    // After lost data, a picture is whole again from the next keyframe on.
+    let zeros_end = mdat + mdat_size / 5;
+    let from = all.iter().position(|x| x.2 && x.0 >= zeros_end).unwrap();
+    let name = |n: u32| format!("SECRET_Wedding_Smith_000{n}_repaired.MP4");
+    let truth = vec![
+        (name(2), all.len() as u64),
+        (format!("{SUB}/{}", name(3)), inside(&all, never.len())),
+        (format!("{SUB}/{}", name(4)), (all.len() - from) as u64),
+        (name(5), inside(&all_front, cut.len())),
+    ];
+
     let mut before = BTreeMap::new();
     for d in [&input, &sub] {
         for e in std::fs::read_dir(d).unwrap().flatten() {
@@ -197,6 +242,7 @@ fn files() -> Option<Files> {
         input,
         out,
         before,
+        truth,
     })
 }
 
@@ -411,13 +457,15 @@ fn nothing_private_reaches_the_agent() {
         let info = c.wait_until_read();
         assert_eq!(info["level"], if strict { "strict" } else { "standard" });
         assert_eq!(info["protection"], "not_checked");
-        assert_eq!(info["files"], 10);
+        // Only macOS and Linux can close the folder with the last file (see `files`).
+        let count = if cfg!(unix) { 10 } else { 11 };
+        assert_eq!(info["files"], count);
         if cfg!(unix) {
             assert_eq!(info["unreadable_folders"], 1);
         }
         let tools = c.request("tools/list", json!({}))["result"]["tools"].clone();
         let all = c.files(json!({}));
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), count);
         for x in &all {
             let id = &x["file"];
             let d = c.ok("diagnose", json!({ "file": id }));
@@ -437,7 +485,7 @@ fn nothing_private_reaches_the_agent() {
             json!({ "files": ids, "clip": clip["file"] }),
         );
         let j = c.wait_for_job(&j["job"]);
-        assert_eq!(j["finished"], 10);
+        assert_eq!(j["finished"], count);
         for id in &ids {
             c.ok("compare_attempts", json!({ "file": id }));
         }
@@ -679,25 +727,12 @@ fn an_agent_repairs_a_folder_through_the_tools_only() {
     println!("{}", screen.lock().unwrap());
 
     // The person has real files, under the real names, in the same subfolders.
-    let expect = [
-        ("SECRET_Wedding_Smith_0002_repaired.MP4", 300, 300),
-        (
-            &format!("{SUB}/SECRET_Wedding_Smith_0003_repaired.MP4"),
-            190,
-            210,
-        ),
-        (
-            &format!("{SUB}/SECRET_Wedding_Smith_0004_repaired.MP4"),
-            215,
-            245,
-        ),
-        ("SECRET_Wedding_Smith_0005_repaired.MP4", 195, 220),
-    ];
-    for (name, low, high) in expect {
+    for (name, frames) in &f.truth {
         let p = f.out.join(name);
         assert!(p.is_file(), "{name} is missing\n{table}");
         let n = count_frames(&p);
-        assert!((low..=high).contains(&n), "{name}: {n} frames\n{table}");
+        println!("{name}: {n} of {frames} intact frames");
+        assert_eq!(n, *frames, "{name}\n{table}");
         let o = Command::new("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(&p)
