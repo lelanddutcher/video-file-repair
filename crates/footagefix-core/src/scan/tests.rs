@@ -1075,3 +1075,12 @@ fn apac_chunks_are_left_out_and_aac_stays_exact() {
     let un: u64 = out.unassigned.iter().map(|r| r.end - r.start).sum();
     assert!(un >= left, "{un} < {left}");
 }
+
+/// Found by fuzzing (`fuzz/fuzz_targets/saved_files.rs`): channels times bytes went over 32 bits.
+#[test]
+fn an_absurd_channel_count_is_no_frame_size() {
+    assert_eq!(entry::frame_bytes(2, 24), Some(6));
+    assert_eq!(entry::frame_bytes(0x8000_0000, 16), None);
+    assert_eq!(entry::frame_bytes(u32::MAX, u32::MAX), None);
+    assert_eq!(entry::frame_bytes(0, 16), None);
+}

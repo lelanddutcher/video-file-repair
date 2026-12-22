@@ -575,3 +575,47 @@ fn fragmented_mp4_cut_in_its_last_fragment_is_trimmed() {
     assert_eq!(decoded, frames);
     assert!(errors.trim().is_empty(), "{errors}");
 }
+
+/// iPhones write a provisional index (`hoov`) into the media about 10 s into a recording. A short
+/// recording that was cut off holds it in its last 8 MiB, where the search once read past the end
+/// of the file and gave up: the repair then guessed the settings and no picture was right.
+#[test]
+fn a_provisional_header_near_the_end_of_the_file_is_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(whole) = make_mp4(dir.path(), "a.mp4", false) else {
+        eprintln!("no ffmpeg with libx264; skipping");
+        return;
+    };
+    let b = std::fs::read(&whole).unwrap();
+    let boxes = atom::scan_top_level(&b).unwrap();
+    let at = |kind: &[u8; 4]| {
+        let x = boxes.iter().find(|x| x.kind.0 == *kind).unwrap();
+        (x.offset as usize, (x.offset + x.size) as usize)
+    };
+    let (moov, mdat) = (at(b"moov"), at(b"mdat"));
+    let mut hoov = b[moov.0..moov.1].to_vec();
+    hoov[4..8].copy_from_slice(b"hoov");
+    // The whole recording, then the header, as if the camera stopped right after writing it.
+    let mut broken = b[..mdat.1].to_vec();
+    broken.extend(hoov);
+    let input = dir.path().join("broken").join("cut.mp4");
+    std::fs::create_dir(input.parent().unwrap()).unwrap();
+    // The media box must hold the header: a size of 0 means "to the end of the file".
+    broken[mdat.0..mdat.0 + 4].copy_from_slice(&[0; 4]);
+    std::fs::write(&input, &broken).unwrap();
+
+    let r = pipeline::fix(
+        &input,
+        &FixOptions {
+            out_dir: Some(dir.path().join("out")),
+            reference: Some(ReferenceSource::Builtin),
+            score: no_decode(),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    let kind = serde_json::to_value(r.settings_source.unwrap()).unwrap()["kind"].clone();
+    assert_eq!(kind, "in_file_header");
+}

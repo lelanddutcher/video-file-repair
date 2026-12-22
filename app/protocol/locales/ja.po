@@ -54,6 +54,9 @@ msgstr "FootageFix では修復できません: {reason}。"
 msgid "FootageFix needs a healthy clip from the same camera with the same settings."
 msgstr "FootageFix には、同じカメラ・同じ設定で撮影した正常なクリップが必要です。"
 
+msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
+msgstr "映像は {n} か所で正しくデコードできません。その部分のデータが破損しています。"
+
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "FFmpeg が見つからないか、指定されなかったため、映像はデコードしていません。"
 

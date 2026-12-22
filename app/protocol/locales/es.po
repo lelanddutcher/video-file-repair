@@ -54,6 +54,9 @@ msgstr "FootageFix no puede repararlo: {reason}."
 msgid "FootageFix needs a healthy clip from the same camera with the same settings."
 msgstr "FootageFix necesita un clip en buen estado de la misma cámara con los mismos ajustes."
 
+msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
+msgstr "La imagen no se decodifica correctamente en {n} lugar(es): los datos están dañados ahí."
+
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "No se decodificó la imagen, porque no se encontró FFmpeg o no se pidió."
 

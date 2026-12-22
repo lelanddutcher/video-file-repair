@@ -34,7 +34,7 @@ in the row.
 | End missing | The same. |
 | Index or seek table damaged | The same; nothing is lost. |
 | Data overwritten or missing | Looks for the next cluster, or for a row of blocks or chunks that fit together. Leaves out the damaged pictures and what builds on them. |
-| Start of a cluster lost (MKV) | Its blocks do not know their time. They are placed so that their last sound block ends where the next cluster's first one starts. |
+| Start of a cluster lost (MKV) | Its blocks do not know their time. They are placed so that their last sound block ends where the next cluster's first one starts. When bytes are gone, the cluster no longer ends where it says; a block that steps back in time then belongs to the next one. |
 | Chunks lost (AVI) | The index tells how many: the lengths of the next chunks are looked up in it. |
 | Chunks lost and no index (AVI) | The lost time is estimated from the number of lost bytes. The report says that this is a guess. |
 | First bytes damaged | Finds the stream descriptions behind them. |

@@ -810,6 +810,13 @@ struct Times {
     hole: bool,
     /// Counts the clusters, as far as they can be told apart.
     part: u32,
+    /// The last block of each track in this cluster: track, relative time.
+    tracks: Vec<(u64, i16)>,
+    /// Tracks whose blocks do not come in the order of their times (B-frames).
+    reordered: Vec<u64>,
+    /// After missing bytes: the time of the cluster before them, while the blocks may still
+    /// belong to it.
+    maybe: Option<u64>,
 }
 
 impl Times {
@@ -817,20 +824,49 @@ impl Times {
         *self = Times {
             end,
             part: self.part + 1,
+            reordered: std::mem::take(&mut self.reordered),
             ..Times::default()
         };
     }
 
-    /// The time of a block in ticks. `None` when its cluster's start was lost.
-    fn of(&mut self, b: &Block) -> Option<i64> {
+    /// Whether a block can follow the ones of its track in the same cluster.
+    fn follows(&self, b: &Block) -> bool {
+        self.tracks
+            .iter()
+            .find(|t| t.0 == b.track)
+            .is_none_or(|t| b.time > t.1 || (b.time != t.1 && self.reordered.contains(&b.track)))
+    }
+
+    /// The time of a block in ticks. `None` when its cluster's start was lost, or may be:
+    /// `end_holds` tells whether another part of the file starts where the cluster should end.
+    fn of(&mut self, b: &Block, end_holds: impl Fn(u64) -> bool) -> Option<i64> {
         if std::mem::take(&mut self.hole) {
             // Was the start of another cluster in the damaged bytes?
             let outside = self.end.is_some_and(|e| b.at >= e);
             if outside || b.time < self.last.saturating_sub(300) {
                 self.cluster = None;
+                self.maybe = None;
+                self.end = None;
+                self.part += 1;
+                self.tracks.clear();
+            } else if self.cluster.is_some() && !self.end.is_some_and(end_holds) {
+                // Bytes are missing, not only overwritten. The blocks after them tell.
+                self.maybe = self.cluster.take();
                 self.end = None;
                 self.part += 1;
             }
+        }
+        if !self.follows(b) {
+            self.maybe = None;
+        }
+        match self.tracks.iter_mut().find(|t| t.0 == b.track) {
+            Some(t) => {
+                if b.time < t.1 && self.cluster.is_some() && !self.reordered.contains(&b.track) {
+                    self.reordered.push(b.track);
+                }
+                t.1 = b.time;
+            }
+            None => self.tracks.push((b.track, b.time)),
         }
         self.last = b.time;
         self.cluster.map(|c| c as i64 + b.time as i64)
@@ -926,6 +962,8 @@ struct Waiting {
     part: u32,
     /// In ticks, when its cluster said so.
     time: Option<i64>,
+    /// The time of the cluster it may belong to.
+    maybe: Option<i64>,
     /// Bytes are missing before it.
     gap: bool,
 }
@@ -1001,7 +1039,13 @@ fn read(
                         times.hole = true;
                     }
                 }
-                let time = times.of(&b);
+                let time = times.of(&b, |end| {
+                    end >= size || {
+                        let mut id = [0; 4];
+                        src.read_exact_at(&mut id, end).is_ok()
+                            && [CLUSTER, CUES].contains(&u32::from_be_bytes(id))
+                    }
+                });
                 let n = (b.end.saturating_sub(b.data)) as usize;
                 let v = e.w.get(b.data, n).map_err(io)?;
                 if time.is_none() || !waiting.is_empty() {
@@ -1018,6 +1062,7 @@ fn read(
                         data: v.to_vec(),
                         part: times.part,
                         time,
+                        maybe: times.maybe.map(|t| t as i64),
                         gap: std::mem::take(&mut gap),
                     });
                     if known || waiting.len() > 20_000 {
@@ -1109,9 +1154,17 @@ fn release(
                 .filter(|w| w.part > *part && w.block.track == n)
                 .filter_map(|w| w.time)
                 .min()?;
-            Some(next - step - last)
+            Some((next - step - last, step))
         });
-        let base = after.unwrap_or_else(|| {
+        // The cluster before the missing bytes, when no block speaks against it.
+        let same = waiting
+            .iter()
+            .filter(|w| w.part == *part && w.time.is_none())
+            .map(|w| w.maybe)
+            .reduce(|a, b| a.filter(|_| a == b))
+            .flatten()
+            .filter(|m| after.is_none_or(|(t, step)| (t - m).abs() <= 2 * step));
+        let base = same.or(after.map(|a| a.0)).unwrap_or_else(|| {
             let (first, step) = order
                 .iter()
                 .find_map(|&n| track(n))
@@ -1416,12 +1469,23 @@ mod tests {
         let mut t = Times::default();
         t.start(Some(1000));
         t.cluster = Some(5000);
-        assert_eq!(t.of(&block(40, 500)), Some(5040));
+        assert_eq!(t.of(&block(40, 500), |_| true), Some(5040));
         // A hole inside the cluster changes nothing.
         t.hole = true;
-        assert_eq!(t.of(&block(80, 800)), Some(5080));
+        assert_eq!(t.of(&block(80, 800), |_| true), Some(5080));
         // A hole over its end hides the next one's start.
         t.hole = true;
-        assert_eq!(t.of(&block(0, 1100)), None);
+        assert_eq!(t.of(&block(0, 1100), |_| true), None);
+        // Bytes are gone, so the cluster no longer ends where it says. The next block may still
+        // belong to it, but one that steps back in time does not.
+        let mut t = Times::default();
+        t.start(Some(1000));
+        t.cluster = Some(5000);
+        t.of(&block(40, 500), |_| true);
+        t.hole = true;
+        assert_eq!(t.of(&block(80, 800), |_| false), None);
+        assert_eq!(t.maybe, Some(5000));
+        assert_eq!(t.of(&block(20, 900), |_| false), None);
+        assert_eq!(t.maybe, None);
     }
 }
