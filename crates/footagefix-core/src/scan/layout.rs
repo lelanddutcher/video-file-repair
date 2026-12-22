@@ -164,6 +164,9 @@ pub fn track_runs(reference: &Reference, track: &RefTrack) -> Result<Vec<ChunkRu
                 .sum()
         };
         sample += n as u64;
+        // Offsets are 64 bits of input. Checked once here, every sum of a run below fits.
+        off.checked_add(bytes)
+            .ok_or("a chunk ends past the 64-bit range")?;
         match out.last_mut() {
             Some(last) if last.offset + last.bytes == off => {
                 last.samples += n;

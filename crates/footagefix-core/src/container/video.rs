@@ -803,7 +803,10 @@ impl Splitter {
     // ---- MPEG-2 -----------------------------------------------------------------------------
 
     fn mpeg2_unit(&mut self, unit: &[u8], start: u64, broken: bool) {
-        let code = unit[3];
+        // The data can end right after a start code's `00 00 01`.
+        let Some(&code) = unit.get(3) else {
+            return;
+        };
         let p = &unit[4..];
         let had_slices = self.open.as_ref().is_some_and(|o| o.slices > 0);
         let waiting = had_slices && self.open.as_ref().is_some_and(|o| o.field.is_some());
@@ -1020,6 +1023,21 @@ mod tests {
     fn the_shape_of_a_pixel_comes_from_the_picture_shape() {
         assert_eq!(reduce(16 * 1080, 9 * 1440), (4, 3));
         assert_eq!(reduce(0, 0), (0, 0));
+    }
+
+    /// Found by fuzzing (`fuzz/fuzz_targets/containers.rs`): MPEG-2 data that ends right after
+    /// `00 00 01` stopped the program.
+    #[test]
+    fn data_that_ends_in_a_start_code_is_not_a_crash() {
+        for codec in [Codec::Mpeg2, Codec::Avc, Codec::Hevc] {
+            for end in [&[0u8, 0, 1][..], &[0, 0, 1, 0xb3], &[0, 0, 0, 1]] {
+                let mut s = Splitter::new(codec);
+                s.push(&[0, 0, 1, 0x00, 0, 8, 0xff, 0xf8]);
+                s.push(end);
+                s.flush(true);
+                while s.next_picture().is_some() {}
+            }
+        }
     }
 
     /// Two MPEG-2 pictures fed in odd pieces, with a gap inside the second.
