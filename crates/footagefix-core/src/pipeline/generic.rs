@@ -95,6 +95,9 @@ pub struct ScanOutput {
     pub unassigned: Vec<Range<u64>>,
     /// Plain sentences for the report.
     pub notes: Vec<String>,
+    /// How long each video frame lasts, by file offset, in ticks of the video track, when it was
+    /// worked out after the scan. Empty: every frame lasts as long as the others.
+    pub frame_lengths: HashMap<u64, u32>,
 }
 
 /// Scanner progress: bytes of [`ScanInput::range`] done.
@@ -401,6 +404,8 @@ impl Strategy for GenericScan {
         let mut likely: Vec<LikelyRate> = Vec::new();
         let mut varies = false;
         let mut sure = true;
+        // Whether the length of the sound is known, not guessed together with the rate.
+        let mut sound_known = true;
         let timed = !fragment_durations(&src, &scan).is_empty();
         let mut new_rate = None;
         if !timed {
@@ -441,6 +446,7 @@ impl Strategy for GenericScan {
                         pair.map(|p| p.0)
                     }
                 };
+                sound_known = aac.is_some();
                 if let Some(rate) = aac.filter(|&r| r != assumed) {
                     if let Some(r) = spec.with_rate(&d.path, rate) {
                         reference = r;
@@ -512,6 +518,30 @@ impl Strategy for GenericScan {
         let frame_s = reference
             .video_track()
             .map_or(frame_s, |t| t.sample_seconds());
+        // Is the picture in step with the sound all the way when every frame lasts as long as the
+        // others? When it is not, and sound and picture are finely mixed, the sound says when
+        // each frame belongs.
+        let mut in_step = false;
+        if let Some(vi) = (reference.tracks.iter())
+            .position(|t| t.kind == TrackKind::Video)
+            .filter(|_| !timed && sound_known)
+        {
+            let step = templates[vi].sample_duration.unwrap_or(1).max(1) as i64;
+            let knots = with_sound(&reference, &templates, |i, seconds| {
+                rate::knots(&scan, vi, i, step, seconds)
+            });
+            let track = steady_track(&reference.tracks[vi]);
+            let fps = track.timescale as f64 / track.sample_delta.max(1) as f64;
+            in_step = knots.as_ref().is_some_and(|k| k.off(fps) <= rate::IN_STEP);
+            if let Some(k) = knots.filter(|k| !in_step && varies && chosen.is_none() && k.fine()) {
+                let t = &mut reference.tracks[vi];
+                // Fine enough that rounding does not show.
+                t.timescale = 90_000;
+                t.sample_delta = (90_000.0 / fps).round() as u32;
+                t.mean_delta = t.sample_delta as f64;
+                scan.frame_lengths = lengths_from_sound(&scan, &k, vi, t.timescale);
+            }
+        }
         // ProRes frames carry their picture size. A healthy clip recorded in another mode
         // gives the wrong size: the rebuilt file takes the frames' own.
         let mut opts = MoovOptions {
@@ -847,6 +877,7 @@ impl Strategy for GenericScan {
         // Say so when the picture may play at the wrong speed or drift from the sound. A rate the
         // person chose settles the speed, not the unevenness.
         if matches!(built.frame_timing, FrameTiming::Constant { .. })
+            && !in_step
             && (varies || !(sure || chosen.is_some()))
         {
             losses.push(
@@ -900,6 +931,32 @@ impl Strategy for GenericScan {
 /// How far behind the end of the zeros the diagnosis looks for the first frame.
 const HEAD_SEARCHED: u64 = 4 << 20;
 
+/// The length of a found sample of a sound track: seconds for one unit, and the bytes of a unit
+/// when a sample holds many (PCM). `None` for a track that cannot measure time.
+fn sound_unit(t: &RefTrack, tpl: &TrackTemplate) -> Option<(f64, Option<u32>)> {
+    let pcm = t.kind == TrackKind::PcmAudio;
+    if !(pcm || t.kind == TrackKind::CompressedAudio) || t.timescale == 0 {
+        return None;
+    }
+    let one = t.sample_delta as f64 / t.timescale as f64;
+    let bytes = tpl.pcm_frame_bytes.filter(|&b| b > 0);
+    (one > 0.0 && (!pcm || bytes.is_some())).then_some((one, bytes))
+}
+
+/// Calls `f(sound track, seconds of a sample of a size)` for each track that can measure time
+/// until it gives a result.
+fn with_sound<T>(
+    reference: &Reference,
+    templates: &[TrackTemplate],
+    f: impl Fn(usize, &dyn Fn(u32) -> f64) -> Option<T>,
+) -> Option<T> {
+    let tracks = reference.tracks.iter().zip(templates).enumerate();
+    tracks.into_iter().find_map(|(i, (t, tpl))| {
+        let (one, bytes) = sound_unit(t, tpl)?;
+        f(i, &|size| bytes.map_or(one, |b| (size / b) as f64 * one))
+    })
+}
+
 /// The frame rate measured against the first sound track that was found.
 fn sound_rate(
     scan: &ScanOutput,
@@ -908,20 +965,34 @@ fn sound_rate(
     video: usize,
 ) -> Option<Measured> {
     let step = templates[video].sample_duration.unwrap_or(1).max(1) as i64;
-    reference.tracks.iter().enumerate().find_map(|(i, t)| {
-        let pcm = t.kind == TrackKind::PcmAudio;
-        if !(pcm || t.kind == TrackKind::CompressedAudio) || t.timescale == 0 {
-            return None;
-        }
-        let one = t.sample_delta as f64 / t.timescale as f64;
-        let bytes = templates[i].pcm_frame_bytes.filter(|&b| b > 0);
-        if one <= 0.0 || (pcm && bytes.is_none()) {
-            return None;
-        }
-        rate::measure(scan, video, i, step, |size| {
-            bytes.map_or(one, |b| (size / b) as f64 * one)
-        })
+    with_sound(reference, templates, |i, seconds| {
+        rate::measure(scan, video, i, step, seconds)
     })
+}
+
+/// How long every scanned frame lasts, by file offset, in the video track's ticks: worked out
+/// from the sound between the frames.
+fn lengths_from_sound(
+    scan: &ScanOutput,
+    knots: &rate::Knots,
+    video: usize,
+    timescale: u32,
+) -> HashMap<u64, u32> {
+    let offsets: Vec<u64> = scan
+        .samples
+        .iter()
+        .filter(|s| s.track == video)
+        .map(|s| s.offset)
+        .collect();
+    let at: Vec<u64> = knots
+        .times(offsets.len())
+        .into_iter()
+        .map(|t| (t * timescale as f64).round().max(0.0) as u64)
+        .collect();
+    offsets
+        .into_iter()
+        .zip(at.windows(2).map(|w| (w[1] - w[0]) as u32))
+        .collect()
 }
 
 /// The frame rate the settings' video stream states.
@@ -1102,7 +1173,10 @@ pub fn write_rebuild<R: ReadAt + ?Sized>(
     // Without per-frame durations every rebuilt frame gets the same duration; give it the
     // reference's mean frame rate, not its most common frame duration. Per-frame durations
     // are in the reference's own timescale, which must then stay.
-    let own_lengths = matches!(built.frame_timing, FrameTiming::Headers { .. });
+    let own_lengths = matches!(
+        built.frame_timing,
+        FrameTiming::Headers { .. } | FrameTiming::Sound
+    );
     let steady_video = (!own_lengths).then(|| steady_track(&reference.tracks[built.video_index]));
     let outputs: Vec<TrackOutput> = built
         .plans
@@ -1197,6 +1271,10 @@ pub enum FrameTiming {
     /// `fps` is that rate; `clip_varies` is true when the healthy clip or the profile varies its
     /// frame length, so this recording probably did too.
     Constant { fps: f64, clip_varies: bool },
+    /// The camera varies its frame length, and no record of it survived. Sound and picture are
+    /// finely mixed in the file, so the sound beside each frame gives its time, to within a few
+    /// hundredths of a second.
+    Sound,
     /// The person said which rate it was ([`FrameRate`]); every frame has the same length.
     Chosen { fps: f64 },
 }
@@ -1233,7 +1311,7 @@ impl FrameRate {
 impl FrameTiming {
     /// True when the frame timing is an estimate, not read from the recording.
     pub fn estimated(&self) -> bool {
-        matches!(self, FrameTiming::Constant { .. })
+        matches!(self, FrameTiming::Constant { .. } | FrameTiming::Sound)
     }
 
     /// One plain sentence for the report and the app, when the timing is estimated or chosen.
@@ -1251,6 +1329,11 @@ impl FrameTiming {
                      can drift from the picture."
                 }
             )),
+            FrameTiming::Sound => Some(
+                "The length of each frame is worked out from the sound beside it, because the \
+                 record of it is gone. It is right to within a few hundredths of a second."
+                    .into(),
+            ),
             FrameTiming::Chosen { fps } => Some(format!(
                 "Every frame has the same length: {} fps, the rate you chose.",
                 crate::layout::fps_text(*fps)
@@ -1698,6 +1781,15 @@ pub fn build_output<R: ReadAt + ?Sized>(
                     of: locations.len() as u64,
                 }
             }
+            None if holds.is_empty()
+                && !locations.is_empty()
+                && locations
+                    .iter()
+                    .all(|l| scan.frame_lengths.contains_key(&l.0)) =>
+            {
+                vp.ticks = locations.iter().map(|l| scan.frame_lengths[&l.0]).collect();
+                FrameTiming::Sound
+            }
             None => FrameTiming::Constant {
                 fps: if video_dur > 0.0 {
                     1.0 / video_dur
@@ -1781,7 +1873,9 @@ pub fn build_output<R: ReadAt + ?Sized>(
     if let Some(vp) = plans.iter_mut().find(|p| p.ref_track == video_index) {
         let places = held_places(&frames, &holds, timing.shift_frames > 0);
         let delta = match frame_timing {
-            FrameTiming::Headers { .. } => reference.tracks[video_index].sample_delta,
+            FrameTiming::Headers { .. } | FrameTiming::Sound => {
+                reference.tracks[video_index].sample_delta
+            }
             _ => steady_track(&reference.tracks[video_index]).sample_delta,
         };
         hold_frames(vp, &places, timing.shift_frames, delta);
@@ -2025,7 +2119,7 @@ mod tests {
                 1_400_000..1_400_000 + (2 << 20),
                 3_601_000..3_611_240,
             ],
-            notes: Vec::new(),
+            ..Default::default()
         };
         let g = find_gaps(&data, &scan, 0).unwrap();
         assert_eq!(g.len(), 3, "{g:?}");
@@ -2051,7 +2145,7 @@ mod tests {
         let scan = ScanOutput {
             samples,
             unassigned,
-            notes: Vec::new(),
+            ..Default::default()
         };
         assert!(find_gaps(&data, &scan, 0).unwrap().is_empty());
     }

@@ -1851,6 +1851,9 @@ msgstr "La etiqueta dice Parcial porque se perdieron datos grabados dentro del a
 msgid "The last {time} ({n} frames) could not be shown: they are damaged or build on a picture that is lost."
 msgstr "Los últimos {time} ({n} fotogramas) no se pudieron mostrar: están dañados o dependen de una imagen perdida."
 
+msgid "The length of each frame is worked out from the sound beside it, because the record of it is gone. It is right to within a few hundredths of a second."
+msgstr "La duración de cada fotograma se calculó a partir del sonido contiguo, porque ya no hay registro de ella. Es correcta con un margen de unas centésimas de segundo."
+
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "La lista muestra los mismos archivos en una tabla. Ordena por cualquier columna. Cambia con ⌘1 y ⌘2 (Ctrl en Windows)."
 

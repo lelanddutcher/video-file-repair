@@ -357,6 +357,7 @@ impl crate::pipeline::UnindexedScanner for Scanner {
                 .collect(),
             unassigned: out.unassigned,
             notes: out.notes,
+            ..Default::default()
         })
     }
 }

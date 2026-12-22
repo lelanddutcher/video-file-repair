@@ -1851,6 +1851,9 @@ msgstr "Der Status lautet „Teilweise“, weil aufgezeichnete Daten in der Date
 msgid "The last {time} ({n} frames) could not be shown: they are damaged or build on a picture that is lost."
 msgstr "Die letzten {time} ({n} Bilder) konnten nicht gezeigt werden: Sie sind beschädigt oder bauen auf einem verlorenen Bild auf."
 
+msgid "The length of each frame is worked out from the sound beside it, because the record of it is gone. It is right to within a few hundredths of a second."
+msgstr "Die Länge jedes Bildes ist aus dem Ton daneben berechnet, weil die Angaben dazu fehlen. Sie stimmt auf wenige Hundertstelsekunden."
+
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "Die Liste zeigt dieselben Dateien als Tabelle. Sortieren Sie nach jeder Spalte. Wechseln Sie mit ⌘1 und ⌘2 (Strg unter Windows)."
 

@@ -1851,6 +1851,9 @@ msgstr "ファイル内の記録データが失われているため、「一部
 msgid "The last {time} ({n} frames) could not be shown: they are damaged or build on a picture that is lost."
 msgstr "最後の{time}({n}フレーム)は表示できませんでした。破損しているか、失われた映像をもとにしています。"
 
+msgid "The length of each frame is worked out from the sound beside it, because the record of it is gone. It is right to within a few hundredths of a second."
+msgstr "各コマの長さの記録が失われているため、隣り合う音声から計算しました。誤差は 100 分の数秒以内です。"
+
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "リストでは同じファイルを表で表示します。どの列でも並べ替えられます。⌘1と⌘2（WindowsではCtrl）で切り替えます。"
 

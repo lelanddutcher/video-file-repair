@@ -181,6 +181,125 @@ pub fn measure(
     (error <= MAX_ERROR && (1.0..=1000.0).contains(&fps)).then_some(Measured { fps, error })
 }
 
+/// Where sound and picture meet in the file: `(frames before, seconds of sound before)` at the
+/// start of each stretch of picture that follows sound. A writer that mixes the two finely puts
+/// each frame right behind the sound of the time before it, so these are the frames' times.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Knots {
+    at: Vec<(usize, f64)>,
+    /// Usual distance of two knots, in seconds.
+    step: f64,
+}
+
+/// Knots this close show where a frame lies; phones that write a second of sound at a time do
+/// not (their frames are up to half a second off).
+const FINE_STEP: f64 = 0.1;
+/// A frame may lie this far from the line between two knots, in seconds.
+const KNOT_SLACK: f64 = 0.04;
+/// Sound and picture this close are in step for a person.
+pub const IN_STEP: f64 = 0.1;
+
+/// Finds the [`Knots`] of a scan without lost frames. `step` and `seconds` as in [`measure`].
+pub fn knots(
+    scan: &ScanOutput,
+    video: usize,
+    audio: usize,
+    step: i64,
+    seconds: impl Fn(u32) -> f64,
+) -> Option<Knots> {
+    let mut at: Vec<(usize, f64)> = Vec::new();
+    let (mut frames, mut time) = (0usize, 0.0);
+    let (mut after_sound, mut last_hint) = (false, None);
+    for s in &scan.samples {
+        if s.track == video {
+            if let (Some(a), Some(b)) = (last_hint, s.time_hint) {
+                if b - a > step {
+                    return None;
+                }
+            }
+            last_hint = s.time_hint;
+            if after_sound && frames > 0 {
+                at.push((frames, time));
+            }
+            after_sound = false;
+            frames += 1;
+        } else if s.track == audio {
+            time += seconds(s.size);
+            after_sound = true;
+        }
+    }
+    // Many writers put more sound at the start than later.
+    at.drain(..1.min(at.len()));
+    if at.len() < MIN_PIECES {
+        return None;
+    }
+    let mut steps: Vec<f64> = at.windows(2).map(|w| w[1].1 - w[0].1).collect();
+    steps.sort_by(f64::total_cmp);
+    let step = steps[steps.len() / 2];
+    Some(Knots { at, step })
+}
+
+impl Knots {
+    /// The farthest the sound is from the picture when every frame lasts `1 / fps`, once the two
+    /// are lined up as well as they can be.
+    pub fn off(&self, fps: f64) -> f64 {
+        let (lo, hi) = self
+            .at
+            .iter()
+            .map(|&(n, t)| t - n as f64 / fps)
+            .fold((f64::MAX, f64::MIN), |(lo, hi), e| (lo.min(e), hi.max(e)));
+        (hi - lo) / 2.0
+    }
+
+    /// True when the knots lie close enough to tell where each frame belongs.
+    pub fn fine(&self) -> bool {
+        self.step <= FINE_STEP
+    }
+
+    /// The start of each of `frames` frames, and the end of the last, in seconds from the first:
+    /// straight lines through as few knots as keep every other within [`KNOT_SLACK`].
+    pub fn times(&self, frames: usize) -> Vec<f64> {
+        let p = &self.at;
+        let mut keep = vec![0, p.len() - 1];
+        let mut todo = vec![(0, p.len() - 1)];
+        while let Some((a, b)) = todo.pop() {
+            let line = |i: usize| {
+                let share = (p[i].0 - p[a].0) as f64 / (p[b].0 - p[a].0).max(1) as f64;
+                (p[i].1 - p[a].1 - (p[b].1 - p[a].1) * share).abs()
+            };
+            let Some(far) = (a + 1..b).max_by(|&x, &y| line(x).total_cmp(&line(y))) else {
+                continue;
+            };
+            if line(far) > KNOT_SLACK {
+                keep.push(far);
+                todo.push((a, far));
+                todo.push((far, b));
+            }
+        }
+        keep.sort_unstable();
+        let (first, last) = (p[0], p[p.len() - 1]);
+        let mean = (last.1 - first.1) / (last.0 - first.0).max(1) as f64;
+        let mut out = Vec::with_capacity(frames + 1);
+        let mut k = 0;
+        for n in 0..=frames {
+            while k + 2 < keep.len() && n >= p[keep[k + 1]].0 {
+                k += 1;
+            }
+            let (a, b) = (p[keep[k]], p[keep[k + 1]]);
+            out.push(if n < first.0 {
+                first.1 - (first.0 - n) as f64 * mean
+            } else if n > last.0 {
+                last.1 + (n - last.0) as f64 * mean
+            } else {
+                a.1 + (b.1 - a.1) * (n - a.0) as f64 / (b.0 - a.0).max(1) as f64
+            });
+        }
+        let start = out[0];
+        out.iter_mut().for_each(|t| *t -= start);
+        out
+    }
+}
+
 /// The standard rates a measurement allows, closest first.
 fn fits(m: Measured) -> Vec<FrameRate> {
     let off = |r: &FrameRate| (r.fps() / m.fps - 1.0).abs();
@@ -260,6 +379,7 @@ pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
         }
     }
     let mut first: Vec<LikelyRate> = Vec::new();
+    let mut odd = false;
     if let Some(m) = measured {
         let sound = |rate| LikelyRate {
             rate,
@@ -282,6 +402,7 @@ pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
             if fit.is_empty() && (known.varies || order.is_empty()) {
                 // Frames of varying length: their mean keeps the sound in step.
                 fit.extend(fraction(m.fps));
+                odd = !known.varies;
             }
         } else {
             fit.clear();
@@ -297,6 +418,8 @@ pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
     }
     let current = known.current.map(|c| c.rate);
     let sure = likely.first().is_some_and(|l| match measured {
+        // An odd rate that only the sound speaks for can also mean that the sound was misread.
+        Some(_) if odd && l.basis == RateBasis::Sound => false,
         Some(m) => (l.rate.fps() / m.fps - 1.0).abs() <= m.error,
         None => match l.basis {
             RateBasis::Recording => true,
@@ -408,6 +531,59 @@ mod tests {
         let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
         let d = decide(Some(m), &known(30.0, RateBasis::Profile));
         assert_eq!(d.rate, FrameRate::new(30000, 1001));
+    }
+
+    #[test]
+    fn sound_between_the_frames_gives_each_frame_its_time() {
+        // 30 frames a second with a pause of 0.7 s every 3 s, and sound in packets of 20 ms.
+        let truth: Vec<f64> = (0..400)
+            .scan(0.0, |t, i| {
+                let at = *t;
+                *t += if i % 70 == 69 { 0.7 } else { 1.0 / 30.0 };
+                Some(at)
+            })
+            .collect();
+        let mut out = ScanOutput::default();
+        let (mut sound, mut offset) = (0.0, 0u64);
+        for &t in &truth {
+            while sound < t {
+                sound += 0.02;
+                offset += 100;
+                out.samples.push(sample(1, offset, 100));
+            }
+            offset += 9000;
+            out.samples.push(sample(0, offset, 9000));
+        }
+        let k = knots(&out, 0, 1, 1, |_| 0.02).unwrap();
+        assert!(k.fine());
+        let fps = 400.0 / truth[399];
+        assert!(k.off(fps) > 0.2, "{}", k.off(fps));
+        let got = k.times(400);
+        assert_eq!(got.len(), 401);
+        assert!(got.windows(2).all(|w| w[1] > w[0]), "time runs forward");
+        for (a, b) in got.iter().zip(&truth) {
+            assert!((a - b).abs() < 0.08, "{a} for {b}");
+        }
+        // A second of sound at a time says where the sound is, not where a frame is.
+        let k = knots(&scan(30.0, 20, 0.0), 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+        assert!(!k.fine());
+        assert!(k.off(30.0) < 0.05, "{}", k.off(30.0));
+        // Frames are lost.
+        out.samples[200].time_hint = Some(1);
+        out.samples[300].time_hint = Some(90);
+        out.samples[200].track = 0;
+        out.samples[300].track = 0;
+        assert_eq!(knots(&out, 0, 1, 1, |_| 0.02), None);
+    }
+
+    fn sample(track: usize, offset: u64, size: u32) -> ScannedSample {
+        ScannedSample {
+            track,
+            offset,
+            size,
+            keyframe: false,
+            time_hint: None,
+        }
     }
 
     #[test]

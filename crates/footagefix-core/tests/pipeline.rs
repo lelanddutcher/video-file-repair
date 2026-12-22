@@ -388,6 +388,7 @@ impl UnindexedScanner for Oracle {
             samples: self.0.clone(),
             unassigned: Vec::new(),
             notes: vec!["oracle scan".into()],
+            ..Default::default()
         })
     }
 }

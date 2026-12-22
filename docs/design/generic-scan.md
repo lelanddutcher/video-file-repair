@@ -194,6 +194,17 @@ it, and says so in the report (`FixReport::frame_timing`):
    frames with 48 or 44.1 kHz do not collide). `FixReport::likely_rates` lists each rate that
    something speaks for, with the reason, and the app asks with them.
 
+   *Uneven frames.* When the camera varies its frame length, a steady rate can drift from the
+   sound inside the clip. `rate::knots` compares the two along the whole file. If they stay
+   within 0.1 s, the steady rate is good enough. If they do not, and the writer mixes sound and
+   picture finely (0.1 s or less between two pieces of sound, as ffmpeg and screen recorders do),
+   the sound beside each frame gives its time (`FrameTiming::Sound`). Phones write a second of
+   sound at a time; on 136 public phone recordings their sound places a frame only to within
+   half a second, and a steady rate was closer. There the timing stays open.
+
+   *What stays open is a loss.* When the timing is neither measured nor known, the report lists a
+   loss of kind `Timing`, and the app does not say "Fully recovered".
+
    The report still says the timing is estimated (`FrameTiming::Constant`), and so does the app's inspector. It
    adds that the clip itself varies its frame length when it does (`reference_varies`).
 

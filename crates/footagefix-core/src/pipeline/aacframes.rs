@@ -364,6 +364,7 @@ pub fn check<R: ReadAt + ?Sized>(
             samples,
             unassigned: scan.unassigned.clone(),
             notes: scan.notes.clone(),
+            frame_lengths: scan.frame_lengths.clone(),
         });
     }
     result
