@@ -19,8 +19,10 @@
 //!    phone modes, tried the same way as nearby clips.
 //!
 //! Candidates of steps 3–5 are ranked together by how many bytes of the first megabytes
-//! their settings place in a track. Near-ties are decided by decoding a small rebuilt file
-//! with ffmpeg (fewest errors), then by the order above.
+//! their settings place in a track, picture first. The first frames are then decoded: the
+//! first candidate whose picture settings decode them without an error wins. When none does,
+//! the best candidate keeps its sound and layout and takes picture settings that do
+//! ([`super::picture`]).
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,7 @@ use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
 
 use super::generic::{self, ScanInput, ScanOutput, TrackTemplate, UnindexedScanner};
+use super::picture::{self, Frames, Picture, VideoEntry};
 use super::{Context, PipelineEvent, StrategyId};
 
 /// Where the codec settings of a rebuild came from.
@@ -100,12 +103,16 @@ pub struct Settings {
 /// How many bytes of the payload each candidate is tried on, first round and final round.
 const PROBE_SMALL: u64 = 2 << 20;
 const PROBE_FULL: u64 = 8 << 20;
+/// How far the first keyframe is looked for when the probe holds none.
+const PROBE_KEYFRAME: u64 = 128 << 20;
 /// Candidates kept for the final round.
 const FINAL_ROUND: usize = 12;
 /// Most candidates kept when they tie (decoded one by one until one decodes cleanly).
 const MAX_TIED: usize = 48;
 /// Video frames in the small file a candidate is decoded from.
 const DECODE_FRAMES: usize = 6;
+/// Frames that settings put together from several profiles must decode.
+const LONG_RUN: usize = 40;
 /// How far into the payload the provisional header is searched for.
 const HEADER_SEARCH: u64 = 160 << 20;
 /// Most clips looked at when searching nearby folders.
@@ -272,59 +279,43 @@ pub fn resolve(
         return Err(no_settings());
     }
     cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
-    let (best_video, best) = (cands[0].video_bytes, cands[0].covered);
-    let mut tied: Vec<Cand> = Vec::new();
-    let mut rest = Vec::new();
-    for c in cands {
-        if tied.len() < MAX_TIED
-            && c.video_bytes as f64 >= best_video as f64 * 0.99
-            && c.covered as f64 >= best as f64 * 0.99
-        {
-            tied.push(c);
-        } else {
-            rest.push(c);
-        }
-    }
-    // Most likely first: the order above, then the frame size closest to the profile's.
-    tied.sort_by(|a, b| {
-        a.order
-            .cmp(&b.order)
+    // Every candidate that finds the frames; its picture settings may be the right ones even
+    // when its sound is another.
+    let best_video = cands[0].video_bytes;
+    cands.retain(|c| c.video_bytes as f64 >= best_video as f64 * 0.99);
+    cands.truncate(MAX_TIED);
+    // Of those, the ones that also place the sound come first.
+    // (Sound is a small share of the bytes: it is compared on its own.)
+    let best = cands.iter().map(|c| c.covered).max().unwrap_or(0);
+    let sound = cands.iter().map(|c| c.sound_bytes).max().unwrap_or(0);
+    cands.sort_by(|a, b| {
+        let rest = |c: &Cand| {
+            (c.covered as f64) < best as f64 * 0.99 || (c.sound_bytes as f64) < sound as f64 * 0.95
+        };
+        rest(a)
+            .cmp(&rest(b))
+            .then(a.order.cmp(&b.order))
             .then(a.size_misfit().total_cmp(&b.size_misfit()))
             .then(b.covered.cmp(&a.covered))
     });
-    if tied.len() > 1 && ctx.decode && crate::ffmpeg::ffmpeg_path().is_some() {
+    let mut chosen = None;
+    if ctx.decode && crate::ffmpeg::ffmpeg_path().is_some() {
         note(
             events,
             format!(
                 "decoding a few frames with up to {} close candidates",
-                tied.len()
+                cands.len()
             ),
         );
-        // The first candidate that decodes without an error wins; otherwise the fewest.
-        let mut clean = None;
-        for (i, c) in tied.iter_mut().enumerate() {
-            if ctx.cancelled() {
-                return Err(Error::Cancelled);
-            }
-            c.errors = c.decode_errors(&src, &ctx.work_dir.join(format!("settings-{i}.mp4")));
-            if c.errors == 0 {
-                clean = Some(i);
-                break;
-            }
-        }
-        if let Some(i) = clean {
-            for c in tied.iter_mut().skip(i + 1) {
-                c.errors = u32::MAX - 1;
-            }
-        }
+        chosen = match pictures(&cands) {
+            Some(p) => fit_picture(&src, start, &mut cands, p, scanner, ctx)?,
+            None => cleanest(&src, &mut cands, ctx)?,
+        };
     }
-    // Sorting is stable: among equal error counts the most likely stays first.
-    tied.sort_by_key(|c| c.errors);
-    let mut chosen = tied.remove(0);
-    if chosen.errors == u32::MAX {
-        // Not even the best candidate opened: report the coverage winner anyway.
-        chosen.errors = 0;
+    if ctx.cancelled() {
+        return Err(Error::Cancelled);
     }
+    let chosen = chosen.unwrap_or_else(|| cands.remove(0));
     let mut s = chosen.settings;
     s.notes.push(format!(
         "codec settings: {} (it placed {:.0} % of the first {:.1} MB in a track)",
@@ -333,6 +324,98 @@ pub fn resolve(
         chosen.probed as f64 / 1e6
     ));
     Ok(s)
+}
+
+/// The candidates' picture settings, when every one is H.264 or HEVC.
+fn pictures(cands: &[Cand]) -> Option<Vec<Picture>> {
+    cands
+        .iter()
+        .map(|c| Picture::from_entry(&c.settings.reference.video_entry()?))
+        .collect()
+}
+
+/// The first candidate whose own picture settings decode the first frames. When none does,
+/// the first candidate with picture settings that do ([`picture::search`]): another
+/// candidate's, or one's with another picture size. `None` when nothing decodes.
+fn fit_picture(
+    src: &FileSource,
+    start: u64,
+    cands: &mut Vec<Cand>,
+    pictures: Vec<Picture>,
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> Result<Option<Cand>> {
+    let mut frames = cands[0].first_frames(src, pictures[0].length_size);
+    if frames.is_none() {
+        // The start of the recording is gone and the next keyframe is further on.
+        let end = start.saturating_add(PROBE_KEYFRAME).min(src.size());
+        cands[0].probe(src, start..end, scanner, ctx);
+        frames = cands[0].first_frames(src, pictures[0].length_size);
+    }
+    let Some(frames) = frames else {
+        return Ok(None);
+    };
+    let Some(found) = picture::search(&pictures, &frames, &ctx.cancel) else {
+        return Ok(None);
+    };
+    let as_good = |c: &Cand| {
+        c.covered as f64 >= cands[0].covered as f64 * 0.99
+            && c.sound_bytes as f64 >= cands[0].sound_bytes as f64 * 0.95
+    };
+    if !found.resized && as_good(&cands[found.from]) {
+        return Ok(Some(cands.swap_remove(found.from)));
+    }
+    // The first candidate keeps its sound, its layout and its timing.
+    let donor = cands[found.from].settings.source.clone();
+    let (w, h) = found.picture.size();
+    let mut c = cands.swap_remove(0);
+    let Some(reference) = c
+        .settings
+        .reference
+        .with_video_entry(found.picture.entry(), (w, h))
+    else {
+        return Ok(Some(c));
+    };
+    c.settings.reference = reference;
+    let s = &mut c.settings.source;
+    let size = if found.resized {
+        format!(", set to {w}x{h}")
+    } else {
+        String::new()
+    };
+    s.detail = format!("{} + picture of {}{size}", s.detail, donor.detail);
+    s.description = format!(
+        "{} for sound and layout, and {} for the picture{size}",
+        s.description, donor.description
+    );
+    c.settings.notes.push(
+        "No known camera mode fits this recording as a whole. Its picture settings were put \
+         together from known ones and checked by decoding its first frames. A decoder cannot \
+         notice slightly wrong colours: compare them with another clip of this camera."
+            .into(),
+    );
+    let end = start.saturating_add(c.probed).min(src.size());
+    c.probe(src, start..end, scanner, ctx);
+    Ok(Some(c))
+}
+
+/// The candidate with the fewest errors in a small rebuilt file; the first of equals. For
+/// video that carries its own picture settings (ProRes, AV1).
+fn cleanest(src: &FileSource, cands: &mut Vec<Cand>, ctx: &Context) -> Result<Option<Cand>> {
+    let mut best = (u32::MAX, 0);
+    for (i, c) in cands.iter().enumerate() {
+        if ctx.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let errors = c.decode_errors(src, &ctx.work_dir.join(format!("settings-{i}.mp4")));
+        if errors < best.0 {
+            best = (errors, i);
+        }
+        if errors == 0 {
+            break;
+        }
+    }
+    Ok((best.0 < u32::MAX).then(|| cands.remove(best.1)))
 }
 
 fn no_settings() -> Error {
@@ -371,12 +454,12 @@ struct Cand {
     order: u8,
     covered: u64,
     video_bytes: u64,
+    sound_bytes: u64,
     probed: u64,
     frames: usize,
     mean_seen: f64,
     mean_frame: Option<f64>,
     scan: Option<(ScanOutput, Vec<TrackTemplate>)>,
-    errors: u32,
 }
 
 impl Cand {
@@ -386,12 +469,12 @@ impl Cand {
             order,
             covered: 0,
             video_bytes: 0,
+            sound_bytes: 0,
             probed: 0,
             frames: 0,
             mean_seen: 0.0,
             mean_frame: None,
             scan: None,
-            errors: 0,
         }
     }
 
@@ -419,6 +502,7 @@ impl Cand {
     ) {
         self.covered = 0;
         self.video_bytes = 0;
+        self.sound_bytes = 0;
         self.frames = 0;
         self.scan = None;
         self.probed = range.end - range.start;
@@ -462,7 +546,51 @@ impl Cand {
         };
         self.covered = out.samples.iter().map(|s| s.size as u64).sum();
         self.video_bytes = video.iter().map(|s| s.size as u64).sum();
+        self.sound_bytes = out
+            .samples
+            .iter()
+            .filter(|s| templates[s.track].handler.0 == *b"soun")
+            .map(|s| s.size as u64)
+            .sum();
         self.scan = Some((out, templates));
+    }
+
+    /// The first keyframe the probe found and up to [`LONG_RUN`] frames after it.
+    fn first_frames(&self, src: &FileSource, length_size: usize) -> Option<Frames> {
+        let (scan, _) = self.scan.as_ref()?;
+        let vi = self
+            .settings
+            .reference
+            .tracks
+            .iter()
+            .position(|t| t.kind == TrackKind::Video)?;
+        let mut out = Frames::default();
+        let run = scan
+            .samples
+            .iter()
+            .filter(|s| s.track == vi)
+            .skip_while(|s| !s.keyframe)
+            .take(LONG_RUN);
+        for (i, s) in run.enumerate() {
+            let b = src.read_vec(s.offset, s.size as usize).ok()?;
+            let mut at = 0;
+            while at + length_size < b.len() {
+                let n = b[at..at + length_size]
+                    .iter()
+                    .fold(0usize, |n, &x| n << 8 | x as usize);
+                at += length_size;
+                out.stream.extend_from_slice(&[0, 0, 0, 1]);
+                out.stream.extend_from_slice(b.get(at..at + n)?);
+                at += n;
+            }
+            if i == 0 {
+                out.key = out.stream.len();
+            }
+            if i < DECODE_FRAMES {
+                out.few = out.stream.len();
+            }
+        }
+        (out.key > 0).then_some(out)
     }
 
     /// Errors ffmpeg reports on a small file rebuilt from the probe; `u32::MAX` when it does

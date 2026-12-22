@@ -1,0 +1,773 @@
+//! Finds picture settings (H.264/HEVC parameter sets) that decode a recording, when no healthy
+//! clip or built-in profile has exactly its mode.
+//!
+//! A profile bundles picture settings, sound settings and a sample layout. A recording can
+//! need the picture settings of one profile and the sound of another, or a picture size no
+//! profile has. The settings that matter to a decoder are few, and one maker's encoder keeps
+//! them across models and sizes. So [`search`] tries, on the first keyframe and the frames
+//! after it:
+//!
+//! 1. every distinct set of picture settings at its own size;
+//! 2. every distinct set with its picture size replaced.
+//!
+//! The arithmetic coding of H.264 and HEVC loses its place at once with a wrong setting or a
+//! wrong width, and ffmpeg reports it. An H.264 picture also shows its height: decoded into a
+//! picture that is too tall, the decoder says how many blocks were missing. So any H.264 size
+//! is found, up to the crop of its last blocks. HEVC says less about a picture that is too
+//! tall, so only known sizes are tried, from the most to the least common.
+//!
+//! What a decoder cannot notice stays a guess: a chroma offset or the colour description of
+//! another model changes colours without an error. The caller reports where settings came from.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::codec::bits::{BitReader, unescape};
+use crate::ffmpeg::{self, PictureCheck};
+use crate::mp4::atom::Atom;
+use crate::mp4::reference::Reference;
+
+/// Time for the whole search. A recording that needs longer keeps the best profile.
+const BUDGET: Duration = Duration::from_secs(120);
+/// One decode of a few frames; a wrong setting can make the decoder crawl.
+const DECODE_LIMIT: Duration = Duration::from_secs(10);
+
+/// Picture sizes cameras and phones record, most common first.
+const SIZES: &[(u32, u32)] = &[
+    (1920, 1080),
+    (3840, 2160),
+    (1280, 720),
+    (4096, 2160),
+    (1080, 1920),
+    (2160, 3840),
+    (720, 1280),
+    (2704, 1520),
+    (2688, 1512),
+    (2720, 1530),
+    (1920, 1440),
+    (1440, 1920),
+    (2560, 1440),
+    (2048, 1080),
+    (2704, 2028),
+    (4000, 3000),
+    (4032, 3024),
+    (5312, 2988),
+    (5120, 2880),
+    (5120, 2700),
+    (7680, 4320),
+    (8192, 4320),
+    (1440, 1080),
+    (1440, 1440),
+    (2880, 2880),
+    (3840, 3840),
+    (3840, 1920),
+    (5760, 2880),
+    (960, 540),
+    (848, 480),
+    (854, 480),
+    (640, 480),
+    (640, 360),
+    (720, 480),
+    (720, 576),
+    (480, 360),
+    (320, 240),
+];
+
+/// An H.264 or HEVC sample entry, taken apart.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    entry: Vec<u8>,
+    pub hevc: bool,
+    pub length_size: usize,
+    vps: Vec<Vec<u8>>,
+    sps: Vec<Vec<u8>>,
+    pps: Vec<Vec<u8>>,
+}
+
+/// Bytes of a visual sample entry before its boxes.
+const VISUAL_HEAD: usize = 86;
+
+/// `(start, size)` of the `avcC`/`hvcC` box inside a sample entry.
+fn config_box(entry: &[u8]) -> Option<(usize, usize, bool)> {
+    let mut at = VISUAL_HEAD;
+    while at + 8 <= entry.len() {
+        let n = u32::from_be_bytes(entry[at..at + 4].try_into().ok()?) as usize;
+        if n < 8 || at + n > entry.len() {
+            return None;
+        }
+        match &entry[at + 4..at + 8] {
+            b"avcC" => return Some((at, n, false)),
+            b"hvcC" => return Some((at, n, true)),
+            _ => at += n,
+        }
+    }
+    None
+}
+
+fn take_nal(b: &[u8], at: &mut usize) -> Option<Vec<u8>> {
+    let n = u16::from_be_bytes([*b.get(*at)?, *b.get(*at + 1)?]) as usize;
+    let nal = b.get(*at + 2..*at + 2 + n)?.to_vec();
+    *at += 2 + n;
+    Some(nal)
+}
+
+impl Picture {
+    pub fn from_entry(entry: &[u8]) -> Option<Picture> {
+        let (start, n, hevc) = config_box(entry)?;
+        let c = &entry[start + 8..start + n];
+        let (mut vps, mut sps, mut pps) = (Vec::new(), Vec::new(), Vec::new());
+        let length_size;
+        if hevc {
+            length_size = (c.get(21)? & 3) as usize + 1;
+            let mut at = 23;
+            for _ in 0..*c.get(22)? {
+                let kind = c.get(at)? & 0x3f;
+                let count = u16::from_be_bytes([*c.get(at + 1)?, *c.get(at + 2)?]);
+                at += 3;
+                for _ in 0..count {
+                    let nal = take_nal(c, &mut at)?;
+                    match kind {
+                        32 => vps.push(nal),
+                        33 => sps.push(nal),
+                        34 => pps.push(nal),
+                        _ => {}
+                    }
+                }
+            }
+        } else {
+            length_size = (c.get(4)? & 3) as usize + 1;
+            let mut at = 6;
+            for _ in 0..c.get(5)? & 0x1f {
+                sps.push(take_nal(c, &mut at)?);
+            }
+            let count = *c.get(at)?;
+            at += 1;
+            for _ in 0..count {
+                pps.push(take_nal(c, &mut at)?);
+            }
+        }
+        (!sps.is_empty() && !pps.is_empty()).then(|| Picture {
+            entry: entry.to_vec(),
+            hevc,
+            length_size,
+            vps,
+            sps,
+            pps,
+        })
+    }
+
+    /// The sample entry these settings came from, or were rebuilt into.
+    pub fn entry(&self) -> &[u8] {
+        &self.entry
+    }
+
+    /// Displayed size, as the sample entry states it.
+    pub fn size(&self) -> (u32, u32) {
+        let at = |i: usize| u16::from_be_bytes([self.entry[i], self.entry[i + 1]]) as u32;
+        (at(32), at(34))
+    }
+
+    fn same_settings(&self, o: &Picture) -> bool {
+        self.sps == o.sps && self.pps == o.pps
+    }
+
+    /// The settings with `frames` as a raw stream for ffmpeg.
+    fn stream(&self, frames: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(frames.len() + 1024);
+        for n in self.vps.iter().chain(&self.sps).chain(&self.pps) {
+            out.extend_from_slice(&[0, 0, 0, 1]);
+            out.extend_from_slice(n);
+        }
+        out.extend_from_slice(frames);
+        out
+    }
+
+    fn check(&self, frames: &[u8], cancel: &AtomicBool) -> Option<PictureCheck> {
+        ffmpeg::picture_check(self.hevc, self.stream(frames), DECODE_LIMIT, cancel)
+    }
+
+    /// True when ffmpeg decodes the frames without a word.
+    fn decodes(&self, frames: &[u8], cancel: &AtomicBool) -> bool {
+        self.check(frames, cancel)
+            .is_some_and(|c| c.errors == 0 && c.missing_blocks == 0)
+    }
+
+    /// The same settings for another picture size. `grid`: the coded size is rounded up to a
+    /// multiple of it and cropped. `None` when the SPS cannot be read that far.
+    fn resized(&self, size: (u32, u32), grid: u32) -> Option<Picture> {
+        let sps = Sps::read(self.sps.first()?, self.hevc)?.write(size, grid)?;
+        let mut p = self.clone();
+        p.sps = vec![sps];
+        // A larger picture needs a higher level than the old size stated; a decoder may refuse
+        // it otherwise. Level 5.1 covers 4K at 60 fps, 6.2 everything above.
+        let pixels = size.0 as u64 * size.1 as u64;
+        let level = match (self.hevc, pixels) {
+            (_, 0..=2_228_224) => 0,
+            (false, 2_228_225..=9_437_184) => 51,
+            (false, _) => 62,
+            (true, 2_228_225..=8_912_896) => 153,
+            (true, _) => 186,
+        };
+        p.raise_level(level)?;
+        p.rebuild(size)?;
+        Some(p)
+    }
+
+    /// Raises the level in the SPS and in the configuration box to at least `level`.
+    fn raise_level(&mut self, level: u8) -> Option<()> {
+        let (start, _, hevc) = config_box(&self.entry)?;
+        let (in_sps, in_box) = if hevc { (14, 12) } else { (3, 3) };
+        // The bytes before an HEVC level can hold emulation prevention: find its place in the
+        // escaped unit.
+        let sps = self.sps.first_mut()?;
+        let (mut at, mut raw, mut zeros) = (0, 0, 0);
+        while raw < in_sps || (zeros >= 2 && *sps.get(at)? == 3) {
+            let b = *sps.get(at)?;
+            at += 1;
+            if zeros >= 2 && b == 3 {
+                zeros = 0;
+                continue;
+            }
+            zeros = if b == 0 { zeros + 1 } else { 0 };
+            raw += 1;
+        }
+        let b = sps.get_mut(at)?;
+        *b = level.max(*b);
+        let c = self.entry.get_mut(start + 8 + in_box)?;
+        *c = level.max(*c);
+        Some(())
+    }
+
+    /// Writes the parameter sets and the size back into the sample entry.
+    fn rebuild(&mut self, size: (u32, u32)) -> Option<()> {
+        let (start, n, hevc) = config_box(&self.entry)?;
+        let old = &self.entry[start + 8..start + n];
+        let list = |out: &mut Vec<u8>, nals: &[Vec<u8>]| {
+            for nal in nals {
+                out.extend_from_slice(&(nal.len() as u16).to_be_bytes());
+                out.extend_from_slice(nal);
+            }
+        };
+        let mut c: Vec<u8>;
+        if hevc {
+            c = old[..22].to_vec();
+            c.push(3);
+            for (kind, nals) in [(32u8, &self.vps), (33, &self.sps), (34, &self.pps)] {
+                c.push(0x80 | kind);
+                c.extend_from_slice(&(nals.len() as u16).to_be_bytes());
+                list(&mut c, nals);
+            }
+        } else {
+            c = old[..5].to_vec();
+            c.push(0xe0 | self.sps.len() as u8);
+            list(&mut c, &self.sps);
+            c.push(self.pps.len() as u8);
+            list(&mut c, &self.pps);
+            // The High profile fields after the last PPS stay as they were.
+            let mut at = 6;
+            for _ in 0..old[5] & 0x1f {
+                take_nal(old, &mut at)?;
+            }
+            let count = *old.get(at)?;
+            at += 1;
+            for _ in 0..count {
+                take_nal(old, &mut at)?;
+            }
+            c.extend_from_slice(&old[at..]);
+        }
+        let mut e = self.entry[..VISUAL_HEAD].to_vec();
+        e[32..34].copy_from_slice(&(size.0 as u16).to_be_bytes());
+        e[34..36].copy_from_slice(&(size.1 as u16).to_be_bytes());
+        let mut at = VISUAL_HEAD;
+        while at + 8 <= self.entry.len() {
+            let n = u32::from_be_bytes(self.entry[at..at + 4].try_into().ok()?) as usize;
+            if n < 8 || at + n > self.entry.len() {
+                break;
+            }
+            match &self.entry[at + 4..at + 8] {
+                b"avcC" | b"hvcC" => {
+                    e.extend_from_slice(&(c.len() as u32 + 8).to_be_bytes());
+                    e.extend_from_slice(&self.entry[at + 4..at + 8]);
+                    e.extend_from_slice(&c);
+                }
+                // A clean aperture and a pixel shape belong to the old size.
+                b"clap" | b"pasp" => {}
+                _ => e.extend_from_slice(&self.entry[at..at + n]),
+            }
+            at += n;
+        }
+        let total = (e.len() as u32).to_be_bytes();
+        e[..4].copy_from_slice(&total);
+        self.entry = e;
+        Some(())
+    }
+}
+
+/// An SPS split at its picture size.
+#[derive(Clone, Debug, PartialEq)]
+struct Sps {
+    hevc: bool,
+    before: Vec<bool>,
+    /// Coded size in pixels.
+    coded: (u32, u32),
+    cropped: bool,
+    chroma: u32,
+    /// H.264: `frame_mbs_only_flag` and the one or two flags after it.
+    frame_mbs_only: bool,
+    flags: Vec<bool>,
+    after: Vec<bool>,
+}
+
+fn skip_scaling_list(r: &mut BitReader, size: usize) -> Result<(), String> {
+    let (mut last, mut next) = (8i32, 8i32);
+    for _ in 0..size {
+        if next != 0 {
+            next = (last + r.se()? + 256) % 256;
+        }
+        if next != 0 {
+            last = next;
+        }
+    }
+    Ok(())
+}
+
+impl Sps {
+    fn read(nal: &[u8], hevc: bool) -> Option<Sps> {
+        let rbsp = unescape(nal);
+        // Without the stop bit and the zeros after it.
+        let last = rbsp.iter().rposition(|&b| b != 0)?;
+        let end = last * 8 + 7 - rbsp[last].trailing_zeros() as usize;
+        let bits = |a: usize, b: usize| -> Vec<bool> {
+            (a..b)
+                .map(|i| rbsp[i / 8] >> (7 - i % 8) & 1 == 1)
+                .collect()
+        };
+        let mut r = BitReader::new(&rbsp);
+        Self::fields(&mut r, hevc)
+            .ok()
+            .filter(|_| r.bit_pos() <= end)
+            .map(|(at, mut s)| {
+                s.before = bits(0, at);
+                s.after = bits(r.bit_pos(), end);
+                s
+            })
+    }
+
+    /// Reads up to the end of the cropping fields; also gives where the size starts.
+    fn fields(r: &mut BitReader, hevc: bool) -> Result<(usize, Sps), String> {
+        let mut s = Sps {
+            hevc,
+            before: Vec::new(),
+            coded: (0, 0),
+            cropped: false,
+            chroma: 1,
+            frame_mbs_only: true,
+            flags: Vec::new(),
+            after: Vec::new(),
+        };
+        let at;
+        if hevc {
+            r.skip(16 + 4)?;
+            let sub_layers = r.u(3)? as usize;
+            r.skip(1 + 96)?;
+            let mut present = Vec::new();
+            for _ in 0..sub_layers {
+                present.push((r.flag()?, r.flag()?));
+            }
+            if sub_layers > 0 {
+                r.skip(2 * (8 - sub_layers))?;
+            }
+            for (profile, level) in present {
+                r.skip(88 * profile as usize + 8 * level as usize)?;
+            }
+            r.ue()?;
+            s.chroma = r.ue()?;
+            if s.chroma == 3 {
+                r.skip(1)?;
+            }
+            at = r.bit_pos();
+            s.coded = (r.ue()?, r.ue()?);
+        } else {
+            r.skip(8)?;
+            let profile = r.u(8)?;
+            r.skip(16)?;
+            r.ue()?;
+            if matches!(profile, 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128) {
+                s.chroma = r.ue()?;
+                if s.chroma == 3 {
+                    r.skip(1)?;
+                }
+                r.ue()?;
+                r.ue()?;
+                r.skip(1)?;
+                if r.flag()? {
+                    for i in 0..if s.chroma == 3 { 12 } else { 8 } {
+                        if r.flag()? {
+                            skip_scaling_list(r, if i < 6 { 16 } else { 64 })?;
+                        }
+                    }
+                }
+            }
+            r.ue()?;
+            match r.ue()? {
+                0 => {
+                    r.ue()?;
+                }
+                1 => {
+                    r.skip(1)?;
+                    r.se()?;
+                    r.se()?;
+                    for _ in 0..r.ue()?.min(255) {
+                        r.se()?;
+                    }
+                }
+                _ => {}
+            }
+            r.ue()?;
+            r.skip(1)?;
+            at = r.bit_pos();
+            let (w, h) = (r.ue()? + 1, r.ue()? + 1);
+            s.frame_mbs_only = r.flag()?;
+            if !s.frame_mbs_only {
+                s.flags.push(r.flag()?);
+            }
+            s.flags.push(r.flag()?);
+            let unit = if s.frame_mbs_only { 16 } else { 32 };
+            s.coded = (w.saturating_mul(16), h.saturating_mul(unit));
+        }
+        s.cropped = r.flag()?;
+        if s.cropped {
+            for _ in 0..4 {
+                r.ue()?;
+            }
+        }
+        Ok((at, s))
+    }
+
+    /// The SPS as a NAL unit for a picture of `size` pixels.
+    fn write(&self, size: (u32, u32), grid: u32) -> Option<Vec<u8>> {
+        let mut b = self.before.clone();
+        let ue = |b: &mut Vec<bool>, v: u32| {
+            let x = v as u64 + 1;
+            let n = 64 - x.leading_zeros();
+            b.extend(std::iter::repeat_n(false, n as usize - 1));
+            b.extend((0..n).rev().map(|i| x >> i & 1 == 1));
+        };
+        let (mut sx, mut sy) = match self.chroma {
+            1 => (2, 2),
+            2 => (2, 1),
+            _ => (1, 1),
+        };
+        let unit = match (self.hevc, self.frame_mbs_only) {
+            (true, _) => grid,
+            (false, true) => 16,
+            (false, false) => 32,
+        };
+        let w = size.0.next_multiple_of(if self.hevc { grid } else { 16 });
+        let h = size.1.next_multiple_of(unit);
+        if self.hevc {
+            ue(&mut b, w);
+            ue(&mut b, h);
+        } else {
+            ue(&mut b, w / 16 - 1);
+            ue(&mut b, h / unit - 1);
+            b.push(self.frame_mbs_only);
+            b.extend(&self.flags);
+            if !self.frame_mbs_only {
+                sy *= 2;
+            }
+        }
+        let (cx, cy) = (w - size.0, h - size.1);
+        if cx % sx != 0 || cy % sy != 0 {
+            (sx, sy) = (0, 0);
+        }
+        if sx == 0 {
+            return None;
+        }
+        b.push(cx + cy > 0);
+        if cx + cy > 0 {
+            for v in [0, cx / sx, 0, cy / sy] {
+                ue(&mut b, v);
+            }
+        }
+        b.extend(&self.after);
+        b.push(true);
+        let mut out = Vec::new();
+        let mut zeros = 0;
+        for c in b.chunks(8) {
+            let byte = c
+                .iter()
+                .enumerate()
+                .fold(0u8, |a, (i, &x)| a | (x as u8) << (7 - i));
+            if zeros >= 2 && byte <= 3 {
+                out.push(3);
+                zeros = 0;
+            }
+            zeros = if byte == 0 { zeros + 1 } else { 0 };
+            out.push(byte);
+        }
+        Some(out)
+    }
+
+    /// Everything but the size and the level: equal for one encoder's modes.
+    fn family(&self) -> (Vec<bool>, Vec<bool>, Vec<bool>) {
+        let mut before = self.before.clone();
+        let level = if self.hevc { 16 + 8 + 88 } else { 24 };
+        if before.len() >= level + 8 {
+            before[level..level + 8].fill(false);
+        }
+        (before, self.flags.clone(), self.after.clone())
+    }
+
+    /// The coded size grid the encoder uses: a cropped height that is a multiple of 16 says 16.
+    fn grid(&self) -> u32 {
+        if self.cropped && self.coded.0 % 16 == 0 && self.coded.1 % 16 == 0 {
+            16
+        } else {
+            8
+        }
+    }
+}
+
+/// What the search needs from a reference clip.
+pub trait VideoEntry: Sized {
+    /// The video track's sample entry (box header included).
+    fn video_entry(&self) -> Option<Vec<u8>>;
+    /// The same reference with another video sample entry and picture size.
+    fn with_video_entry(&self, entry: &[u8], size: (u32, u32)) -> Option<Self>;
+}
+
+impl VideoEntry for Reference {
+    fn video_entry(&self) -> Option<Vec<u8>> {
+        let stsd = self
+            .trak(self.video_track()?)
+            .find(&[b"mdia", b"minf", b"stbl", b"stsd"])?
+            .payload()?;
+        let n = u32::from_be_bytes(stsd.get(8..12)?.try_into().ok()?) as usize;
+        stsd.get(8..8 + n).map(<[u8]>::to_vec)
+    }
+
+    fn with_video_entry(&self, entry: &[u8], size: (u32, u32)) -> Option<Reference> {
+        let mut moov = self.moov.clone();
+        let trak = moov
+            .children_mut()
+            .get_mut(self.video_track()?.moov_index)?;
+        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        stsd.extend_from_slice(entry);
+        *trak.find_mut(&[b"mdia", b"minf", b"stbl", b"stsd"])? = Atom::leaf(b"stsd", stsd);
+        // The track header ends with the picture size in 16.16 fixed point.
+        let tkhd = trak.find_mut(&[b"tkhd"])?;
+        let mut h = tkhd.payload()?.to_vec();
+        let at = h.len().checked_sub(8)?;
+        h[at..at + 4].copy_from_slice(&(size.0 << 16).to_be_bytes());
+        h[at + 4..].copy_from_slice(&(size.1 << 16).to_be_bytes());
+        *tkhd = Atom::leaf(b"tkhd", h);
+        Reference::from_parts(&self.path, self.file_size, self.ftyp.clone(), moov).ok()
+    }
+}
+
+/// Picture settings that decode the frames.
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub picture: Picture,
+    /// Index of the candidate they came from.
+    pub from: usize,
+    /// The candidate's picture size was replaced.
+    pub resized: bool,
+}
+
+/// The start of a recording as a raw stream: a keyframe and the frames after it.
+#[derive(Clone, Debug, Default)]
+pub struct Frames {
+    pub stream: Vec<u8>,
+    /// Where the keyframe ends in `stream`, and where the first few frames end.
+    pub key: usize,
+    pub few: usize,
+}
+
+/// Looks for settings that decode the frames without an error. `cands`: most likely first.
+///
+/// A wrong HEVC setting can pass a few frames by chance, so settings that pass must also decode
+/// the longer run. When none decodes all of it (the run itself can be damaged), the settings
+/// with the fewest errors on it are taken.
+pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option<Found> {
+    let few = &frames.stream[..frames.few];
+    let mut own: Vec<(usize, &Picture)> = Vec::new();
+    for (i, p) in cands.iter().enumerate() {
+        if !own.iter().any(|(_, o)| o.same_settings(p)) {
+            own.push((i, p));
+        }
+    }
+    let judge = |q: &Picture| -> Option<u32> {
+        if !q.decodes(few, cancel) {
+            return None;
+        }
+        if frames.few == frames.stream.len() {
+            return Some(0);
+        }
+        let c = q.check(&frames.stream, cancel)?;
+        Some(c.errors + (c.missing_blocks > 0) as u32)
+    };
+    let debug = std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some();
+    if let Some((k, picture)) = fewest(&own, cancel, None, |(i, p)| {
+        if debug {
+            let (a, b) = (p.check(few, cancel), p.check(&frames.stream, cancel));
+            eprintln!(
+                "picture: candidate {i} {:?}: {a:?}, longer run {b:?}",
+                p.size()
+            );
+        }
+        judge(p).map(|e| (e, (*p).clone()))
+    }) {
+        return Some(Found {
+            picture,
+            from: own[k].0,
+            resized: false,
+        });
+    }
+    // One candidate per encoder: settings that differ only in picture size are one.
+    let mut families: Vec<(usize, &Picture, Sps)> = Vec::new();
+    for &(i, p) in &own {
+        let Some(s) = Sps::read(&p.sps[0], p.hevc) else {
+            continue;
+        };
+        if !families
+            .iter()
+            .any(|(_, q, t)| q.pps == p.pps && t.family() == s.family())
+        {
+            families.push((i, p, s));
+        }
+    }
+    let mut sizes = SIZES.to_vec();
+    for (_, p) in &own {
+        if !sizes.contains(&p.size()) {
+            sizes.push(p.size());
+        }
+    }
+    let until = Some(Instant::now() + BUDGET);
+    let (from, picture) = if families.first()?.1.hevc {
+        let mut tries = Vec::new();
+        for &size in &sizes {
+            for (f, (_, _, s)) in families.iter().enumerate() {
+                let grid = s.grid();
+                tries.push((f, size, grid));
+                if size.0 % 16 != 0 || size.1 % 16 != 0 {
+                    tries.push((f, size, 24 - grid));
+                }
+            }
+        }
+        let (k, q) = fewest(&tries, cancel, until, |&(f, size, grid)| {
+            let q = families[f].1.resized(size, grid)?;
+            judge(&q).map(|e| (e, q))
+        })?;
+        (tries[k].0, q)
+    } else {
+        // The width decides; the height follows from the blocks a tall picture lacks.
+        let coded = |s: &(u32, u32)| (s.0.next_multiple_of(16), s.1.next_multiple_of(16));
+        let mut widths: Vec<u32> = Vec::new();
+        for (w, _) in sizes.iter().map(coded) {
+            if !widths.contains(&w) {
+                widths.push(w);
+            }
+        }
+        let mut tries = Vec::new();
+        for &w in &widths {
+            tries.extend((0..families.len()).map(|f| (f, w)));
+        }
+        // Screen recordings have any size: every other width, with the likeliest settings.
+        let rest = (15..=320).map(|n| n * 16).filter(|w| !widths.contains(w));
+        tries.extend(rest.flat_map(|w| (0..families.len().min(2)).map(move |f| (f, w))));
+        let (k, q) = fewest(&tries, cancel, until, |&(f, w)| {
+            let p = families[f].1;
+            let h = avc_height(p, w, &few[..frames.key], cancel)?;
+            let size = sizes.iter().find(|s| coded(s) == (w, h)).copied();
+            let q = p.resized(size.unwrap_or((w, h)), 16)?;
+            if debug {
+                eprintln!("picture: family {f} at {w}: height {h}, {:?}", judge(&q));
+            }
+            judge(&q).map(|e| (e, q))
+        })?;
+        (tries[k].0, q)
+    };
+    Some(Found {
+        picture,
+        from: families[from].0,
+        resized: true,
+    })
+}
+
+/// The coded height of an H.264 keyframe at width `w`: decoded into a picture far too tall,
+/// it leaves whole rows of blocks missing and gives no other error. `None` at a wrong width.
+fn avc_height(p: &Picture, w: u32, key: &[u8], cancel: &AtomicBool) -> Option<u32> {
+    let tall = (w * 9 / 4 + 64).next_multiple_of(32);
+    let c = p.resized((w, tall), 16)?.check(key, cancel)?;
+    let row = w / 16;
+    (c.errors == 0 && c.missing_blocks > 0 && c.missing_blocks % row == 0)
+        .then(|| tall.saturating_sub(c.missing_blocks / row * 16))
+        .filter(|&h| h >= 64)
+}
+
+/// Tests the items a few at a time, in order. `test` gives an error count for an item that
+/// passes. The first item without errors ends the search; otherwise the one with the fewest wins.
+/// `None` when no item passes before the time is up.
+fn fewest<T: Sync, R: Send>(
+    items: &[T],
+    cancel: &AtomicBool,
+    until: Option<Instant>,
+    test: impl Fn(&T) -> Option<(u32, R)> + Sync,
+) -> Option<(usize, R)> {
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 6));
+    let mut best: Option<(u32, usize, R)> = None;
+    for (at, batch) in items.chunks(workers).enumerate() {
+        if cancel.load(Ordering::Relaxed) || until.is_some_and(|t| Instant::now() > t) {
+            break;
+        }
+        let test = &test;
+        let results: Vec<Option<(u32, R)>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = batch.iter().map(|x| s.spawn(move || test(x))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or(None)).collect()
+        });
+        for (i, r) in results.into_iter().enumerate() {
+            if let Some((errors, r)) = r {
+                if best.as_ref().is_none_or(|b| errors < b.0) {
+                    best = Some((errors, at * workers + i, r));
+                }
+            }
+        }
+        if best.as_ref().is_some_and(|b| b.0 == 0) {
+            break;
+        }
+    }
+    best.map(|(_, i, r)| (i, r))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1920x1080 High profile SPS with VUI timing (x264 defaults).
+    const AVC: [u8; 27] = [
+        0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0, 0x44, 0x00, 0x00,
+        0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc6, 0x58,
+    ];
+
+    #[test]
+    fn an_sps_written_at_its_own_size_is_unchanged() {
+        let s = Sps::read(&AVC, false).unwrap();
+        assert_eq!(s.coded, (1920, 1088));
+        assert_eq!(s.write((1920, 1080), 16).unwrap(), AVC);
+    }
+
+    #[test]
+    fn a_resized_sps_keeps_everything_else() {
+        let s = Sps::read(&AVC, false).unwrap();
+        for size in [(3840, 2160), (1280, 720), (512, 960), (2720, 1530)] {
+            let nal = s.write(size, 16).unwrap();
+            let p = crate::codec::avc::parse_sps(&unescape(&nal[1..])).unwrap();
+            assert_eq!(p.display, size);
+            assert!((p.fps.unwrap() - 30.0).abs() < 0.5);
+            let back = Sps::read(&nal, false).unwrap();
+            assert_eq!(back.family(), s.family());
+        }
+    }
+}

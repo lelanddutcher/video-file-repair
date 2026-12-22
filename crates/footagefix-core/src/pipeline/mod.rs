@@ -14,6 +14,7 @@
 pub mod aacframes;
 pub mod audiofit;
 pub mod generic;
+pub mod picture;
 pub mod report;
 pub mod score;
 pub mod settings;

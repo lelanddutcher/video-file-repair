@@ -145,12 +145,31 @@ pub fn run_until(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<Output, String> {
+    run_with_input(cmd, None, timeout, cancel)
+}
+
+/// [`run_until`] with bytes for the program's standard input.
+fn run_with_input(
+    cmd: &mut Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Output, String> {
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(match input {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run {:?}: {e}", cmd.get_program()))?;
+    // A program that stops early closes the pipe: the write error says nothing new.
+    if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            let _ = std::io::Write::write_all(&mut pipe, &bytes);
+        });
+    }
     // Read stderr on a thread so a chatty decoder cannot fill the pipe and stall.
     let mut stderr = child.stderr.take();
     let reader = std::thread::spawn(move || {
@@ -468,6 +487,46 @@ pub fn first_frame_within(path: &Path, timeout: Duration) -> Option<DecodeCheck>
         damage: 0,
         spans: Vec::new(),
     })
+}
+
+/// What decoding a few raw frames says about their picture settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureCheck {
+    pub errors: u32,
+    /// Blocks the frames did not fill (H.264 only: the decoder says how many it made up).
+    pub missing_blocks: u32,
+}
+
+/// Decodes a raw H.264 or HEVC stream (parameter sets, then frames) from memory. `None` without
+/// ffmpeg, after `timeout`, or when cancelled.
+pub fn picture_check(
+    hevc: bool,
+    stream: Vec<u8>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Option<PictureCheck> {
+    let mut cmd = Command::new(ffmpeg_path()?);
+    // "level" puts `[error]` or `[info]` in front of each message.
+    cmd.args(["-hide_banner", "-v", "level+info", "-threads", "1"])
+        .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
+        .args(["-map", "0:v:0", "-f", "null", "-"]);
+    let out = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)).ok()?;
+    let mut c = PictureCheck {
+        errors: !out.status.success() as u32,
+        missing_blocks: 0,
+    };
+    for l in String::from_utf8_lossy(&out.stderr).lines() {
+        if l.contains("[error]") || l.contains("[fatal]") {
+            c.errors += 1;
+        } else if let Some(n) = l
+            .split("concealing ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next()?.parse::<u32>().ok())
+        {
+            c.missing_blocks = c.missing_blocks.max(n);
+        }
+    }
+    Some(c)
 }
 
 /// Errors while decoding the first `seconds` of a small file, for choosing between codec

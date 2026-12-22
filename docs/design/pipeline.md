@@ -40,6 +40,7 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
 | `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
+| `pipeline/picture.rs` | Finds H.264/HEVC picture settings that decode the frames (§4.1). |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
 | `lib.rs` | `HOST`, `init()` and the re-exports of the shared engine. |
@@ -276,13 +277,29 @@ settings itself, in this order:
 
 Candidates of steps 3–5 are ranked together. Each is scanned over the first 2 MiB (when there
 are more than 12) and the best are scanned over 8 MiB (at least four frames' worth for large
-ProRes frames). The rank is the video bytes the candidate's settings place in a track, then
-all bytes placed: a wrong PCM template can claim video bytes as sound, but only the right
-video settings find frames. Settings that differ only in picture size read the same, so every
-candidate within 1 % of the best is kept (up to 48). These are decoded one by one, most likely
-first (clip, then in-band, then profile; then the profile whose mean frame size is closest),
-from a small file of their first six frames (`ffmpeg::quick_errors`, 2 s, 10 s limit). The
-first that decodes without an error wins; without ffmpeg, the most likely one.
+ProRes frames). Every candidate that places as many video bytes as the best (within 1 %) stays,
+up to 48. Those that also place the sound come first (sound is compared on its own: it is
+often under 1 % of the bytes), then clip before in-band before profile, then the profile
+whose mean frame size is closest.
+
+**Picture settings are checked on their own** (`pipeline/picture.rs`). A profile bundles
+picture settings, sound settings and a layout, and a recording can need the picture of one and
+the sound of another, or a size no profile has. ffmpeg decodes the first keyframe and up to 39
+frames after it as a raw stream (from memory, no temporary file):
+
+1. every distinct set of candidate settings at its own size, in the order above;
+2. then every distinct encoder (settings that differ only in size are one) with the size in the
+   SPS replaced. For H.264 a wrong width always gives errors, and decoding into a picture that
+   is too tall gives the number of missing blocks, so the height follows. For HEVC, known sizes
+   are tried from the most to the least common.
+
+The first set without an error wins; when the run itself is damaged, the one with the fewest.
+Six frames decide first and the longer run confirms: a wrong HEVC size passes six frames now and
+then. If the winner is not the first candidate, the first candidate keeps its sound, layout and
+timing and takes the winner's sample entry. The report names both sources and warns that a decoder
+cannot notice slightly wrong colours (a chroma offset or colour description of another model).
+Without ffmpeg, the first candidate is used as it is. ProRes and AV1 carry their own picture
+settings: there the candidate with the fewest errors in a small rebuilt file wins.
 
 The winner's source is the candidate's `settings` and the report's `settings_source`
 (`kind`: `own_index`, `user_clip`, `auto_clip`, `in_file_header`, `in_band`,
