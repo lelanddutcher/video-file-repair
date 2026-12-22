@@ -11,6 +11,8 @@
 #                           "Developer ID Application: <Name> (<TEAMID>)". The certificate must
 #                           be in the login keychain.
 #   FOOTAGEFIX_NOTARY_PROFILE   required. A `notarytool store-credentials` keychain profile name.
+#   FOOTAGEFIX_UNSIGNED_APP optional. A FootageFix-unsigned.app.tar.gz from the GitHub `release`
+#                           workflow. The script then signs that app instead of building one.
 #   FOOTAGEFIX_NOTARYTOOL       optional. A command that takes `notarytool` arguments (default:
 #                           `xcrun notarytool`). Set it to a wrapper script to notarize elsewhere.
 #
@@ -36,29 +38,51 @@ FINAL="$OUT/FootageFix_${VERSION}_macos_universal.dmg"
 
 step() { printf '\n== %s\n' "$*"; }
 
-SIDECARS="$ROOT/app/src-tauri/binaries"
-if [ ! -x "$SIDECARS/ffmpeg-$TARGET" ] || [ ! -x "$SIDECARS/ffprobe-$TARGET" ]; then
-  step "Build the bundled ffmpeg and ffprobe ($TARGET)"
-  "$ROOT/scripts/build-ffmpeg.sh" "$TARGET"
+sign() { codesign -f -s "$IDENTITY" -o runtime --timestamp "$@"; }
+
+if [ -n "${FOOTAGEFIX_UNSIGNED_APP:-}" ]; then
+  step "Sign the app built on GitHub ($IDENTITY)"
+  WORK="$(mktemp -d -t footagefix-sign)"
+  mkdir "$WORK/dmg"
+  tar -xzf "$FOOTAGEFIX_UNSIGNED_APP" -C "$WORK/dmg"
+  APP="$WORK/dmg/FootageFix.app"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION" ] ||
+    { echo "the app from GitHub is not version $VERSION" >&2; exit 1; }
+  # Inside out: Sparkle (a fresh copy, checked against its pinned checksum), ffmpeg, the app.
+  "$ROOT/scripts/fetch-updater.sh" mac "$WORK/vendor" "$IDENTITY"
+  rm -rf "$APP/Contents/Frameworks/Sparkle.framework"
+  ditto "$WORK/vendor/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+  sign "$APP/Contents/MacOS/ffmpeg" "$APP/Contents/MacOS/ffprobe"
+  sign "$APP"
+  step "Make the .dmg"
+  ln -s /Applications "$WORK/dmg/Applications"
+  DMG="$WORK/FootageFix_${VERSION}_universal.dmg"
+  hdiutil create -quiet -volname FootageFix -srcfolder "$WORK/dmg" -fs HFS+ -format UDZO "$DMG"
+  codesign -s "$IDENTITY" --timestamp "$DMG"
+else
+  SIDECARS="$ROOT/app/src-tauri/binaries"
+  if [ ! -x "$SIDECARS/ffmpeg-$TARGET" ] || [ ! -x "$SIDECARS/ffprobe-$TARGET" ]; then
+    step "Build the bundled ffmpeg and ffprobe ($TARGET)"
+    "$ROOT/scripts/build-ffmpeg.sh" "$TARGET"
+  fi
+
+  step "Stage Sparkle.framework (the updater), signed with $IDENTITY"
+  # Sparkle's helpers (Autoupdate, Updater.app, the XPC services) must carry our Developer ID and
+  # the hardened runtime, or notarization fails. Tauri then signs the framework itself again.
+  "$ROOT/scripts/fetch-updater.sh" mac "$ROOT/app/src-tauri/vendor" "$IDENTITY"
+
+  step "Build and sign FootageFix $VERSION ($IDENTITY)"
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
+  (cd "$ROOT/app" && npm ci --silent)
+  # CI=true skips Finder's DMG layout script, which needs an automation permission.
+  # scripts/setfile-shim/SetFile sets the .dmg volume icon with xattr where SetFile fails on disk
+  # images (macOS 27). tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars.
+  (cd "$ROOT/app" && PATH="$ROOT/scripts/setfile-shim:$PATH" APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
+    cargo tauri build --target "$TARGET" --config src-tauri/tauri.ffmpeg.conf.json \
+      --config src-tauri/tauri.sparkle.conf.json)
+  APP="$BUNDLE/macos/FootageFix.app"
+  DMG="$(ls "$BUNDLE"/dmg/FootageFix_*.dmg | head -1)"
 fi
-
-step "Stage Sparkle.framework (the updater), signed with $IDENTITY"
-# Sparkle's helpers (Autoupdate, Updater.app, the XPC services) must carry our Developer ID and
-# the hardened runtime, or notarization fails. Tauri then signs the framework itself again.
-"$ROOT/scripts/fetch-updater.sh" mac "$ROOT/app/src-tauri/vendor" "$IDENTITY"
-
-step "Build and sign FootageFix $VERSION ($IDENTITY)"
-rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
-(cd "$ROOT/app" && npm ci --silent)
-# CI=true skips Finder's DMG layout script, which needs an automation permission.
-# scripts/setfile-shim/SetFile sets the .dmg volume icon with xattr where SetFile fails on disk
-# images (macOS 27). tauri.ffmpeg.conf.json adds the ffmpeg/ffprobe sidecars.
-(cd "$ROOT/app" && PATH="$ROOT/scripts/setfile-shim:$PATH" APPLE_SIGNING_IDENTITY="$IDENTITY" CI=true \
-  cargo tauri build --target "$TARGET" --config src-tauri/tauri.ffmpeg.conf.json \
-    --config src-tauri/tauri.sparkle.conf.json)
-
-APP="$BUNDLE/macos/FootageFix.app"
-DMG="$(ls "$BUNDLE"/dmg/FootageFix_*.dmg | head -1)"
 codesign --verify --deep --strict "$APP"
 SIGINFO="$(codesign -dv "$APP" 2>&1)"
 [[ "$SIGINFO" == *"(runtime)"* ]] || { echo "hardened runtime missing" >&2; exit 1; }
