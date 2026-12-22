@@ -1815,6 +1815,7 @@ mod tests {
 
     #[test]
     fn clip_used_names_only_a_clip_the_winner_used() {
+        footagefix_core::init();
         use footagefix_core::pipeline::settings::{SettingsKind, SettingsSource};
         let e = footagefix_core::Error::Io {
             context: "read".into(),
@@ -1882,6 +1883,7 @@ mod tests {
 
     #[test]
     fn output_never_collides_with_the_input() {
+        footagefix_core::init();
         let dir = tempfile::tempdir().unwrap();
         // An input that already carries our suffix.
         let input = dir.path().join("clip_repaired.MP4");
@@ -1905,6 +1907,7 @@ mod tests {
 
     #[test]
     fn a_read_only_folder_is_refused_before_the_repair() {
+        footagefix_core::init();
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("in.mp4");
         std::fs::write(&input, b"x").unwrap();

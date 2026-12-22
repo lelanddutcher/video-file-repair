@@ -134,7 +134,6 @@ fn the_engines_sentences_have_a_translation() {
     let known: std::collections::HashSet<&str> = english.lines().collect();
     let mut bad = Vec::new();
     for f in [
-        "error.rs",
         "playability/decision.rs",
         "pipeline/strategies.rs",
         "pipeline/score.rs",
@@ -145,6 +144,17 @@ fn the_engines_sentences_have_a_translation() {
         let s = std::fs::read_to_string(core.join(f)).unwrap();
         bad.extend(i18n::uncovered(&s, &[]));
     }
+    for e in engine_errors() {
+        for m in [e.user_message(), e.user_message_for(Some("MP4"))] {
+            for t in [m.title, m.message, m.next_step] {
+                if !i18n::message_in(i18n::Lang::De, &t).1 {
+                    bad.push(t);
+                }
+            }
+        }
+    }
+    bad.sort();
+    bad.dedup();
     bad.retain(|t| !known.contains(t.replace('\n', "\\n").as_str()));
     if let Ok(p) = std::env::var("FOOTAGEFIX_WRITE_ENGLISH_TEXTS") {
         let lines: Vec<String> = bad.iter().map(|t| t.replace('\n', "\\n")).collect();
@@ -157,4 +167,77 @@ fn the_engines_sentences_have_a_translation() {
          technical details show them:\n{}",
         bad.join("\n")
     );
+}
+
+/// One of each error of the shared Canon engine, in every wording a person can see. (Its texts are
+/// in the `canon-dat` crate and name the app at run time, so no source file can be read here. The
+/// same list is in `crates/footagefix-core/tests/shared_engine.rs`.)
+fn engine_errors() -> Vec<footagefix_core::Error> {
+    use footagefix_core::{Error, Reason};
+    use std::io::ErrorKind as K;
+    footagefix_core::init();
+    let p = || std::path::PathBuf::from("a.DAT");
+    let reasons = || [Reason::overridable("7", "7"), Reason::new("7", "7")];
+    let mut errors = vec![
+        Error::NotADat("7".into()),
+        Error::NoReference {
+            dir: p(),
+            tried: Vec::new(),
+        },
+        Error::EmptyDat {
+            path: p(),
+            detail: "0 bytes".into(),
+        },
+        Error::NotCanon("7".into()),
+        Error::Unsupported("7".into()),
+        Error::NoProfile {
+            summary: "7".into(),
+            camera: "7".into(),
+            tried: Vec::new(),
+        },
+        Error::AmbiguousProfile {
+            summary: "7".into(),
+            camera: "7".into(),
+            candidates: Vec::new(),
+        },
+        Error::OutputExists(p()),
+        Error::NotAClip {
+            path: p(),
+            what: "a photo".into(),
+        },
+        Error::NoFrames {
+            path: p(),
+            detail: "7".into(),
+        },
+        Error::OutputNotWritable {
+            dir: p(),
+            source: K::NotFound.into(),
+        },
+        Error::LayoutNotSupported { detail: "7".into() },
+        Error::Cancelled,
+    ];
+    for r in reasons() {
+        errors.push(Error::Incompatible {
+            path: p(),
+            reasons: vec![r],
+        });
+    }
+    for r in reasons() {
+        errors.push(Error::NoReference {
+            dir: p(),
+            tried: vec![(p(), r)],
+        });
+    }
+    for kind in [
+        K::PermissionDenied,
+        K::TimedOut,
+        K::NotFound,
+        K::StorageFull,
+        K::Other,
+    ] {
+        for what in ["cannot open a.DAT", "cannot read a.DAT", "cannot write b"] {
+            errors.push(Error::io(what, kind.into()));
+        }
+    }
+    errors
 }
