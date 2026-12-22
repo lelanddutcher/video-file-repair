@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Sony Video Will Not Open? Repair an XAVC MP4</title>
+<meta name="description" content="A Sony XAVC S or HS clip that will not open, or an .RSV file on the card: what to do first, what a free repair can do, and what it cannot do yet.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/sony-video-will-not-open/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="Sony video will not open: how to repair it">
+<meta property="og:description" content="A Sony XAVC S or HS clip that will not open, or an .RSV file on the card: what to do first, what a free repair can do, and what it cannot do yet.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/sony-video-will-not-open/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>Sony video will not open: how to repair it</h1>
+  <p class="lead">A Sony camera leaves a broken clip when it loses power or the card is removed before recording stops. What you can do depends on the file that is left on the card.</p>
+</section>
+
+<section>
+  <h2>Do this first</h2>
+  <ol class="steps">
+    <li><strong>Stop using the card.</strong> Do not record on it, format it or let a computer "repair" it. New data can overwrite your video.</li>
+    <li><strong>Copy the whole card to your computer.</strong> Work on the copy and keep the card as it is until you have your video.</li>
+    <li><strong>Put the card back in the camera with a charged battery.</strong> If the camera offers to recover data, accept, but only after you have the copy.</li>
+    <li><strong>Look at the clip folder on the card.</strong> For XAVC S and HS it is usually <code>PRIVATE/M4ROOT/CLIP</code>. Copy whole folders, not single files.</li>
+  </ol>
+  <p><strong>Recover Image DB</strong> in the menu repairs the camera's list of clips. It can help when the camera does not show clips that are on the card. Sony's <a href="https://helpguide.sony.net/ilc/2110/v1/en/contents/TP1000616554.html">help guide</a> does not describe it as a repair for a cut-off recording.</p>
+</section>
+
+<section>
+  <h2>Which file do you have?</h2>
+  <ul class="steps">
+    <li><strong>An <code>.MP4</code> that has a size:</strong> repair it with the steps below.</li>
+    <li><strong>An <code>.RSV</code> file:</strong> this is an unfinished recording. FootageFix cannot repair it yet, because we have no real sample. Keep the file and the card. <a href="../samples-needed/">Please offer it as a sample</a>.</li>
+    <li><strong>An <code>.MXF</code> file:</strong> not supported yet.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Repair the file with FootageFix</h2>
+  <ol class="steps">
+    <li><strong>Get one healthy clip.</strong> Use a clip that plays, from the same Sony camera, with the same resolution, frame rate and codec. If you have none, record 10 to 20 seconds with the same settings on a different card.</li>
+    <li><strong>Drop the broken file into FootageFix.</strong> It says what is wrong, and asks for the healthy clip if it needs one.</li>
+    <li><strong>Press Repair, then watch the result.</strong> FootageFix writes a new file and lists anything that was lost. The original file is not changed.</li>
+  </ol>
+  <p>For Sony, always give FootageFix a healthy clip. The built-in settings do not cover every Sony recording mode.</p>
+  <div class="cta">
+    <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
+    <p id="dl-note" class="note">Free and open source, for Mac and Windows. Nothing is uploaded. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md">User guide</a>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>What you can expect</h2>
+  <p>We damaged 18 healthy Sony clips on purpose. All video frames came back in 33 % of cases without a healthy clip and in 67 % with one. So a repair is worth a try, but it can fail. We have not yet had a real broken Sony file to test. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/testing/cutoff-results.md">See the test</a>.</p>
+</section>
+
+<section>
+  <h2>What cannot be recovered</h2>
+  <ul class="steps">
+    <li>Anything the camera had not written to the card when it stopped. That is usually the last moment of the recording.</li>
+    <li>A file of 0 bytes. See <a href="../0-byte-video-file/">what to do with 0-byte files</a>.</li>
+  </ul>
+  <p>If the repair fails, <a href="https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml">offer the file as a sample</a>. The form is public, so describe the file there and do not attach it. We then agree a private way to send it.</p>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics. The download button asks GitHub&#39;s public API for the newest release.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>
