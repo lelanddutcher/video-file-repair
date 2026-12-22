@@ -343,6 +343,31 @@ fn nothing_is_sent_without_a_log() {
     );
 }
 
+/// A link in the input folder can lead to a file in an open folder, which the check of the
+/// folder's permissions does not see. Links are left out.
+#[cfg(unix)]
+#[test]
+fn links_in_the_input_folder_are_left_out() {
+    let Some(s) = small() else { return };
+    let elsewhere = s.tmp.path().join("elsewhere.mp4");
+    std::fs::copy(s.input.join("SECRET_Healthy.MP4"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, s.input.join("linked.MP4")).unwrap();
+    let mut c = Client::new(s.start());
+    assert_eq!(c.wait_until_read()["files"], 2);
+}
+
+/// The output folder is new: nobody else may look at the results in it.
+#[cfg(unix)]
+#[test]
+fn a_new_output_folder_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(s) = small() else { return };
+    let c = Client::new(s.start());
+    let mode = std::fs::metadata(&s.out).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    c.end();
+}
+
 /// Only tools: no resources, prompts, logging, completion or requests from the server.
 #[test]
 fn the_protocol_offers_only_tools() {
