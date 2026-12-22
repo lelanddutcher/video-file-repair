@@ -66,8 +66,9 @@ Not used, on purpose:
   `tests/common/mod.rs` (a folder, so Cargo does not treat it as its own test).
 - Tests that need real media are gated on environment variables and return early when unset,
   so `cargo test` stays fast and green everywhere:
-  - `FOOTAGEFIX_REF=<healthy clip>`: compares our `stss`/`ctts`/edit shift with the camera's tables.
-  - `FOOTAGEFIX_CORPUS=<folder>`: repairs every `.DAT` with references from the same folder.
+  - `FOOTAGEFIX_SCAN_GENERAL=<folder>`: scans the damaged copies of the general corpus.
+  - The Canon corpus tests moved with the shared engine (`crates/canon-dat/tests/` in
+    `dat-file-repair`; `DATFIX_CORPUS`, `DATFIX_REF`).
 - Run media tests with `--release`. Debug builds are 10–50× slower at byte crunching.
 - Use `-- --nocapture` to see `eprintln!` progress from tests.
 - `cargo test --release` builds the test binaries but **does not rebuild the CLI binary**. Run
@@ -341,19 +342,20 @@ or the local `cargo clippy` will not match CI.
 
 ## Hardening: fuzzing, failing cards, drives
 
-Notes from making the engine survive hostile input and hostile environments.
+Notes from making the engine survive hostile input and hostile environments. The fuzz crate and
+`fuzz_smoke.rs` are now with the shared engine, in `crates/canon-dat/` of `dat-file-repair`.
 
 ### Fuzzing with cargo-fuzz
 
 - `cargo-fuzz` drives libFuzzer. It needs a nightly toolchain:
   `rustup toolchain install nightly --profile minimal` and `cargo install cargo-fuzz --locked`
   (about 2 minutes together). Stable builds never see it.
-- The fuzz crate lives in `crates/footagefix-core/fuzz/` with its own `[workspace]`, so the main
+- The fuzz crate lives in `crates/canon-dat/fuzz/` with its own `[workspace]`, so the main
   workspace ignores it. Its `.gitignore` keeps `corpus/`, `artifacts/`, `logs/` and `target/`
   out of git. Seeds cut from real media stay on the media disk, never in git.
 - Run one target: `cargo +nightly fuzz run repi_walk fuzz/corpus/repi_walk <seed dir> --
   -max_total_time=900 -max_len=4194304 -rss_limit_mb=3072 -malloc_limit_mb=2048 -timeout=20`
-  from `crates/footagefix-core`. `-malloc_limit_mb` turns a huge allocation into a reported crash
+  from `crates/canon-dat`. `-malloc_limit_mb` turns a huge allocation into a reported crash
   instead of a slow swap; `-timeout` turns a hang into one.
 - Reproduce a crash: `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/crash-<hash>`.
 - Fuzz builds keep debug assertions, so integer overflow panics. Release builds wrap

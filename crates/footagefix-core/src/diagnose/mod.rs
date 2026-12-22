@@ -444,6 +444,7 @@ pub fn diagnose(path: &Path) -> Result<Diagnosis> {
 
 /// [`diagnose`] with options.
 pub fn diagnose_with(path: &Path, opts: &DiagnoseOptions) -> Result<Diagnosis> {
+    crate::init();
     let open_err = |e| Error::io(format!("cannot open {}", path.display()), e);
     if crate::carve::source::is_device_path(path) {
         let src = crate::carve::ImageSource::open(path).map_err(open_err)?;
@@ -477,6 +478,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     src: &R,
     opts: &DiagnoseOptions,
 ) -> Result<Diagnosis> {
+    crate::init();
     let started = Instant::now();
     let len = src.size();
     let io = |e| Error::io(format!("cannot read {}", path.display()), e);
@@ -1033,8 +1035,12 @@ fn video_and_audio<R: ReadAt + ?Sized>(src: &R, d: &mut Diagnosis, head: &[u8]) 
                     _ => "unknown".into(),
                 },
                 // A rate guessed from the group size is not stated as a fact (issue #7 in
-                // DATfix: 12 frames per group can be 23.976p, 24p or 25p).
-                fps: lay.frame_rate.filter(|_| lay.rate_known()).map(|r| r.fps()),
+                // DATfix: 12 frames per group can be 23.976p, 24p or 25p), nor is a rate that
+                // a short AAC recording leaves open (29.97p or 30p). `recording` says both.
+                fps: lay
+                    .frame_rate
+                    .filter(|_| lay.rate_known() && lay.frame_rate_twin.is_none())
+                    .map(|r| r.fps()),
                 in_band_parameter_sets: Some(false),
                 nal_length_size: Some(4),
                 ..Default::default()

@@ -20,7 +20,9 @@ We use samples only to test FootageFix. We never commit media to the repository.
 
 ### Layout
 
-- `crates/footagefix-core`: the repair engine (Rust library).
+- `crates/footagefix-core`: the repair engine (Rust library). The Canon `.DAT` engine and the MP4
+  code inside it come from the crate `canon-dat`, shared with DATfix. Change them in
+  [dat-file-repair](https://github.com/lelanddutcher/dat-file-repair); see `docs/design/pipeline.md`, section 2.
 - `crates/footagefix`: the `footagefix` command-line tool.
 - `app/`: the desktop app (Tauri). `app/src-tauri` is the Rust back-end, `app/ui` the Rust
   interface (Leptos, compiled to WebAssembly by Trunk), `app/protocol` the types both share.
@@ -45,8 +47,9 @@ cd app && npm ci && npx tauri build
 `scripts/check-local.sh` runs the first three and the interface checks and build; maintainers run it
 (with `--windows`) before a merge. There are no GitHub-hosted CI runs (`docs/dev/releasing.md`).
 
-Tests on real recordings are skipped unless you set `FOOTAGEFIX_CORPUS` to a folder of `.DAT` files
-and their reference clips. See the comment at the top of `crates/footagefix-core/tests/corpus.rs`.
+Tests on real recordings are skipped unless their environment variable is set. See the comment at
+the top of each file in `crates/footagefix-core/tests/`. The Canon corpus test is in the shared
+engine's repository (`crates/canon-dat/tests/corpus.rs`, `DATFIX_CORPUS`).
 
 ### Rules
 
