@@ -574,7 +574,7 @@ impl Job {
             }
             self.repair_q.push_back(id);
             self.run.total += 1;
-            self.run.total_bytes += size;
+            self.run.total_bytes = self.run.total_bytes.saturating_add(size);
         }
         if !ids.is_empty() {
             self.ran = true;
@@ -609,7 +609,7 @@ impl Job {
         let size = self.files.get(&id).map_or(0, |f| f.row.size);
         if counted {
             self.run.done += 1;
-            self.run.done_bytes += size;
+            self.run.done_bytes = self.run.done_bytes.saturating_add(size);
         } else {
             self.run.total = self.run.total.saturating_sub(1);
             self.run.total_bytes = self.run.total_bytes.saturating_sub(size);

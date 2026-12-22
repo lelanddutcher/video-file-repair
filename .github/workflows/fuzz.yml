@@ -1,0 +1,91 @@
+# Fuzzing: throws damaged input at the parsers until something breaks. Guide: docs/testing/fuzzing.md.
+#
+#   - A pull request that changes the engine: one minute for each target, side by side.
+#   - Every night: 20 minutes for each target, going on from the inputs of the night before.
+#
+# Every input grows from synthetic clips that ffmpeg makes here (fuzz/seeds.py). No recording is
+# on GitHub. A failed run keeps the input that failed as the artifact `fuzz-failures`.
+name: fuzz
+
+on:
+  pull_request:
+    paths:
+      - "crates/footagefix-core/**"
+      - "app/protocol/**"
+      - Cargo.toml # moves the canon-dat pin
+      - "scripts/fuzz.sh"
+      - "scripts/damage.py"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each target
+        default: "1200"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned, like everything that runs here. Raise them on purpose.
+  FUZZ_TOOLCHAIN: nightly-2026-12-10
+  CARGO_FUZZ_VERSION: 0.13.2
+  CARGO_FUZZ_SHA256: b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
+  SECONDS_EACH: ${{ inputs.seconds || (github.event_name == 'pull_request' && '60' || '1200') }}
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.FUZZ_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/footagefix-core/fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-fuzz
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cargo-fuzz.tar.gz" \
+            "https://github.com/rust-fuzz/cargo-fuzz/releases/download/$CARGO_FUZZ_VERSION/cargo-fuzz-$CARGO_FUZZ_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$CARGO_FUZZ_SHA256  $RUNNER_TEMP/cargo-fuzz.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/cargo-fuzz.tar.gz" -C "$HOME/.cargo/bin" cargo-fuzz
+      - name: Install ffmpeg
+        run: |
+          for attempt in 1 2 3 4; do
+            sudo timeout 90 apt-get update -q &&
+              sudo timeout 120 apt-get install -y -q --no-install-recommends --download-only ffmpeg && break
+            [ "$attempt" -lt 4 ] || { echo "::error::could not download ffmpeg"; exit 1; }
+          done
+          sudo apt-get install -y -q --no-install-recommends ffmpeg
+      # Inputs found by earlier nights, all grown from synthetic clips.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/footagefix-core/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Fuzz
+        run: scripts/fuzz.sh "$SECONDS_EACH"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && !cancelled()
+        with:
+          path: crates/footagefix-core/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: |
+            crates/footagefix-core/fuzz/artifacts
+            crates/footagefix-core/fuzz/logs
+          if-no-files-found: ignore
