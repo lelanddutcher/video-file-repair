@@ -44,8 +44,8 @@ cd app/ui && trunk build --release       # the interface, into app/dist
 cd app && npm ci && npx tauri build
 ```
 
-`scripts/check-local.sh` runs the first three and the interface checks and build; maintainers run it
-(with `--windows`) before a merge. There are no GitHub-hosted CI runs (`docs/dev/releasing.md`).
+GitHub runs these checks on every pull request, on macOS, Windows and Linux. A pull request merges
+only when they pass. `scripts/check-local.sh` runs the same checks on your own machine.
 
 Tests on real recordings are skipped unless their environment variable is set. See the comment at
 the top of each file in `crates/footagefix-core/tests/`. The Canon corpus test is in the shared

@@ -75,7 +75,7 @@ mod engine {
                 0xf1ac => "flac",
                 0x704f => "opus",
                 0x6c61 => "alac",
-                0x0161 | 0x0162 | 0x0163 => "wma",
+                0x0161..=0x0163 => "wma",
                 n => return format!("{n:#x}"),
             }
             .into();

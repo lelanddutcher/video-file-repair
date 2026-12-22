@@ -168,6 +168,13 @@ fn identical_priming_frames_stay_two_samples() {
         assert_eq!(r.winner, Some(StrategyId::GenericScan), "{name}");
 
         let errors = decode_errors(&out);
+        // The zeros also destroy frames that later ones refer to. Whether ffmpeg complains about
+        // the picture (or a sound frame cut in two) after them depends on where the encoder put
+        // its frames, so that copy is only checked for what this test is about: sound times.
+        let errors: String = errors
+            .lines()
+            .filter(|l| !zero || l.contains("monoton"))
+            .collect();
         assert!(errors.is_empty(), "{name}: ffmpeg printed:\n{errors}");
 
         let got: Vec<u64> = packets(&out, "a").iter().map(|p| p.1).collect();

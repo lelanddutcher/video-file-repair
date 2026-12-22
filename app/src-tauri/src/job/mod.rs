@@ -522,13 +522,19 @@ impl Job {
 
     /// Puts files in the repair queue, in list order, and starts a run if none is going.
     fn enqueue(&mut self, ids: &[FileId]) -> usize {
+        // While files repair as they are found, the queue empties and fills again many times
+        // during the scan: that is one run, so its counts keep growing.
+        let same_run = self.auto_repair && self.scan_busy;
+        self.enqueue_in(ids, same_run)
+    }
+
+    /// [`Job::enqueue`]; with `same_run`, an empty queue does not start the counts again.
+    fn enqueue_in(&mut self, ids: &[FileId], same_run: bool) -> usize {
         let idle = !self
             .files
             .values()
             .any(|f| matches!(f.row.status, Status::Waiting | Status::Repairing));
-        // While files repair as they are found, the queue empties and fills again many times
-        // during the scan: that is one run, so its counts keep growing.
-        if idle && !(self.auto_repair && self.scan_busy) {
+        if idle && !same_run {
             self.run = Run::default();
         }
         // A file already in the queue or in work is never queued twice.
@@ -643,7 +649,9 @@ impl Job {
             })
             .map(|(id, _)| *id)
             .collect();
-        self.enqueue(&ids)
+        // The last files settle when the scan has just ended. They belong to the same run, even
+        // when every earlier repair is done already.
+        self.enqueue_in(&ids, true)
     }
 
     /// True when a Ready file's diagnosis is final, so it may repair while the scan goes on.

@@ -339,6 +339,8 @@ impl Mode {
 }
 
 /// The helper's loop: one [`Ask`] line in, one [`Report`] line out.
+// Only macOS and Windows have a player to ask; elsewhere the helper answers "unavailable".
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(unused_variables))]
 fn serve(mode: Mode) {
     use std::io::{BufRead, Write};
     #[cfg(target_os = "macos")]
