@@ -170,6 +170,7 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
     if count as u64 > MAX_EXPANDED_SAMPLES {
         return Err("stsz describes implausibly many samples".into());
     }
+    tables::check_fixed_count(fixed, count, file_size)?;
     if fixed > 0 {
         sizes = vec![fixed; count as usize];
     } else if sizes.len() < count as usize {
@@ -202,7 +203,7 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
     };
     let stsc = tables::parse_stsc(payload(stbl, b"stsc")?)?;
     let composition = match stbl.child(b"ctts").and_then(Atom::payload) {
-        Some(p) => tables::parse_ctts(p)?,
+        Some(p) => tables::parse_ctts_first(p, n)?,
         None => Vec::new(),
     };
 
@@ -210,12 +211,11 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
     let mut chunk_of = Vec::with_capacity(n);
     let mut chunks = Vec::with_capacity(chunk_offsets.len());
     let mut sample = 0usize;
+    let mut entries = tables::ChunkEntries::new(&stsc);
     for (ci, &chunk_off) in chunk_offsets.iter().enumerate() {
         let chunk_no = ci as u32 + 1;
-        let entry = stsc
-            .iter()
-            .rev()
-            .find(|e| e.0 <= chunk_no)
+        let entry = entries
+            .of(chunk_no)
             .ok_or("stsc does not cover the first chunk")?;
         chunks.push((chunk_off, entry.2));
         let mut off = chunk_off;
