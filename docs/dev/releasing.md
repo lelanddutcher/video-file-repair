@@ -8,7 +8,8 @@ release files are built.
 - **GitHub Actions** is GitHub's service that runs jobs on GitHub's own computers ("hosted
   runners"). The jobs are described by files called workflows, in `.github/workflows/`:
   - `ci` runs the checks on every pull request and on `main`.
-  - `release` builds the Windows release files for a version tag. It publishes nothing.
+  - `release` builds the release files for a version tag, the Mac app without a signature. It
+    publishes nothing.
   - `ffmpeg` builds the bundled ffmpeg. `release` calls it, and it runs when its recipe changes.
 - From 2026-11-30 to 2026-12-22 all builds ran on local machines, because the repository was
   private and hosted minutes cost money. The repository is now public, so the maintainer
@@ -22,10 +23,11 @@ release files are built.
 
 | Machine | Builds | How it is reached |
 |---|---|---|
-| A Mac (the maintainer's build Mac) | The macOS app (`.dmg`), the macOS CLI archives, and the ffmpeg sidecars for macOS and Windows | The scripts run here |
-| A Windows build host (Windows 10 or 11, x64) | The Windows setup `.exe`, the `.msi` and the Windows CLI zip | ssh from the Mac |
+| The maintainer's Mac | Signs, notarizes and packs the macOS app (`.dmg`). It can also build every macOS file and the ffmpeg sidecars itself | The scripts run here |
+| GitHub (the `release` workflow) | The Windows setup `.exe`, `.msi` and CLI zip, with an install test; the unsigned macOS app; the macOS CLI archives | A pushed `v*` tag, or `gh workflow run release.yml` |
+| Optional: a Windows build host (Windows 10 or 11, x64) | The same Windows files, without GitHub | ssh from the Mac |
 
-The Windows host is named by environment variables. Nothing in the repository names a host.
+The optional Windows host is named by environment variables. Nothing in the repository names a host.
 
 | Variable | Meaning |
 |---|---|
@@ -133,7 +135,8 @@ Logs, timings and the release notes go to `dist/<version>.logs/`.
 1. **Preflight.** The working tree must be clean. The versions in `Cargo.toml`
    (`[workspace.package]`, used by the `footagefix`, `footagefix-core` and `footagefix-app`
    crates) and `app/package.json` must agree. With `--version <v>`, they must also equal `<v>`.
-   The Windows host must answer over ssh.
+   The Windows host must answer over ssh, or with `--from-github` the `release` workflow
+   must have a run for this commit.
 2. **ffmpeg sidecars.** The app ships `ffmpeg` and `ffprobe` as Tauri sidecars. The script
    builds them with `scripts/build-ffmpeg.sh`: the macOS universal pair natively, the Windows
    pair by cross-compiling with mingw-w64 on the Mac. It caches them by the SHA-256 of
@@ -161,7 +164,7 @@ Logs, timings and the release notes go to `dist/<version>.logs/`.
 6. **ffmpeg source.** `scripts/build-ffmpeg.sh sources` copies the checked source tarballs and
    the script into the release folder.
 7. **Release notes and `SHA256SUMS.txt`.** The notes are `.github/workflows/release-notes.md`
-   with the README's "Supported formats" table. Every expected file must exist and be non-empty
+   with the text of `docs/release-notes/<v>.md`. Every expected file must exist and be non-empty
    before the checksums are written and verified.
 8. **Optional draft release** (`--draft-release`). `gh release create v<v> --draft
    --verify-tag` uploads the files. This uses the GitHub API only, no runners.
@@ -174,6 +177,7 @@ At the end it prints a time for each part.
 |---|---|
 | `--dev` | A dry run. The files are named `0.0.0-dev+<short sha>`. The binaries keep the `Cargo.toml` version (WiX refuses a non-numeric pre-release in an MSI version). |
 | `--version <v>` | Fail unless the app and crates are at `<v>`. |
+| `--from-github` | The usual way. Take the Windows files, the unsigned Mac app and the Mac CLI from the `release` workflow run for this commit. The script waits for the run and stops unless every job passed, the install test included. It then signs, notarizes and packs the Mac app here. Nothing is compiled on the Mac. Needs `--sign`. |
 | `--skip-windows` | Build only the macOS files. No `SHA256SUMS.txt` is written, because the set is incomplete. |
 | `--sign` | Sign and notarize the macOS app with `scripts/release-macos.sh`. It needs `APPLE_SIGNING_IDENTITY`, `FOOTAGEFIX_NOTARY_PROFILE` and the maintainer's login keychain, so run it from a GUI-session shell. |
 | `--draft-release` | Create a draft GitHub Release and upload the files. The tag `v<v>` must exist on GitHub and point at `HEAD`. |
@@ -181,19 +185,20 @@ At the end it prints a time for each part.
 
 ### To cut a release
 
-1. Set `version` in `[workspace.package]` (`Cargo.toml`) and in `app/package.json`. Run
+1. Write `docs/release-notes/<v>.md`: what changed and the known problems, for people who do not
+   program. Set `version` in `[workspace.package]` (`Cargo.toml`) and in `app/package.json`. Run
    `cargo build` so `Cargo.lock` follows. Merge to `main`.
-2. Run `scripts/check-local.sh --windows` on `main`.
-3. Tag and push the tag: `git tag v<v> && git push origin v<v>`.
+2. Check that the `ci` workflow passed on that `main` commit.
+3. Tag and push the tag: `git tag v<v> && git push origin v<v>`. The tag starts the `release`
+   workflow, which builds the files and tests the Windows installers.
 4. Build, sign and publish a draft:
 
    ```sh
-   export FOOTAGEFIX_WIN_HOST=<ssh alias of the Windows host>
    export APPLE_SIGNING_IDENTITY="Developer ID Application: …" FOOTAGEFIX_NOTARY_PROFILE=<profile>
-   scripts/release-local.sh --version <v> --sign --draft-release
+   scripts/release-local.sh --version <v> --from-github --sign --draft-release
    ```
 
-5. Check the files (next section). Open the draft release on GitHub, edit "Changes", publish.
+5. Check the files (next section). Read the draft release on GitHub, then publish it.
 6. Commit `docs/appcast.xml` and `docs/appcast-windows.xml` (written in step 4) to `main`, so
    installed copies see the new version ("Updates", below).
 
@@ -208,7 +213,9 @@ The script checks file contents. Before you publish, also check that the app run
 
 - macOS: open the `.dmg`, start the app, and repair a small sample. The steps for a repair
   with only the bundled ffmpeg are in `docs/dev/ffmpeg-bundling.md`, "Verifying".
-- Windows: install the setup `.exe` silently on the Windows host, run the bundled ffmpeg, and
+- Windows: `scripts/windows-smoke.ps1` does this in the `release` workflow. It installs the setup
+  `.exe` and the `.msi` on a clean machine, starts the app, repairs a test clip with only the
+  bundled ffmpeg, checks the result and uninstalls. By hand: install the setup `.exe` silently on the Windows host, run the bundled ffmpeg, and
   repair a small sample with the CLI, using only the bundled ffmpeg:
 
   ```powershell
@@ -300,7 +307,11 @@ sets the version of a test build.
    `open -n FootageFix.app --args -SUFeedURL http://127.0.0.1:8765/appcast.xml`. The argument
    replaces the feed for that run only. Sparkle offers the update; choose **Install Update**,
    then **Install and Relaunch**.
-4. Windows: `windows-build.ps1 -ExtraConfig <version file>` builds a test installer. The
+4. Windows: run the `update-test` workflow. It installs a published version and lets it update
+   itself. Before a release, give it the `release` run id and the signature that
+   `release-local.sh` printed; after a release, leave them empty to test the live feed:
+   `gh workflow run update-test.yml -f from=<old> -f to=<new> [-f run_id=<id> -f signature=<sig>]`.
+   By hand on a Windows PC: `windows-build.ps1 -ExtraConfig <version file>` builds a test installer. The
    environment variable `FOOTAGEFIX_UPDATE_FEED` replaces the Windows feed, and
    `FOOTAGEFIX_DEV_UPDATE=install` makes the app check at start and install without asking.
    Start the app from an interactive scheduled task: an ssh session has no desktop.
