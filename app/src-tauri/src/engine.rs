@@ -868,9 +868,10 @@ fn describe(dat: &Path, r: &InspectReport) -> DatSummary {
         contents: parts.join(", "),
         estimated_seconds: r.estimated_seconds,
         // A rate guessed from the group size alone is not shown: 12 frames per group can be
-        // 23.98p, 24p or 25p.
+        // 23.98p, 24p or 25p. A short AAC recording can leave two rates open.
         frame_rate: match &r.layout {
             Some(l) if !l.rate_known() => None,
+            Some(l) if l.frame_rate_twin.is_some() => l.rate_text(),
             _ => r.estimated_fps.map(layout::fps_text),
         },
         video_frames: r.video_frames,
@@ -887,16 +888,23 @@ pub fn map_error(e: CoreError) -> AppError {
     }
     let m = e.user_message();
     let link = match m.kind {
-        "layout_not_supported" => Some(footagefix_core::error::LAYOUT_ISSUE_URL.to_string()),
-        "unsupported" => Some(footagefix_core::error::ISSUES_URL.to_string()),
+        "layout_not_supported" => Some(footagefix_core::HOST.layout_issue_url.to_string()),
+        "unsupported" => Some(footagefix_core::HOST.issues_url.to_string()),
         _ => None,
+    };
+    let next_step = match m.kind {
+        // The job list does this by itself; the engine's text asks the person to try again.
+        "drive_timeout" => {
+            "Wake or reconnect the drive. FootageFix reads the file again when it can.".into()
+        }
+        _ => m.next_step,
     };
     AppError {
         link,
         kind: m.kind,
         title: m.title,
         message: m.message,
-        next_step: m.next_step,
+        next_step,
         reasons: m.reasons,
         details: e.to_string(),
     }
@@ -976,6 +984,7 @@ mod tests {
 
     #[test]
     fn empty_dat_explains_card_recovery() {
+        footagefix_core::init();
         let dir = tempfile::tempdir().unwrap();
         let dat = dir.path().join("EMPTY.DAT");
         std::fs::write(&dat, b"").unwrap();
@@ -1006,6 +1015,7 @@ mod tests {
 
     #[test]
     fn output_cannot_be_the_input() {
+        footagefix_core::init();
         let dir = tempfile::tempdir().unwrap();
         let dat = dir.path().join("A.DAT");
         std::fs::write(&dat, b"x").unwrap();
