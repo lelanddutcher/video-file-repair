@@ -1,6 +1,6 @@
 #!/bin/bash
-# The checks a pull request must pass, run on local machines. It replaces the old GitHub `rust`
-# workflow; see docs/dev/releasing.md.
+# The checks a pull request must pass, run on a local machine. GitHub runs the same checks on
+# every pull request (.github/workflows/ci.yml); see docs/dev/releasing.md.
 #
 # Usage: scripts/check-local.sh [--windows]
 #

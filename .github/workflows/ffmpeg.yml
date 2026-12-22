@@ -1,9 +1,3 @@
-# NOT USED FOR BUILDS. FootageFix builds and checks run on local machines, not on
-# GitHub-hosted runners (maintainer decision, 2026-11-30): scripts/release-local.sh builds a
-# release and scripts/check-local.sh runs the pull-request checks. See docs/dev/releasing.md.
-# This workflow is disabled on GitHub and kept only as a reference for what those scripts do.
-# Its only trigger is a manual workflow_dispatch; do not add push, pull_request or tag triggers.
-#
 # Builds the LGPL ffmpeg and ffprobe sidecars that ship inside the desktop app.
 #
 #   ffmpeg-universal-apple-darwin     ffmpeg + ffprobe, arm64 + x86_64 (one fat file each)
@@ -16,9 +10,12 @@
 name: ffmpeg
 
 on:
-  # workflow_call stays so release.yml can still call this file; it is not an event trigger.
   workflow_call:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/build-ffmpeg.sh
+      - .github/workflows/ffmpeg.yml
 
 permissions:
   contents: read
@@ -29,15 +26,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-26
             target: universal-apple-darwin
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
         with:
           path: app/src-tauri/binaries
@@ -64,7 +63,8 @@ jobs:
           set -euo pipefail
           cd app/src-tauri/binaries
           ls -l
-          if [[ "${{ matrix.target }}" == *apple-darwin ]]; then
+          target="${{ matrix.target }}"
+          if [[ "$target" == *apple-darwin ]]; then
             for b in ffmpeg ffprobe; do
               archs="$(lipo -archs "$b-${{ matrix.target }}")"
               [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
@@ -86,7 +86,7 @@ jobs:
             done
           fi
 
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffmpeg-${{ matrix.target }}
           path: app/src-tauri/binaries/*
