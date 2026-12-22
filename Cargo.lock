@@ -1124,6 +1124,7 @@ name = "footagefix"
 version = "0.1.1"
 dependencies = [
  "clap",
+ "footagefix-agent",
  "footagefix-core",
  "serde",
  "serde_json",
@@ -1136,6 +1137,7 @@ version = "0.1.1"
 dependencies = [
  "footagefix-core",
  "getrandom 0.3.4",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
