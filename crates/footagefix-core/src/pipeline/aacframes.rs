@@ -132,6 +132,16 @@ fn scratch_path() -> PathBuf {
     std::env::temp_dir().join(format!("footagefix-aac-{}-{n}.aac", std::process::id()))
 }
 
+/// A new file that only this user can read: it holds the recording's sound. Fails when something
+/// is there already, also a link that another user put there.
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)
+}
+
 /// How many frames ffmpeg decodes from each of `n` packets; `packet(i)` reads packet `i`.
 /// The ADTS copy is written to a scratch file as it is read. `None` when a packet cannot be
 /// read or is too large for ADTS, or ffprobe fails.
@@ -143,7 +153,7 @@ fn decode_counts(
 ) -> Option<Vec<u32>> {
     let path = scratch_path();
     let mut write = |starts: &mut Vec<u64>| -> Option<()> {
-        let mut f = std::io::BufWriter::new(std::fs::File::create(&path).ok()?);
+        let mut f = std::io::BufWriter::new(create_private(&path).ok()?);
         let mut at = 0u64;
         for i in 0..n {
             let p = packet(i)?;

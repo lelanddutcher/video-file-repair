@@ -115,7 +115,8 @@ impl Broker {
         let lock = lock(&folder.join("lock"))?;
         let limit = config.attempts.map(|n| n.clamp(1, MAX_ATTEMPTS));
         let mut s = Session::open(&out, roots, config.level, limit)?;
-        let links = Links::make(&mut s);
+        let links = Links::make(&mut s)
+            .map_err(|e| OpenError::Io("cannot make a private temporary folder", e))?;
         let io = |e| OpenError::Io("cannot save the session", e);
         s.save().map_err(io)?;
         let audit = Audit::open(s.folder()).map_err(|e| OpenError::Io("cannot open the log", e))?;
@@ -243,10 +244,11 @@ impl Broker {
             let Some(f) = s.files.get(id) else { return };
             (s.path_of(f), f.size, s.level)
         };
-        let path = self.0.links.input(id, &real);
+        let path = self.0.links.input(id, &real).ok();
         let healthy = self.settings_folder();
         let d = catch_unwind(AssertUnwindSafe(|| {
-            pipeline::diagnose_and_plan_with(&path, Some(healthy), &DiagnoseOptions::default()).ok()
+            pipeline::diagnose_and_plan_with(&path?, Some(healthy), &DiagnoseOptions::default())
+                .ok()
         }))
         .unwrap_or(None);
         let val = match &d {
@@ -366,15 +368,21 @@ impl Broker {
             let _ = s.save();
             (file, request, real, s.attempt_path(&id), s.level, clip)
         };
+        let Ok(input) = self.0.links.input(&file, &real) else {
+            return skip;
+        };
         let reference = match (request.settings, clip) {
-            (Settings::Clip, Some((c, p))) => ReferenceSource::File(self.0.links.input(&c, &p)),
+            (Settings::Clip, Some((c, p))) => match self.0.links.input(&c, &p) {
+                Ok(p) => ReferenceSource::File(p),
+                Err(_) => return skip,
+            },
             (Settings::Clip, None) => return skip,
             (Settings::BuiltIn, _) => ReferenceSource::Builtin,
             (Settings::Auto, _) => self.settings_folder(),
         };
         let output = self.0.links.attempt(&id, &out);
         let done = attempt::run(&attempt::Attempt {
-            input: &self.0.links.input(&file, &real),
+            input: &input,
             output: &output,
             reference,
             request: &request,
@@ -419,7 +427,8 @@ impl Broker {
                 return Ok(m.clone());
             }
             f.facts.as_ref().ok_or(Refusal::NotReadYet)?;
-            (self.0.links.input(id, &s.path_of(f)), s.level)
+            let path = self.0.links.input(id, &s.path_of(f));
+            (path.map_err(|_| Refusal::CannotRead)?, s.level)
         };
         let val = catch_unwind(AssertUnwindSafe(|| {
             let opts = DiagnoseOptions {
@@ -470,9 +479,10 @@ impl Broker {
                         .filter(|(_, x)| seen.insert(x.group.clone())),
                 )
                 .take(schema::MAX_CLIPS)
-                .map(|(i, x)| (i.clone(), self.0.links.input(i, &s.path_of(x))))
+                .filter_map(|(i, x)| Some((i.clone(), self.0.links.input(i, &s.path_of(x)).ok()?)))
                 .collect();
-            (self.0.links.input(id, &s.path_of(f)), s.level, tests)
+            let path = self.0.links.input(id, &s.path_of(f));
+            (path.map_err(|_| Refusal::CannotRead)?, s.level, tests)
         };
         let fits = catch_unwind(AssertUnwindSafe(|| fits(&path, &tests))).unwrap_or_default();
         let mut rows: Vec<(Id, &'static str, Option<f64>)> = tests

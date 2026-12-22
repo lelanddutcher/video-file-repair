@@ -45,6 +45,8 @@ pub mod wire;
 
 pub use broker::{Broker, Config, MAX_ATTEMPTS, Named, names_of};
 pub use links::BASE_ENV;
+#[cfg(unix)]
+pub use links::private_temp;
 pub use precision::Level;
 pub use transport::{Address, News, Rules, Ticket, relay};
 
