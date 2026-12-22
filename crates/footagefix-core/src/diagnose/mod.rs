@@ -193,6 +193,9 @@ pub struct Mp4Facts {
     pub writer: Option<String>,
     /// What the data the index points to looks like (complete index only).
     pub data_check: Option<datacheck::DataCheck>,
+    /// Stretches of video, `[from, to]` in seconds, whose fragment header is gone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lost_fragments: Vec<[f64; 2]>,
 }
 
 /// What the Canon recovery index shows (sampled, not walked to the end).
@@ -640,12 +643,16 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         let mut facts = facts;
         if opts.data_check && facts.moov == MoovState::Present {
             // The samples of a fragmented file are listed in its fragments.
-            let whole = moov
+            let whole = moov.as_ref().filter(|_| facts.fragmented).and_then(|m| {
+                use crate::mp4::flatten;
+                let boxes = flatten::all_boxes(src).ok()?;
+                flatten::flatten(src, m, &boxes).ok()
+            });
+            facts.lost_fragments = whole
                 .as_ref()
-                .filter(|_| facts.fragmented)
-                .and_then(|m| crate::mp4::flatten::flatten(src, m, &boxes).ok());
+                .map_or_else(Vec::new, |w| w.lost.iter().map(|&(a, b)| [a, b]).collect());
             let index = if facts.fragmented {
-                whole.as_ref()
+                whole.as_ref().map(|w| &w.moov)
             } else {
                 moov.as_ref()
             };
@@ -1423,7 +1430,7 @@ pub fn play_through(d: &mut Diagnosis, cancel: Option<&std::sync::atomic::Atomic
                     out.damaged.len(),
                     secs(*a)
                 ),
-                None => "inside it".into(),
+                None => "in places".into(),
             };
             d.verdict = Verdict {
                 kind: VerdictKind::DamagedData,
@@ -1902,6 +1909,18 @@ fn verdict(d: &Diagnosis) -> Verdict {
             }
             if let Some(c) = m.data_check.as_ref().filter(|c| c.is_damaged()) {
                 return v(K::DamagedData, damaged_data_message(&what, c));
+            }
+            if let Some(first) = m.lost_fragments.first() {
+                let seconds: f64 = m.lost_fragments.iter().map(|l| l[1] - l[0]).sum();
+                return v(
+                    K::DamagedData,
+                    format!(
+                        "This {what} has a hole at {}: about {} of video is damaged. Players stop \
+                         there. FootageFix can write a copy that goes on after it.",
+                        secs(first[0]),
+                        secs(seconds)
+                    ),
+                );
             }
             if d.decode.first_frame_decodes == Some(false) {
                 let e = d.decode.decode_error.clone().unwrap_or_default();

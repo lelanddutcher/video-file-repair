@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use crate::read_at::ReadAt;
 
-use super::atom::{Atom, TopBox};
+use super::atom::{Atom, TopBox, scan_top_level};
 use super::fragment;
 use super::remux;
 use super::tables::{self, MAX_EXPANDED_SAMPLES, TimedHeader};
@@ -36,12 +36,115 @@ struct Samples {
     /// Decode time after the last sample, and of the first one.
     time: u64,
     start: Option<u64>,
+    /// Pauses between two fragments, in ticks.
+    gaps: Vec<(u64, u64)>,
+}
+
+/// Bytes read at a time while looking for the next fragment, and how far past damage to look.
+const WINDOW: usize = 4 << 20;
+const MAX_SEARCH: u64 = 4 << 30;
+/// Holes stepped over, at most.
+const MAX_HOLES: usize = 256;
+/// A longer pause between two fragments is a lost one, in seconds.
+const MIN_LOST: f64 = 0.05;
+
+/// The top-level boxes of a fragmented file, also behind damage: when the chain of boxes breaks,
+/// it goes on at the next `moof`.
+pub fn all_boxes<R: ReadAt + ?Sized>(src: &R) -> std::io::Result<Vec<TopBox>> {
+    let mut boxes = scan_top_level(src)?;
+    let len = src.size();
+    for _ in 0..MAX_HOLES {
+        // The last box a writer of fragments knows; what follows is not a box.
+        while boxes.last().is_some_and(|b| {
+            !matches!(
+                &b.kind.0,
+                b"ftyp"
+                    | b"styp"
+                    | b"moov"
+                    | b"moof"
+                    | b"mdat"
+                    | b"sidx"
+                    | b"mfra"
+                    | b"free"
+                    | b"skip"
+                    | b"emsg"
+                    | b"prft"
+                    | b"uuid"
+                    | b"wide"
+            )
+        }) {
+            boxes.pop();
+        }
+        let from = boxes
+            .last()
+            .map_or(0, |b| b.offset.saturating_add(b.size.max(8)));
+        if from.saturating_add(16) > len {
+            break;
+        }
+        let Some(at) = next_moof(src, from, len)? else {
+            break;
+        };
+        // `scan_top_level` of the rest, moved to its place.
+        let rest = scan_top_level(&Tail { src, from: at })?;
+        boxes.extend(rest.into_iter().map(|b| TopBox {
+            offset: b.offset + at,
+            ..b
+        }));
+    }
+    Ok(boxes)
+}
+
+/// The part of a file from `from` on.
+struct Tail<'a, R: ?Sized> {
+    src: &'a R,
+    from: u64,
+}
+
+impl<R: ReadAt + ?Sized> ReadAt for Tail<'_, R> {
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        self.src.read_at(buf, self.from.saturating_add(offset))
+    }
+
+    fn size(&self) -> u64 {
+        self.src.size().saturating_sub(self.from)
+    }
+}
+
+/// Where the next `moof` starts: its size, its name and the `mfhd` it begins with.
+fn next_moof<R: ReadAt + ?Sized>(src: &R, from: u64, len: u64) -> std::io::Result<Option<u64>> {
+    let mut at = from;
+    while at + 16 <= len && at - from < MAX_SEARCH {
+        let n = (len - at).min(WINDOW as u64) as usize;
+        let b = src.read_vec(at, n)?;
+        let hit = b.windows(16).position(|w| {
+            &w[4..8] == b"moof"
+                && &w[12..16] == b"mfhd"
+                && w[8..12] == [0, 0, 0, 16]
+                && (24..=MAX_MOOF as u32).contains(&u32::from_be_bytes([w[0], w[1], w[2], w[3]]))
+        });
+        if let Some(i) = hit {
+            return Ok(Some(at + i as u64));
+        }
+        if at + n as u64 >= len {
+            break;
+        }
+        at += (n - 15) as u64;
+    }
+    Ok(None)
+}
+
+/// A fragmented file's index as an ordinary one.
+pub struct Flat {
+    pub moov: Atom,
+    /// Stretches of video no fragment covers, `(from, to)` in seconds: fragments whose header is
+    /// gone. The frame before one lasts until the next.
+    pub lost: Vec<(f64, f64)>,
 }
 
 /// The `moov` of a fragmented file with the samples of all its fragments. `boxes` are the
 /// file's top-level boxes. `Err` when the index lists samples of its own beside the fragments,
 /// or when the tracks do not start together.
-pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Result<Atom, String> {
+pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Result<Flat, String> {
     let mut found: HashMap<u32, Samples> = HashMap::new();
     let defaults = fragment::trex_defaults(moov);
     let flags = trex_flags(moov);
@@ -66,6 +169,9 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
                 let start = *t.start.get_or_insert(at);
                 // A pause between two fragments: the last sample lasts until the next one.
                 let gap = at.saturating_sub(start).saturating_sub(t.time);
+                if gap > 0 && !t.durations.is_empty() {
+                    t.gaps.push((t.time, t.time + gap));
+                }
                 if let Some(d) = t.durations.last_mut().filter(|_| gap > 0) {
                     let longer = (*d as u64 + gap).min(u32::MAX as u64) as u32;
                     t.time += (longer - *d) as u64;
@@ -118,6 +224,7 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
         .timescale()
         .max(1);
     let mut starts: Vec<f64> = Vec::new();
+    let mut lost = Vec::new();
     let mut out = Vec::new();
     for child in moov.children() {
         match &child.kind.0 {
@@ -129,6 +236,11 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
                     continue;
                 };
                 starts.push(t.start.unwrap_or(0) as f64 / timescale as f64);
+                if is_video(child) {
+                    let s = |t: u64| t as f64 / timescale as f64;
+                    let gaps = t.gaps.iter().map(|&(a, b)| (s(a), s(b)));
+                    lost.extend(gaps.filter(|(a, b)| b - a >= MIN_LOST));
+                }
                 out.push(with_samples(child, t, timescale, movie_ts)?);
             }
             _ => out.push(child.clone()),
@@ -141,7 +253,16 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
     if starts.is_empty() {
         return Err("no fragment lists a sample".into());
     }
-    Ok(Atom::container(b"moov", out))
+    Ok(Flat {
+        moov: Atom::container(b"moov", out),
+        lost,
+    })
+}
+
+fn is_video(trak: &Atom) -> bool {
+    trak.find(&[b"mdia", b"hdlr"])
+        .and_then(Atom::payload)
+        .is_some_and(|p| p.get(8..12) == Some(b"vide"))
 }
 
 fn id_and_timescale(trak: &Atom) -> Result<(u32, u32), String> {

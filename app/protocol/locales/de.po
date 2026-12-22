@@ -30,6 +30,9 @@ msgstr "29.97p oder 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p oder 60p"
 
+msgid "a fragment in the middle is gone; the ones after it are kept"
+msgstr "ein Fragment in der Mitte fehlt; die danach bleiben erhalten"
+
 msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
 msgstr "FFmpeg meldet trotzdem Fehler beim Dekodieren von Anfang oder Ende: Die Daten können beschädigt sein."
 
@@ -38,6 +41,9 @@ msgstr "FootageFix kann das Vorhandene in eine neue Datei schreiben."
 
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix kann sie nicht reparieren: {reason}."
+
+msgid "in places"
+msgstr "stellenweise"
 
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "Das Bild wurde nicht dekodiert, weil kein FFmpeg gefunden wurde oder es nicht verlangt war."
@@ -2115,6 +2121,9 @@ msgstr "{file} lässt sich noch nicht reparieren"
 msgid "This {file} is empty"
 msgstr "{file}: Die Datei ist leer"
 
+msgid "This {what} has a hole at {time}: about {time2} of video is damaged. Players stop there. FootageFix can write a copy that goes on after it."
+msgstr "Diese Datei ({what}) hat bei {time} ein Loch: Etwa {time2} Video sind beschädigt. Player bleiben dort stehen. FootageFix kann eine Kopie schreiben, die danach weitergeht."
+
 msgid "This {what} looks complete, but its pictures or sound are damaged {place} ({detail}). Players show broken pictures there, freeze or stop."
 msgstr "Diese Datei ({what}) sieht vollständig aus, aber Bild oder Ton sind {place} beschädigt ({detail}). Player zeigen dort kaputte Bilder, bleiben stehen oder brechen ab."
 
@@ -2318,6 +2327,9 @@ msgstr "{how}: keine Schäden"
 
 msgid "{h} h {m} min"
 msgstr "{h} Std. {m} Min."
+
+msgid "{length} of video from {time} to {time2} was damaged and was left out; the picture holds still there."
+msgstr "{length} Video von {time} bis {time2} waren beschädigt und wurden ausgelassen; das Bild steht dort still."
 
 msgid "{maker} camera"
 msgstr "{maker}-Kamera"

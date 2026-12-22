@@ -109,6 +109,22 @@ fn a_hole_in_a_fragmented_file_is_found_and_left_out() {
     );
     let frames = r.recovered.as_ref().unwrap().video_frames as usize;
     assert!((FRAMES - 25..FRAMES).contains(&frames), "{frames} frames");
+    // The header of a fragment is gone too: the ones behind it still come back.
+    let mut broken = b.clone();
+    broken[moofs[3] + (moofs[4] - moofs[3]) / 2..moofs[4] + 400].fill(0);
+    let (r, out) = repair(&broken, dir.path(), &clip, "mp4");
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    assert_eq!(decode_errors(&out), "");
+    let frames = r.recovered.as_ref().unwrap().video_frames as usize;
+    assert!(
+        (FRAMES - 50..=FRAMES - 25).contains(&frames),
+        "{frames} frames: {:?}",
+        r.lost
+    );
+    let held: f64 = (r.lost.iter().filter(|l| l.held))
+        .filter_map(|l| l.seconds)
+        .sum();
+    assert!((1.0..=2.1).contains(&held), "{:?}", r.lost);
     // A healthy one has nothing to repair.
     let (r, _) = repair(&b, dir.path(), &clip, "mp4");
     assert_eq!(r.result, FixResult::NothingToRepair, "{:?}", r.summary);
@@ -202,7 +218,9 @@ fn damage_between_the_first_and_last_seconds_is_not_healthy() {
 
 #[test]
 fn frame_lengths_nobody_knows_are_a_loss() {
+    use footagefix_core::pipeline::generic::FrameTiming;
     let dir = tempfile::tempdir().unwrap();
+    let timing_open = |r: &FixReport| r.lost.iter().any(|l| l.kind == LossKind::Timing);
     let uneven = [
         "-filter:v",
         "noise=alls=6:allf=t,select='not(between(mod(n,60),30,50))'",
@@ -211,24 +229,53 @@ fn frame_lengths_nobody_knows_are_a_loss() {
         "-c:a",
         "aac",
     ];
+    // Sound between the frames gives their times.
     let Some(clip) = make(dir.path(), "clip.mp4", 8, &uneven) else {
         return;
     };
-    let b = std::fs::read(&clip).unwrap();
-    let moov = find(&b, b"moov") - 4;
-    let (r, _) = repair(&b[..moov], dir.path(), &clip, "mp4");
+    let cut = |clip: &Path| {
+        let mut b = std::fs::read(clip).unwrap();
+        let moov = find(&b, b"moov") - 4;
+        b.truncate(moov);
+        b
+    };
+    let (r, out) = repair(&cut(&clip), dir.path(), &clip, "mp4");
     assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
-    assert!(
-        r.lost.iter().any(|l| l.kind == LossKind::Timing),
-        "{:?}",
-        r.lost
-    );
+    assert_eq!(r.frame_timing, Some(FrameTiming::Sound));
+    assert!(!timing_open(&r), "{:?}", r.lost);
+    let (was, now) = (frame_times(&clip), frame_times(&out));
+    assert_eq!(was.len(), now.len());
+    for (a, b) in was.iter().zip(&now) {
+        assert!((a - b).abs() < 0.1, "a picture at {b} belongs at {a}");
+    }
+    // A second of sound at a time, as phones write it, does not.
+    let chunky: Vec<&str> = uneven
+        .into_iter()
+        .chain(["-chunk_duration", "1000000"])
+        .collect();
+    let clip = make(dir.path(), "chunky.mp4", 8, &chunky).unwrap();
+    let (r, _) = repair(&cut(&clip), dir.path(), &clip, "mp4");
+    assert!(timing_open(&r), "{:?} {:?}", r.frame_timing, r.lost);
     // Even frames, and sound that agrees with the clip's rate: nothing is open.
     let clip = make(dir.path(), "even.mp4", 8, &["-c:a", "aac"]).unwrap();
-    let b = std::fs::read(&clip).unwrap();
-    let moov = find(&b, b"moov") - 4;
-    let (r, _) = repair(&b[..moov], dir.path(), &clip, "mp4");
+    let (r, _) = repair(&cut(&clip), dir.path(), &clip, "mp4");
     assert!(r.lost.is_empty(), "{:?}", r.lost);
+}
+
+/// When each picture is shown, in order.
+fn frame_times(clip: &Path) -> Vec<f64> {
+    let o = Command::new(footagefix_core::ffmpeg::ffprobe_path().unwrap())
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "packet=pts_time", "-of", "csv=p=0"])
+        .arg(clip)
+        .output()
+        .unwrap();
+    let mut t: Vec<f64> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| l.trim_end_matches(',').parse().ok())
+        .collect();
+    t.sort_by(f64::total_cmp);
+    t
 }
 
 /// AAC at 48 and 44.1 kHz reads the same and only plays at another speed: the settings can be

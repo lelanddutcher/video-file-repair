@@ -67,6 +67,9 @@ impl Strategy for Remux {
                 c.damaged_samples
             ));
         }
+        if m.fragmented && !m.lost_fragments.is_empty() {
+            return applicable("a fragment in the middle is gone; the ones after it are kept");
+        }
         if m.fragmented {
             if !m.last_fragment_complete {
                 return applicable(
@@ -109,20 +112,21 @@ impl Strategy for Remux {
             .as_ref()
             .ok_or(Error::Unsupported("no index".into()))?;
         let fragmented = d.mp4.as_ref().is_some_and(|m| m.fragmented);
-        let hurt =
-            |m: &crate::diagnose::Mp4Facts| m.data_check.as_ref().is_some_and(|c| c.is_damaged());
+        let hurt = |m: &crate::diagnose::Mp4Facts| {
+            m.data_check.as_ref().is_some_and(|c| c.is_damaged()) || !m.lost_fragments.is_empty()
+        };
         // One index for the whole file can leave out the damaged samples.
         let whole;
         let moov = if fragmented {
             if !d.mp4.as_ref().is_some_and(hurt) {
                 return trim_fragments(d, ctx, &src, moov, out, events);
             }
-            let boxes = crate::mp4::atom::scan_top_level(&src)
+            let boxes = crate::mp4::flatten::all_boxes(&src)
                 .map_err(|e| Error::io(format!("cannot read {}", d.path.display()), e))?;
             whole = crate::mp4::flatten::flatten(&src, moov, &boxes).map_err(|e| {
                 Error::Unsupported(format!("the fragments cannot be put in one index: {e}"))
             })?;
-            &whole
+            &whole.moov
         } else {
             moov
         };
@@ -209,6 +213,29 @@ impl Strategy for Remux {
                 )
                 .with_span(g.start_seconds, g.end_seconds),
             );
+        }
+        let lost = d.mp4.as_ref().map_or(&[][..], |m| &m.lost_fragments);
+        for &[from, to] in lost {
+            // Frames before it that were left out as damaged end at the same place.
+            let known = losses
+                .iter()
+                .filter_map(|l| l.span)
+                .any(|s| s[0] <= from && s[1] >= to - 1e-3);
+            if !known {
+                losses.push(
+                    Loss::held(
+                        to - from,
+                        format!(
+                            "{} of video from {} to {} was damaged and was left out; the picture \
+                             holds still there.",
+                            clock(to - from),
+                            clock(from),
+                            clock(to)
+                        ),
+                    )
+                    .with_span(from, to),
+                );
+            }
         }
         let audio_left_out: usize = plan
             .kept

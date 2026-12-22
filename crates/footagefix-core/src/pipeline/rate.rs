@@ -195,7 +195,7 @@ pub struct Knots {
 /// not (their frames are up to half a second off).
 const FINE_STEP: f64 = 0.1;
 /// A frame may lie this far from the line between two knots, in seconds.
-const KNOT_SLACK: f64 = 0.04;
+pub const KNOT_SLACK: f64 = 0.04;
 /// Sound and picture this close are in step for a person.
 pub const IN_STEP: f64 = 0.1;
 
@@ -568,11 +568,11 @@ mod tests {
         let k = knots(&scan(30.0, 20, 0.0), 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
         assert!(!k.fine());
         assert!(k.off(30.0) < 0.05, "{}", k.off(30.0));
-        // Frames are lost.
-        out.samples[200].time_hint = Some(1);
-        out.samples[300].time_hint = Some(90);
-        out.samples[200].track = 0;
-        out.samples[300].track = 0;
+        // Frames are lost between two others.
+        let video = out.samples.iter_mut().filter(|s| s.track == 0);
+        for (n, s) in video.enumerate() {
+            s.time_hint = Some(n as i64 + if n > 200 { 5 } else { 0 });
+        }
         assert_eq!(knots(&out, 0, 1, 1, |_| 0.02), None);
     }
 

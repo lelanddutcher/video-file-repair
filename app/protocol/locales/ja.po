@@ -30,6 +30,9 @@ msgstr "29.97pまたは30p"
 msgid "59.94p or 60p"
 msgstr "59.94pまたは60p"
 
+msgid "a fragment in the middle is gone; the ones after it are kept"
+msgstr "途中のフラグメントが失われています。その後のフラグメントは残します"
+
 msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
 msgstr "それでも先頭または末尾のデコードで FFmpeg がエラーを出します。データが破損している可能性があります。"
 
@@ -38,6 +41,9 @@ msgstr "FootageFix は残っている内容を新しいファイルに書き出�
 
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix では修復できません: {reason}。"
+
+msgid "in places"
+msgstr "ところどころ"
 
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "FFmpeg が見つからないか、指定されなかったため、映像はデコードしていません。"
@@ -2115,6 +2121,9 @@ msgstr "この{file}はまだ修復できません"
 msgid "This {file} is empty"
 msgstr "この{file}は空です"
 
+msgid "This {what} has a hole at {time}: about {time2} of video is damaged. Players stop there. FootageFix can write a copy that goes on after it."
+msgstr "このファイル（{what}）には {time} の位置に欠落があり、約 {time2} の映像が壊れています。プレーヤーはそこで止まります。FootageFix は、その後も続くコピーを作成できます。"
+
 msgid "This {what} looks complete, but its pictures or sound are damaged {place} ({detail}). Players show broken pictures there, freeze or stop."
 msgstr "このファイル（{what}）は完全に見えますが、映像または音声が {place} 壊れています（{detail}）。その箇所で映像が乱れたり、止まったりします。"
 
@@ -2318,6 +2327,9 @@ msgstr "{how}: 破損なし"
 
 msgid "{h} h {m} min"
 msgstr "{h}時間{m}分"
+
+msgid "{length} of video from {time} to {time2} was damaged and was left out; the picture holds still there."
+msgstr "{time} から {time2} までの映像 {length} が壊れていたため除外しました。その間、映像は静止します。"
 
 msgid "{maker} camera"
 msgstr "{maker}のカメラ"

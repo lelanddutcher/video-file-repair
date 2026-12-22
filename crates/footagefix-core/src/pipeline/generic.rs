@@ -556,7 +556,16 @@ impl Strategy for GenericScan {
             });
             let track = steady_track(&reference.tracks[vi]);
             let fps = track.timescale as f64 / track.sample_delta.max(1) as f64;
-            in_step = knots.as_ref().is_some_and(|k| k.off(fps) <= rate::IN_STEP);
+            in_step = knots.as_ref().is_some_and(|k| {
+                // Where the sound can do better than "nearly", it does.
+                let better = varies && chosen.is_none() && k.fine();
+                k.off(fps)
+                    <= if better {
+                        rate::KNOT_SLACK
+                    } else {
+                        rate::IN_STEP
+                    }
+            });
             if let Some(k) = knots.filter(|k| !in_step && varies && chosen.is_none() && k.fine()) {
                 let t = &mut reference.tracks[vi];
                 // Fine enough that rounding does not show.

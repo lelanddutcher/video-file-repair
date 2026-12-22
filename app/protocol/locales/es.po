@@ -30,6 +30,9 @@ msgstr "29.97p o 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p o 60p"
 
+msgid "a fragment in the middle is gone; the ones after it are kept"
+msgstr "falta un fragmento en el medio; se conservan los posteriores"
+
 msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
 msgstr "Aun así, FFmpeg da errores al decodificar el principio o el final: los datos pueden estar dañados."
 
@@ -38,6 +41,9 @@ msgstr "FootageFix puede escribir lo que queda en un archivo nuevo."
 
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix no puede repararlo: {reason}."
+
+msgid "in places"
+msgstr "en algunos puntos"
 
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "No se decodificó la imagen, porque no se encontró FFmpeg o no se pidió."
@@ -2115,6 +2121,9 @@ msgstr "Este {file} aún no se puede reparar"
 msgid "This {file} is empty"
 msgstr "Este {file} está vacío"
 
+msgid "This {what} has a hole at {time}: about {time2} of video is damaged. Players stop there. FootageFix can write a copy that goes on after it."
+msgstr "Este archivo ({what}) tiene un hueco en {time}: unos {time2} de vídeo están dañados. Los reproductores se detienen ahí. FootageFix puede escribir una copia que continúa después."
+
 msgid "This {what} looks complete, but its pictures or sound are damaged {place} ({detail}). Players show broken pictures there, freeze or stop."
 msgstr "Este archivo ({what}) parece completo, pero la imagen o el sonido están dañados {place} ({detail}). Los reproductores muestran ahí imágenes rotas, se congelan o se detienen."
 
@@ -2318,6 +2327,9 @@ msgstr "{how}: sin daños"
 
 msgid "{h} h {m} min"
 msgstr "{h} h {m} min"
+
+msgid "{length} of video from {time} to {time2} was damaged and was left out; the picture holds still there."
+msgstr "{length} de vídeo de {time} a {time2} estaban dañados y se omitieron; la imagen queda fija ahí."
 
 msgid "{maker} camera"
 msgstr "Cámara {maker}"
