@@ -51,8 +51,17 @@ jobs:
       - name: Install ffmpeg (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo timeout 90 apt-get update -q
-          sudo timeout 300 apt-get install -y -q --no-install-recommends ffmpeg bindfs
+          # A slow package mirror sometimes hangs. Only the downloads are cut off and tried again.
+          packages=(ffmpeg bindfs)
+          for attempt in 1 2 3 4; do
+            if sudo timeout 90 apt-get update -q &&
+              sudo timeout 120 apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"; then
+              break
+            fi
+            [ "$attempt" -lt 4 ] || { echo "::error::could not download the packages"; exit 1; }
+            echo "::warning::package download failed or hung (attempt $attempt)"
+          done
+          sudo apt-get install -y -q --no-install-recommends "${packages[@]}"
       - run: cargo build --locked -p footagefix
       - run: python3 -I scripts/agent-boundary-test.py target/debug/footagefix
 
