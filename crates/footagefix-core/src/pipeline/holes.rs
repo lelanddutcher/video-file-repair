@@ -201,7 +201,7 @@ pub fn close<R: ReadAt + Sync + ?Sized>(
         })
         .collect();
     if let Some(n) = interval {
-        fit_interval(&mut lost, &keys, n);
+        fit_interval(&mut lost, &keys, n, n - leading(&facts, &keys).min(n - 1));
     }
 
     let mut closed = Closed::default();
@@ -289,7 +289,9 @@ fn usual_gap(gaps: &[Gap]) -> u64 {
 }
 
 /// The distance between keyframes, when it is the same everywhere away from damage, as cameras
-/// write it. An encoder that also starts a group at a scene change gives no such distance.
+/// write it. An encoder that also starts a group at a scene change gives no such distance. The
+/// first group can be shorter: with open groups, every later one also holds the pictures shown
+/// just before its keyframe.
 fn key_interval(keys: &[bool], gaps: &[Gap], damaged: &[bool]) -> Option<usize> {
     let at: Vec<usize> = (0..keys.len()).filter(|&i| keys[i]).collect();
     let clean = |a: usize, b: usize| {
@@ -297,6 +299,7 @@ fn key_interval(keys: &[bool], gaps: &[Gap], damaged: &[bool]) -> Option<usize> 
     };
     let steps: Vec<usize> = at
         .windows(2)
+        .skip(1)
         .filter(|w| clean(w[0], w[1]))
         .map(|w| w[1] - w[0])
         .collect();
@@ -307,11 +310,32 @@ fn key_interval(keys: &[bool], gaps: &[Gap], damaged: &[bool]) -> Option<usize> 
     (first > 1 && steps.iter().all(|&s| s == first)).then_some(first)
 }
 
+/// Pictures decoded after a keyframe but shown before it: the usual number.
+fn leading(facts: &[Facts], keys: &[bool]) -> usize {
+    let mut n: Vec<usize> = (1..facts.len())
+        .filter(|&i| keys[i])
+        .map(|i| {
+            facts[i + 1..]
+                .iter()
+                .take_while(|f| f.order < facts[i].order)
+                .count()
+        })
+        .collect();
+    n.sort_unstable();
+    n.get(n.len() / 2).copied().unwrap_or(0)
+}
+
 /// Makes the frames lost between two keyframes fill whole keyframe intervals: the bytes only
-/// give a rough number.
-fn fit_interval(lost: &mut [u32], keys: &[bool], interval: usize) {
+/// give a rough number. `first` is the length of the first group.
+fn fit_interval(lost: &mut [u32], keys: &[bool], interval: usize, first: usize) {
     let at: Vec<usize> = (0..keys.len()).filter(|&i| keys[i]).collect();
-    for w in at.windows(2) {
+    for (k, w) in at.windows(2).enumerate() {
+        // The first group counts as whole ones too.
+        let short = if k == 0 && w[0] == 0 {
+            interval - first
+        } else {
+            0
+        };
         // The largest of the holes between these keyframes takes the difference.
         let Some(i) = (w[0] + 1..=w[1])
             .filter(|&i| lost[i] > 0)
@@ -323,7 +347,7 @@ fn fit_interval(lost: &mut [u32], keys: &[bool], interval: usize) {
             .filter(|&k| k != i)
             .map(|k| lost[k] as usize)
             .sum();
-        let found = w[1] - w[0] + others;
+        let found = w[1] - w[0] + others + short;
         let total = found + lost[i] as usize;
         let m = ((total as f64 / interval as f64).round() as usize).max(found.div_ceil(interval));
         lost[i] = (m * interval - found) as u32;
@@ -807,11 +831,20 @@ mod tests {
         }
         let mut lost = vec![0u32; 60];
         lost[35] = 3;
-        fit_interval(&mut lost, &keys, 15);
+        fit_interval(&mut lost, &keys, 15, 15);
         assert_eq!(lost[35], 5, "10 frames found of an interval of 15");
         lost[35] = 24;
-        fit_interval(&mut lost, &keys, 15);
+        fit_interval(&mut lost, &keys, 15, 15);
         assert_eq!(lost[35], 20);
+        // Open groups: the first one has 13 frames.
+        let mut keys = vec![false; 40];
+        for i in [0, 10, 25] {
+            keys[i] = true;
+        }
+        let mut lost = vec![0u32; 40];
+        lost[5] = 4;
+        fit_interval(&mut lost, &keys, 15, 13);
+        assert_eq!(lost[5], 3);
     }
 
     #[test]
