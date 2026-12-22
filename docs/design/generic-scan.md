@@ -251,7 +251,23 @@ it.
 ### 5.1 AAC
 
 MP4 stores AAC as bare `raw_data_block()`s: no ADTS header, nothing marks the boundaries.
-The scanner recognizes them by:
+
+**AAC LC with 1024-sample frames** (every camera and phone in the corpus, and the core of
+HE-AAC): `scan/aac_frame.rs` reads the frame's whole syntax, from the first element to
+`ID_END`: sections, scale factors, pulses, noise shaping and every spectral code word. It
+decodes no sound; it counts bits. The end of a frame is then known, not searched. On 196,962
+frames of 76 healthy tracks (nine makes, mono and stereo) it reads every frame to exactly the size its
+index states. A chunk is a chain of such frames; it ends before a frame that cannot be read
+to its end (damaged, or cut by the end of the data). The code tables are the standard's; a test
+checks that each is a complete code.
+
+Before this, the end of a frame was searched by its last bits and by what followed. Both occur by
+chance inside a frame. With a healthy clip its exact frame sizes hid most of the wrong cuts;
+without one, a few frames per file were cut wrong and the decoder reported errors. That was the
+whole difference between the two on the iPhone cases whose picture settings were right.
+
+**Other AAC** (Main profile, 960-sample frames, channels defined by a program config element)
+still uses the search. The rules below describe it. The scanner recognizes such frames by:
 
 - **Start**: the first syntax element must be the one the channel configuration demands (SCE
   for mono, CPE for stereo, SCE first for 3–8 channels) with instance tag 0; then a valid
@@ -316,9 +332,6 @@ Frame sizes from the reference:
   the found one replaces it. On a 15-minute iPhone 8 file this cut the misplaced boundaries
   from 5 to 2. The 2 left split one frame into two ordinary-sized ones (169 + 138 bytes for
   307); only full parsing can tell those apart.
-
-Full AAC parsing (Huffman decoding of scale factors and spectra) would make the end exact on
-its own; it is not needed on the test data and would require the standard's code tables.
 
 **One frame per sample, checked by the decoder.** The rules above still leave a sample with
 two or more frames now and then. ffmpeg's AAC decoder decodes the first frame of a packet,

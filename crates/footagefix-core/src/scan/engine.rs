@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::{Error, Result};
 
 use super::aac::{self, AacConfig, FrameStart};
+use super::aac_frame;
 use super::audio::{self, Ac3Config, OpusConfig};
 use super::entry::{MebxKeys, ScanKind};
 use super::framed::VideoWalker;
@@ -285,8 +286,11 @@ impl<'a, 'p> Engine<'a, 'p> {
         for (t, k) in self.kinds.iter().enumerate() {
             let ok = match k {
                 // The last frame seen may be far back; only the element type must agree.
-                ScanKind::Aac(cfg) => aac::check_start(&head, cfg)
-                    .is_some_and(|i| self.aac_prev[t].is_none_or(|p| p.element == i.element)),
+                ScanKind::Aac(cfg) => {
+                    aac::check_start(&head, cfg)
+                        .is_some_and(|i| self.aac_prev[t].is_none_or(|p| p.element == i.element))
+                        && aac_frame::frame_len(&head, cfg) != Err(aac_frame::Stop::Invalid)
+                }
                 ScanKind::Pcm { frame_bytes } => {
                     head.len() == 4096 && meta::pcm_like(&head, *frame_bytes)
                 }
@@ -829,6 +833,9 @@ impl<'a, 'p> Engine<'a, 'p> {
     // ----- AAC ---------------------------------------------------------------------------
 
     fn propose_aac(&mut self, t: usize, s: u64, cfg: &AacConfig) -> io::Result<Vec<Proposal>> {
+        if aac_frame::supported(cfg) {
+            return self.propose_aac_exact(t, s, cfg);
+        }
         // Frames found so far: (start, end, start info, where the end search resumes when
         // this frame's end has to be re-chosen).
         let mut frames: Vec<(u64, u64, FrameStart)> = Vec::new();
@@ -932,6 +939,60 @@ impl<'a, 'p> Engine<'a, 'p> {
             // A chain of frames that confirm each other is evidence on its own even when what
             // follows it cannot be recognized.
             verified: matches!(ending, Ending::Video | Ending::Limit) || frames.len() >= 2,
+            aac_last: last,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    /// A chunk of AAC LC frames, each read to its last bit ([`aac_frame`]): no frame end is
+    /// searched or guessed. A frame that cannot be read to its end (damaged, or cut by the end
+    /// of the data) ends the chunk before it.
+    fn propose_aac_exact(
+        &mut self,
+        t: usize,
+        s: u64,
+        cfg: &AacConfig,
+    ) -> io::Result<Vec<Proposal>> {
+        let max = cfg.max_frame_bytes() as u64;
+        let mut samples: Vec<(u64, u32)> = Vec::new();
+        let mut last: Option<FrameStart> = None;
+        let mut confirmed = false;
+        let mut p = s;
+        while p < self.limit && !self.cancelled() {
+            let n = max.min(self.limit - p) as usize;
+            let buf = self.w.get(p, n)?;
+            let Some(info) = aac::check_start(buf, cfg)
+                .filter(|i| last.is_none_or(|pr| aac::continuity(&pr, i) > -10))
+            else {
+                break;
+            };
+            let Ok(len) = aac_frame::frame_len(buf, cfg) else {
+                break;
+            };
+            samples.push((p, len as u32));
+            last = Some(info);
+            p += len as u64;
+            // Another track or a box: the chunk ends, whatever the bytes also look like.
+            confirmed = p == self.limit || self.video_ok_inside(p)? || self.video_cut(p)?;
+            if confirmed {
+                break;
+            }
+            let head = self.w.get(p, 96)?.to_vec();
+            if self.other_start(t, &head) || zero_padding(&head) {
+                break;
+            }
+        }
+        if samples.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end: p,
+            // Two frames in a row, each complete, are evidence on their own.
+            verified: confirmed || samples.len() >= 2,
+            samples,
             aac_last: last,
             tmcd_last: None,
             then_video: None,

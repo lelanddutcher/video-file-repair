@@ -35,6 +35,7 @@
 //! ```
 
 pub mod aac;
+pub mod aac_frame;
 pub mod audio;
 pub mod avc_check;
 mod engine;

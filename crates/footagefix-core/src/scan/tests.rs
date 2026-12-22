@@ -170,10 +170,8 @@ fn frame(rng: &mut Rng, idr: bool, frame_num: u32, poc: u32, payload: usize) -> 
     out
 }
 
-/// One raw AAC LC stereo frame: CPE with a common window, one section, random spectral
-/// bits, END.
-fn aac_frame(rng: &mut Rng, gain: u32, len: usize) -> Vec<u8> {
-    let mut b = Bits::default();
+/// A channel pair with a common window and 40 silent bands.
+fn aac_pair(b: &mut Bits, gain: u32) {
     b.u(3, 1); // CPE
     b.u(4, 0);
     b.u(1, 1); // common_window
@@ -183,12 +181,32 @@ fn aac_frame(rng: &mut Rng, gain: u32, len: usize) -> Vec<u8> {
     b.u(6, 40); // max_sfb
     b.u(1, 0);
     b.u(2, 0); // ms_mask_present
-    b.u(8, gain);
-    b.u(4, 1); // section codebook
-    b.u(5, 31);
-    b.u(5, 9); // 40 bands
-    while b.bytes.len() < len.saturating_sub(1) {
-        b.u(8, rng.next() as u32 & 0xff);
+    for _ in 0..2 {
+        b.u(8, gain);
+        b.u(4, 0); // section codebook: no spectral data
+        b.u(5, 31);
+        b.u(5, 9); // 40 bands
+        b.u(3, 0); // no pulses, noise shaping or gain control
+    }
+}
+
+/// One raw AAC LC stereo frame of about `len` bytes: a channel pair with a common window and
+/// silent bands, fill elements with random bytes, END.
+fn aac_frame(rng: &mut Rng, gain: u32, len: usize) -> Vec<u8> {
+    let mut b = Bits::default();
+    aac_pair(&mut b, gain);
+    while b.bytes.len() + 4 < len {
+        let n = (len - b.bytes.len() - 3).min(269);
+        b.u(3, 6); // FIL
+        if n < 15 {
+            b.u(4, n as u32);
+        } else {
+            b.u(4, 15);
+            b.u(8, n as u32 - 14);
+        }
+        for _ in 0..n {
+            b.u(8, rng.next() as u32 & 0xff);
+        }
     }
     b.u(3, 7); // END
     while !b.aligned() {
@@ -313,6 +331,47 @@ fn finds_every_frame_of_a_clean_stream() {
             .iter()
             .all(|s| s.track != 0 || s.pts_hint.is_some())
     );
+}
+
+/// Frames whose own bytes hold a frame end followed by a complete valid frame. Judged by its
+/// first and last bits alone, the outer frame ends there; only reading its syntax shows that
+/// it does not. Phones without a healthy clip got such cuts in half of all repairs, and the
+/// decoder reported errors on sound that was intact.
+#[test]
+fn an_aac_frame_ends_where_its_syntax_ends() {
+    let mut rng = Rng(0x5eed_aac0_0000_0007);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    for g in 0..24u32 {
+        let size = 300 + rng.below(3000);
+        let f = frame(&mut rng, g % 8 == 0, g % 8, (g % 8) * 2, size);
+        truth.push((0, d.len() as u64, f.len() as u32));
+        d.extend(f);
+        for _ in 0..3 {
+            let inner = aac_frame(&mut rng, 100, 120);
+            // A channel pair, then a data stream element (byte aligned) that holds the end
+            // of a frame and all of another one.
+            let mut b = Bits::default();
+            aac_pair(&mut b, 100);
+            b.u(3, 4); // DSE
+            b.u(4, 0);
+            b.u(1, 1); // data_byte_align_flag
+            b.u(8, inner.len() as u32 + 1);
+            while !b.aligned() {
+                b.bit(false);
+            }
+            b.u(8, 0x07);
+            inner.iter().for_each(|&x| b.u(8, x as u32));
+            b.u(3, 7); // END
+            while !b.aligned() {
+                b.bit(false);
+            }
+            truth.push((1, d.len() as u64, b.bytes.len() as u32));
+            d.extend(b.bytes);
+        }
+    }
+    let out = run(&d, 16, &ScanOptions::default());
+    assert_eq!(found(&out), truth, "{:?}", out.notes);
 }
 
 /// Pads a length-prefixed NAL unit with zero bytes inside its length to a multiple of 32
