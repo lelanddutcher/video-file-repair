@@ -40,6 +40,7 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
 | `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
+| `pipeline/holes.rs` | Damage inside a scanned recording: which frames can still be shown and how much time is missing (§4.3). |
 | `pipeline/picture.rs` | Finds H.264/HEVC picture settings that decode the frames (§4.1). |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
@@ -336,6 +337,37 @@ payload, or a silent AAC-LC frame for one or two channels; a loss in the report)
 
 Frames before the first keyframe need a picture that is gone (a damaged start): they are left
 out (`generic::drop_before_first_keyframe`) instead of decoding with errors.
+
+### 4.3 Damage inside a recording
+
+A zeroed or overwritten block takes some frames away. The frames after it are intact, but many are
+drawn from a picture that is gone. `pipeline/holes.rs` runs after the scan and:
+
+1. **leaves out damaged frames**: a run of zeros inside a NAL unit or a ProRes picture (the check
+   that also reads indexed files, `diagnose/datacheck.rs`);
+2. **leaves out frames that need a lost picture, and no others.** An HEVC frame lists the pictures
+   it needs (the short-term reference picture set of its first slice). H.264 reference frames are
+   numbered (`frame_num`), so a missing one shows as a jump; then everything up to the next IDR
+   picture, or the next I picture with a recovery point, is left out. ProRes frames stand alone.
+   Without a trace of damage (zeros in a frame, or unclaimed bytes between two frames) nothing is
+   left out. When the references do not add up away from any damage (2 % of the frames or more),
+   the settings do not describe them well enough; then only the simple rule holds: after 64 KiB of
+   zeros or more, go on at the next keyframe;
+3. **works out the lost time.** The unclaimed bytes at the file's own rate give a rough number of
+   frames. Where every undamaged group of pictures has the same length, the frames between the
+   two keyframes around the hole must fill whole groups, which makes the number exact.
+
+The last good picture then stands still over that time, so everything after the hole keeps its place.
+Pictures are not shown in decode order: the places the lost ones leave empty are found with the
+pictures' own count (`generic::held_places`).
+
+**The sound** loses another length than the picture. `audiofit::missing_sound` measures how far the
+sound runs ahead of the picture on both sides of the hole (up to 16 chunks each). Less lead after it
+means sound is gone: silence takes its place at the point where the data stops. More lead means the
+hold is too short: it is made longer. Sound found inside the hole is kept.
+
+The report has one loss per hole with `held` set and its span. Tests: `tests/damage_inside.rs`
+(every picture is compared with the whole clip by checksum and time).
 
 Runner rules:
 
