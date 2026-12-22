@@ -21,6 +21,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -254,13 +255,27 @@ RANK = {"crashed": 0, "too slow": 0, "failed": 1, "healthy": 2, "partly": 3, "mo
         "ends_early": 5, "full": 6}
 
 
+CPUS = queue.Queue()  # filled on Linux: one entry per CPU this program may use
+if hasattr(os, "sched_getaffinity") and shutil.which("taskset"):
+    for _cpu in sorted(os.sched_getaffinity(0)):
+        CPUS.put(_cpu)
+PINNED = not CPUS.empty()
+
+
 def repair(fixer, broken, out, source):
     """Repairs one file. Returns (the fixer's answer, the file a person would now play)."""
     t0 = time.time()
+    # On one CPU, ffmpeg decodes with one thread. With more, it prints the faults of the frames
+    # after the one it was asked for, and the diagnosis then depends on the number of CPUs.
+    cpu = CPUS.get() if PINNED else None
     try:
-        r = run([fixer, broken, out, source], timeout=int(os.environ.get("GATE_CELL_SECONDS", CELL_SECONDS)))
+        r = run((["taskset", "-c", str(cpu)] if PINNED else []) + [fixer, broken, out, source],
+                timeout=int(os.environ.get("GATE_CELL_SECONDS", CELL_SECONDS)))
     except subprocess.TimeoutExpired:
         return {"level": "too slow", "seconds": round(time.time() - t0, 1)}, None
+    finally:
+        if PINNED:
+            CPUS.put(cpu)
     try:
         a = json.loads(r.stdout.decode().strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -388,7 +403,8 @@ def check(cells, base, partial=False):
            % (len(cells), len(failed), len(improved), len(cells) - len(failed) - len(improved)), ""]
     for title, rows in (("Worse", failed), ("Better", improved)):
         if rows:
-            out += ["### " + title, ""] + ["- `%s`: %s" % (k, "; ".join(v)) for k, v in rows] + [""]
+            out += ["### " + title, ""] + ["- `%s`: %s" % (k, "; ".join(v)) for k, v in rows[:60]]
+            out += ["- and %d more" % (len(rows) - 60)] * (len(rows) > 60) + [""]
     if improved and not failed:
         out += ["Keep the improvement: update the baseline in this pull request.", ""]
     if failed:
@@ -513,6 +529,8 @@ def cmd_run(a):
 
 def cmd_check(a):
     cells = load_results(a.results)
+    if not cells:
+        sys.exit("no results")
     say(table(cells))
     sys.exit(0 if check(cells, load_baseline(a.baseline), a.partial) else 1)
 
@@ -561,13 +579,23 @@ def cmd_private_list(a):
         if not size or size > a.max_gb * 1e9:
             continue
         groups.setdefault((c.get("make") or "unknown", c.get("variant") or c.get("class") or ""), []).append(c)
+    # Healthy clips by camera and mode: another recording of the same mode is a fitting clip.
+    clips = {}
+    for c in manifest:
+        if c.get("class") == "synthetic" and c.get("reference") and c.get("mode"):
+            clips.setdefault((c.get("make"), c["mode"]), set()).add(c["reference"])
     for (family, variant), group in sorted(groups.items()):
         group.sort(key=lambda c: hashlib.sha256(("20261222" + str(c["id"])).encode()).hexdigest())
         for c in group[:a.per]:
-            join = lambda k: os.path.join(a.root, c[k]) if c.get(k) else None
-            cases.append({"family": family, "damage": variant, "input": join("path"),
-                          "original": join("reference") if c.get("class") == "synthetic" else None,
-                          "variant_meta": join("variant_meta"), "clip": None})
+            def join(k):
+                return os.path.join(a.root, c[k]) if c.get(k) else None
+            case = {"id": str(c["id"]), "family": family, "damage": variant, "input": join("path"),
+                    "original": join("reference") if c.get("class") == "synthetic" else None,
+                    "variant_meta": join("variant_meta"), "clip": None}
+            cases.append(case)
+            others = sorted(clips.get((c.get("make"), c.get("mode")), set()) - {c.get("reference")})
+            if case["original"] and others:
+                cases.append({**case, "id": case["id"] + "+clip", "clip": os.path.join(a.root, others[0])})
     with open(a.out, "w") as f:
         json.dump({"cases": cases}, f, indent=1)
     print("%d cases from %d camera families -> %s" % (len(cases), len({c["family"] for c in cases}), a.out))
@@ -623,7 +651,9 @@ def cmd_private(a):
         cases = json.load(f)["cases"]
     baseline = a.baseline or os.path.splitext(a.cases)[0] + ".baseline.json"
     # The key ties a baseline entry to its case without naming the file.
-    keys = [hashlib.sha256(json.dumps([c["input"], c.get("clip")]).encode()).hexdigest()[:12] for c in cases]
+    keys = [hashlib.sha256(str(c.get("id") or c["input"]).encode()).hexdigest()[:12] for c in cases]
+    if len(set(keys)) != len(keys):
+        sys.exit("two cases have the same id")
     cells, unreadable = {}, 0
     work = tempfile.mkdtemp(prefix="quality-private-", dir=a.work)
     try:

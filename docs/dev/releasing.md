@@ -74,6 +74,10 @@ The `ci` workflow runs on every pull request and on every push to `main`:
 | `interface` | Linux | `cargo fmt` for both workspaces; clippy (WebAssembly) and tests of `app/ui`; `trunk build --release` |
 | `rust` | macOS, Windows, Linux | `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`, with ffmpeg installed |
 
+Two more workflows run when a pull request changes the engine: `quality` compares repairs with a stored
+baseline (`docs/testing/quality-gate.md`), and `fuzz` throws damaged input at the parsers
+(`docs/testing/fuzzing.md`).
+
 - Many tests make their own small clips with ffmpeg, and skip themselves when there is none. The
   `rust` job installs ffmpeg and **fails** if such a test was skipped. Its summary lists the tests
   that were skipped for another reason, such as a missing private recording.
@@ -188,7 +192,16 @@ At the end it prints a time for each part.
 1. Write `docs/release-notes/<v>.md`: what changed and the known problems, for people who do not
    program. Set `version` in `[workspace.package]` (`Cargo.toml`) and in `app/package.json`. Run
    `cargo build` so `Cargo.lock` follows. Merge to `main`.
-2. Check that the `ci` workflow passed on that `main` commit.
+2. Check that commit. All four must be done before the tag:
+   - The `ci` workflow passed on it.
+   - The **synthetic quality gate** passed on it (the `quality` workflow). Compare
+     `scripts/quality-baseline.json` with the last release: `git diff v<last> -- scripts/quality-baseline.json`.
+     Every line that got worse has a reason you agree with.
+   - The **private quality gate** passes on the machine that has the real camera files:
+     `scripts/quality-gate.py private` (`docs/testing/quality-gate.md`). A failed gate stops the release.
+   - You read the open issues of both repositories, `gh issue list -R lelanddutcher/video-file-repair`
+     and `gh issue list -R lelanddutcher/dat-file-repair`. A report of a lost or changed original, a crash, or a
+     repair that got worse stops the release. List the other known faults in the release notes.
 3. Tag and push the tag: `git tag v<v> && git push origin v<v>`. The tag starts the `release`
    workflow, which builds the files and tests the Windows installers.
 4. Build, sign and publish a draft:
