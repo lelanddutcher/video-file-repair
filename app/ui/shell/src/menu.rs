@@ -11,6 +11,7 @@
 use std::cell::Cell;
 
 use job_protocol::{ExportFormat, FileDetail, FileId, Phase, Status};
+use job_protocol::{t, tf};
 use leptos::prelude::*;
 
 use crate::header::export;
@@ -164,12 +165,12 @@ pub fn act(store: Store, layout: Memo<Layout>, id: &str) {
                 tour::start(store);
             } else {
                 store.say(
-                    "Open a folder first. The walkthrough points at its files.",
+                    t!("Open a folder first. The walkthrough points at its files."),
                     true,
                 );
             }
         }
-        "recent-missing" => store.say("That folder or file is no longer there.", false),
+        "recent-missing" => store.say(t!("That folder or file is no longer there."), false),
         _ => {}
     }
 }
@@ -197,7 +198,7 @@ fn reveal(store: Store) {
                     path: Some(p),
                 },
             ),
-            None => store.say("Nothing has been repaired yet.", true),
+            None => store.say(t!("Nothing has been repaired yet."), true),
         },
     }
 }
@@ -219,7 +220,7 @@ fn select_all(store: Store, layout: Memo<Layout>) {
 /// Edit → Copy Details: the selected file's details, as the inspector's "Copy details".
 fn copy_details(store: Store) {
     let Some(id) = store.selected.get_untracked() else {
-        store.say("Select a file first.", true);
+        store.say(t!("Select a file first."), true);
         return;
     };
     #[derive(serde::Serialize)]
@@ -242,7 +243,7 @@ fn copy_details(store: Store) {
             .row(id)
             .map(|r| r.with_untracked(|r| r.name.clone()))
             .unwrap_or_default();
-        store.say(format!("Copied the details of {name}"), true);
+        store.say(tf!("Copied the details of {name}", name = name), true);
     });
 }
 

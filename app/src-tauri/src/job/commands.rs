@@ -4,10 +4,12 @@
 
 use std::path::PathBuf;
 
+use job_protocol::i18n::{self, message};
 use job_protocol::{
     CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, Settings,
     ThumbEvent, Waveform,
 };
+use job_protocol::{t, tf};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -104,7 +106,10 @@ fn pick_clip(app: &AppHandle, title: String) -> Option<PathBuf> {
     app.dialog()
         .file()
         .set_title(title)
-        .add_filter("Video", &["mp4", "MP4", "mov", "MOV", "m4v", "insv", "lrv"])
+        .add_filter(
+            t!("Video"),
+            &["mp4", "MP4", "mov", "MOV", "m4v", "insv", "lrv"],
+        )
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())
 }
@@ -119,7 +124,13 @@ pub async fn job_choose_clip(
 ) -> Result<Option<ClipCheck>, String> {
     let job = job.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = pick_clip(&app, format!("Choose a healthy clip from {camera}"))?;
+        let picked = pick_clip(
+            &app,
+            tf!(
+                "Choose a healthy clip from {camera}",
+                camera = message(&camera)
+            ),
+        )?;
         Some(job.use_clip(&camera, picked))
     })
     .await
@@ -149,7 +160,10 @@ pub async fn job_retry_with_clip(
 ) -> Result<Option<ClipCheck>, String> {
     let job = job.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = pick_clip(&app, "Choose a healthy clip from the same camera".into())?;
+        let picked = pick_clip(
+            &app,
+            t!("Choose a healthy clip from the same camera").into(),
+        )?;
         Some(job.retry_with_clip(&ids, picked))
     })
     .await
@@ -171,13 +185,13 @@ pub async fn job_export(
     ids: Option<Vec<FileId>>,
 ) -> Result<Option<String>, String> {
     let (ext, label) = match format {
-        ExportFormat::Csv => ("csv", "CSV report"),
-        ExportFormat::Json => ("json", "JSON report"),
+        ExportFormat::Csv => ("csv", t!("CSV report")),
+        ExportFormat::Json => ("json", t!("JSON report")),
     };
     let to = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Save the report")
+            .set_title(t!("Save the report"))
             .add_filter(label, &[ext])
             .set_file_name(format!("footagefix-report.{ext}"))
             .blocking_save_file()
@@ -380,7 +394,15 @@ pub fn settings_set(
     if settings.check_updates != job.settings().check_updates {
         crate::updater::set_auto(&app, settings.check_updates);
     }
-    job.set_settings(settings).map_err(err)
+    let old = i18n::current();
+    job.set_settings(settings).map_err(err)?;
+    if i18n::current() != old {
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = crate::menu::install(&a);
+        });
+    }
+    Ok(())
 }
 
 /// What the preview cache holds.
@@ -408,7 +430,7 @@ pub async fn settings_choose_folder(app: AppHandle) -> Result<Option<String>, St
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Choose a folder for repaired files")
+            .set_title(t!("Choose a folder for repaired files"))
             .blocking_pick_folder()
             .and_then(|p| p.into_path().ok())
             .map(|p| p.display().to_string())

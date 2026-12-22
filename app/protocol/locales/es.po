@@ -1,0 +1,973 @@
+# FootageFix in Spanish.
+#
+# MACHINE TRANSLATION: a program wrote these texts and no native speaker has checked them all.
+# Corrections are welcome: change a msgstr and open a pull request. CONTRIBUTING.md,
+# "Translations", says how. Keep every {name} as it is; it is replaced by a value.
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"X-Translation-Source: machine\n"
+
+msgid "A card, a folder or single files. Nothing is changed and nothing leaves this computer."
+msgstr "Una tarjeta, una carpeta o archivos sueltos. No se modifica nada y nada sale de este ordenador."
+
+msgid "About {app}"
+msgstr "Acerca de {app}"
+
+msgid "Actual Size"
+msgstr "Tamaño real"
+
+msgid "Add Files…"
+msgstr "Añadir archivos…"
+
+msgid "after {time} · the copy stopped"
+msgstr "tras {time} · la copia se detuvo"
+
+msgid "after {time} · the recording stopped"
+msgstr "tras {time} · la grabación se detuvo"
+
+msgid "All"
+msgstr "Todos"
+
+msgid "All files, {n}"
+msgstr "Todos los archivos, {n}"
+
+msgid "All in one folder"
+msgstr "Todos en una carpeta"
+
+msgid "Any camera. Folders are scanned inside out."
+msgstr "De cualquier cámara. Las carpetas se examinan por completo."
+
+msgid "As name_repaired.mp4. If that folder is read-only, on a memory card, FAT32 for a file of 4 GB or more, or full, the file goes to the folder below."
+msgstr "Como nombre_repaired.mp4. Si esa carpeta es de solo lectura, está en una tarjeta de memoria, está llena o usa FAT32 y el archivo ocupa 4 GB o más, el archivo va a la carpeta de abajo."
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Back"
+msgstr "Atrás"
+
+msgid "Building previews"
+msgstr "Creando vistas previas"
+
+msgid "Camera"
+msgstr "Cámara"
+
+msgid "Cameras"
+msgstr "Cámaras"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Cancel scan"
+msgstr "Cancelar búsqueda"
+
+msgid "Change…"
+msgstr "Cambiar…"
+
+msgid "Check for updates once a day"
+msgstr "Buscar actualizaciones una vez al día"
+
+msgid "Check for Updates…"
+msgstr "Buscar actualizaciones…"
+
+msgid "Check for updates…"
+msgstr "Buscar actualizaciones…"
+
+msgid "Checked"
+msgstr "Comprobado"
+
+msgid "Checked on this computer"
+msgstr "Comprobado en este ordenador"
+
+msgid "Checking {name}…"
+msgstr "Comprobando {name}…"
+
+msgid "Choose a folder for repaired files"
+msgstr "Elige una carpeta para los archivos reparados"
+
+msgid "Choose a healthy clip from the same camera"
+msgstr "Elige un clip sano de la misma cámara"
+
+msgid "Choose a healthy clip from the same camera and repair the selected files with it"
+msgstr "Elegir un clip sano de la misma cámara y reparar con él los archivos seleccionados"
+
+msgid "Choose a healthy clip from the same camera, then repair again"
+msgstr "Elegir un clip sano de la misma cámara y volver a reparar"
+
+msgid "Choose a healthy clip from {camera}"
+msgstr "Elige un clip sano de {camera}"
+
+msgid "Choose files…"
+msgstr "Elegir archivos…"
+
+msgid "Choose folders to repair"
+msgstr "Elige las carpetas que quieres reparar"
+
+msgid "Choose folder…"
+msgstr "Elegir carpeta…"
+
+msgid "Choose videos to repair"
+msgstr "Elige los vídeos que quieres reparar"
+
+msgid "Choose…"
+msgstr "Elegir…"
+
+msgid "Clear cache"
+msgstr "Vaciar caché"
+
+msgid "Clear filters"
+msgstr "Quitar filtros"
+
+msgid "Clear Menu"
+msgstr "Vaciar menú"
+
+msgid "Clear the selection (Esc)"
+msgstr "Quitar la selección (Esc)"
+
+msgid "Click a file to see what was found, what was lost and what the repair did. Esc closes it."
+msgstr "Haz clic en un archivo para ver qué se encontró, qué se perdió y qué hizo la reparación. Esc lo cierra."
+
+msgid "Clip used: {why}"
+msgstr "Clip usado: {why}"
+
+msgid "Close (Esc)"
+msgstr "Cerrar (Esc)"
+
+msgid "Close settings"
+msgstr "Cerrar ajustes"
+
+msgid "Close the details"
+msgstr "Cerrar los detalles"
+
+msgid "Close Window"
+msgstr "Cerrar ventana"
+
+msgid "Copied the details of {name}"
+msgstr "Detalles de {name} copiados"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Copy Details"
+msgstr "Copiar detalles"
+
+msgid "Copy details"
+msgstr "Copiar detalles"
+
+msgid "Could not repair"
+msgstr "No se pudo reparar"
+
+msgid "CSV report"
+msgstr "Informe CSV"
+
+msgid "Ctrl+"
+msgstr "Ctrl+"
+
+msgid "Cut"
+msgstr "Cortar"
+
+msgid "Dark"
+msgstr "Oscuro"
+
+msgid "Dark theme"
+msgstr "Tema oscuro"
+
+msgid "Denser Rows"
+msgstr "Filas más densas"
+
+msgid "Details"
+msgstr "Detalles"
+
+msgid "Diagnosis"
+msgstr "Diagnóstico"
+
+msgid "Does not apply"
+msgstr "No se aplica"
+
+msgid "Done"
+msgstr "Listo"
+
+msgid "Draw every strip on one time scale (the longest file fills the row). Off: each strip fills the row at its own length."
+msgstr "Dibujar todas las tiras en la misma escala de tiempo (el archivo más largo llena la fila). Desactivado: cada tira llena la fila."
+
+msgid "drop a clip from the same camera here"
+msgstr "suelta aquí un clip de la misma cámara"
+
+msgid "Drop here"
+msgstr "Suelta aquí"
+
+msgid "Drop the folder"
+msgstr "Suelta la carpeta"
+
+msgid "Drop videos or folders"
+msgstr "Suelta vídeos o carpetas"
+
+msgid "Each file shows what came back and marks what could not be read."
+msgstr "Cada archivo muestra lo que se recuperó y marca lo que no se pudo leer."
+
+msgid "Each video is a strip of its frames. Orange hatching marks picture that could not be read. Grey hatching marks an end the camera never saved."
+msgstr "Cada vídeo es una tira de sus fotogramas. El rayado naranja marca imagen que no se pudo leer. El rayado gris marca un final que la cámara no llegó a guardar."
+
+msgid "Edit"
+msgstr "Edición"
+
+msgid "ends early by {time}"
+msgstr "termina {time} antes"
+
+msgid "ends −{time}"
+msgstr "final −{time}"
+
+msgid "Every method that applies is tried. The best result is kept as a new file."
+msgstr "Se prueban todos los métodos posibles. El mejor resultado se guarda como archivo nuevo."
+
+msgid "Expected, from published support lists"
+msgstr "Previsto, según listas de compatibilidad publicadas"
+
+msgid "Export Report as CSV…"
+msgstr "Exportar informe como CSV…"
+
+msgid "Export Report as JSON…"
+msgstr "Exportar informe como JSON…"
+
+msgid "Export selection"
+msgstr "Exportar selección"
+
+msgid "Failed"
+msgstr "Fallido"
+
+msgid "File"
+msgstr "Archivo"
+
+msgid "File details"
+msgstr "Detalles del archivo"
+
+msgid "Files"
+msgstr "Archivos"
+
+msgid "Filter"
+msgstr "Filtrar"
+
+msgid "Filter by name, folder or camera"
+msgstr "Filtrar por nombre, carpeta o cámara"
+
+msgid "Find…"
+msgstr "Buscar…"
+
+msgid "Flat"
+msgstr "Sin grupos"
+
+msgid "Folder"
+msgstr "Carpeta"
+
+msgid "folder {name}"
+msgstr "carpeta {name}"
+
+msgid "Folders"
+msgstr "Carpetas"
+
+msgid "folders"
+msgstr "carpetas"
+
+msgid "FootageFix asks GitHub for the list of versions. Nothing about you or your files is sent."
+msgstr "FootageFix pide a GitHub la lista de versiones. No se envía nada sobre ti ni sobre tus archivos."
+
+msgid "FootageFix can repair it with a healthy clip from the same camera."
+msgstr "FootageFix puede repararlo con un clip sano de la misma cámara."
+
+msgid "FootageFix can repair it."
+msgstr "FootageFix puede repararlo."
+
+msgid "FootageFix can't repair this kind of file yet."
+msgstr "FootageFix aún no puede reparar este tipo de archivo."
+
+msgid "FootageFix checked what is in the repaired file: frames that decode, sound in step, keyframes in place."
+msgstr "FootageFix comprobó el contenido del archivo reparado: fotogramas que se decodifican, sonido sincronizado y fotogramas clave en su sitio."
+
+msgid "FootageFix User Guide"
+msgstr "Guía de uso de FootageFix"
+
+msgid "For jobs that run 30 seconds or more."
+msgstr "Para trabajos de 30 segundos o más."
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Found"
+msgstr "Encontrados"
+
+msgid "Found:"
+msgstr "Encontrado:"
+
+msgid "Frames after the repair"
+msgstr "Fotogramas tras la reparación"
+
+msgid "Frames and sound of repaired files, made for the rows on screen. The oldest go first when the cache is full."
+msgstr "Fotogramas y sonido de archivos reparados, creados para las filas visibles. Cuando la caché se llena, primero se borran los más antiguos."
+
+msgid "Fully recovered"
+msgstr "Recuperado por completo"
+
+msgid "Healthy"
+msgstr "Sano"
+
+msgid "Healthy clip"
+msgstr "Clip sano"
+
+msgid "Help"
+msgstr "Ayuda"
+
+msgid "Hide"
+msgstr "Ocultar"
+
+msgid "Hide Others"
+msgstr "Ocultar otros"
+
+msgid "Hide this notice"
+msgstr "Ocultar este aviso"
+
+msgid "Hide {app}"
+msgstr "Ocultar {app}"
+
+msgid "How it works"
+msgstr "Cómo funciona"
+
+msgid "Indexing"
+msgstr "Buscando archivos"
+
+msgid "Inspector"
+msgstr "Inspector"
+
+msgid "Job"
+msgstr "Trabajo"
+
+msgid "JSON report"
+msgstr "Informe JSON"
+
+msgid "Keep the computer awake"
+msgstr "Mantener el ordenador activo"
+
+msgid "Keep the Mac awake"
+msgstr "Mantener el Mac activo"
+
+msgid "Keep up to"
+msgstr "Guardar hasta"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Left out"
+msgstr "Omitido"
+
+msgid "Length"
+msgstr "Duración"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Light theme"
+msgstr "Tema claro"
+
+msgid "List"
+msgstr "Lista"
+
+msgid "Loading frames…"
+msgstr "Cargando fotogramas…"
+
+msgid "Log"
+msgstr "Registro"
+
+msgid "Looking for a healthy clip…"
+msgstr "Buscando un clip sano…"
+
+msgid "Lost"
+msgstr "Perdido"
+
+msgid "Lost {time}"
+msgstr "Perdido: {time}"
+
+msgid "Methods tried"
+msgstr "Métodos probados"
+
+msgid "Minimize"
+msgstr "Minimizar"
+
+msgid "More is faster on fast drives. While files are still being read, half as many run."
+msgstr "Más es más rápido en discos rápidos. Mientras se leen archivos, se ejecuta la mitad."
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Needs a clip"
+msgstr "Necesita un clip"
+
+msgid "Needs a healthy clip"
+msgstr "Necesita un clip sano"
+
+msgid "Needs clip"
+msgstr "Falta clip"
+
+msgid "Never saved"
+msgstr "Nunca guardado"
+
+msgid "never saved"
+msgstr "nunca guardado"
+
+msgid "New job"
+msgstr "Nuevo trabajo"
+
+msgid "New jobs"
+msgstr "Trabajos nuevos"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "Next to each original"
+msgstr "Junto a cada original"
+
+msgid "Next to originals"
+msgstr "Junto a los originales"
+
+msgid "No files match"
+msgstr "Ningún archivo coincide"
+
+msgid "NO FRAME"
+msgstr "SIN IMAGEN"
+
+msgid "No Recent Folders"
+msgstr "No hay carpetas recientes"
+
+msgid "none of {n} clips nearby fits · drop one here"
+msgstr "ninguno de los {n} clips cercanos sirve · suelta uno aquí"
+
+msgid "Not in this file"
+msgstr "No está en este archivo"
+
+msgid "not in this file"
+msgstr "no está en este archivo"
+
+msgid "Not read"
+msgstr "No leído"
+
+msgid "Not used: {why}"
+msgstr "No usado: {why}"
+
+msgid "Nothing has been repaired yet."
+msgstr "Aún no se ha reparado nada."
+
+msgid "Nothing missing"
+msgstr "No falta nada"
+
+msgid "Nothing needed repairing."
+msgstr "No había nada que reparar."
+
+msgid "Nothing to repair again in the selection"
+msgstr "No hay nada que volver a reparar en la selección"
+
+msgid "Nothing uploaded"
+msgstr "No se sube nada"
+
+msgid "Nothing yet."
+msgstr "Nada todavía."
+
+msgid "Notify me when a long job finishes"
+msgstr "Avisarme cuando termine un trabajo largo"
+
+msgid "Now: {used}"
+msgstr "Ahora: {used}"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Open a folder first. The walkthrough points at its files."
+msgstr "Abre primero una carpeta. El recorrido señala sus archivos."
+
+msgid "Open Folder…"
+msgstr "Abrir carpeta…"
+
+msgid "Open Recent"
+msgstr "Abrir recientes"
+
+msgid "or drop one here"
+msgstr "o suelta uno aquí"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Original untouched · nothing uploaded"
+msgstr "Original intacto · no se sube nada"
+
+msgid "Originals untouched"
+msgstr "Originales intactos"
+
+msgid "Output"
+msgstr "Resultado"
+
+msgid "Overview"
+msgstr "Resumen"
+
+msgid "Partly"
+msgstr "Parcial"
+
+msgid "Partly recovered"
+msgstr "Recuperado en parte"
+
+msgid "Paste"
+msgstr "Pegar"
+
+msgid "Pause"
+msgstr "Pausar"
+
+msgid "paused"
+msgstr "en pausa"
+
+msgid "Planned methods"
+msgstr "Métodos previstos"
+
+msgid "Players"
+msgstr "Reproductores"
+
+msgid "Preview"
+msgstr "Vista previa"
+
+msgid "Preview cache"
+msgstr "Caché de vistas previas"
+
+msgid "Preview cache cleared"
+msgstr "Caché de vistas previas vaciada"
+
+msgid "Preview cache size"
+msgstr "Tamaño de la caché de vistas previas"
+
+msgid "Preview frames and sound of repaired and healthy files (made for the rows on screen)"
+msgstr "Fotogramas y sonido de archivos reparados y sanos (creados para las filas visibles)"
+
+msgid "Previews"
+msgstr "Miniaturas"
+
+msgid "Quit {app}"
+msgstr "Salir de {app}"
+
+msgid "Reading"
+msgstr "Leyendo"
+
+msgid "Ready"
+msgstr "Listo"
+
+msgid "Ready to repair"
+msgstr "Listo para reparar"
+
+msgid "Recovered"
+msgstr "Recuperado"
+
+msgid "Recovered {time}"
+msgstr "Recuperado: {time}"
+
+msgid "Redo"
+msgstr "Rehacer"
+
+msgid "Rejected"
+msgstr "Descartado"
+
+msgid "Repair"
+msgstr "Reparar"
+
+msgid "Repair All"
+msgstr "Reparar todo"
+
+msgid "Repair all"
+msgstr "Reparar todo"
+
+msgid "Repair as files are found"
+msgstr "Reparar a medida que se encuentran"
+
+msgid "Repair progress"
+msgstr "Progreso de la reparación"
+
+msgid "Repair the selected files again"
+msgstr "Volver a reparar los archivos seleccionados"
+
+msgid "Repair {n}"
+msgstr "Reparar {n}"
+
+msgid "Repairing"
+msgstr "Reparando"
+
+msgid "Repairing {n}%"
+msgstr "Reparando {n} %"
+
+msgid "Repairs at once"
+msgstr "Reparaciones a la vez"
+
+msgid "Repairs finished"
+msgstr "Reparaciones terminadas"
+
+msgid "Repairs finished: {done} of {total} files"
+msgstr "Reparaciones terminadas: {done} de {total} archivos"
+
+msgid "Repairs paused"
+msgstr "Reparaciones en pausa"
+
+msgid "Repairs start while the folder is still being read"
+msgstr "Las reparaciones empiezan mientras aún se lee la carpeta"
+
+msgid "Repairs start while the folder is still being read. Off: press Repair when reading ends."
+msgstr "Las reparaciones empiezan mientras aún se lee la carpeta. Desactivado: pulsa Reparar cuando termine la lectura."
+
+msgid "Report an Issue…"
+msgstr "Informar de un problema…"
+
+msgid "Report CSV"
+msgstr "Informe CSV"
+
+msgid "Resume"
+msgstr "Reanudar"
+
+msgid "Resume repairs"
+msgstr "Reanudar reparaciones"
+
+msgid "Retry"
+msgstr "Reintentar"
+
+msgid "Retry Failed"
+msgstr "Reintentar fallidos"
+
+msgid "Retry with a clip"
+msgstr "Reintentar con un clip"
+
+msgid "Roomier Rows"
+msgstr "Filas más amplias"
+
+msgid "Same as the computer"
+msgstr "Como el ordenador"
+
+msgid "Save a report of every file (CSV)"
+msgstr "Guardar un informe de todos los archivos (CSV)"
+
+msgid "Save a report of every file (JSON)"
+msgstr "Guardar un informe de todos los archivos (JSON)"
+
+msgid "Save a report of the selected files (CSV)"
+msgstr "Guardar un informe de los archivos seleccionados (CSV)"
+
+msgid "Save repaired files"
+msgstr "Guardar archivos reparados"
+
+msgid "Save the report"
+msgstr "Guardar el informe"
+
+msgid "Save to"
+msgstr "Guardar en"
+
+msgid "See what was lost"
+msgstr "Mira qué se perdió"
+
+msgid "Select a file first."
+msgstr "Selecciona primero un archivo."
+
+msgid "Select All"
+msgstr "Seleccionar todo"
+
+msgid "Selected files"
+msgstr "Archivos seleccionados"
+
+msgid "Services"
+msgstr "Servicios"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Settings (Ctrl+,)"
+msgstr "Ajustes (Ctrl+,)"
+
+msgid "Settings (⌘,)"
+msgstr "Ajustes (⌘,)"
+
+msgid "Settings from"
+msgstr "Ajustes de"
+
+msgid "Settings…"
+msgstr "Ajustes…"
+
+msgid "Show All"
+msgstr "Mostrar todo"
+
+msgid "Show in Explorer"
+msgstr "Mostrar en el Explorador"
+
+msgid "Show in Finder"
+msgstr "Mostrar en el Finder"
+
+msgid "Show or hide"
+msgstr "Mostrar u ocultar"
+
+msgid "Show or Hide Inspector"
+msgstr "Mostrar u ocultar inspector"
+
+msgid "Show or Hide Sidebar"
+msgstr "Mostrar u ocultar barra lateral"
+
+msgid "Show Output in Explorer"
+msgstr "Mostrar resultado en el Explorador"
+
+msgid "Show Output in Finder"
+msgstr "Mostrar resultado en el Finder"
+
+msgid "Show Walkthrough"
+msgstr "Mostrar recorrido"
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "Skip tour"
+msgstr "Omitir"
+
+msgid "Skipped"
+msgstr "Omitido"
+
+msgid "Spanish, German and Japanese are machine translations. Corrections are welcome on GitHub."
+msgstr "El español, el alemán y el japonés son traducciones automáticas. Se agradecen correcciones en GitHub."
+
+msgid "Start a new, empty job"
+msgstr "Empezar un trabajo nuevo y vacío"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Stop"
+msgstr "Detener"
+
+msgid "Stop reading; files not read yet leave the job"
+msgstr "Dejar de leer; los archivos aún no leídos salen del trabajo"
+
+msgid "Strategies"
+msgstr "Métodos"
+
+msgid "Strips"
+msgstr "Tiras"
+
+msgid "Strips and List"
+msgstr "Tiras y lista"
+
+msgid "Suggested clip"
+msgstr "Clip sugerido"
+
+msgid "That clip does not fit: {why}"
+msgstr "Ese clip no sirve: {why}"
+
+msgid "That folder or file is no longer there."
+msgstr "Esa carpeta o archivo ya no está ahí."
+
+msgid "The filters hide every file in this job."
+msgstr "Los filtros ocultan todos los archivos de este trabajo."
+
+msgid "The label says Partly because recorded data inside the file is lost."
+msgstr "La etiqueta dice Parcial porque se perdieron datos grabados dentro del archivo."
+
+msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
+msgstr "La lista muestra los mismos archivos en una tabla. Ordena por cualquier columna. Cambia con ⌘1 y ⌘2 (Ctrl en Windows)."
+
+msgid "the {n} clip nearby does not fit · drop one here"
+msgstr "el único clip cercano ({n}) no sirve · suelta uno aquí"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "This starts every file that is ready. Repaired copies are new files. Your originals are never changed."
+msgstr "Esto empieza con todos los archivos listos. Las copias reparadas son archivos nuevos. Tus originales nunca se modifican."
+
+msgid "Time that was never saved is not counted as damage."
+msgstr "El tiempo que nunca se guardó no cuenta como daño."
+
+msgid "To scale"
+msgstr "A escala"
+
+msgid "Toggle Full Screen"
+msgstr "Pantalla completa"
+
+msgid "Tracks"
+msgstr "Pistas"
+
+msgid "Unassigned data"
+msgstr "Datos sin asignar"
+
+msgid "under a minute"
+msgstr "menos de un minuto"
+
+msgid "Undo"
+msgstr "Deshacer"
+
+msgid "Unsupported"
+msgstr "No compatible"
+
+msgid "Updates"
+msgstr "Actualizaciones"
+
+msgid "Updates work in the installed app."
+msgstr "Las actualizaciones funcionan en la app instalada."
+
+msgid "Use"
+msgstr "Usar"
+
+msgid "Used"
+msgstr "Usado"
+
+msgid "Using {name}: {why}"
+msgstr "Usando {name}: {why}"
+
+msgid "Video"
+msgstr "Vídeo"
+
+msgid "videos"
+msgstr "vídeos"
+
+msgid "View"
+msgstr "Visualización"
+
+msgid "Waiting"
+msgstr "En espera"
+
+msgid "Walkthrough"
+msgstr "Recorrido"
+
+msgid "What was checked"
+msgstr "Qué se comprobó"
+
+msgid "Where repaired files go"
+msgstr "Dónde se guardan los archivos reparados"
+
+msgid "While repairs run"
+msgstr "Durante las reparaciones"
+
+msgid "Why it failed"
+msgstr "Por qué falló"
+
+msgid "Will run"
+msgstr "Se ejecutará"
+
+msgid "Window"
+msgstr "Ventana"
+
+msgid "Your display may still turn off."
+msgstr "La pantalla puede apagarse igualmente."
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Zoom In"
+msgstr "Ampliar"
+
+msgid "Zoom Out"
+msgstr "Reducir"
+
+msgid "Zoom: full rows to a dense barcode"
+msgstr "Zoom: de filas completas a un código de barras denso"
+
+msgid "{h} h {m} min"
+msgstr "{h} h {m} min"
+
+msgid "{m} min"
+msgstr "{m} min"
+
+msgid "{name} does not fit: {why}"
+msgstr "{name} no sirve: {why}"
+
+msgid "{n} at once"
+msgstr "{n} a la vez"
+
+msgid "{n} camera"
+msgstr "{n} cámara"
+
+msgid "{n} cameras"
+msgstr "{n} cámaras"
+
+msgid "{n} could not be repaired"
+msgstr "{n} no se pudieron reparar"
+
+msgid "{n} file as a bar; use the arrow keys to move"
+msgstr "{n} archivo como barra; usa las flechas para moverte"
+
+msgid "{n} file queued again"
+msgstr "{n} archivo de nuevo en cola"
+
+msgid "{n} file: a healthy clip helps"
+msgstr "{n} archivo: un clip sano ayuda"
+
+msgid "{n} files as bars; use the arrow keys to move"
+msgstr "{n} archivos como barras; usa las flechas para moverte"
+
+msgid "{n} files queued again"
+msgstr "{n} archivos de nuevo en cola"
+
+msgid "{n} files: a healthy clip helps"
+msgstr "{n} archivos: un clip sano ayuda"
+
+msgid "{n} folder"
+msgstr "{n} carpeta"
+
+msgid "{n} folders"
+msgstr "{n} carpetas"
+
+msgid "{n} found"
+msgstr "{n} encontrados"
+
+msgid "{n} need a healthy clip"
+msgstr "{n} necesitan un clip sano"
+
+msgid "{n} needs a healthy clip"
+msgstr "{n} necesita un clip sano"
+
+msgid "{n} of {all}"
+msgstr "{n} de {all}"
+
+msgid "{n} of {all} recovered"
+msgstr "{n} de {all} recuperados"
+
+msgid "{n} partly recovered"
+msgstr "{n} recuperados en parte"
+
+msgid "{n} percent"
+msgstr "{n} por ciento"
+
+msgid "{n} recovered"
+msgstr "{n} recuperados"
+
+msgid "{n} selected"
+msgstr "{n} seleccionados"
+
+msgid "{n} waiting on a clip"
+msgstr "{n} esperan un clip"
+
+msgid "{size} in {n} file"
+msgstr "{size} en {n} archivo"
+
+msgid "{size} in {n} files"
+msgstr "{size} en {n} archivos"
+
+msgid "{status}, {n} file"
+msgstr "{status}, {n} archivo"
+
+msgid "{status}, {n} files"
+msgstr "{status}, {n} archivos"
+
+msgid "{things} in"
+msgstr "{things} en"
+
+msgid "{time} lost"
+msgstr "{time} perdidos"
+
+msgid "{time} not saved"
+msgstr "{time} sin guardar"
+
+msgid "{time} recovered"
+msgstr "{time} recuperados"
+
+msgid "{time} skipped"
+msgstr "{time} omitidos"
+
+msgid "~ {time} left"
+msgstr "quedan ~ {time}"
+
+msgid "−{time} · held"
+msgstr "−{time} · imagen fija"

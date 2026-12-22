@@ -1,0 +1,973 @@
+# FootageFix in Japanese.
+#
+# MACHINE TRANSLATION: a program wrote these texts and no native speaker has checked them all.
+# Corrections are welcome: change a msgstr and open a pull request. CONTRIBUTING.md,
+# "Translations", says how. Keep every {name} as it is; it is replaced by a value.
+msgid ""
+msgstr ""
+"Language: ja\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"X-Translation-Source: machine\n"
+
+msgid "A card, a folder or single files. Nothing is changed and nothing leaves this computer."
+msgstr "カード、フォルダ、個別のファイルのどれでも使えます。元のファイルは変更されず、このコンピュータの外に送られることもありません。"
+
+msgid "About {app}"
+msgstr "{app}について"
+
+msgid "Actual Size"
+msgstr "実際のサイズ"
+
+msgid "Add Files…"
+msgstr "ファイルを追加…"
+
+msgid "after {time} · the copy stopped"
+msgstr "{time}の後 · コピーが中断"
+
+msgid "after {time} · the recording stopped"
+msgstr "{time}の後 · 録画が中断"
+
+msgid "All"
+msgstr "すべて"
+
+msgid "All files, {n}"
+msgstr "すべてのファイル、{n}"
+
+msgid "All in one folder"
+msgstr "1つのフォルダにまとめる"
+
+msgid "Any camera. Folders are scanned inside out."
+msgstr "どのカメラでも使えます。フォルダは中まですべて調べます。"
+
+msgid "As name_repaired.mp4. If that folder is read-only, on a memory card, FAT32 for a file of 4 GB or more, or full, the file goes to the folder below."
+msgstr "「元の名前_repaired.mp4」として保存します。そのフォルダが読み取り専用、メモリーカード上、空き容量不足の場合、またはFAT32で4 GB以上になる場合は、下のフォルダに保存します。"
+
+msgid "Audio"
+msgstr "音声"
+
+msgid "Back"
+msgstr "戻る"
+
+msgid "Building previews"
+msgstr "プレビューを作成中"
+
+msgid "Camera"
+msgstr "カメラ"
+
+msgid "Cameras"
+msgstr "カメラ"
+
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgid "Cancel scan"
+msgstr "検索を中止"
+
+msgid "Change…"
+msgstr "変更…"
+
+msgid "Check for updates once a day"
+msgstr "1日に1回アップデートを確認する"
+
+msgid "Check for Updates…"
+msgstr "アップデートを確認…"
+
+msgid "Check for updates…"
+msgstr "アップデートを確認…"
+
+msgid "Checked"
+msgstr "確認済み"
+
+msgid "Checked on this computer"
+msgstr "このコンピュータで確認済み"
+
+msgid "Checking {name}…"
+msgstr "{name}を確認中…"
+
+msgid "Choose a folder for repaired files"
+msgstr "修復したファイルの保存先フォルダを選択"
+
+msgid "Choose a healthy clip from the same camera"
+msgstr "同じカメラの正常なクリップを選択"
+
+msgid "Choose a healthy clip from the same camera and repair the selected files with it"
+msgstr "同じカメラの正常なクリップを選び、選択したファイルをそれで修復します"
+
+msgid "Choose a healthy clip from the same camera, then repair again"
+msgstr "同じカメラの正常なクリップを選んで、もう一度修復します"
+
+msgid "Choose a healthy clip from {camera}"
+msgstr "{camera}の正常なクリップを選択"
+
+msgid "Choose files…"
+msgstr "ファイルを選択…"
+
+msgid "Choose folders to repair"
+msgstr "修復するフォルダを選択"
+
+msgid "Choose folder…"
+msgstr "フォルダを選択…"
+
+msgid "Choose videos to repair"
+msgstr "修復する動画を選択"
+
+msgid "Choose…"
+msgstr "選択…"
+
+msgid "Clear cache"
+msgstr "キャッシュを消去"
+
+msgid "Clear filters"
+msgstr "フィルタを解除"
+
+msgid "Clear Menu"
+msgstr "メニューを消去"
+
+msgid "Clear the selection (Esc)"
+msgstr "選択を解除 (Esc)"
+
+msgid "Click a file to see what was found, what was lost and what the repair did. Esc closes it."
+msgstr "ファイルをクリックすると、見つかったもの、失われたもの、修復の内容が表示されます。Escで閉じます。"
+
+msgid "Clip used: {why}"
+msgstr "クリップを使用しました: {why}"
+
+msgid "Close (Esc)"
+msgstr "閉じる (Esc)"
+
+msgid "Close settings"
+msgstr "設定を閉じる"
+
+msgid "Close the details"
+msgstr "詳細を閉じる"
+
+msgid "Close Window"
+msgstr "ウインドウを閉じる"
+
+msgid "Copied the details of {name}"
+msgstr "{name}の詳細をコピーしました"
+
+msgid "Copy"
+msgstr "コピー"
+
+msgid "Copy Details"
+msgstr "詳細をコピー"
+
+msgid "Copy details"
+msgstr "詳細をコピー"
+
+msgid "Could not repair"
+msgstr "修復できませんでした"
+
+msgid "CSV report"
+msgstr "CSVレポート"
+
+msgid "Ctrl+"
+msgstr "Ctrl+"
+
+msgid "Cut"
+msgstr "カット"
+
+msgid "Dark"
+msgstr "ダーク"
+
+msgid "Dark theme"
+msgstr "ダークテーマ"
+
+msgid "Denser Rows"
+msgstr "行を狭く"
+
+msgid "Details"
+msgstr "詳細"
+
+msgid "Diagnosis"
+msgstr "診断"
+
+msgid "Does not apply"
+msgstr "対象外"
+
+msgid "Done"
+msgstr "完了"
+
+msgid "Draw every strip on one time scale (the longest file fills the row). Off: each strip fills the row at its own length."
+msgstr "すべてのストリップを同じ時間の尺度で表示します（一番長いファイルが行の幅になります）。オフの場合は、それぞれが行の幅いっぱいになります。"
+
+msgid "drop a clip from the same camera here"
+msgstr "同じカメラのクリップをここにドロップ"
+
+msgid "Drop here"
+msgstr "ここにドロップ"
+
+msgid "Drop the folder"
+msgstr "フォルダをドロップ"
+
+msgid "Drop videos or folders"
+msgstr "動画やフォルダをドロップ"
+
+msgid "Each file shows what came back and marks what could not be read."
+msgstr "ファイルごとに、戻った部分と読み取れなかった部分がわかります。"
+
+msgid "Each video is a strip of its frames. Orange hatching marks picture that could not be read. Grey hatching marks an end the camera never saved."
+msgstr "動画はそれぞれ、コマを並べたストリップで表示されます。オレンジの斜線は読み取れなかった映像、グレーの斜線はカメラが保存しなかった終わりの部分です。"
+
+msgid "Edit"
+msgstr "編集"
+
+msgid "ends early by {time}"
+msgstr "終わりが{time}欠けています"
+
+msgid "ends −{time}"
+msgstr "終端 −{time}"
+
+msgid "Every method that applies is tried. The best result is kept as a new file."
+msgstr "使える方法をすべて試し、最もよい結果を新しいファイルとして保存します。"
+
+msgid "Expected, from published support lists"
+msgstr "公開されている対応情報による予想"
+
+msgid "Export Report as CSV…"
+msgstr "レポートをCSVで書き出す…"
+
+msgid "Export Report as JSON…"
+msgstr "レポートをJSONで書き出す…"
+
+msgid "Export selection"
+msgstr "選択項目を書き出す"
+
+msgid "Failed"
+msgstr "失敗"
+
+msgid "File"
+msgstr "ファイル"
+
+msgid "File details"
+msgstr "ファイルの詳細"
+
+msgid "Files"
+msgstr "ファイル"
+
+msgid "Filter"
+msgstr "フィルタ"
+
+msgid "Filter by name, folder or camera"
+msgstr "名前、フォルダ、カメラで絞り込む"
+
+msgid "Find…"
+msgstr "検索…"
+
+msgid "Flat"
+msgstr "なし"
+
+msgid "Folder"
+msgstr "フォルダ"
+
+msgid "folder {name}"
+msgstr "フォルダ {name}"
+
+msgid "Folders"
+msgstr "フォルダ"
+
+msgid "folders"
+msgstr "フォルダ"
+
+msgid "FootageFix asks GitHub for the list of versions. Nothing about you or your files is sent."
+msgstr "GitHubにバージョンの一覧を問い合わせます。あなたやファイルに関する情報は送信されません。"
+
+msgid "FootageFix can repair it with a healthy clip from the same camera."
+msgstr "同じカメラの正常なクリップがあれば修復できます。"
+
+msgid "FootageFix can repair it."
+msgstr "修復できます。"
+
+msgid "FootageFix can't repair this kind of file yet."
+msgstr "この種類のファイルはまだ修復できません。"
+
+msgid "FootageFix checked what is in the repaired file: frames that decode, sound in step, keyframes in place."
+msgstr "修復したファイルの中身を確認しました: コマがデコードできること、音声が同期していること、キーフレームが正しい位置にあること。"
+
+msgid "FootageFix User Guide"
+msgstr "FootageFixユーザガイド"
+
+msgid "For jobs that run 30 seconds or more."
+msgstr "30秒以上かかる作業が対象です。"
+
+msgid "Format"
+msgstr "形式"
+
+msgid "Found"
+msgstr "検出"
+
+msgid "Found:"
+msgstr "候補:"
+
+msgid "Frames after the repair"
+msgstr "修復後にコマを表示"
+
+msgid "Frames and sound of repaired files, made for the rows on screen. The oldest go first when the cache is full."
+msgstr "画面に表示中の行について作成した、修復済みファイルのコマと音声です。いっぱいになると古いものから削除されます。"
+
+msgid "Fully recovered"
+msgstr "完全に復元"
+
+msgid "Healthy"
+msgstr "正常"
+
+msgid "Healthy clip"
+msgstr "正常なクリップ"
+
+msgid "Help"
+msgstr "ヘルプ"
+
+msgid "Hide"
+msgstr "隠す"
+
+msgid "Hide Others"
+msgstr "ほかを隠す"
+
+msgid "Hide this notice"
+msgstr "このお知らせを隠す"
+
+msgid "Hide {app}"
+msgstr "{app}を隠す"
+
+msgid "How it works"
+msgstr "使い方"
+
+msgid "Indexing"
+msgstr "ファイルを検索中"
+
+msgid "Inspector"
+msgstr "インスペクタ"
+
+msgid "Job"
+msgstr "作業"
+
+msgid "JSON report"
+msgstr "JSONレポート"
+
+msgid "Keep the computer awake"
+msgstr "コンピュータをスリープさせない"
+
+msgid "Keep the Mac awake"
+msgstr "Macをスリープさせない"
+
+msgid "Keep up to"
+msgstr "上限"
+
+msgid "Language"
+msgstr "言語"
+
+msgid "Left out"
+msgstr "除外"
+
+msgid "Length"
+msgstr "長さ"
+
+msgid "Light"
+msgstr "ライト"
+
+msgid "Light theme"
+msgstr "ライトテーマ"
+
+msgid "List"
+msgstr "リスト"
+
+msgid "Loading frames…"
+msgstr "コマを読み込み中…"
+
+msgid "Log"
+msgstr "ログ"
+
+msgid "Looking for a healthy clip…"
+msgstr "正常なクリップを探しています…"
+
+msgid "Lost"
+msgstr "損失"
+
+msgid "Lost {time}"
+msgstr "損失 {time}"
+
+msgid "Methods tried"
+msgstr "試した方法"
+
+msgid "Minimize"
+msgstr "しまう"
+
+msgid "More is faster on fast drives. While files are still being read, half as many run."
+msgstr "高速なドライブでは多いほど速くなります。ファイルの読み込み中は半分の数で実行します。"
+
+msgid "Name"
+msgstr "名前"
+
+msgid "Needs a clip"
+msgstr "クリップが必要"
+
+msgid "Needs a healthy clip"
+msgstr "正常なクリップが必要"
+
+msgid "Needs clip"
+msgstr "要クリップ"
+
+msgid "Never saved"
+msgstr "未保存"
+
+msgid "never saved"
+msgstr "未保存"
+
+msgid "New job"
+msgstr "新規作業"
+
+msgid "New jobs"
+msgstr "新しい作業"
+
+msgid "Next"
+msgstr "次へ"
+
+msgid "Next to each original"
+msgstr "元のファイルと同じ場所"
+
+msgid "Next to originals"
+msgstr "元のファイルと同じ場所"
+
+msgid "No files match"
+msgstr "一致するファイルがありません"
+
+msgid "NO FRAME"
+msgstr "コマなし"
+
+msgid "No Recent Folders"
+msgstr "最近使ったフォルダはありません"
+
+msgid "none of {n} clips nearby fits · drop one here"
+msgstr "近くの{n}件のクリップはどれも合いません · ここにドロップ"
+
+msgid "Not in this file"
+msgstr "このファイルになし"
+
+msgid "not in this file"
+msgstr "このファイルになし"
+
+msgid "Not read"
+msgstr "未読込"
+
+msgid "Not used: {why}"
+msgstr "使用しません: {why}"
+
+msgid "Nothing has been repaired yet."
+msgstr "まだ何も修復していません。"
+
+msgid "Nothing missing"
+msgstr "欠けた部分なし"
+
+msgid "Nothing needed repairing."
+msgstr "修復が必要なものはありませんでした。"
+
+msgid "Nothing to repair again in the selection"
+msgstr "選択項目に、もう一度修復するものはありません"
+
+msgid "Nothing uploaded"
+msgstr "アップロードなし"
+
+msgid "Nothing yet."
+msgstr "まだありません。"
+
+msgid "Notify me when a long job finishes"
+msgstr "長い作業が終わったら通知する"
+
+msgid "Now: {used}"
+msgstr "現在: {used}"
+
+msgid "Open"
+msgstr "開く"
+
+msgid "Open a folder first. The walkthrough points at its files."
+msgstr "先にフォルダを開いてください。ガイドはその中のファイルを使って説明します。"
+
+msgid "Open Folder…"
+msgstr "フォルダを開く…"
+
+msgid "Open Recent"
+msgstr "最近使った項目を開く"
+
+msgid "or drop one here"
+msgstr "またはここにドロップ"
+
+msgid "Original"
+msgstr "元のファイル"
+
+msgid "Original untouched · nothing uploaded"
+msgstr "元のファイルは変更なし · アップロードなし"
+
+msgid "Originals untouched"
+msgstr "元のファイルは変更なし"
+
+msgid "Output"
+msgstr "出力"
+
+msgid "Overview"
+msgstr "概要"
+
+msgid "Partly"
+msgstr "一部"
+
+msgid "Partly recovered"
+msgstr "一部を復元"
+
+msgid "Paste"
+msgstr "ペースト"
+
+msgid "Pause"
+msgstr "一時停止"
+
+msgid "paused"
+msgstr "一時停止中"
+
+msgid "Planned methods"
+msgstr "予定している方法"
+
+msgid "Players"
+msgstr "再生アプリ"
+
+msgid "Preview"
+msgstr "プレビュー"
+
+msgid "Preview cache"
+msgstr "プレビューのキャッシュ"
+
+msgid "Preview cache cleared"
+msgstr "プレビューのキャッシュを消去しました"
+
+msgid "Preview cache size"
+msgstr "プレビューのキャッシュの大きさ"
+
+msgid "Preview frames and sound of repaired and healthy files (made for the rows on screen)"
+msgstr "修復済みと正常なファイルのコマと音声（画面に表示中の行について作成）"
+
+msgid "Previews"
+msgstr "プレビュー"
+
+msgid "Quit {app}"
+msgstr "{app}を終了"
+
+msgid "Reading"
+msgstr "読込中"
+
+msgid "Ready"
+msgstr "準備完了"
+
+msgid "Ready to repair"
+msgstr "修復できます"
+
+msgid "Recovered"
+msgstr "復元済み"
+
+msgid "Recovered {time}"
+msgstr "復元 {time}"
+
+msgid "Redo"
+msgstr "やり直す"
+
+msgid "Rejected"
+msgstr "不採用"
+
+msgid "Repair"
+msgstr "修復"
+
+msgid "Repair All"
+msgstr "すべて修復"
+
+msgid "Repair all"
+msgstr "すべて修復"
+
+msgid "Repair as files are found"
+msgstr "見つけたものから修復する"
+
+msgid "Repair progress"
+msgstr "修復の進み具合"
+
+msgid "Repair the selected files again"
+msgstr "選択したファイルをもう一度修復します"
+
+msgid "Repair {n}"
+msgstr "{n}件を修復"
+
+msgid "Repairing"
+msgstr "修復中"
+
+msgid "Repairing {n}%"
+msgstr "修復中 {n}%"
+
+msgid "Repairs at once"
+msgstr "同時に修復する数"
+
+msgid "Repairs finished"
+msgstr "修復が終わりました"
+
+msgid "Repairs finished: {done} of {total} files"
+msgstr "修復が終わりました: {total}件中{done}件"
+
+msgid "Repairs paused"
+msgstr "修復は一時停止中"
+
+msgid "Repairs start while the folder is still being read"
+msgstr "フォルダを読み込んでいる間に修復を始めます"
+
+msgid "Repairs start while the folder is still being read. Off: press Repair when reading ends."
+msgstr "フォルダを読み込んでいる間に修復を始めます。オフの場合は、読み込みが終わったら「修復」を押してください。"
+
+msgid "Report an Issue…"
+msgstr "問題を報告…"
+
+msgid "Report CSV"
+msgstr "CSVレポート"
+
+msgid "Resume"
+msgstr "再開"
+
+msgid "Resume repairs"
+msgstr "修復を再開"
+
+msgid "Retry"
+msgstr "再試行"
+
+msgid "Retry Failed"
+msgstr "失敗したものを再試行"
+
+msgid "Retry with a clip"
+msgstr "クリップを使って再試行"
+
+msgid "Roomier Rows"
+msgstr "行を広く"
+
+msgid "Same as the computer"
+msgstr "コンピュータと同じ"
+
+msgid "Save a report of every file (CSV)"
+msgstr "すべてのファイルのレポートを保存 (CSV)"
+
+msgid "Save a report of every file (JSON)"
+msgstr "すべてのファイルのレポートを保存 (JSON)"
+
+msgid "Save a report of the selected files (CSV)"
+msgstr "選択したファイルのレポートを保存 (CSV)"
+
+msgid "Save repaired files"
+msgstr "修復したファイルの保存先"
+
+msgid "Save the report"
+msgstr "レポートを保存"
+
+msgid "Save to"
+msgstr "保存先"
+
+msgid "See what was lost"
+msgstr "失われた部分を確認"
+
+msgid "Select a file first."
+msgstr "先にファイルを選択してください。"
+
+msgid "Select All"
+msgstr "すべてを選択"
+
+msgid "Selected files"
+msgstr "選択したファイル"
+
+msgid "Services"
+msgstr "サービス"
+
+msgid "Settings"
+msgstr "設定"
+
+msgid "Settings (Ctrl+,)"
+msgstr "設定 (Ctrl+,)"
+
+msgid "Settings (⌘,)"
+msgstr "設定 (⌘,)"
+
+msgid "Settings from"
+msgstr "設定の取得元"
+
+msgid "Settings…"
+msgstr "設定…"
+
+msgid "Show All"
+msgstr "すべてを表示"
+
+msgid "Show in Explorer"
+msgstr "エクスプローラーで表示"
+
+msgid "Show in Finder"
+msgstr "Finderに表示"
+
+msgid "Show or hide"
+msgstr "表示または非表示"
+
+msgid "Show or Hide Inspector"
+msgstr "インスペクタを表示/非表示"
+
+msgid "Show or Hide Sidebar"
+msgstr "サイドバーを表示/非表示"
+
+msgid "Show Output in Explorer"
+msgstr "出力をエクスプローラーで表示"
+
+msgid "Show Output in Finder"
+msgstr "出力をFinderに表示"
+
+msgid "Show Walkthrough"
+msgstr "ガイドを表示"
+
+msgid "Size"
+msgstr "サイズ"
+
+msgid "Skip tour"
+msgstr "スキップ"
+
+msgid "Skipped"
+msgstr "省略"
+
+msgid "Spanish, German and Japanese are machine translations. Corrections are welcome on GitHub."
+msgstr "スペイン語、ドイツ語、日本語は機械翻訳です。GitHubでの修正を歓迎します。"
+
+msgid "Start a new, empty job"
+msgstr "新しい空の作業を始めます"
+
+msgid "Status"
+msgstr "状態"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Stop reading; files not read yet leave the job"
+msgstr "読み込みを止めます。未読込のファイルは作業から外れます"
+
+msgid "Strategies"
+msgstr "方法"
+
+msgid "Strips"
+msgstr "ストリップ"
+
+msgid "Strips and List"
+msgstr "ストリップとリスト"
+
+msgid "Suggested clip"
+msgstr "候補のクリップ"
+
+msgid "That clip does not fit: {why}"
+msgstr "そのクリップは合いません: {why}"
+
+msgid "That folder or file is no longer there."
+msgstr "そのフォルダまたはファイルは見つかりません。"
+
+msgid "The filters hide every file in this job."
+msgstr "フィルタにより、この作業のファイルがすべて隠れています。"
+
+msgid "The label says Partly because recorded data inside the file is lost."
+msgstr "ファイル内の記録データが失われているため、「一部」と表示しています。"
+
+msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
+msgstr "リストでは同じファイルを表で表示します。どの列でも並べ替えられます。⌘1と⌘2（WindowsではCtrl）で切り替えます。"
+
+msgid "the {n} clip nearby does not fit · drop one here"
+msgstr "近くの{n}件のクリップは合いません · ここにドロップ"
+
+msgid "Theme"
+msgstr "テーマ"
+
+msgid "This starts every file that is ready. Repaired copies are new files. Your originals are never changed."
+msgstr "準備ができたファイルをすべて修復します。修復したものは新しいファイルになり、元のファイルは決して変更されません。"
+
+msgid "Time that was never saved is not counted as damage."
+msgstr "保存されなかった時間は、破損には数えません。"
+
+msgid "To scale"
+msgstr "同じ尺度"
+
+msgid "Toggle Full Screen"
+msgstr "フルスクリーンの切り替え"
+
+msgid "Tracks"
+msgstr "トラック"
+
+msgid "Unassigned data"
+msgstr "未割り当てのデータ"
+
+msgid "under a minute"
+msgstr "1分未満"
+
+msgid "Undo"
+msgstr "取り消す"
+
+msgid "Unsupported"
+msgstr "非対応"
+
+msgid "Updates"
+msgstr "アップデート"
+
+msgid "Updates work in the installed app."
+msgstr "アップデートは、インストールしたアプリで使えます。"
+
+msgid "Use"
+msgstr "使う"
+
+msgid "Used"
+msgstr "使用"
+
+msgid "Using {name}: {why}"
+msgstr "{name}を使用します: {why}"
+
+msgid "Video"
+msgstr "動画"
+
+msgid "videos"
+msgstr "本の動画"
+
+msgid "View"
+msgstr "表示"
+
+msgid "Waiting"
+msgstr "待機中"
+
+msgid "Walkthrough"
+msgstr "ガイド"
+
+msgid "What was checked"
+msgstr "確認した内容"
+
+msgid "Where repaired files go"
+msgstr "修復したファイルの保存先"
+
+msgid "While repairs run"
+msgstr "修復中の動作"
+
+msgid "Why it failed"
+msgstr "失敗した理由"
+
+msgid "Will run"
+msgstr "実行予定"
+
+msgid "Window"
+msgstr "ウインドウ"
+
+msgid "Your display may still turn off."
+msgstr "画面は消えることがあります。"
+
+msgid "Zoom"
+msgstr "拡大/縮小"
+
+msgid "Zoom In"
+msgstr "拡大"
+
+msgid "Zoom Out"
+msgstr "縮小"
+
+msgid "Zoom: full rows to a dense barcode"
+msgstr "拡大/縮小: 行の表示からバーコード状の表示まで"
+
+msgid "{h} h {m} min"
+msgstr "{h}時間{m}分"
+
+msgid "{m} min"
+msgstr "{m}分"
+
+msgid "{name} does not fit: {why}"
+msgstr "{name}は合いません: {why}"
+
+msgid "{n} at once"
+msgstr "同時に{n}件"
+
+msgid "{n} camera"
+msgstr "カメラ{n}台"
+
+msgid "{n} cameras"
+msgstr "カメラ{n}台"
+
+msgid "{n} could not be repaired"
+msgstr "{n}件は修復できませんでした"
+
+msgid "{n} file as a bar; use the arrow keys to move"
+msgstr "{n}件のファイルをバーで表示。矢印キーで移動します"
+
+msgid "{n} file queued again"
+msgstr "{n}件をもう一度修復します"
+
+msgid "{n} file: a healthy clip helps"
+msgstr "{n}件: 正常なクリップがあると改善します"
+
+msgid "{n} files as bars; use the arrow keys to move"
+msgstr "{n}件のファイルをバーで表示。矢印キーで移動します"
+
+msgid "{n} files queued again"
+msgstr "{n}件をもう一度修復します"
+
+msgid "{n} files: a healthy clip helps"
+msgstr "{n}件: 正常なクリップがあると改善します"
+
+msgid "{n} folder"
+msgstr "{n}フォルダ"
+
+msgid "{n} folders"
+msgstr "{n}フォルダ"
+
+msgid "{n} found"
+msgstr "{n}件検出"
+
+msgid "{n} need a healthy clip"
+msgstr "{n}件に正常なクリップが必要"
+
+msgid "{n} needs a healthy clip"
+msgstr "{n}件に正常なクリップが必要"
+
+msgid "{n} of {all}"
+msgstr "{n} / {all}"
+
+msgid "{n} of {all} recovered"
+msgstr "{all}件中{n}件を復元"
+
+msgid "{n} partly recovered"
+msgstr "{n}件は一部を復元"
+
+msgid "{n} percent"
+msgstr "{n}パーセント"
+
+msgid "{n} recovered"
+msgstr "{n}件を復元"
+
+msgid "{n} selected"
+msgstr "{n}件を選択中"
+
+msgid "{n} waiting on a clip"
+msgstr "{n}件がクリップ待ち"
+
+msgid "{size} in {n} file"
+msgstr "{n}ファイル、{size}"
+
+msgid "{size} in {n} files"
+msgstr "{n}ファイル、{size}"
+
+msgid "{status}, {n} file"
+msgstr "{status}、{n}件"
+
+msgid "{status}, {n} files"
+msgstr "{status}、{n}件"
+
+msgid "{things} in"
+msgstr "{things}、"
+
+msgid "{time} lost"
+msgstr "{time}の損失"
+
+msgid "{time} not saved"
+msgstr "{time}が未保存"
+
+msgid "{time} recovered"
+msgstr "{time}を復元"
+
+msgid "{time} skipped"
+msgstr "{time}を省略"
+
+msgid "~ {time} left"
+msgstr "残り約{time}"
+
+msgid "−{time} · held"
+msgstr "−{time} · 静止"

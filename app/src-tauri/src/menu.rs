@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use job_protocol::{t, tf};
 use serde::Deserialize;
 use tauri::menu::{
     AboutMetadata, IsMenuItem, Menu, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu,
@@ -77,7 +78,11 @@ impl MenuState {
     }
 
     fn pause_text(&self) -> &'static str {
-        if self.paused { "Resume" } else { "Pause" }
+        if self.paused {
+            t!("Resume")
+        } else {
+            t!("Pause")
+        }
     }
 }
 
@@ -88,6 +93,8 @@ pub struct Menus {
     recent: Mutex<Vec<PathBuf>>,
     recent_file: PathBuf,
     zoom: Mutex<f64>,
+    /// The last state the page reported.
+    state: Mutex<MenuState>,
 }
 
 impl Menus {
@@ -103,6 +110,7 @@ impl Menus {
             recent: Mutex::new(recent),
             recent_file,
             zoom: Mutex::new(1.0),
+            state: Mutex::new(MenuState::default()),
         }
     }
 }
@@ -171,7 +179,7 @@ fn item<R: Runtime>(
     b.build(app)
 }
 
-/// Builds the menu bar and sets it on the app.
+/// Builds the menu bar and sets it on the app: at start, and again when the language changes.
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let mac = cfg!(target_os = "macos");
     let mut live: HashMap<&'static str, MenuItem<Wry>> = HashMap::new();
@@ -181,24 +189,24 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     };
 
     // File
-    let recent = SubmenuBuilder::new(app, "Open Recent").build()?;
+    let recent = SubmenuBuilder::new(app, t!("Open Recent")).build()?;
     let reveal = if mac {
-        "Show Output in Finder"
+        t!("Show Output in Finder")
     } else {
-        "Show Output in Explorer"
+        t!("Show Output in Explorer")
     };
-    let file = SubmenuBuilder::new(app, "File")
+    let file = SubmenuBuilder::new(app, t!("File"))
         .item(&item(
             app,
             "open-folder",
-            "Open Folder…",
+            t!("Open Folder…"),
             Some("CmdOrCtrl+O"),
         )?)
         .item(&recent)
         .item(&item(
             app,
             "add-files",
-            "Add Files…",
+            t!("Add Files…"),
             Some("CmdOrCtrl+Shift+O"),
         )?)
         .separator()
@@ -210,7 +218,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             item(
                 app,
                 "export-csv",
-                "Export Report as CSV…",
+                t!("Export Report as CSV…"),
                 Some("CmdOrCtrl+E"),
             )?,
             "export-csv",
@@ -219,7 +227,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             item(
                 app,
                 "export-json",
-                "Export Report as JSON…",
+                t!("Export Report as JSON…"),
                 Some("CmdOrCtrl+Shift+E"),
             )?,
             "export-json",
@@ -229,67 +237,72 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let file = if mac {
         file
     } else {
-        file.item(&item(app, "settings", "Settings…", Some("Ctrl+,"))?)
+        file.item(&item(app, "settings", t!("Settings…"), Some("Ctrl+,"))?)
             .separator()
     };
     let file = file
         .item(&PredefinedMenuItem::close_window(
             app,
-            Some("Close Window"),
+            Some(t!("Close Window")),
         )?)
         .build()?;
 
     // Edit: on macOS the text items must be in the menu for ⌘C and ⌘V to work in text fields;
     // on Windows the web view handles them itself.
-    let mut edit = SubmenuBuilder::new(app, "Edit");
+    let mut edit = SubmenuBuilder::new(app, t!("Edit"));
     if mac {
         edit = edit
-            .item(&PredefinedMenuItem::undo(app, None)?)
-            .item(&PredefinedMenuItem::redo(app, None)?)
+            .item(&PredefinedMenuItem::undo(app, Some(t!("Undo")))?)
+            .item(&PredefinedMenuItem::redo(app, Some(t!("Redo")))?)
             .separator()
-            .item(&PredefinedMenuItem::cut(app, None)?)
-            .item(&PredefinedMenuItem::copy(app, None)?)
-            .item(&PredefinedMenuItem::paste(app, None)?)
+            .item(&PredefinedMenuItem::cut(app, Some(t!("Cut")))?)
+            .item(&PredefinedMenuItem::copy(app, Some(t!("Copy")))?)
+            .item(&PredefinedMenuItem::paste(app, Some(t!("Paste")))?)
             .separator();
     }
     let edit = edit
         .item(&keep(
-            item(app, "select-all", "Select All", Some("CmdOrCtrl+A"))?,
+            item(app, "select-all", t!("Select All"), Some("CmdOrCtrl+A"))?,
             "select-all",
         ))
         .item(&keep(
             item(
                 app,
                 "copy-details",
-                "Copy Details",
+                t!("Copy Details"),
                 Some("CmdOrCtrl+Shift+C"),
             )?,
             "copy-details",
         ))
         .separator()
-        .item(&item(app, "find", "Find…", Some("CmdOrCtrl+F"))?)
+        .item(&item(app, "find", t!("Find…"), Some("CmdOrCtrl+F"))?)
         .build()?;
 
     // View
-    let theme = SubmenuBuilder::new(app, "Theme")
-        .item(&item(app, "theme-light", "Light", None)?)
-        .item(&item(app, "theme-dark", "Dark", None)?)
+    let theme = SubmenuBuilder::new(app, t!("Theme"))
+        .item(&item(app, "theme-light", t!("Light"), None)?)
+        .item(&item(app, "theme-dark", t!("Dark"), None)?)
         .build()?;
     let sidebar_keys = if mac { "Ctrl+Cmd+S" } else { "Ctrl+Alt+S" };
-    let mut view = SubmenuBuilder::new(app, "View")
-        .item(&item(app, "view-strips", "Strips", Some("CmdOrCtrl+1"))?)
-        .item(&item(app, "view-list", "List", Some("CmdOrCtrl+2"))?)
+    let mut view = SubmenuBuilder::new(app, t!("View"))
+        .item(&item(
+            app,
+            "view-strips",
+            t!("Strips"),
+            Some("CmdOrCtrl+1"),
+        )?)
+        .item(&item(app, "view-list", t!("List"), Some("CmdOrCtrl+2"))?)
         .separator()
         .item(&item(
             app,
             "density-up",
-            "Denser Rows",
+            t!("Denser Rows"),
             Some("Alt+CmdOrCtrl+="),
         )?)
         .item(&item(
             app,
             "density-down",
-            "Roomier Rows",
+            t!("Roomier Rows"),
             Some("Alt+CmdOrCtrl+-"),
         )?)
         .item(&theme)
@@ -297,14 +310,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&item(
             app,
             "toggle-sidebar",
-            "Show or Hide Sidebar",
+            t!("Show or Hide Sidebar"),
             Some(sidebar_keys),
         )?)
         .item(&keep(
             item(
                 app,
                 "toggle-inspector",
-                "Show or Hide Inspector",
+                t!("Show or Hide Inspector"),
                 Some("Alt+CmdOrCtrl+I"),
             )?,
             "toggle-inspector",
@@ -313,30 +326,31 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .item(&item(
             app,
             "zoom-reset",
-            "Actual Size",
+            t!("Actual Size"),
             Some("CmdOrCtrl+0"),
         )?)
-        .item(&item(app, "zoom-in", "Zoom In", Some("CmdOrCtrl+="))?)
-        .item(&item(app, "zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?);
+        .item(&item(app, "zoom-in", t!("Zoom In"), Some("CmdOrCtrl+="))?)
+        .item(&item(app, "zoom-out", t!("Zoom Out"), Some("CmdOrCtrl+-"))?);
     if mac {
-        view = view
-            .separator()
-            .item(&PredefinedMenuItem::fullscreen(app, None)?);
+        view = view.separator().item(&PredefinedMenuItem::fullscreen(
+            app,
+            Some(t!("Toggle Full Screen")),
+        )?);
     }
     let view = view.build()?;
 
     // Job
-    let job = SubmenuBuilder::new(app, "Job")
+    let job = SubmenuBuilder::new(app, t!("Job"))
         .item(&keep(
-            item(app, "repair", "Repair All", Some("CmdOrCtrl+R"))?,
+            item(app, "repair", t!("Repair All"), Some("CmdOrCtrl+R"))?,
             "repair",
         ))
         .item(&keep(
-            item(app, "pause-resume", "Pause", Some("Alt+CmdOrCtrl+P"))?,
+            item(app, "pause-resume", t!("Pause"), Some("Alt+CmdOrCtrl+P"))?,
             "pause-resume",
         ))
         .item(&keep(
-            item(app, "stop", "Stop", Some("CmdOrCtrl+."))?,
+            item(app, "stop", t!("Stop"), Some("CmdOrCtrl+."))?,
             "stop",
         ))
         .separator()
@@ -344,7 +358,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             item(
                 app,
                 "retry-failed",
-                "Retry Failed",
+                t!("Retry Failed"),
                 Some("CmdOrCtrl+Shift+R"),
             )?,
             "retry-failed",
@@ -353,16 +367,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
     // Help
     let guide_keys = if mac { "CmdOrCtrl+Shift+/" } else { "F1" };
-    let mut help = SubmenuBuilder::new(app, "Help")
-        .item(&item(app, "walkthrough", "Show Walkthrough", None)?)
+    let mut help = SubmenuBuilder::new(app, t!("Help"))
+        .item(&item(app, "walkthrough", t!("Show Walkthrough"), None)?)
         .item(&item(
             app,
             "user-guide",
-            "FootageFix User Guide",
+            t!("FootageFix User Guide"),
             Some(guide_keys),
         )?)
-        .item(&item(app, "report-issue", "Report an Issue…", None)?);
-    let updates = MenuItemBuilder::with_id("check-updates", "Check for Updates…")
+        .item(&item(app, "report-issue", t!("Report an Issue…"), None)?);
+    let updates = MenuItemBuilder::with_id("check-updates", t!("Check for Updates…"))
         .enabled(updater::available())
         .build(app)?;
     if !mac {
@@ -379,18 +393,36 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             ..Default::default()
         };
         let app_menu = SubmenuBuilder::new(app, &name)
-            .item(&PredefinedMenuItem::about(app, None, Some(about))?)
+            .item(&PredefinedMenuItem::about(
+                app,
+                Some(&tf!("About {app}", app = name)),
+                Some(about),
+            )?)
             .item(&updates)
             .separator()
-            .item(&item(app, "settings", "Settings…", Some("CmdOrCtrl+,"))?)
+            .item(&item(
+                app,
+                "settings",
+                t!("Settings…"),
+                Some("CmdOrCtrl+,"),
+            )?)
             .separator()
-            .item(&PredefinedMenuItem::services(app, None)?)
+            .item(&PredefinedMenuItem::services(app, Some(t!("Services")))?)
             .separator()
-            .item(&PredefinedMenuItem::hide(app, None)?)
-            .item(&PredefinedMenuItem::hide_others(app, None)?)
-            .item(&PredefinedMenuItem::show_all(app, None)?)
+            .item(&PredefinedMenuItem::hide(
+                app,
+                Some(&tf!("Hide {app}", app = name)),
+            )?)
+            .item(&PredefinedMenuItem::hide_others(
+                app,
+                Some(t!("Hide Others")),
+            )?)
+            .item(&PredefinedMenuItem::show_all(app, Some(t!("Show All")))?)
             .separator()
-            .item(&PredefinedMenuItem::quit(app, None)?)
+            .item(&PredefinedMenuItem::quit(
+                app,
+                Some(&tf!("Quit {app}", app = name)),
+            )?)
             .build()?;
         parts.push(Box::new(app_menu));
     }
@@ -399,9 +431,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     parts.push(Box::new(view));
     parts.push(Box::new(job));
     if mac {
-        let window = SubmenuBuilder::new(app, "Window")
-            .item(&PredefinedMenuItem::minimize(app, None)?)
-            .item(&PredefinedMenuItem::maximize(app, Some("Zoom"))?)
+        let window = SubmenuBuilder::new(app, t!("Window"))
+            .item(&PredefinedMenuItem::minimize(app, Some(t!("Minimize")))?)
+            .item(&PredefinedMenuItem::maximize(app, Some(t!("Zoom")))?)
             .build()?;
         parts.push(Box::new(window));
     }
@@ -414,7 +446,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     *m.items.lock().unwrap_or_else(|e| e.into_inner()) = live;
     *m.recent_menu.lock().unwrap_or_else(|e| e.into_inner()) = Some(recent);
     fill_recent(app, &m)?;
-    apply_state(&m, &MenuState::default());
+    let state = *m.state.lock().unwrap_or_else(|e| e.into_inner());
+    apply_state(&m, &state);
     Ok(())
 }
 
@@ -433,7 +466,7 @@ fn fill_recent(app: &AppHandle, m: &Menus) -> tauri::Result<()> {
     }
     let list = m.recent.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if list.is_empty() {
-        let none = MenuItemBuilder::with_id("recent-none", "No Recent Folders")
+        let none = MenuItemBuilder::with_id("recent-none", t!("No Recent Folders"))
             .enabled(false)
             .build(app)?;
         sub.append(&none)?;
@@ -444,7 +477,7 @@ fn fill_recent(app: &AppHandle, m: &Menus) -> tauri::Result<()> {
         sub.append(&it)?;
     }
     sub.append(&PredefinedMenuItem::separator(app)?)?;
-    sub.append(&MenuItemBuilder::with_id("recent-clear", "Clear Menu").build(app)?)?;
+    sub.append(&MenuItemBuilder::with_id("recent-clear", t!("Clear Menu")).build(app)?)?;
     Ok(())
 }
 
@@ -467,6 +500,7 @@ pub fn menu_state(app: AppHandle, menus: State<'_, Menus>, state: MenuState) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(m) = app2.try_state::<Menus>() {
+            *m.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
             apply_state(&m, &state);
         }
     });
@@ -545,10 +579,11 @@ pub fn handle(app: &AppHandle, id: &str) {
 pub fn choose<R: Runtime>(app: &AppHandle<R>, folders: bool) -> Vec<PathBuf> {
     let d = app.dialog().file();
     let got = if folders {
-        d.set_title("Choose folders to repair")
+        d.set_title(t!("Choose folders to repair"))
             .blocking_pick_folders()
     } else {
-        d.set_title("Choose videos to repair").blocking_pick_files()
+        d.set_title(t!("Choose videos to repair"))
+            .blocking_pick_files()
     };
     got.unwrap_or_default()
         .into_iter()

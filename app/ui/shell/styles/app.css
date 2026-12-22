@@ -231,3 +231,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .band .mk.l{transform:none;border-radius:3px 3px 3px 0}
 .band .ruler i.end span{transform:translateX(-100%)}
 .band .tl{overflow:hidden}
+
+/* ===== Languages: longer words get room ===== */
+/* The header's tools go to a second line when the window is too narrow for their words. */
+.h1{flex-wrap:wrap;row-gap:8px}
+.h1 .tools{margin-left:auto}
+.h1 .sp{flex:1 0 0}
+/* Japanese: the system's own fonts, after Inter for Latin letters and numbers. */
+:root:lang(ja){--font:Inter,"Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP","Noto Sans JP",system-ui,sans-serif;--mono:"IBM Plex Mono","Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP",ui-monospace,monospace}
+/* Capital headings: Japanese has none, and wide letter gaps read badly there. */
+:root:lang(ja) :is(.sl,.rlab,.lh,.ot span,.sheet h3,.save b){letter-spacing:0;text-transform:none}
