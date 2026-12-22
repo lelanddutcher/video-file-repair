@@ -865,8 +865,8 @@ it taught.
 - `if c > 1 && usable / c as f64 < min_col` does not parse either: `f64 <` starts generic
   arguments. Write `(usable / c as f64) < min_col`.
 - Rows of a virtual list cannot each take focus (most of them do not exist). The list takes
-  focus once (`tabindex="0"`, `role="listbox"`) and names the selected row with
-  `aria-activedescendant="f<id>"`; each row is `role="option"` with an `aria-label` from
+  focus once (`tabindex="0"`, `role="grid"`) and names the selected row with
+  `aria-activedescendant="f<id>"`; each row is `role="row"` with an `aria-label` from
   `model::spoken`. The wall has no row elements at all, so a polite `aria-live` region
   (`Store::live`) reads the selected file aloud.
 - The wall's size now depends on the number of files shown (`model::wall_fit`). `Store::metrics`

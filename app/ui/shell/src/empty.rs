@@ -34,7 +34,7 @@ pub fn Empty() -> impl IntoView {
     .map(|(ml, w)| view! { <div style=format!("--ml:{ml}%;--w:{w}%")></div> })
     .collect_view();
     view! {
-        <div class="empty">
+        <div class="empty" role="main">
             <div class="ghost">{ghosts}</div>
             <div class="dz">
                 <img class="mark" src=cfg.icon alt=""/>

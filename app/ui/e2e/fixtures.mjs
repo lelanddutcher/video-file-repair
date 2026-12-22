@@ -103,11 +103,11 @@ function file(id, name, status, o = {}) {
 }
 
 const fullRepair = file(1, "GX010021.MP4", "recovered", {
-  line: "24.1 s recovered",
+  line: "Recovered",
   detail: { outcome: outcome({}), output: "/Volumes/Work/Harbour film/Card A/DCIM/100MEDIA/GX010021_repaired.mp4" },
 });
 const partly = file(2, "GX010022.MP4", "partly", {
-  line: "21.8 s recovered, 2.3 s lost",
+  line: "Partly recovered",
   seconds: 21.8,
   recording: 24.1,
   spans: [
@@ -169,7 +169,7 @@ const all = [
     seconds: 95,
     recording: 98.3,
     note: "ends early · last 3.3 s never saved",
-    line: "95.0 s recovered",
+    line: "Recovered",
     spans: [{ from: 95, to: 98.3, kind: "cutoff" }],
     detail: { outcome: outcome({ recoveredSeconds: 95, endsEarly: 3.3 }), output: "/Volumes/Work/Harbour film/Drone/DJI_0093_repaired.mp4" },
   }),

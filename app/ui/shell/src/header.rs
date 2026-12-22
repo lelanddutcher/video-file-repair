@@ -21,7 +21,7 @@ pub fn TitleBar(mac: bool) -> impl IntoView {
         save_theme(t);
     };
     view! {
-        <div class="tb" class:mac=mac data-tauri-drag-region="">
+        <header class="tb" class:mac=mac data-tauri-drag-region="">
             <div class="brand" data-tauri-drag-region=""><img src=cfg.icon alt=""/>{cfg.name}</div>
             <Show when=move || store.phase() != Phase::Empty>
                 <div class="ctx" data-tauri-drag-region="">{move || store.job.with(|j| j.title.clone())}</div>
@@ -37,7 +37,7 @@ pub fn TitleBar(mac: bool) -> impl IntoView {
                     class:on=move || store.theme.get() == Theme::Dark
                     on:click=move |_| set_theme(Theme::Dark)>{icon(icons::MOON, "")}</button>
             </div>
-        </div>
+        </header>
     }
 }
 
@@ -71,9 +71,9 @@ pub fn Header() -> impl IntoView {
         let j = store.job.get();
         if j.phase == Phase::Scanning && !j.scan.walked {
             view! {
-                <div class="tot"><span class="dim">{t!("Found")}</span><b>{thousands(c.all)}</b>
+                <h1 class="tot"><span class="dim">{t!("Found")}</span><b>{thousands(c.all)}</b>
                     <span class="u">{tf!("{things} in", things = tr(noun))}</span><b>{thousands(c.folders)}</b>
-                    <span class="u">{t!("folders")}</span></div>
+                    <span class="u">{t!("folders")}</span></h1>
             }
             .into_any()
         } else {
@@ -87,8 +87,8 @@ pub fn Header() -> impl IntoView {
                 meta.push_str(&format!(" · {}", model::clock(c.seconds)));
             }
             view! {
-                <div class="tot"><b>{thousands(c.all)}</b><span class="u">{tr(noun)}</span>
-                    <span class="mt">{meta}</span></div>
+                <h1 class="tot"><b>{thousands(c.all)}</b><span class="u">{tr(noun)}</span>
+                    <span class="mt">{meta}</span></h1>
             }
             .into_any()
         }

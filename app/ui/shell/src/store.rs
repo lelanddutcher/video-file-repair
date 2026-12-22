@@ -399,6 +399,7 @@ impl Store {
     /// A message at the bottom of the window for a few seconds.
     pub fn say(&self, text: impl Into<String>, ok: bool) {
         let text = text.into();
+        self.live.set(text.clone());
         self.flash.set(Some((text.clone(), ok)));
         let flash = self.flash;
         leptos::task::spawn_local(async move {

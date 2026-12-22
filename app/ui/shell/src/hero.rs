@@ -79,7 +79,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
             let spin = if icons::spins(st) { "spin" } else { "" };
             view! {
                 <div class="oh">
-                    <div><div class="on">{r.name.clone()}</div><div class="os">{facts.join(" · ")}</div></div>
+                    <div><h1 class="on">{r.name.clone()}</h1><div class="os">{facts.join(" · ")}</div></div>
                     <div class="op" style=format!("--oc:{}", icons::status_color(st))>{icon(icons::status_icon(st), spin)}{label}</div>
                 </div>
                 {r.note.clone().map(|n| view! { <div class="onote">{icon(icons::INFO, "")}{message(&n)}</div> })}
@@ -183,7 +183,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
     };
 
     view! {
-        <div class="one">
+        <div class="one" role="main">
             <div class="ow">
                 {head}
                 {move || {

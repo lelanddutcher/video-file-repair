@@ -64,6 +64,7 @@ fn no_text_skips_the_translation_layer() {
         "Unknown camera",
         "Mac OS X",
         "Windows",
+        "Enter",
     ];
     let mut bad = Vec::new();
     for (name, src) in sources() {

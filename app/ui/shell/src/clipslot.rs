@@ -110,7 +110,7 @@ pub fn ClipWell(camera: String, waiting: usize) -> impl IntoView {
             return view! {
                 <div class="wl">{icon(icons::FULL, "")}{t!("Healthy clip")}</div>
                 <span class="nm2" title=c.clone()>{file_name(&c)}</span>
-                <a class="alt" on:click=choose>{t!("Change…")}</a>
+                <button class="alt" on:click=choose>{t!("Change…")}</button>
                 {refused}
             }
             .into_any();
@@ -119,7 +119,7 @@ pub fn ClipWell(camera: String, waiting: usize) -> impl IntoView {
             return view! {
                 <div class="wl">{icon(icons::ACTIVE, "spin")}{t!("Looking for a healthy clip…")}</div>
                 <div class="slot">{t!("or drop one here")}</div>
-                <a class="alt" on:click=choose>{t!("Choose…")}</a>
+                <button class="alt" on:click=choose>{t!("Choose…")}</button>
             }
             .into_any();
         }
@@ -147,7 +147,7 @@ pub fn ClipWell(camera: String, waiting: usize) -> impl IntoView {
                             tauri::fire("job_set_clip", ClipArgs { camera: camera2.clone(), clip: Some(p2.clone()) });
                         }>
                         {icon(icons::PLUS, "")}{t!("Use")}</button>
-                    <a class="alt" on:click=choose>{t!("Change…")}</a>
+                    <button class="alt" on:click=choose>{t!("Change…")}</button>
                     {refused}
                 }
                 .into_any()
@@ -166,7 +166,7 @@ pub fn ClipWell(camera: String, waiting: usize) -> impl IntoView {
                 view! {
                     <div class="wl">{icon(icons::NEEDS, "")}{head}</div>
                     <div class="slot">{note}</div>
-                    <a class="alt" on:click=choose>{t!("Choose…")}</a>
+                    <button class="alt" on:click=choose>{t!("Choose…")}</button>
                     {refused}
                 }
                 .into_any()

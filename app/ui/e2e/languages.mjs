@@ -67,6 +67,12 @@ function inspect() {
         bad.push(`overlap in .${bar.className}: "${kids[i - 1][0].textContent.trim().slice(0, 30)}" and "${kids[i][0].textContent.trim().slice(0, 30)}"`);
     }
   }
+  // Every column of the list has its heading above it.
+  const cells = (row) => (row ? [...row.children].filter((c) => c.getClientRects().length).map((c) => c.getBoundingClientRect()) : []);
+  const heads = cells(document.querySelector(".lh"));
+  const under = cells(document.querySelector(".lr"));
+  if (heads.length !== under.length || heads.some((h, i) => Math.abs(h.left - under[i].left) > 8))
+    bad.push("the list's headings are not above their columns");
   return { texts, bad };
 }
 

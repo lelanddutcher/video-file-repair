@@ -48,6 +48,12 @@ cd app && npm ci && npx tauri build
 Tests on real recordings are skipped unless you set `FOOTAGEFIX_CORPUS` to a folder of `.DAT` files
 and their reference clips. See the comment at the top of `crates/footagefix-core/tests/corpus.rs`.
 
+### Accessibility
+
+Every control works from the keyboard, has a name, and shows its state without relying on colour.
+`npm run check:accessibility` checks that in `app/`; the rules and what a person must still test are in
+`docs/testing/accessibility.md`.
+
 ### Translations
 
 The app speaks English, Spanish, German and Japanese. **The Spanish, German and Japanese texts are
