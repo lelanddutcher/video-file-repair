@@ -71,18 +71,18 @@ fn plan(shown: Option<(Phase, u32, bool)>, last_phase: Option<Phase>, t: &OsTick
 fn finished_text(t: &OsTick) -> (String, String) {
     let mut parts = Vec::new();
     if t.recovered > 0 {
-        parts.push(tn!(t.recovered as usize, "{n} recovered", "{n} recovered"));
+        parts.push(tn!(t.recovered, "{n} recovered", "{n} recovered"));
     }
     if t.partly > 0 {
         parts.push(tn!(
-            t.partly as usize,
+            t.partly,
             "{n} partly recovered",
             "{n} partly recovered"
         ));
     }
     if t.failed > 0 {
         parts.push(tn!(
-            t.failed as usize,
+            t.failed,
             "{n} could not be repaired",
             "{n} could not be repaired"
         ));
