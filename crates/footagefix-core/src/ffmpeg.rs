@@ -529,6 +529,41 @@ pub fn picture_check(
     Some(c)
 }
 
+/// The first picture of a raw stream, from [`first_picture`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FirstPicture {
+    /// The planes as the decoder left them, in its own pixel format.
+    Raw(Vec<u8>),
+    /// This ffmpeg cannot write raw pictures.
+    NoRaw,
+    /// No picture came out.
+    Nothing,
+}
+
+/// Decodes the first picture of a raw H.264 or HEVC stream (parameter sets, then frames).
+pub fn first_picture(
+    hevc: bool,
+    stream: Vec<u8>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> FirstPicture {
+    let Some(ffmpeg) = ffmpeg_path() else {
+        return FirstPicture::NoRaw;
+    };
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-v", "error", "-threads", "1"])
+        .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
+        .args(["-map", "0:v:0", "-frames:v", "1", "-c:v", "rawvideo"])
+        .args(["-f", "image2pipe", "-"]);
+    match run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)) {
+        Ok(o) if !o.stdout.is_empty() => FirstPicture::Raw(o.stdout),
+        Ok(o) if String::from_utf8_lossy(&o.stderr).contains("Unknown encoder") => {
+            FirstPicture::NoRaw
+        }
+        _ => FirstPicture::Nothing,
+    }
+}
+
 /// Errors while decoding the first `seconds` of a small file, for choosing between codec
 /// settings. Gives up after `timeout` (a wrong setting can make the decoder crawl): then, or
 /// when the file does not open, `Some(u32::MAX)`. `None` without ffmpeg.

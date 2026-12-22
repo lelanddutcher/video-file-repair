@@ -378,16 +378,13 @@ fn fit_picture(
     };
     c.settings.reference = reference;
     let s = &mut c.settings.source;
-    let size = if found.resized {
-        format!(", set to {w}x{h}")
+    let (sound, picture) = (&s.description, &donor.description);
+    s.description = if found.resized {
+        format!("{sound} for the sound, and {picture} for the picture, set to {w}x{h}")
     } else {
-        String::new()
+        format!("{sound} for the sound, and {picture} for the picture")
     };
-    s.detail = format!("{} + picture of {}{size}", s.detail, donor.detail);
-    s.description = format!(
-        "{} for sound and layout, and {} for the picture{size}",
-        s.description, donor.description
-    );
+    s.detail = format!("{} + picture of {} ({w}x{h})", s.detail, donor.detail);
     c.settings.notes.push(
         "No known camera mode fits this recording as a whole. Its picture settings were put \
          together from known ones and checked by decoding its first frames. A decoder cannot \

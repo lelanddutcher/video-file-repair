@@ -291,7 +291,12 @@ frames after it as a raw stream (from memory, no temporary file):
 2. then every distinct encoder (settings that differ only in size are one) with the size in the
    SPS replaced. For H.264 a wrong width always gives errors, and decoding into a picture that
    is too tall gives the number of missing blocks, so the height follows. For HEVC, known sizes
-   are tried from the most to the least common.
+   are tried: widths from the most to the least common, and the tallest picture of a width first.
+
+An HEVC decoder says nothing when a frame ends before the picture does, so a wrong size can
+decode without an error. The keyframe must therefore fill the picture down to its last row: where
+no block was written, both colour planes are still zero, which no camera writes. This needs the
+`rawvideo` encoder in ffmpeg; without it, HEVC sizes are not replaced.
 
 The first set without an error wins; when the run itself is damaged, the one with the fewest.
 Six frames decide first and the longer run confirms: a wrong HEVC size passes six frames now and
