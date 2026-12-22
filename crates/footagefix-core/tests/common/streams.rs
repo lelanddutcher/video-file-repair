@@ -173,6 +173,9 @@ pub fn errors(path: &Path) -> Vec<String> {
         // After a gap the stream may tell the decoder to forget a picture that is gone.
         .filter(|l| !l.contains("mmco: unref short failure"))
         .filter(|l| !l.contains("Last message repeated"))
+        // ffmpeg 9 tries to fill the place of a picture that is gone, and its own empty output
+        // then complains about the time stamps. It says nothing about the file.
+        .filter(|l| !(l.starts_with("[null @") && l.contains("non monotonically increasing dts")))
         .map(str::to_string)
         .collect()
 }
