@@ -178,6 +178,15 @@ it. `FileDetail::nothing_recorded` is true for a file with no recording in it (0
 or a header with nothing after it). `app/ui/shell/src/advice.rs` shows the advice, and the user
 guide has the same steps ("What to do right now").
 
+## Reports
+
+`file_report(id, camera)` returns the text of "Report this" and the issue form it belongs in
+(`job/report.rs`). The text is built only from the engine's private diagnosis, from numbers, and
+from the app's own sentences with their values taken out (`i18n::scrub`): a sentence that is not in
+the catalogue becomes "(text left out)". `nothing_personal_gets_into_the_report` puts names,
+dates, places and serial numbers in every field and in the file, and looks for them in the report.
+`open_report_form(form)` opens one of three fixed addresses, without the report in it.
+
 ## Saved job
 
 The job is saved as JSON in the app's data folder (`job/job.json`, plus one detail file per file

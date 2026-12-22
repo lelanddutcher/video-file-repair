@@ -355,6 +355,7 @@ pub fn Inspector() -> impl IntoView {
                     <button class="btn" on:click=move |_| tauri::fire("job_retry", Ids { ids: vec![id] })>{icon(icons::RETRY, "")}{t!("Retry")}</button>
                 })}
                 {extra}
+                {crate::report::wanted(r.status).then(|| view! { <crate::report::Button id=id/> })}
             </div>
             {hints}
             <div class="safe">{icon(icons::LOCK, "")}{t!("Original untouched · nothing uploaded")}</div>

@@ -212,6 +212,8 @@ pub fn run() {
             job::commands::job_export_to,
             job::commands::file_detail,
             job::commands::file_previews,
+            job::commands::file_report,
+            job::commands::open_report_form,
             job::commands::reveal,
             job::commands::open_file,
             menu::open_page,

@@ -426,6 +426,82 @@ fn translate(c: &Catalog, l: Lang, text: &str, depth: u8) -> (String, bool) {
     (text.to_string(), false)
 }
 
+/// A finished English text with everything that came from a file or a person taken out, for a
+/// public report. Only this program's own words stay (texts and patterns of the catalogue), and
+/// numbers with their units. Every other value becomes `…`; a text without an entry becomes
+/// [`LEFT_OUT`]. So a new kind of name cannot slip through: what is not known is not shown.
+pub fn scrub(text: &str) -> String {
+    let c = catalog(Lang::Es).expect("a catalogue");
+    scrub_with(c, text, 0).unwrap_or_else(|| LEFT_OUT.to_string())
+}
+
+/// Stands for a text that [`scrub`] does not know.
+pub const LEFT_OUT: &str = "(text left out)";
+
+/// "1.7 s", "48 kHz", "1,284", "95 %". Not a date, a time of day or a long number, which could be
+/// a serial number.
+fn is_measure(v: &str) -> bool {
+    const UNITS: [&str; 14] = [
+        "s", "ms", "min", "h", "fps", "Hz", "kHz", "KB", "MB", "GB", "TB", "bytes", "B", "%",
+    ];
+    v.split([' ', '\u{a0}']).all(|w| {
+        let digits = w.chars().filter(char::is_ascii_digit).count();
+        UNITS.contains(&w)
+            || ((1..=6).contains(&digits)
+                && w.chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '%')))
+    })
+}
+
+fn scrub_with(c: &Catalog, text: &str, depth: u8) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(String::new());
+    }
+    if c.get(t).is_some() || is_measure(t) {
+        return Some(t.to_string());
+    }
+    if depth > 4 {
+        return None;
+    }
+    if t.contains('\n') {
+        let lines: Vec<String> = t
+            .split('\n')
+            .map(|l| scrub_with(c, l, depth + 1).unwrap_or_else(|| LEFT_OUT.into()))
+            .collect();
+        return Some(lines.join("\n"));
+    }
+    for p in c.patterns.iter().filter(|p| p.weight >= MIN_WEIGHT) {
+        let Some(vals) = capture(&p.parts, t) else {
+            continue;
+        };
+        if vals.iter().any(|v| v.contains(". ")) {
+            continue;
+        }
+        let args: Vec<(&str, String)> = p
+            .names
+            .iter()
+            .copied()
+            .zip(
+                vals.iter()
+                    .map(|v| scrub_with(c, v, depth + 1).unwrap_or_else(|| "…".into())),
+            )
+            .collect();
+        return Some(fill(p.key, &args));
+    }
+    for (at, _) in t.match_indices(". ").collect::<Vec<_>>().into_iter().rev() {
+        if let Some(head) = scrub_with(c, &t[..at + 1], depth + 1) {
+            let tail =
+                scrub_with(c, &t[at + 2..], depth + 1).unwrap_or_else(|| LEFT_OUT.to_string());
+            return Some(format!("{head} {tail}"));
+        }
+    }
+    if t.strip_suffix('.').is_some_and(|t| c.get(t).is_some()) {
+        return Some(t.to_string());
+    }
+    None
+}
+
 /// The values between a pattern's fixed parts, when `t` was made from it. Each value is as short
 /// as can be, not empty, and on one line.
 fn capture<'a>(parts: &[&str], t: &'a str) -> Option<Vec<&'a str>> {
@@ -729,6 +805,34 @@ mod tests {
         // A sentence without an entry stays, and is not swallowed by a short pattern.
         let s = "Choose a healthy clip that was made by the very same camera";
         assert_eq!(de(s), (s.to_string(), false));
+    }
+
+    #[test]
+    fn scrub_keeps_only_our_own_words() {
+        let c = cat(&[
+            ("Saved in {folder} because {reason}.", "x {folder} {reason}"),
+            ("the original is on a card", "x"),
+            ("The last {time} are missing.", "x {time}"),
+            ("No permission", "x"),
+        ]);
+        let s = |t: &str| scrub_with(&c, t, 0);
+        assert_eq!(
+            s("Saved in /Users/sam/Films because the original is on a card.").as_deref(),
+            Some("Saved in … because the original is on a card.")
+        );
+        assert_eq!(
+            s("The last 3.3 s are missing. Sam's wedding, 12 May.").as_deref(),
+            Some("The last 3.3 s are missing. (text left out)")
+        );
+        // A date, a time and a serial number are no measures.
+        for v in ["2026-05-12", "14:32:05", "0123456789"] {
+            assert_eq!(
+                s(&format!("The last {v} are missing.")).as_deref(),
+                Some("The last … are missing.")
+            );
+        }
+        assert_eq!(s("No permission.").as_deref(), Some("No permission."));
+        assert_eq!(s("Sam's wedding"), None);
     }
 
     #[test]

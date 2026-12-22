@@ -51,6 +51,19 @@ If you can never film it again, ask a data recovery company before you try more 
    - **Show in Finder** (or **Show in Explorer**), **Play** and **Save as…**;
    - under **Details**, the score of every method FootageFix tried.
 
+### Report a result
+
+A report helps FootageFix repair more kinds of files. Every file that failed, came back only in
+part or is not supported has a **Report this…** button.
+
+1. Click it. The window shows the whole report. It holds the result, the methods that were tried,
+   and how the file is built (sizes, codecs, counts). It has no file or folder names, dates,
+   places, serial numbers, picture or sound.
+2. Untick **Say which camera made it** if you do not want to name the camera model.
+3. Click **Copy and open the form**. Your browser opens an empty form on GitHub. Paste the text.
+
+FootageFix sends nothing by itself. The form is public, so read it before you post it.
+
 ### A folder of many files
 
 When you drop a folder, FootageFix looks inside every folder in it, at any depth: camera card

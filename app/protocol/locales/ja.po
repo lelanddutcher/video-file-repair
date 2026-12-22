@@ -318,8 +318,14 @@ msgstr "完了: このファイルから復元できるものは、ほかにあ�
 msgid "Copied the details of {name}"
 msgstr "{name}の詳細をコピーしました"
 
+msgid "Copied. Paste it into the form in your browser."
+msgstr "コピーしました。ブラウザのフォームに貼り付けてください。"
+
 msgid "Copy"
 msgstr "コピー"
+
+msgid "Copy and open the form"
+msgstr "コピーしてフォームを開く"
 
 msgid "Copy Details"
 msgstr "詳細をコピー"
@@ -335,6 +341,9 @@ msgstr "先にファイルをコンピュータ本体へコピーし（カード
 
 msgid "Copy the whole card"
 msgstr "カード全体をコピーする"
+
+msgid "Could not copy. Select the text and copy it yourself."
+msgstr "コピーできませんでした。テキストを選択してコピーしてください。"
 
 msgid "Could not repair"
 msgstr "修復できませんでした"
@@ -792,6 +801,9 @@ msgstr "終わり"
 msgid "Left out"
 msgstr "除外"
 
+msgid "Left out: file and folder names, dates, places, serial numbers, picture and sound."
+msgstr "含まれないもの：ファイル名、フォルダ名、日付、場所、シリアル番号、映像、音声。"
+
 msgid "Length"
 msgstr "長さ"
 
@@ -810,6 +822,9 @@ msgstr "コマを読み込み中…"
 msgid "Log"
 msgstr "ログ"
 
+msgid "Looking at the file…"
+msgstr "ファイルを調べています…"
+
 msgid "Looking for a healthy clip…"
 msgstr "正常なクリップを探しています…"
 
@@ -824,6 +839,9 @@ msgstr "損失 {time}"
 
 msgid "Make a copy and give the copy a name that ends in .MP4, then open it in any video player. Nothing needs repairing."
 msgstr "コピーを作り、名前の末尾を.MP4にして再生アプリで開いてください。修復は不要です。"
+
+msgid "Make a report without names, places or dates"
+msgstr "名前・場所・日付を含まない報告を作ります"
 
 msgid "may not play smoothly"
 msgstr "滑らかに再生できないことがあります"
@@ -1344,6 +1362,12 @@ msgstr "問題を報告…"
 msgid "Report CSV"
 msgstr "CSVレポート"
 
+msgid "Report this"
+msgstr "この結果を報告する"
+
+msgid "Report this…"
+msgstr "報告する…"
+
 msgid "Resume"
 msgstr "再開"
 
@@ -1397,6 +1421,9 @@ msgstr "別のドライブ（コンピュータ本体か、exFAT、APFS、NTFS�
 
 msgid "Saved in {folder} because {why}."
 msgstr "{why}ため、{folder}に保存しました。"
+
+msgid "Say which camera made it"
+msgstr "カメラの機種を含める"
 
 msgid "screen recorders and other apps"
 msgstr "画面録画アプリなど"
@@ -1725,6 +1752,9 @@ msgstr "修復した動画には約{size}必要ですが、{folder}の空きは{
 msgid "The repaired video will be {size}, but the drive with {folder} uses {format}, which can't store files larger than {limit}."
 msgstr "修復した動画は{size}になりますが、{folder}のドライブ（{format}）には{limit}を超えるファイルを保存できません。"
 
+msgid "The report"
+msgstr "報告の内容"
+
 msgid "The save drive can't hold a file this big"
 msgstr "保存先のドライブには、この大きさのファイルを保存できません"
 
@@ -1811,6 +1841,9 @@ msgstr "このファイルは空です。録画データがまったくありま
 
 msgid "This file is incomplete: it stops before the end of the recording, often because a copy or download stopped early."
 msgstr "このファイルは不完全です。録画の終わりまで入っていません。コピーやダウンロードが途中で止まった場合によく起こります。"
+
+msgid "This file is no longer in the list."
+msgstr "このファイルは一覧にもうありません。"
 
 msgid "This file is not a recording from a Canon camera: {what}"
 msgstr "このファイルはCanonのカメラの録画ではありません: {what}"
@@ -2015,6 +2048,9 @@ msgstr "ご協力ください: 壊れたファイルと同じカメラの正常�
 
 msgid "Your display may still turn off."
 msgstr "画面は消えることがあります。"
+
+msgid "Your report helps FootageFix repair more files. This is all of it, in English. FootageFix sends nothing: you paste the text into a public form on GitHub."
+msgstr "報告は、FootageFixが修復できるファイルを増やすのに役立ちます。内容は下の英文がすべてです。FootageFixは何も送信しません。GitHubの公開フォームに、ご自分で貼り付けてください。"
 
 msgid "Zoom"
 msgstr "拡大/縮小"

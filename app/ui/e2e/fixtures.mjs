@@ -265,6 +265,7 @@ export const scenarios = {
   },
   list: { data: () => scenario("done", all), open: "list,row:2" },
   failed: { data: () => scenario("done", all), open: "list,row:3" },
+  report: { data: () => scenario("done", [failed]), open: ".rep" },
   hero: { data: () => scenario("done", [partly]) },
   heroFailed: { data: () => scenario("done", [failed]) },
 };

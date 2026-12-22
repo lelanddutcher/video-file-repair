@@ -276,3 +276,11 @@ button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visi
 .advice ul{margin:4px 0 0;padding-left:18px;display:grid;gap:5px}
 .sheet.advice section:first-of-type{border-top:1px solid var(--line)}
 .advb{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+
+/* ===== "Report this" (report.rs) ===== */
+.sheet.report{width:min(640px,calc(100% - 40px));display:flex;flex-direction:column;gap:9px}
+.report p{font:400 12.5px/1.5 var(--font);color:var(--tx2)}
+.report .safe{display:flex;gap:7px;align-items:flex-start;margin:0;padding:0;border:0}
+.report pre{flex:1 1 auto;min-height:120px;max-height:46vh;overflow:auto;padding:10px 12px;border-radius:8px;background:var(--well);color:var(--tx);font:400 11.5px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.report .advb{align-items:center;margin-top:2px}
+.report .news{flex:1;font:500 12px var(--font);color:var(--tx2)}

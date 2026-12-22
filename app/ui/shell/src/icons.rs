@@ -44,6 +44,7 @@ pub const AUDIO: &str = r#"<path d="M2.5 6v4M5 4v8M7.5 2.8v10.4M10 5v6M12.5 6.6v
 pub const VIDEO: &str =
     r#"<rect x="2" y="3.8" width="8.4" height="8.4" rx="1.8"/><path d="M10.4 7l3.6-2v6l-3.6-2z"/>"#;
 
+pub const FLAG: &str = r#"<path d="M4 14V2.5M4 3h7.5L10 6l1.5 3H4"/>"#;
 pub const CHECK: &str = r#"<path d="M3.5 8.5l3 3 6-7"/>"#;
 pub const BANG: &str = r#"<path d="M8 3v6M8 12.6v.1"/>"#;
 pub const GEAR: &str = r#"<circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M3.5 12.5l1.3-1.3M11.2 4.8l1.3-1.3"/><circle cx="8" cy="8" r="4.4"/>"#;

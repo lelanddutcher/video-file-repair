@@ -441,7 +441,7 @@ pub struct Track {
 }
 
 /// A repair's result, for the inspector.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     /// "Fully recovered", "Mostly recovered (…)", "Partly recovered (…)", "Could not repair".
@@ -488,7 +488,7 @@ pub struct Outcome {
 }
 
 /// Everything the inspector shows about one file. Asked for when a row is selected.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
     pub id: FileId,
@@ -537,6 +537,17 @@ pub struct FileDetail {
     /// after it.
     #[serde(default)]
     pub nothing_recorded: bool,
+}
+
+/// "Report this": a text about one file that is safe to post in public (`report.rs` in the
+/// back-end builds it), and the issue form it belongs in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportText {
+    /// Always English: the people who read it do.
+    pub text: String,
+    /// The issue form, for `open_report_form`.
+    pub form: String,
 }
 
 /// One player family in [`FileDetail::players`].

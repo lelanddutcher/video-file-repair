@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use job_protocol::i18n::{self, message};
 use job_protocol::{
-    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, Settings,
-    ThumbEvent, Waveform,
+    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, ReportText,
+    Settings, ThumbEvent, Waveform,
 };
 use job_protocol::{t, tf};
 use tauri::ipc::Channel;
@@ -231,6 +231,27 @@ fn export_to(
 #[tauri::command]
 pub fn file_detail(job: State<'_, JobHandle>, id: FileId) -> Option<FileDetail> {
     job.detail(id)
+}
+
+/// The text of "Report this" for one file.
+#[tauri::command]
+pub async fn file_report(
+    job: State<'_, JobHandle>,
+    id: FileId,
+    camera: bool,
+) -> Result<ReportText, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.report(id, camera))
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "This file is no longer in the list.".to_string())
+}
+
+/// Opens an empty issue form in the browser.
+#[tauri::command]
+pub fn open_report_form(app: AppHandle, form: String) -> Result<(), String> {
+    let url = super::report::form_url(&form).ok_or("unknown form")?;
+    app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
 /// Two frames from a repaired file (middle and last GOP), made now with the bundled ffmpeg.
