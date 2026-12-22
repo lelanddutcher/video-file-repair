@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>GoPro File Will Not Open? How to Repair the MP4</title>
+<meta name="description" content="A GoPro MP4 that will not open after a dead battery or a crash: try the camera&#x27;s own repair, then rebuild the file for free on your computer.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/gopro-file-will-not-open/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="GoPro file will not open: how to repair it">
+<meta property="og:description" content="A GoPro MP4 that will not open after a dead battery or a crash: try the camera&#x27;s own repair, then rebuild the file for free on your computer.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/gopro-file-will-not-open/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>GoPro file will not open: how to repair it</h1>
+  <p class="lead">A GoPro video usually breaks when the camera loses power or freezes before it finishes the file. Try the repair built into the camera first. If that fails, you can rebuild the file on a computer.</p>
+</section>
+
+<section>
+  <h2>Try the camera's own repair</h2>
+  <ol class="steps">
+    <li><strong>Stop using the card.</strong> Do not record on it, format it or let a computer "repair" it. New data can overwrite your video.</li>
+    <li><strong>Copy the whole card to your computer.</strong> Work on the copy and keep the card as it is until you have your video.</li>
+    <li><strong>Put the card back in the GoPro with a charged battery and turn it on.</strong> Many models look for a damaged last file. They show a file repair icon or "SOS".</li>
+    <li><strong>Press any button if the icon stays on the screen.</strong> Some models, such as the HERO5 Black, repair the file without a button press. Wait until the camera finishes.</li>
+    <li><strong>Copy the file to your computer and play it.</strong></li>
+  </ol>
+  <p>GoPro describes this in its <a href="https://community.gopro.com/s/article/The-File-Repair-Icon-is-Displayed-on-the-Camera?language=en_US">file repair article</a>. Not every model has it.</p>
+</section>
+
+<section>
+  <h2>Repair the file with FootageFix</h2>
+  <ol class="steps">
+    <li><strong>Get one healthy clip.</strong> Use a clip that plays, from the same GoPro, with the same resolution, frame rate and codec. If you have none, record 10 to 20 seconds with the same settings on a different card.</li>
+    <li><strong>Drop the broken file into FootageFix.</strong> It says what is wrong, and asks for the healthy clip if it needs one.</li>
+    <li><strong>Press Repair, then watch the result.</strong> FootageFix writes a new file and lists anything that was lost. The original file is not changed.</li>
+  </ol>
+  <div class="cta">
+    <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
+    <p id="dl-note" class="note">Free and open source, for Mac and Windows. Nothing is uploaded. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md">User guide</a>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>What you can expect</h2>
+  <p>We damaged 20 healthy GoPro clips on purpose. After the repair, all video frames came back in every case, and 95 % decoded without an error. We have not yet had a real broken GoPro file to test, so your result can differ. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/testing/cutoff-results.md">See the test</a>.</p>
+  <p>If the repair fails, <a href="https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml">offer the file as a sample</a>. The form is public, so describe the file there and do not attach it. We then agree a private way to send it.</p>
+</section>
+
+<section>
+  <h2>If the file is not broken</h2>
+  <ul class="steps">
+    <li>Newer GoPro cameras can record in HEVC. An older computer may show no picture, or play it badly. Try the file in VLC before you repair it.</li>
+    <li>A long recording is split into several files. One missing part does not mean the others are broken.</li>
+    <li>Small <code>.LRV</code> and <code>.THM</code> files are the preview video and the thumbnail. The full recording is the <code>.MP4</code>.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>What cannot be recovered</h2>
+  <ul class="steps">
+    <li>Anything the camera had not written to the card when it stopped. That is usually the last moment of the recording.</li>
+    <li>A file of 0 bytes. See <a href="../0-byte-video-file/">what to do with 0-byte files</a>.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/discussions">Questions and discussion</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics. The download button asks GitHub&#39;s public API for the newest release.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Broken Video Samples We Need | FootageFix</title>
+<meta name="description" content="FootageFix learns new cameras from real broken files. The cameras and file types we need most, what to send, and how we treat your footage.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/samples-needed/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="Broken video samples we need">
+<meta property="og:description" content="FootageFix learns new cameras from real broken files. The cameras and file types we need most, what to send, and how we treat your footage.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/samples-needed/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>Broken video samples we need</h1>
+  <p class="lead">We test FootageFix on real broken files. For some cameras we have none, so we cannot promise a repair. One broken file and one healthy clip from the same camera can change that for everyone who uses it.</p>
+</section>
+
+<section>
+  <h2>What we need most</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Camera or file</th><th>What to look for</th><th>Today</th></tr></thead>
+    <tbody>
+      <tr><td>Samsung, Pixel and other Android phones</td><td>A video cut off by a crash or an empty battery</td><td>Not tested</td></tr>
+      <tr><td>Sony <code>.RSV</code></td><td>The unfinished recording that stays on the card</td><td>Not supported yet</td></tr>
+      <tr><td>Panasonic <code>.MDT</code></td><td>The unfinished recording that stays on the card</td><td>Not supported yet</td></tr>
+      <tr><td>Blackmagic <code>.braw</code></td><td>A clip cut off by power loss or a pulled card</td><td>Not supported yet</td></tr>
+      <tr><td>GoPro</td><td>An interrupted <code>.MP4</code> that the camera could not repair</td><td>Tested on copies we damaged</td></tr>
+      <tr><td>DJI drones and Osmo</td><td>An interrupted <code>.MP4</code> or <code>.MOV</code></td><td>One real file repaired</td></tr>
+      <tr><td>Canon <code>.DAT</code>, 25p or 50p</td><td>Any camera set to PAL</td><td>Tested on files we made</td></tr>
+      <tr><td>Canon <code>.DAT</code>, H.264</td><td>Any camera that records H.264 to a <code>.DAT</code></td><td>Not tested</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>What to send</h2>
+  <ol class="steps">
+    <li><strong>The broken file,</strong> exactly as it came from the card. Do not rename or convert it.</li>
+    <li><strong>One healthy clip</strong> from the same camera with the same settings. A few seconds are enough.</li>
+    <li><strong>A short note:</strong> the camera model, the recording settings and how the recording was cut off.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>How to offer a sample</h2>
+  <a href="https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml">Fill in the sample form</a> on GitHub. You need a free GitHub account. The form is public: describe the files, but <strong>do not attach video there</strong>. We answer in the issue and agree a private way to send the files.
+  <p>For a Canon <code>.DAT</code>, you can also use the <a href="https://github.com/lelanddutcher/dat-file-repair/issues/new/choose">DATfix form</a>.</p>
+</section>
+
+<section>
+  <h2>How we treat your files</h2>
+  <ul class="steps">
+    <li>We use them only to test and improve the repair.</li>
+    <li>We never put your video in the public repository, and we never publish pictures from it.</li>
+    <li>Send only footage that you own or may share. Choose a clip without people or private places if you can.</li>
+    <li>We thank contributors by name only if they ask for it.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/discussions">Questions and discussion</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>

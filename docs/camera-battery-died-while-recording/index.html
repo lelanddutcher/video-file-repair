@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Camera Battery Died While Recording? Save the Video</title>
+<meta name="description" content="The camera lost power and the video will not open. What to do first, how to rebuild the file for free, and which part of the recording is gone.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/camera-battery-died-while-recording/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="The camera battery died while recording: get the video back">
+<meta property="og:description" content="The camera lost power and the video will not open. What to do first, how to rebuild the file for free, and which part of the recording is gone.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/camera-battery-died-while-recording/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>The camera battery died while recording: get the video back</h1>
+  <p class="lead">A camera writes the index of a video when you press stop. If the battery dies first, the index is missing and no player can open the file. Most of the recording is usually still on the card.</p>
+</section>
+
+<section>
+  <h2>Do this first</h2>
+  <ol class="steps">
+    <li><strong>Stop using the card.</strong> Do not record on it, format it or let a computer "repair" it. New data can overwrite your video.</li>
+    <li><strong>Copy the whole card to your computer.</strong> Work on the copy and keep the card as it is until you have your video.</li>
+    <li><strong>Charge the battery and put the card back in the camera.</strong> Some cameras finish or repair the file when they start. Do this only after you have the copy, and do not record anything.</li>
+    <li><strong>Copy the file again if the camera repaired it.</strong> If it plays, you are done.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>Repair the file with FootageFix</h2>
+  <ol class="steps">
+    <li><strong>Get one healthy clip.</strong> Use a clip that plays, from the same camera, with the same resolution, frame rate and codec. If you have none, record 10 to 20 seconds with the same settings on a different card.</li>
+    <li><strong>Drop the broken file into FootageFix.</strong> It says what is wrong, and asks for the healthy clip if it needs one.</li>
+    <li><strong>Press Repair, then watch the result.</strong> FootageFix writes a new file and lists anything that was lost. The original file is not changed.</li>
+  </ol>
+  <div class="cta">
+    <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
+    <p id="dl-note" class="note">Free and open source, for Mac and Windows. Nothing is uploaded. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md">User guide</a>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Which file to look for</h2>
+  <ul class="steps">
+    <li>An <code>.MP4</code> or <code>.MOV</code> that has a size but does not open: repair it as above.</li>
+    <li>A Canon <code>.DAT</code>: use <a href="https://lelanddutcher.github.io/dat-file-repair/">DATfix</a>.</li>
+    <li>A file of 0 bytes, or no file at all: see <a href="../0-byte-video-file/">0-byte video files</a>.</li>
+    <li>A Sony <code>.RSV</code> or a Panasonic <code>.MDT</code>: FootageFix cannot repair these yet. Keep the file. <a href="../samples-needed/">We need samples</a>.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>What you can expect</h2>
+  <p>It depends on the camera. In our test with a healthy clip, all video frames came back in 100 % of GoPro cases, 89 % of DJI cases, 79 % of Canon cases and 67 % of Sony cases. These were healthy clips that we damaged on purpose, in groups of 18 to 28. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/testing/cutoff-results.md">See the test</a>.</p>
+</section>
+
+<section>
+  <h2>What cannot be recovered</h2>
+  <ul class="steps">
+    <li>Anything the camera had not written to the card when it stopped. That is usually the last moment of the recording.</li>
+    <li>A recording that new footage has overwritten.</li>
+  </ul>
+  <p>Guides: <a href="../gopro-file-will-not-open/">GoPro</a>, <a href="../dji-video-will-not-open/">DJI</a>, <a href="../sony-video-will-not-open/">Sony</a>.</p>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/discussions">Questions and discussion</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics. The download button asks GitHub&#39;s public API for the newest release.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>
