@@ -13,6 +13,7 @@ It keeps the changed files that reach new code and changes those further.
 | `scan` | A clip's header and media without an index | The frame scanner: H.264, HEVC, ProRes, AV1, AAC, AC-3, Opus, PCM |
 | `codec_units` | One frame or record | Each small parser directly: AV1, H.264 and HEVC settings, AAC, AC-3, Opus, camera metadata |
 | `fix` | A damaged file, with or without a healthy clip | A whole repair on disk, without ffmpeg |
+| `containers` | A transport stream, MXF, MKV, WebM or AVI | Each container's examination and rebuild, without ffmpeg |
 | `saved_files` | JSON | The profile bank, the settings, a job's file details |
 
 - The Canon `.DAT` index, the slice headers and the clip parser have their targets in the crate
@@ -73,3 +74,4 @@ recording is used, and nothing from the corpus goes into git.
 | 2026-12-22 | A damaged job file overflowed the byte totals | `app/src-tauri/src/job/mod.rs` |
 | 2026-12-22 | Eight bytes of a `ctts` table that claim millions of offsets took their memory, 512 MB | `mp4/tables.rs` in canon-dat |
 | 2026-12-22 | A sound track with an absurd channel count overflowed its frame size | `scan/mod.rs` |
+| 2026-12-22 | MPEG-2 data that ends right after a start code stopped the program | `container/video.rs` |
