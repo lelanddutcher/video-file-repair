@@ -66,6 +66,12 @@ msgstr "Lo mejor es un clip grabado justo antes o después de este."
 msgid "A disk error stopped the job"
 msgstr "Un error de disco detuvo el trabajo"
 
+msgid "a Matroska (MKV) video"
+msgstr "un vídeo Matroska (MKV)"
+
+msgid "a WebM video"
+msgstr "un vídeo WebM"
+
 msgid "a few frames are missing"
 msgstr "faltan algunos fotogramas"
 
@@ -119,6 +125,9 @@ msgstr "Todos en una carpeta"
 
 msgid "also ends {time} early"
 msgstr "además termina {time} antes"
+
+msgid "an AVI video"
+msgstr "un vídeo AVI"
 
 msgid "an MPEG transport stream"
 msgstr "un flujo de transporte MPEG"
@@ -2279,6 +2288,9 @@ msgstr "{name} es un vídeo MXF que FootageFix no puede comprobar."
 
 msgid "{name} is an MXF video."
 msgstr "{name} es un vídeo MXF."
+
+msgid "{name} is {kind} that FootageFix could not read to its end."
+msgstr "{name} es {kind} que FootageFix no pudo leer hasta el final."
 
 msgid "{name} is {kind} whose packets are in order."
 msgstr "{name} es {kind} con los paquetes en orden."

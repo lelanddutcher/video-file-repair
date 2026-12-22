@@ -41,7 +41,7 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
 | `pipeline/rewrap.rs` | The `Rewrap` strategy, and the extension of the new file (MP4 or MOV). |
-| `container/` | Containers other than MP4 and MOV: reading what is left of a damaged one and writing its streams into a new file. `ts.rs` reads AVCHD and transport streams ([format notes](../format/transport-streams.md)), `mxf.rs` MXF ([format notes](../format/mxf.md)). |
+| `container/` | Containers other than MP4 and MOV: reading what is left of a damaged one and writing its streams into a new file. `ts.rs` reads AVCHD and transport streams ([format notes](../format/transport-streams.md)), `mxf.rs` MXF ([format notes](../format/mxf.md)), `mkv.rs` and `avi.rs` MKV, WebM and AVI ([format notes](../format/matroska-avi.md)). |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
 | `lib.rs` | `HOST`, `init()` and the re-exports of the shared engine. |
@@ -164,8 +164,8 @@ family, measured (`docs/design/playability.md`). Lines that a decoder prints whe
 seek point that is not a keyframe (`ffmpeg::is_seek_noise`) are ignored in the last-seconds run.
 A file is also cut short when its header states more than it holds: more frames than decode
 (an AVI header counts every frame), or more bytes than the file has (`vlc::stated_len`: AVI,
-ASF/WMV, Matroska/WebM). For a container FootageFix cannot repair (MKV, AVI, WMV,
-FLV, Ogg), a clean result makes the file `Healthy`; damage, or a cut end, keeps it
+ASF/WMV, Matroska/WebM). For a container FootageFix cannot repair (WMV, FLV,
+Ogg), a clean result makes the file `Healthy`; damage, or a cut end, keeps it
 `Unsupported` with the reason. MP4 and MOV keep their own checks above.
 
 **Minor faults.** A file whose index lists samples past its end is `Truncated`, unless every
@@ -240,7 +240,7 @@ Order (least invasive first):
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
 | 5 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
 | 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
-| 7 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.3): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
+| 7 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.3): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.

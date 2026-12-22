@@ -211,7 +211,8 @@ Keyboard). Option+Tab does the same without it.
 In the Strips, each bar fills the row at its own length; the length is printed beside it.
 **To scale** draws every bar on one time scale instead.
 
-AVCHD files (`.MTS`, `.M2TS`), HDV (`.m2t`), `.ts` recordings and MXF files need no healthy clip.
+AVCHD files (`.MTS`, `.M2TS`), HDV (`.m2t`), `.ts` recordings, MXF, MKV, WebM
+and AVI files need no healthy clip.
 The new file is an MP4, or a MOV when the recording has uncompressed sound, MPEG-2 video or an
 editing format. For MXF it is always a MOV.
 

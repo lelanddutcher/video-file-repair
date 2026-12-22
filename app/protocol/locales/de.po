@@ -66,6 +66,12 @@ msgstr "Am besten ist ein Clip von kurz davor oder danach."
 msgid "A disk error stopped the job"
 msgstr "Ein Laufwerksfehler hat den Auftrag gestoppt"
 
+msgid "a Matroska (MKV) video"
+msgstr "ein Matroska-Video (MKV)"
+
+msgid "a WebM video"
+msgstr "ein WebM-Video"
+
 msgid "a few frames are missing"
 msgstr "einige Bilder fehlen"
 
@@ -119,6 +125,9 @@ msgstr "Alle in einem Ordner"
 
 msgid "also ends {time} early"
 msgstr "endet außerdem {time} zu früh"
+
+msgid "an AVI video"
+msgstr "ein AVI-Video"
 
 msgid "an MPEG transport stream"
 msgstr "ein MPEG-Transportstrom"
@@ -2279,6 +2288,9 @@ msgstr "{name} ist ein MXF-Video, das FootageFix nicht prüfen kann."
 
 msgid "{name} is an MXF video."
 msgstr "{name} ist ein MXF-Video."
+
+msgid "{name} is {kind} that FootageFix could not read to its end."
+msgstr "{name} ist {kind}, das FootageFix nicht bis zum Ende lesen konnte."
 
 msgid "{name} is {kind} whose packets are in order."
 msgstr "{name} ist {kind}, die Pakete sind in Ordnung."

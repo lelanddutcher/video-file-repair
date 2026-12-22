@@ -95,12 +95,12 @@ about 26 MB to about 61 MB, and its `.dmg` is about 22 MB.
 3. Update the table above.
 4. Build locally and run the checks in "Verifying" below.
 
-### What the AVCHD, transport stream and MXF repairs need
+### What the AVCHD, transport stream, MXF, MKV and AVI repairs need
 
 Nothing new. The repair reads the file and writes the new one in Rust; ffmpeg only checks the
-result. The build already has the `mpegts`, `mxf` and `mov` demuxers and the H.264, HEVC, MPEG-2,
-DNxHD, ProRes, DV, AAC, AC-3, E-AC-3, MP1, MP2, MP3 and PCM decoders. The check also uses the `-debug_ts` option, which
-every ffmpeg has.
+result. The build already has the `mpegts`, `mxf`, `matroska`, `avi` and `mov` demuxers and a decoder
+for every picture and sound format the repairs write. The check also uses the `-debug_ts` option,
+which every ffmpeg has.
 
 ### Adding a decoder
 

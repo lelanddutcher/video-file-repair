@@ -1615,12 +1615,6 @@ fn verdict(d: &Diagnosis) -> Verdict {
                 },
             );
         }
-        Container::Avi => {
-            return v(
-                K::Unsupported,
-                format!("{name} is an AVI video that FootageFix could not read to its end."),
-            );
-        }
         Container::MpegTs | Container::MpegPs => {
             return v(
                 K::Unsupported,
@@ -1641,13 +1635,13 @@ fn verdict(d: &Diagnosis) -> Verdict {
                 ),
             );
         }
-        Container::Matroska | Container::WebM => {
+        Container::Avi | Container::Matroska | Container::WebM => {
+            let what = d.container.describe();
             return v(
                 K::Unsupported,
                 format!(
-                    "{name} is a {}. FootageFix could not read it to its end. These files play \
-                     without their index (seeking may be slow); try VLC.",
-                    d.container.describe()
+                    "{name} is {} {what} that FootageFix could not read to its end.",
+                    article(what)
                 ),
             );
         }
