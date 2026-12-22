@@ -4,17 +4,20 @@
 
 use std::path::PathBuf;
 
+use job_protocol::i18n::{self, message};
 use job_protocol::{
-    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, Preview, Settings,
-    ThumbEvent, Waveform,
+    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, PlayResult, Preview,
+    ReportText, Settings, ThumbEvent, Waveform,
 };
+use job_protocol::{t, tf};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::JobHandle;
 use super::media::Media;
+use super::player::{Part, Player};
 use crate::engine::general;
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -104,7 +107,10 @@ fn pick_clip(app: &AppHandle, title: String) -> Option<PathBuf> {
     app.dialog()
         .file()
         .set_title(title)
-        .add_filter("Video", &["mp4", "MP4", "mov", "MOV", "m4v", "insv", "lrv"])
+        .add_filter(
+            t!("Video"),
+            &["mp4", "MP4", "mov", "MOV", "m4v", "insv", "lrv"],
+        )
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())
 }
@@ -119,7 +125,13 @@ pub async fn job_choose_clip(
 ) -> Result<Option<ClipCheck>, String> {
     let job = job.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = pick_clip(&app, format!("Choose a healthy clip from {camera}"))?;
+        let picked = pick_clip(
+            &app,
+            tf!(
+                "Choose a healthy clip from {camera}",
+                camera = message(&camera)
+            ),
+        )?;
         Some(job.use_clip(&camera, picked))
     })
     .await
@@ -149,7 +161,10 @@ pub async fn job_retry_with_clip(
 ) -> Result<Option<ClipCheck>, String> {
     let job = job.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = pick_clip(&app, "Choose a healthy clip from the same camera".into())?;
+        let picked = pick_clip(
+            &app,
+            t!("Choose a healthy clip from the same camera").into(),
+        )?;
         Some(job.retry_with_clip(&ids, picked))
     })
     .await
@@ -171,13 +186,13 @@ pub async fn job_export(
     ids: Option<Vec<FileId>>,
 ) -> Result<Option<String>, String> {
     let (ext, label) = match format {
-        ExportFormat::Csv => ("csv", "CSV report"),
-        ExportFormat::Json => ("json", "JSON report"),
+        ExportFormat::Csv => ("csv", t!("CSV report")),
+        ExportFormat::Json => ("json", t!("JSON report")),
     };
     let to = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Save the report")
+            .set_title(t!("Save the report"))
             .add_filter(label, &[ext])
             .set_file_name(format!("footagefix-report.{ext}"))
             .blocking_save_file()
@@ -217,6 +232,87 @@ fn export_to(
 #[tauri::command]
 pub fn file_detail(job: State<'_, JobHandle>, id: FileId) -> Option<FileDetail> {
     job.detail(id)
+}
+
+/// Opens the player on a file: what it can show. The web view may read these files, and no
+/// others, from now on.
+#[tauri::command]
+pub async fn player_open(
+    app: AppHandle,
+    job: State<'_, JobHandle>,
+    id: FileId,
+) -> Result<Vec<PlayResult>, String> {
+    let job = job.inner().clone();
+    let all = tauri::async_runtime::spawn_blocking(move || job.play_results(id))
+        .await
+        .map_err(err)?;
+    for r in all.iter().filter(|r| r.native) {
+        app.asset_protocol_scope()
+            .allow_file(&r.path)
+            .map_err(err)?;
+    }
+    Ok(all)
+}
+
+/// A few seconds of a result as small frames and plain sound ([`Player::segment`]).
+#[tauri::command]
+pub async fn player_segment(
+    job: State<'_, JobHandle>,
+    player: State<'_, Player>,
+    id: FileId,
+    which: u32,
+    part: Part,
+) -> Result<tauri::ipc::Response, String> {
+    let path = job
+        .result_path(id, which)
+        .ok_or("This result is no longer there.")?;
+    let player = player.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || player.segment(&path, &part))
+        .await
+        .map_err(err)?
+        .map(tauri::ipc::Response::new)
+}
+
+/// The player closed: the segment in work is stopped.
+#[tauri::command]
+pub fn player_close(player: State<'_, Player>) {
+    player.stop();
+}
+
+/// Keeps another method's result.
+#[tauri::command]
+pub async fn player_keep(
+    job: State<'_, JobHandle>,
+    player: State<'_, Player>,
+    id: FileId,
+    which: u32,
+) -> Result<(), String> {
+    player.stop();
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.keep_other(id, which))
+        .await
+        .map_err(err)?
+}
+
+/// The text of "Report this" for one file.
+#[tauri::command]
+pub async fn file_report(
+    job: State<'_, JobHandle>,
+    id: FileId,
+    camera: bool,
+) -> Result<ReportText, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.report(id, camera))
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "This file is no longer in the list.".to_string())
+}
+
+/// Opens an empty issue form in the browser.
+#[tauri::command]
+pub fn open_report_form(app: AppHandle, form: String) -> Result<(), String> {
+    let url = super::report::form_url(&form).ok_or("unknown form")?;
+    app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
 /// Two frames from a repaired file (middle and last GOP), made now with the bundled ffmpeg.
@@ -380,7 +476,15 @@ pub fn settings_set(
     if settings.check_updates != job.settings().check_updates {
         crate::updater::set_auto(&app, settings.check_updates);
     }
-    job.set_settings(settings).map_err(err)
+    let old = i18n::current();
+    job.set_settings(settings).map_err(err)?;
+    if i18n::current() != old {
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = crate::menu::install(&a);
+        });
+    }
+    Ok(())
 }
 
 /// What the preview cache holds.
@@ -408,7 +512,7 @@ pub async fn settings_choose_folder(app: AppHandle) -> Result<Option<String>, St
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("Choose a folder for repaired files")
+            .set_title(t!("Choose a folder for repaired files"))
             .blocking_pick_folder()
             .and_then(|p| p.into_path().ok())
             .map(|p| p.display().to_string())

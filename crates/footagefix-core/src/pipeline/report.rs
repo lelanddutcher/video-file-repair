@@ -187,6 +187,10 @@ pub struct FixReport {
     pub expanded: Option<Vec<ExpandedItem>>,
     /// Technical error text, when the input could not be processed.
     pub error: Option<String>,
+    /// The losing candidates that were kept ([`super::FixOptions::keep_dir`]), each reported as
+    /// if it had won; `output` is its file.
+    #[serde(skip)]
+    pub alternatives: Vec<FixReport>,
 }
 
 impl FixReport {
@@ -226,6 +230,7 @@ impl FixReport {
             children: Vec::new(),
             expanded: None,
             error: None,
+            alternatives: Vec::new(),
         }
     }
 

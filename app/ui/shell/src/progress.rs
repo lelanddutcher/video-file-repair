@@ -4,7 +4,9 @@
 //! are found"), the bar shows the repairs too: files repaired of files queued, how many came
 //! back, and a second small track. It hides when nothing runs.
 
+use job_protocol::i18n::tr;
 use job_protocol::{Phase, RepairView, ScanView, Status};
+use job_protocol::{key, t, tn};
 use leptos::prelude::*;
 
 use crate::model::thousands;
@@ -65,7 +67,7 @@ pub fn activity(store: Store) -> Option<Activity> {
         .map(|r| r.with(|r| r.name.clone()))
         .unwrap_or_default();
     Some(Activity {
-        phase: "Building previews",
+        phase: key!("Building previews"),
         done: w.done,
         total: Some(w.total),
         current,
@@ -80,7 +82,7 @@ pub fn scan_activity(phase: Phase, s: &ScanView) -> Option<Activity> {
         None
     } else if !s.walked {
         Some(Activity {
-            phase: "Indexing",
+            phase: key!("Indexing"),
             done: s.found as usize,
             total: None,
             current: s.current.clone(),
@@ -88,7 +90,7 @@ pub fn scan_activity(phase: Phase, s: &ScanView) -> Option<Activity> {
         })
     } else if s.read < s.found {
         Some(Activity {
-            phase: "Reading",
+            phase: key!("Reading"),
             done: s.read as usize,
             total: Some(s.found as usize),
             current: s.current.clone(),
@@ -156,31 +158,31 @@ pub fn Bar() -> impl IntoView {
             let frac = a.total.map(|t| a.done as f64 / t.max(1) as f64);
             let count = match a.total {
                 Some(t) => format!("{} / {}", thousands(a.done), thousands(t)),
-                None => format!("{} found", thousands(a.done)),
+                None => tn!(a.done, "{n} found", "{n} found"),
             };
             let pct = frac.map(|f| (f * 100.0).floor().to_string());
             view! {
                 <div class="act" role="status" aria-live="off">
-                    <div class="act-track" role="progressbar" aria-label=a.phase
+                    <div class="act-track" role="progressbar" aria-label=tr(a.phase)
                         aria-valuemin="0" aria-valuemax="100" aria-valuenow=pct>
                         {match frac {
                             Some(f) => view! { <i style=format!("width:{:.2}%", f * 100.0)></i> }.into_any(),
                             None => view! { <i class="busy"></i> }.into_any(),
                         }}
                     </div>
-                    <span class="act-ph">{a.phase}</span>
+                    <span class="act-ph">{tr(a.phase)}</span>
                     <span class="act-n">{count}</span>
                     <span class="act-cur" title=a.current.clone()>{a.current.clone()}</span>
                     {a.repair.map(|r| {
                         let pct = (r.fraction * 100.0).floor().to_string();
                         view! {
                             <span class="act-rep">
-                                <span class="act-ph">{if r.paused { "Repairs paused" } else { "Repairing" }}</span>
-                                <span class="act-rt" role="progressbar" aria-label="Repair progress"
+                                <span class="act-ph">{if r.paused { t!("Repairs paused") } else { t!("Repairing") }}</span>
+                                <span class="act-rt" role="progressbar" aria-label=t!("Repair progress")
                                     aria-valuemin="0" aria-valuemax="100" aria-valuenow=pct>
                                     <i style=format!("width:{:.2}%", r.fraction * 100.0)></i></span>
                                 <span class="act-n">{format!("{} / {}", thousands(r.done), thousands(r.total))}</span>
-                                <span class="act-ok">{format!("{} recovered", thousands(r.recovered))}</span>
+                                <span class="act-ok">{tn!(r.recovered, "{n} recovered", "{n} recovered")}</span>
                             </span>
                         }
                     })}

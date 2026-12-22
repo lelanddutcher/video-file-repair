@@ -42,6 +42,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
+        .manage(job::player::Player::default())
         // Preview frames from the disk cache: `thumb://localhost/<key>/<i>` (macOS, Linux),
         // `http://thumb.localhost/<key>/<i>` (Windows). See `job/media.rs`.
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
@@ -141,8 +142,9 @@ pub fn run() {
                 let state = window.state::<AppState>();
                 window.state::<Media>().shutdown();
                 let job = window.state::<JobHandle>().inner().clone();
+                window.state::<job::player::Player>().stop();
                 if state.running() == 0 && job.busy() == 0 {
-                    job.flush();
+                    job.shutdown(Duration::ZERO);
                     return;
                 }
                 api.prevent_close();
@@ -212,8 +214,15 @@ pub fn run() {
             job::commands::job_export_to,
             job::commands::file_detail,
             job::commands::file_previews,
+            job::commands::file_report,
+            job::commands::player_open,
+            job::commands::player_segment,
+            job::commands::player_close,
+            job::commands::player_keep,
+            job::commands::open_report_form,
             job::commands::reveal,
             job::commands::open_file,
+            menu::open_page,
             job::commands::settings_get,
             job::commands::settings_set,
             job::commands::settings_choose_folder,
