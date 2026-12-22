@@ -327,6 +327,9 @@ msgstr "詳細を閉じる"
 msgid "Close Window"
 msgstr "ウインドウを閉じる"
 
+msgid "Compare results"
+msgstr "結果を比較"
+
 msgid "Complete: nothing more can be recovered from this file."
 msgstr "完了: このファイルから復元できるものは、ほかにありません。"
 
@@ -669,6 +672,9 @@ msgstr "全体をデコード"
 msgid "Fully recovered"
 msgstr "完全に復元"
 
+msgid "Go to a damaged place"
+msgstr "壊れた箇所へ移動"
+
 msgid "Header missing"
 msgstr "先頭部分なし"
 
@@ -816,8 +822,14 @@ msgstr "{file}は変更せずに保管してください。今後のバージョ
 msgid "Keep the {file} unchanged. Please share a sample in a GitHub issue ({link}) so a later version of FootageFix can support this camera."
 msgstr "{file}は変更せずに保管してください。今後このカメラに対応できるよう、GitHubのIssue（{link}）でサンプルをご提供ください。"
 
+msgid "Keep this one"
+msgstr "こちらを残す"
+
 msgid "Keep up to"
 msgstr "上限"
+
+msgid "Kept"
+msgstr "保存中"
 
 msgid "Language"
 msgstr "言語"
@@ -848,6 +860,9 @@ msgstr "リスト"
 
 msgid "Loading frames…"
 msgstr "コマを読み込み中…"
+
+msgid "Loading the preview…"
+msgstr "プレビューを読み込み中…"
 
 msgid "Log"
 msgstr "ログ"
@@ -984,6 +999,9 @@ msgstr "権限がありません"
 msgid "no picture"
 msgstr "映像が出ません"
 
+msgid "No picture came out of this part of the file."
+msgstr "ファイルのこの部分から映像を取り出せませんでした。"
+
 msgid "No player can open it: {why}."
 msgstr "どの再生アプリでも開けません: {why}。"
 
@@ -1001,6 +1019,9 @@ msgstr "このファイルに合う方法はまだありません。何も保存
 
 msgid "no sound"
 msgstr "音が出ません"
+
+msgid "No sound in this file"
+msgstr "このファイルに音声はありません"
 
 msgid "No video was saved in this {file}"
 msgstr "この{file}には動画が保存されていません"
@@ -1049,6 +1070,9 @@ msgstr "このファイルになし"
 
 msgid "not in this file"
 msgstr "このファイルになし"
+
+msgid "Not playing properly?"
+msgstr "正しく再生されませんか？"
 
 msgid "Not read"
 msgstr "未読込"
@@ -1149,6 +1173,9 @@ msgstr "ガイドを開く"
 msgid "open-source apps"
 msgstr "オープンソースのアプリ"
 
+msgid "Opening…"
+msgstr "開いています…"
+
 msgid "or drop one here"
 msgstr "またはここにドロップ"
 
@@ -1212,6 +1239,18 @@ msgstr "スマートフォンや画面録画ではコマの長さが変わりま
 msgid "Planned methods"
 msgstr "予定している方法"
 
+msgid "Play"
+msgstr "再生"
+
+msgid "Play and compare"
+msgstr "再生して比較"
+
+msgid "Play from just before this place"
+msgstr "この箇所の少し前から再生"
+
+msgid "Play or pause (Space)"
+msgstr "再生 / 一時停止（スペースキー）"
+
 msgid "Players"
 msgstr "再生アプリ"
 
@@ -1236,6 +1275,9 @@ msgstr "再生できます。"
 msgid "Please use Copy details and report this as a bug."
 msgstr "「詳細をコピー」を使って、不具合として報告してください。"
 
+msgid "Position"
+msgstr "再生位置"
+
 msgid "Preview"
 msgstr "プレビュー"
 
@@ -1250,6 +1292,9 @@ msgstr "プレビューのキャッシュの大きさ"
 
 msgid "Preview frames and sound of repaired and healthy files (made for the rows on screen)"
 msgstr "修復済みと正常なファイルのコマと音声（画面に表示中の行について作成）"
+
+msgid "Preview, lower quality"
+msgstr "プレビュー（低画質）"
 
 msgid "Previews"
 msgstr "プレビュー"
@@ -1451,6 +1496,9 @@ msgstr "修復したファイルの保存先"
 
 msgid "Save the report"
 msgstr "レポートを保存"
+
+msgid "Save this result as the repaired file. You can change it back until you close the app."
+msgstr "この結果を修復済みファイルとして保存します。アプリを閉じるまでは元に戻せます。"
 
 msgid "Save to"
 msgstr "保存先"
@@ -1701,6 +1749,9 @@ msgstr "最後の断片の途中で切れています。完全な断片を残し
 msgid "the file's own index"
 msgstr "ファイル自体の目次"
 
+msgid "The files could not be exchanged. Nothing was changed."
+msgstr "ファイルを入れ替えられませんでした。何も変更されていません。"
+
 msgid "The filters hide every file in this job."
 msgstr "フィルタにより、この作業のファイルがすべて隠れています。"
 
@@ -1766,6 +1817,9 @@ msgstr "元のフォルダが読み取り専用の"
 
 msgid "The part of this file that tells players where the video is has been damaged."
 msgstr "動画の場所を再生アプリに伝える部分が壊れています。"
+
+msgid "The preview needs ffmpeg, which is missing from this install."
+msgstr "プレビューには ffmpeg が必要ですが、このインストールには含まれていません。"
 
 msgid "The recording is not in this file, so there is nothing to rebuild."
 msgstr "このファイルには録画が入っていないため、作り直せません。"
@@ -1857,11 +1911,17 @@ msgstr "映像トラックがありません"
 msgid "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card."
 msgstr "このファイルには修復できるものがありません。メモリーカードから取り出したものなら、録画はまだカードに残っているかもしれません。"
 
+msgid "There is nothing to play."
+msgstr "再生できるものがありません。"
+
 msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
 msgstr "これらのファイルはメモリーカードにあります。先にコピーし、カードへの録画やフォーマットはしないでください。"
 
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "このカメラの.DATはまだ修復できません"
+
+msgid "This computer's built-in player cannot show this format, so you see a small copy. The repaired file has the full quality."
+msgstr "このコンピューターの内蔵プレーヤーはこの形式を表示できないため、小さなコピーを表示しています。修復済みファイルは元の画質のままです。"
 
 msgid "This file already plays"
 msgstr "このファイルはすでに再生できます"
@@ -1934,6 +1994,12 @@ msgstr "この録画は、カメラが保存を終える前に途切れました
 
 msgid "This recording was cut off before the camera or app finished saving it."
 msgstr "この録画は、カメラまたはアプリが保存を終える前に途切れました。"
+
+msgid "This result is kept now."
+msgstr "この結果を残しました。"
+
+msgid "This result is no longer there."
+msgstr "この結果はもうありません。"
 
 msgid "This starts every file that is ready. Repaired copies are new files. Your originals are never changed."
 msgstr "準備ができたファイルをすべて修復します。修復したものは新しいファイルになり、元のファイルは決して変更されません。"
@@ -2289,6 +2355,9 @@ msgstr "{status}、{n}件"
 msgid "{things} in"
 msgstr "{things}、"
 
+msgid "{time} cut out"
+msgstr "{time} 欠落"
+
 msgid "{time} lost"
 msgstr "{time}の損失"
 
@@ -2309,6 +2378,12 @@ msgstr "{time}を復元"
 
 msgid "{time} skipped"
 msgstr "{time}を省略"
+
+msgid "{time}: picture stands still"
+msgstr "{time}：映像が静止"
+
+msgid "{time}: sound missing"
+msgstr "{time}：音声なし"
 
 msgid "~ {time} left"
 msgstr "残り約{time}"

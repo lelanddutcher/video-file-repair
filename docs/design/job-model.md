@@ -153,6 +153,7 @@ settings and the folder "Show in Finder" opens.
 | `job_export(format, ids?)`, `job_export_to(format, path, ids?)` | CSV or JSON report of every file, or of the chosen ones, written by the back-end |
 | `file_detail(id)`, `file_previews(id)` | The inspector; its two frames are made on request, after the repair |
 | `thumbs_subscribe(onEvent)`, `thumbs_request(ids)`, `thumbs_cancel(ids)` | Preview frames for the strips: `ThumbEvent::Ready { set }` or `None { id }`. Frames are served at `thumb://localhost/<key>/<i>` (`http://thumb.localhost/…` on Windows) |
+| `player_open(id)`, `player_segment(id, which, part)`, `player_keep(id, which)`, `player_close` | The player: see "The player" below |
 | `file_waveform(id)` | The sound's peaks for the detail band and the hero |
 | `reveal`, `reveal_many(ids)`, `open_file` | Show in Finder or Explorer (one window for several files); open with the default app |
 | `settings_get`, `settings_set`, `settings_choose_folder` | Output place and repairs at once |
@@ -169,6 +170,24 @@ rule is the same as DATfix's (`engine/output.rs`).
 
 Each output is planned when its repair starts, so the space checks are current. Two repairs never
 get the same name: names in work are held in a shared set.
+
+## The player
+
+`player_open(id)` lists what can be played: the kept file first, then other methods' results. The web
+view reads a file itself through the asset protocol when its codec is likely to work (H.264 or HEVC
+4:2:0, not on Linux). That protocol starts with an empty scope; `player_open` adds only the files it
+lists. When the web view shows no picture, or an error, `player.rs` in the page switches to **segments**.
+
+A segment (`job/player.rs`) is up to 4 seconds of the file as JPEG frames (640 pixels wide, 12 a
+second) and 16-bit sound, made by ffmpeg and sent as bytes. It is never written to disk. A new
+request stops the one in work. When making a segment takes more than 80 % of its length, the next
+ones skip the frames no other frame needs.
+
+**Other results.** The engine's `keep_dir` puts the losing results that passed the checks in a hidden
+folder `.footagefix-compare` beside the output, only when the drive has twice the file's size and
+5 GiB free. `player_keep` exchanges two files by renaming, and the file's details with them. The
+folder is deleted when the file is repaired again, on New job, when the app closes, and at the next
+start after a crash. The originals are never touched.
 
 ## First aid
 

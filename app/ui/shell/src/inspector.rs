@@ -354,8 +354,9 @@ pub fn Inspector() -> impl IntoView {
             </dl>
             {d.output_notice.clone().map(|n| view! { <div class="warn">{message(&n)}</div> })}
             <div class="acts">
+                {crate::thumbs::eligible(r.status).then(|| view! { <crate::player::Button id=id others=d.others/> })}
                 <button class="btn" on:click=move |_| tauri::fire("reveal", Id { id })>{icon(icons::REVEAL, "")}{tr(reveal_label)}</button>
-                <button class="btn" on:click=move |_| tauri::fire("open_file", Id { id })>{icon(icons::PLAY, "")}{t!("Open")}</button>
+                <button class="btn" on:click=move |_| tauri::fire("open_file", Id { id })>{icon(icons::FILM, "")}{t!("Open")}</button>
                 {retry.then(|| view! {
                     <button class="btn" on:click=move |_| tauri::fire("job_retry", Ids { ids: vec![id] })>{icon(icons::RETRY, "")}{t!("Retry")}</button>
                 })}

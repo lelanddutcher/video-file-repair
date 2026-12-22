@@ -102,6 +102,8 @@ pub struct Store {
     pub lang: RwSignal<Lang>,
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
+    /// The file in the player (`player.rs`).
+    pub playing: RwSignal<Option<FileId>>,
     /// The file whose "Report this" window is open (`report.rs`).
     pub report: RwSignal<Option<FileId>>,
     /// "What to do right now" is open (`advice.rs`).
@@ -210,6 +212,7 @@ impl Store {
             lang: RwSignal::new(i18n::current()),
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
+            playing: RwSignal::new(None),
             report: RwSignal::new(None),
             advice_open: RwSignal::new(false),
             card_notice_hidden: RwSignal::new(false),
