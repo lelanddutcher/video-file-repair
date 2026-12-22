@@ -170,8 +170,9 @@ pub fn errors(path: &Path) -> Vec<String> {
         .unwrap();
     String::from_utf8_lossy(&o.stderr)
         .lines()
-        // About the null output's clock, not about the data.
-        .filter(|l| !l.contains("[null @") && !l.contains("Last message repeated"))
+        // After a gap the stream may tell the decoder to forget a picture that is gone.
+        .filter(|l| !l.contains("mmco: unref short failure"))
+        .filter(|l| !l.contains("Last message repeated"))
         .map(str::to_string)
         .collect()
 }
