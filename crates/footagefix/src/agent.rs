@@ -232,15 +232,26 @@ fn print_start(b: &Broker, a: &StartArgs, ticket: &Ticket) {
     );
     println!("  What is in force is shown here when an agent connects.");
     println!();
+    const SERVER: &str =
+        r#"'{"mcpServers":{"footagefix":{"command":"footagefix","args":["agent","connect"]}}}'"#;
     println!("Connect Claude Code, with no other tools:");
-    println!("  export {TICKET_ENV}='{ticket}'");
-    println!("  mkdir -p ~/footagefix-agent && cd ~/footagefix-agent");
-    println!(
-        "  claude --tools \"\" --strict-mcp-config --allowedTools \"mcp__footagefix\" --mcp-config \\"
-    );
-    println!(
-        "    '{{\"mcpServers\":{{\"footagefix\":{{\"command\":\"footagefix\",\"args\":[\"agent\",\"connect\"]}}}}}}'"
-    );
+    if cfg!(windows) {
+        // PowerShell. Version 5 drops an empty argument and the quotes inside one, so the
+        // tools are turned off with `--tools=` and the server is named in a file.
+        println!("  $env:{TICKET_ENV} = '{ticket}'");
+        println!("  mkdir -Force ~\\footagefix-agent; cd ~\\footagefix-agent");
+        println!("  {SERVER} | Set-Content -Encoding ascii footagefix-mcp.json");
+        println!(
+            "  claude --tools= --strict-mcp-config --allowedTools mcp__footagefix --mcp-config footagefix-mcp.json"
+        );
+    } else {
+        println!("  export {TICKET_ENV}='{ticket}'");
+        println!("  mkdir -p ~/footagefix-agent && cd ~/footagefix-agent");
+        println!(
+            "  claude --tools \"\" --strict-mcp-config --allowedTools \"mcp__footagefix\" --mcp-config \\"
+        );
+        println!("    {SERVER}");
+    }
     println!("  Other set-ups: docs/user/agent.md");
     println!();
     println!("For you, in another window:");

@@ -589,8 +589,8 @@ fn an_agent_repairs_a_folder_through_the_tools_only() {
     keep(broker.0.stderr.take().unwrap(), screen.clone());
     let ticket = loop {
         let l = lines.recv_timeout(Duration::from_secs(30)).unwrap();
-        if let Some((_, t)) = l.split_once("FOOTAGEFIX_AGENT_TICKET='") {
-            break t.trim_end_matches('\'').to_string();
+        if let Some(at) = l.find("ffa1-") {
+            break l[at..].trim_end_matches('\'').to_string();
         }
     };
     let wrong = format!(
