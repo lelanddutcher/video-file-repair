@@ -562,6 +562,11 @@ standard rate (NTSC `n × 1000/1001` or whole, within 0.02 %) and gives the trac
 that holds it exactly (30000 and 1001 for 29.97); the writer writes that timescale into
 `mdhd`. Other rates keep the reference's timing.
 
+That rate is a guess when nothing in the file says how long each frame lasted
+(`FrameTiming::Constant`). A person who knows the rate can give it (`FixOptions::frame_rate`);
+the rebuild then uses it and reports `FrameTiming::Chosen`. When the recording's own fragment
+headers survived, they win over the given rate.
+
 ## 9. How the Canon code maps in
 
 | Existing | In the pipeline |

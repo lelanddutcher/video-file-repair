@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use footagefix_core::mp4::atom;
-use footagefix_core::pipeline::generic::FrameTiming;
+use footagefix_core::pipeline::generic::{FrameRate, FrameTiming};
 use footagefix_core::pipeline::{self, FixOptions, FixResult, StrategyId};
 use footagefix_core::read_at::{FileSource, ReadAt};
 use footagefix_core::repair::ReferenceSource;
@@ -227,4 +227,52 @@ fn without_fragment_headers_the_timing_is_marked_estimated() {
         got.windows(2).all(|w| (w[0] - w[1]).abs() < 1e-5),
         "{got:?}"
     );
+}
+
+#[test]
+fn a_chosen_rate_replaces_the_estimate_but_not_the_recordings_own_timing() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(frag) = make_vfr(dir.path()) else {
+        eprintln!("ffmpeg not installed; skipped");
+        return;
+    };
+    let clip = dir.path().join("clip.mp4");
+    assert!(remux(&frag, &clip));
+    for headers in [false, true] {
+        let broken = dir.path().join(format!("cut{headers}.MOV"));
+        phone_cut(&frag, &broken, headers);
+        let out = dir.path().join(format!("fixed{headers}.mp4"));
+        let r = pipeline::fix(
+            &broken,
+            &FixOptions {
+                output: Some(out.clone()),
+                reference: Some(ReferenceSource::File(clip.clone())),
+                frame_rate: FrameRate::new(24000, 1001),
+                ..Default::default()
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+        if headers {
+            assert!(
+                matches!(r.frame_timing, Some(FrameTiming::Headers { .. })),
+                "{:?}",
+                r.frame_timing
+            );
+            continue;
+        }
+        assert!(
+            matches!(r.frame_timing, Some(FrameTiming::Chosen { .. })),
+            "{:?}",
+            r.frame_timing
+        );
+        let mut got = durations(&out);
+        got.pop();
+        assert!(got.len() > 100);
+        assert!(
+            got.iter().all(|d| (d - 1001.0 / 24000.0).abs() < 1e-4),
+            "{got:?}"
+        );
+    }
 }
