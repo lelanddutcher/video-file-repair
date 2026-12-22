@@ -374,6 +374,15 @@ version, tag, out, changes = sys.argv[1:5]
 text = open(changes, encoding="utf-8").read().strip() if os.path.exists(changes) else "(no release notes yet)"
 notes = open(".github/workflows/release-notes.md", encoding="utf-8").read()
 notes = notes.replace("{{CHANGES}}", text).replace("{{VERSION}}", version).replace("{{TAG}}", tag)
+# GitHub shows every line break of a release text, so join the wrapped lines of a paragraph.
+lines = []
+for line in notes.splitlines():
+    new_block = not line.strip() or line.lstrip().startswith(("#", "- ", "|", "<"))
+    if lines and not new_block and lines[-1].strip() and not lines[-1].startswith(("#", "|", "<")):
+        lines[-1] += " " + line.strip()
+    else:
+        lines.append(line)
+notes = "\n".join(lines) + "\n"
 open(out, "w", encoding="utf-8").write(notes)
 PY
 

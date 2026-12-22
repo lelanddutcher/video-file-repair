@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Merged into the app's Info.plist by Tauri. Sparkle reads these keys (src/updater.rs). -->
+<!-- Merged into the app's Info.plist by Tauri. Sparkle reads the SU keys (src/updater.rs). The
+     languages make macOS draw its own parts (open and save windows) in the app's language. -->
 <plist version="1.0">
 <dict>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>es</string>
+    <string>de</string>
+    <string>ja</string>
+  </array>
   <key>SUFeedURL</key>
   <string>https://lelanddutcher.github.io/video-file-repair/appcast.xml</string>
   <key>SUPublicEDKey</key>
