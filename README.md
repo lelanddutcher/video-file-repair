@@ -158,7 +158,8 @@ machine-readable output, `--keep-candidates` to keep every method's result, `--t
 every method even after one recovered everything.
 
 **AI agents.** In [agent mode](docs/user/agent.md), an AI agent repairs a folder of videos through
-MCP tools. It sees random ids and rounded numbers, never a name, a path, a picture or a sound.
+MCP tools. FootageFix sends it random ids and rounded numbers, never a name, a path, a picture or a
+sound. Start the agent as the guide says, so that it cannot open the files in another way.
 
 **App.** The desktop app (macOS and Windows): drop the broken video (or a folder of them) and
 press **Repair**. The app says what is wrong in plain words, asks for a healthy clip from the

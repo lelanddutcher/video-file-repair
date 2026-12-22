@@ -315,6 +315,20 @@ pub(crate) fn stamp(m: &std::fs::Metadata) -> (u64, u64) {
     (m.len(), t.map_or(0, |d| d.as_nanos() as u64))
 }
 
+/// Makes the output folder if it is not there. A new one is closed to other users; an old one
+/// keeps its permissions.
+pub(crate) fn output_dir(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    dir.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
 /// Makes `dir` so that only this user can enter it.
 pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
     if dir.is_symlink() {
@@ -351,7 +365,7 @@ impl Session {
     ) -> Result<Session, OpenError> {
         let io = |what| move |e| OpenError::Io(what, e);
         let (out, full) = settle(out, roots)?;
-        std::fs::create_dir_all(&out).map_err(io("cannot make the output folder"))?;
+        output_dir(&out).map_err(io("cannot make the output folder"))?;
         let folder = Session::folder_in(&out);
         private_dir(&folder).map_err(io("cannot make the session folder"))?;
         private_dir(&folder.join("attempts")).map_err(io("cannot make the session folder"))?;
@@ -573,8 +587,9 @@ fn random_hex() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Every video under `root` (hidden folders and links to folders are left out), and how many
-/// folders could not be read.
+/// Every video under `root`, and how many folders could not be read. Hidden folders and links are
+/// left out: a link can lead to a file in an open folder, which the check of the permissions
+/// ([`crate::protect`]) does not see.
 fn videos_under(root: &Path) -> (Vec<PathBuf>, usize) {
     if !root.is_dir() {
         return (vec![root.to_path_buf()], 0);
@@ -583,7 +598,7 @@ fn videos_under(root: &Path) -> (Vec<PathBuf>, usize) {
     let mut todo = vec![root.to_path_buf()];
     while let Some(dir) = todo.pop() {
         match pipeline::video_files_in(&dir) {
-            Ok(v) => out.extend(v),
+            Ok(v) => out.extend(v.into_iter().filter(|p| !p.is_symlink())),
             Err(_) => {
                 failed += 1;
                 continue;
