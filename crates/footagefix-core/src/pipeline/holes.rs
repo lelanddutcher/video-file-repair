@@ -179,8 +179,7 @@ pub fn close<R: ReadAt + Sync + ?Sized>(
     };
     // A stream that restarts only once (intra refresh) would lose everything after the damage.
     // Showing it with faults is better.
-    let restarts = keys.iter().filter(|&&k| k).count() > 1
-        || facts.iter().skip(1).filter(|f| f.fresh).count() > 0;
+    let restarts = keys.iter().filter(|&&k| k).count() > 1 || facts.iter().skip(1).any(|f| f.fresh);
     let keep = if restarts {
         keep
     } else {
