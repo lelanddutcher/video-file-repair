@@ -269,14 +269,20 @@ settings itself, in this order:
    frame rate. Audio is guessed from a short list (AAC 48/44.1 kHz mono/stereo, 16-bit and
    24-bit PCM). Two rates can be missing then, the frame rate and the AAC sample rate; how they
    are settled is in `generic-scan.md` §4.6.
-5. **The built-in profile bank** (`profiles/general.json`, 133 modes of iPhone, iPad, Mac,
-   GoPro, DJI, Sony, Insta360, Panasonic, Canon, Nikon, Fujifilm and Blackmagic). A profile is
+5. **The built-in profile bank** (`profiles/general.json`, 238 modes of iPhone, iPad, Mac,
+   GoPro, DJI, Sony, Insta360, Panasonic, Canon, Nikon, Fujifilm, Blackmagic and Android phones
+   from Samsung, Google, Xiaomi and Motorola). The Android modes come from openly licensed
+   (CC BY, CC0) originals in research archives. A profile is
    a healthy original's `ftyp` and its `moov` stripped to one template per track: the sample
    entry, timescale, mean frame duration, and the first 120 video samples' table (offsets,
    sizes, chunks, keyframes: the camera's layout, no media). `udta`, `meta`, `uuid`, Apple
    `mebx` tracks, times and the display matrix are removed. Built with `footagefix profiles
    harvest-general <list.json> -o general.json`; `FOOTAGEFIX_PROFILE_BANK` names another bank
    file.
+
+   Android phones do not keep a steady frame length. Their profiles say so (`varies`): the
+   nominal rate (30, 60) is written, and the lengths the camera really used are gone with the
+   index. The sound's length then sets the video's total time (`generic-scan.md` §4.6).
 
 Candidates of steps 3–5 are ranked together. Each is scanned over the first 2 MiB (when there
 are more than 12) and the best are scanned over 8 MiB (at least four frames' worth for large

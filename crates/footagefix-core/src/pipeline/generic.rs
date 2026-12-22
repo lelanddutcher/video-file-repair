@@ -1172,7 +1172,7 @@ pub enum FrameTiming {
     /// duration.
     Headers { frames: u64, of: u64 },
     /// No record of each frame's length survived: every frame was given the same length.
-    /// `fps` is that rate; `clip_varies` is true when the healthy clip itself varies its
+    /// `fps` is that rate; `clip_varies` is true when the healthy clip or the profile varies its
     /// frame length, so this recording probably did too.
     Constant { fps: f64, clip_varies: bool },
     /// The person said which rate it was ([`FrameRate`]); every frame has the same length.
@@ -1222,7 +1222,7 @@ impl FrameTiming {
                  frame was given the same length ({} fps). {}",
                 crate::layout::fps_text(*fps),
                 if *clip_varies {
-                    "The healthy clip varies its frame length, so this recording probably did \
+                    "This camera varies its frame length, so this recording probably did \
                      too: check that the sound stays in step with the picture."
                 } else {
                     "Phones and screen recorders vary frame length; if this one did, the sound \

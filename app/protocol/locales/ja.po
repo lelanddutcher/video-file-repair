@@ -1734,9 +1734,6 @@ msgstr "正常なクリップ"
 msgid "The healthy clip can't be read"
 msgstr "正常なクリップを読み取れません"
 
-msgid "The healthy clip varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
-msgstr "正常なクリップはコマの長さが変わるため、この録画も同様とみられます。音声と映像が合っているか確認してください。"
-
 msgid "the index is complete and points inside the file"
 msgstr "目次は完全で、正しい場所を指しています"
 
@@ -1883,6 +1880,9 @@ msgstr "このファイルには修復できるものがありません。メモ
 
 msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
 msgstr "これらのファイルはメモリーカードにあります。先にコピーし、カードへの録画やフォーマットはしないでください。"
+
+msgid "This camera varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
+msgstr "このカメラはコマの長さが変わるため、この録画も同様とみられます。音声と映像が合っているか確認してください。"
 
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "このカメラの.DATはまだ修復できません"

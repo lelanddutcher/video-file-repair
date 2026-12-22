@@ -1734,9 +1734,6 @@ msgstr "dem intakten Clip"
 msgid "The healthy clip can't be read"
 msgstr "Der intakte Clip ist nicht lesbar"
 
-msgid "The healthy clip varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
-msgstr "Der intakte Clip hat wechselnde Bildlängen, diese Aufnahme also wohl auch: Prüfen Sie, ob der Ton zum Bild passt."
-
 msgid "the index is complete and points inside the file"
 msgstr "der Index ist vollständig und korrekt"
 
@@ -1883,6 +1880,9 @@ msgstr "In dieser Datei gibt es nichts zu reparieren. Stammt sie von einer Speic
 
 msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
 msgstr "Diese Dateien liegen auf einer Speicherkarte. Kopieren Sie sie zuerst, nehmen Sie nichts darauf auf und formatieren Sie sie nicht."
+
+msgid "This camera varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
+msgstr "Diese Kamera hat wechselnde Bildlängen, diese Aufnahme also wohl auch: Prüfen Sie, ob der Ton zum Bild passt."
 
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "Die .DAT-Datei dieser Kamera lässt sich noch nicht reparieren"

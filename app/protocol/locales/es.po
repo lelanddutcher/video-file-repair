@@ -1734,9 +1734,6 @@ msgstr "el clip sano"
 msgid "The healthy clip can't be read"
 msgstr "No se puede leer el clip sano"
 
-msgid "The healthy clip varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
-msgstr "El clip sano varía la duración de sus fotogramas, así que esta grabación probablemente también: comprueba que el sonido siga a la imagen."
-
 msgid "the index is complete and points inside the file"
 msgstr "el índice está completo y es correcto"
 
@@ -1883,6 +1880,9 @@ msgstr "En este archivo no hay nada que reparar. Si viene de una tarjeta de memo
 
 msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
 msgstr "Estos archivos están en una tarjeta de memoria. Cópiela primero, y no grabe en ella ni la formatee."
+
+msgid "This camera varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
+msgstr "Esta cámara varía la duración de sus fotogramas, así que esta grabación probablemente también: comprueba que el sonido siga a la imagen."
 
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "El .DAT de esta cámara aún no se puede reparar"
