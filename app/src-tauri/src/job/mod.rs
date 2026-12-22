@@ -196,6 +196,8 @@ pub struct Job {
     by_path: HashSet<PathBuf>,
     next_id: FileId,
     roots: Vec<PathBuf>,
+    /// A root is on a camera's memory card ([`output::card_root`]).
+    on_card: bool,
     clips: BTreeMap<String, PathBuf>,
     settings: Settings,
     /// Folder walks still running.
@@ -459,6 +461,7 @@ impl Job {
             settings: self.settings.clone(),
             reveal,
             auto_repair: self.auto_repair,
+            on_card: self.on_card,
             system_language: Some(LangChoice::System.resolve(system_languages())),
         }
     }
@@ -902,11 +905,13 @@ impl JobHandle {
     /// Adds dropped or chosen files and folders. Folders are walked on a new thread.
     pub fn add_paths(&self, paths: Vec<PathBuf>) {
         let mut dirs = Vec::new();
+        let on_card = paths.iter().any(|p| output::card_root(p).is_some());
         {
             let mut j = self.lock();
             if j.synthetic {
                 return;
             }
+            j.on_card |= on_card;
             for p in paths {
                 if !j.roots.contains(&p) {
                     j.roots.push(p.clone());
@@ -2342,6 +2347,7 @@ fn save_bytes(j: &Job) -> Vec<u8> {
         next_id: j.next_id,
         files: j.files.values().collect(),
         auto_repair: j.auto_repair,
+        on_card: j.on_card,
     })
     .unwrap_or_default()
 }
@@ -2354,6 +2360,7 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     job.ran = saved.ran;
     job.next_id = saved.next_id;
     job.auto_repair = saved.auto_repair;
+    job.on_card = saved.on_card;
     job.auto_check = true;
     let mut again = Vec::new();
     let mut interrupted = 0;
@@ -2483,6 +2490,7 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         copy_text: None,
         players: Vec::new(),
         repair: None,
+        nothing_recorded: false,
     }
 }
 
@@ -2570,6 +2578,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
     };
     detail.players = player_marks(&v.players);
     detail.repair = Some(v.repair.to_string());
+    detail.nothing_recorded = d.nothing_recorded;
     detail.headline = v.headline.clone();
     detail.explanation = v.explanation.clone();
     detail.format = v.format.clone();
@@ -3089,6 +3098,7 @@ mod tests {
                 rec(3, Status::Reading),
             ],
             auto_repair: false,
+            on_card: false,
         };
         let mut j = Job::default();
         let rewalk = restore(&mut j, saved);

@@ -238,6 +238,7 @@ pub fn Header() -> impl IntoView {
                     {icon(icons::DOWN, "")}"JSON"</button>
             </div>
         </div>
+        <crate::advice::CardNotice/>
         {notice}
         <div class="chips">{chips}</div>
         <div class="ovw" aria-hidden="true"><div class="ov" class:dim=move || store.status_filter.get().is_some()>{bar}</div></div>

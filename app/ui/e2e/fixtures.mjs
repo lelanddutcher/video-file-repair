@@ -213,6 +213,34 @@ function scenario(phase, files, job = {}) {
 export const scenarios = {
   empty: { data: () => scenario("empty", [], { clips: [] }) },
   settings: { data: () => scenario("empty", [], { clips: [] }), open: "settings" },
+  advice: { data: () => scenario("empty", [], { clips: [] }), open: ".advl" },
+  // A card, and a file of 0 bytes on it.
+  card: {
+    data: () =>
+      scenario(
+        "ready",
+        [
+          ...all.slice(3),
+          file(10, "DJI_0096.MP4", "unsupported", {
+            camera: "Unknown camera",
+            size: 0,
+            seconds: null,
+            line: "This file is empty: it has no recorded data at all.",
+            detail: {
+              headline: "This file is empty: it has no recorded data at all.",
+              explanation: "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card.",
+              tags: ["Empty file"],
+              tracks: [],
+              players: [],
+              repair: "notYet",
+              nothingRecorded: true,
+            },
+          }),
+        ],
+        { onCard: true },
+      ),
+    open: "list,row:10",
+  },
   scanning: {
     data: () =>
       scenario("scanning", all.slice(5), {

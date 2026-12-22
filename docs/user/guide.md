@@ -3,6 +3,34 @@
 > Most of this guide is about Canon `.DAT` files. For any other video (MP4, MOV, GoPro, DJI,
 > iPhone, Insta360), start with [Repair any video](#repair-any-video).
 
+## What to do right now
+
+Do this first when a recording is lost or will not open. The app shows the same list: click
+**What to do right now** on the first screen, at a file that could not be repaired, or in the
+**Help** menu (**What to Do with a Damaged Card…**).
+
+1. **Stop using the card.** Do not record on it. A new video can take the place of the lost one.
+2. **Do not format it, and do not "repair" it.** If the camera or the computer offers that, say no.
+3. **Copy the whole card** to your computer, and repair the copy. Keep the card as it is until you
+   have your video. FootageFix never writes to a card: when the original is on one, the repaired
+   file goes to the folder in Settings.
+
+### If a file shows 0 bytes
+
+The file is empty, so there is nothing in it to repair. The video may still exist.
+
+- **The file is on your computer.** The copy may have failed. Look for the original on the card or
+  the phone and copy it again.
+- **The file is on the card.** The video can be on the card without its file. A normal copy leaves
+  it out. Make an image of the card, which is a copy of every part of it, and search the image:
+  - Canon cameras: `footagefix scan` searches the image. See
+    [Recover a 0-byte or missing `.DAT`](#recover-a-0-byte-or-missing-dat), which also shows how to
+    make the image. The app itself does not have this search yet.
+  - Other cameras: use [PhotoRec](https://www.cgsecurity.org), which is free. Save what it finds to
+    another disk, never to the card. If a recovered video does not open, drop it on FootageFix.
+
+If you can never film it again, ask a data recovery company before you try more tools.
+
 ## Repair any video
 
 1. Open FootageFix. Drop the broken video on the window, or click to choose it. You can also

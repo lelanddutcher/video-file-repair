@@ -12,6 +12,7 @@ use crate::band::{self, Band};
 use crate::config::AppConfig;
 use crate::footer::Footer;
 use crate::icons::{self, icon};
+use crate::inspector::advice;
 use crate::model;
 use crate::store::Store;
 use crate::tauri;
@@ -185,7 +186,9 @@ fn HeroFor(id: FileId) -> impl IntoView {
     view! {
         <div class="one" role="main">
             <div class="ow">
+                <crate::advice::CardNotice/>
                 {head}
+                {move || advice(status.get(), detail.with(|d| d.as_ref().is_some_and(|d| d.nothing_recorded)))}
                 {move || {
                     let camera = row.with(|r| r.camera.clone());
                     let needs = status.get() == Status::NeedsClip;

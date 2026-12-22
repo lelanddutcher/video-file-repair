@@ -331,6 +331,8 @@ pub fn diagnose_file(path: &Path, clip: Option<&Path>) -> AppResult<FileDiagnosi
 #[derive(Clone, Debug)]
 pub struct JobDiagnosis {
     pub view: FileDiagnosis,
+    /// The file holds no recording: 0 bytes, only zeros, or a header with nothing after it.
+    pub nothing_recorded: bool,
     /// Short tags ("Cut off before saving", "A clip helps").
     pub tags: Vec<String>,
     /// The camera or maker the engine recognised ("Canon EOS R5 Mark II", "GoPro camera").
@@ -411,6 +413,7 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
         .as_deref()
         .and_then(footagefix_core::diagnose::device::ftyp_signature);
     Ok(JobDiagnosis {
+        nothing_recorded: mdat_empty || d.verdict.kind == VerdictKind::Empty,
         signature,
         // A file exported by an app names the app ("Exported with FFmpeg").
         camera: d.camera.clone().or_else(|| d.device.name()),
@@ -2012,6 +2015,21 @@ mod tests {
         j.resize(20_000, 0);
         assert!(!looks_blank(&j));
         assert!(!looks_blank(b"not a jpeg"));
+    }
+
+    #[test]
+    fn a_file_with_no_recording_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes, nothing) in [
+            ("empty.MP4", Vec::new(), true),
+            ("zeros.MP4", vec![0u8; 1 << 20], true),
+            ("notes.MP4", b"just some words in a file".repeat(100), false),
+        ] {
+            let p = dir.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let d = diagnose_for_job(&p, None).unwrap();
+            assert_eq!(d.nothing_recorded, nothing, "{name}: {}", d.view.headline);
+        }
     }
 
     #[test]

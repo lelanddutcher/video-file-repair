@@ -15,6 +15,7 @@
 //! [`model`] holds the logic with no web code (filter, sort, layout, formats); [`store`] holds
 //! the signals; [`tauri`] is the bridge to Rust commands.
 
+pub(crate) mod advice;
 mod band;
 mod bulk;
 mod clipslot;
@@ -365,6 +366,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
             <tour::Tour/>
             <Show when=move || store.settings_open.get()>
                 <settings::Sheet/>
+            </Show>
+            <Show when=move || store.advice_open.get()>
+                <advice::Sheet/>
             </Show>
             // What screen readers hear: the selected file, and the job's milestones.
             <div class="sr-only" aria-live="polite" aria-atomic="true">{move || store.live.get()}</div>

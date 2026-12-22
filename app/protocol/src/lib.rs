@@ -368,6 +368,9 @@ pub struct JobView {
     /// began; the footer's toggle changes it; Stop turns it off).
     #[serde(default)]
     pub auto_repair: bool,
+    /// Some of the files are on a camera's memory card, not on a copy of it.
+    #[serde(default)]
+    pub on_card: bool,
     /// The computer's language, when the app speaks it (English when it does not). `None` from
     /// a back-end that does not say: the page asks the web view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -530,6 +533,10 @@ pub struct FileDetail {
     /// Can FootageFix repair it: "notNeeded", "available", "needsClip" or "notYet".
     #[serde(default)]
     pub repair: Option<String>,
+    /// The file holds no recording at all: 0 bytes, only zeros, or a header with nothing
+    /// after it.
+    #[serde(default)]
+    pub nothing_recorded: bool,
 }
 
 /// One player family in [`FileDetail::players`].

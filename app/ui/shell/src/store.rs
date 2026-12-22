@@ -102,6 +102,9 @@ pub struct Store {
     pub lang: RwSignal<Lang>,
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
+    /// "What to do right now" is open (`advice.rs`).
+    pub advice_open: RwSignal<bool>,
+    pub card_notice_hidden: RwSignal<bool>,
     /// The scrollbar thumb's state for screenshots (dev runs only): "hover" or "drag".
     pub thumb_demo: RwSignal<Option<&'static str>>,
     /// Preview frames being made now (the progress bar).
@@ -205,6 +208,8 @@ impl Store {
             lang: RwSignal::new(i18n::current()),
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
+            advice_open: RwSignal::new(false),
+            card_notice_hidden: RwSignal::new(false),
             thumb_demo: RwSignal::new(None),
             preview_work: RwSignal::new(None),
             rail_hidden: RwSignal::new(stored_flag("railHidden", false)),

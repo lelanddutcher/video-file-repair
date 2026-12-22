@@ -39,6 +39,12 @@ struct Action {
     action: String,
 }
 
+/// First aid at a file that failed or holds no recording (`advice.rs`).
+pub(crate) fn advice(st: Status, nothing_recorded: bool) -> Option<impl IntoView> {
+    (nothing_recorded || st == Status::Failed)
+        .then(|| view! { <crate::advice::Block empty=nothing_recorded/> })
+}
+
 #[component]
 pub fn Inspector() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -423,6 +429,10 @@ pub fn Inspector() -> impl IntoView {
     view! {
         {head}
         {card}
+        {move || {
+            let st = row()?.status;
+            advice(st, detail.with(|d| d.as_ref().is_some_and(|d| d.nothing_recorded)))
+        }}
         <div class="tabs" role="tablist" aria-label=t!("Details") on:keydown=dialog::arrows>{tabs}</div>
         <div class="pane" id="insp-pane" role="tabpanel" tabindex="0" aria-label=t!("Details")>
             {move || match tab.get() {

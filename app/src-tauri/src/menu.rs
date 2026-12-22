@@ -42,6 +42,18 @@ const GUIDE_URL: &str = concat!(
 );
 const ISSUE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose");
 
+/// Opens a page of the user guide in the browser. The page names it; the address is made here.
+#[tauri::command]
+pub fn open_page(app: AppHandle, page: String) {
+    let anchor = match page.as_str() {
+        "rescue" => "#what-to-do-right-now",
+        _ => "",
+    };
+    let _ = app
+        .opener()
+        .open_url(format!("{GUIDE_URL}{anchor}"), None::<&str>);
+}
+
 /// What the job can do now, from the page.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -374,6 +386,12 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "user-guide",
             t!("FootageFix User Guide"),
             Some(guide_keys),
+        )?)
+        .item(&item(
+            app,
+            "advice",
+            t!("What to Do with a Damaged Card…"),
+            None,
         )?)
         .item(&item(app, "report-issue", t!("Report an Issue…"), None)?);
     let updates = MenuItemBuilder::with_id("check-updates", t!("Check for Updates…"))
