@@ -1,0 +1,125 @@
+# The checks for every pull request and every push to main. scripts/check-local.sh runs the same
+# checks on one machine. See docs/dev/releasing.md, "Pull-request checks".
+#
+# This workflow runs code from pull requests, forks included. Keep it safe:
+#   - the token can only read the repository, and checkout does not keep it on disk;
+#   - no secrets, and never `pull_request_target`;
+#   - every action is pinned to a commit.
+# Tests that need real recordings print "not set; skipping". Media never goes to GitHub.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Pinned, so a new Rust release cannot break an open pull request. Raise it on purpose.
+  RUST_VERSION: 1.100.0
+
+jobs:
+  interface:
+    name: interface (fmt, clippy, tests, web build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TRUNK_VERSION: 0.22.2
+      TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/ui
+      - name: Install Trunk
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TRUNK_SHA256  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$HOME/.cargo/bin" trunk
+      - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path app/ui/Cargo.toml --all --check
+      - run: cargo clippy --locked --manifest-path app/ui/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path app/ui/Cargo.toml --workspace
+      - name: Web build
+        working-directory: app/ui
+        run: trunk build --release --locked
+
+  rust:
+    name: rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # Most engine tests make their own small clips with ffmpeg (libx264, libx265).
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: brew install ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: Install ffmpeg and WebKitGTK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg libwebkit2gtk-4.1-dev librsvg2-dev
+      - name: Show ffmpeg
+        shell: bash
+        run: |
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
+          for e in libx264 libx265 aac prores_ks; do
+            ffmpeg -hide_banner -encoders 2>/dev/null | grep -w "$e" || { echo "::error::ffmpeg has no $e encoder"; exit 1; }
+          done
+
+      # The app crate embeds app/dist when it compiles. The "interface" job builds the real page.
+      - name: Stand-in web page
+        shell: bash
+        run: mkdir -p app/dist && echo '<!doctype html><title>ci</title>' > app/dist/index.html
+
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast -- --show-output 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Check that the ffmpeg tests really ran
+        if: always()
+        shell: bash
+        run: |
+          grep -iE 'skipp(ed|ing)' "$RUNNER_TEMP/test.log" | grep -vE '^test |\.\.\. ' | sort | uniq -c | tee "$RUNNER_TEMP/skipped.txt" || true
+          { echo "### Skipped on ${{ matrix.os }}"; echo '```'; cat "$RUNNER_TEMP/skipped.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -iE 'no ffmpeg|ffmpeg (is )?not (installed|found)|libx264, libx265' "$RUNNER_TEMP/skipped.txt"; then
+            echo "::error::tests that need ffmpeg were skipped"; exit 1
+          fi
