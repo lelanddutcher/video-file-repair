@@ -19,7 +19,17 @@ use footagefix_core::repair::ReferenceSource;
 const FPS: f64 = 30.0;
 const SECONDS: u32 = 10;
 
-const H264: &[&str] = &["-c:v", "libx264", "-preset", "veryfast", "-g", "15"];
+/// Regular groups, as cameras write them: no extra keyframe at a scene change.
+const H264: &[&str] = &[
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-g",
+    "15",
+    "-sc_threshold",
+    "0",
+];
 /// Open groups: the pictures shown just before a keyframe also need the group before it.
 const HEVC: &[&str] = &[
     "-c:v",
@@ -27,7 +37,7 @@ const HEVC: &[&str] = &[
     "-preset",
     "ultrafast",
     "-x265-params",
-    "log-level=error:keyint=15:min-keyint=15:open-gop=1:bframes=3",
+    "log-level=error:keyint=15:min-keyint=15:scenecut=0:open-gop=1:bframes=3",
     "-tag:v",
     "hvc1",
 ];
