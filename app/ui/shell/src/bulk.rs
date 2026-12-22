@@ -1,12 +1,13 @@
 //! The bulk bar: actions on several files picked with ⌘-click or ⇧-click, in both views.
 //! Retry, Retry with a clip, Show in Finder, Export selection, and Clear.
 
+use job_protocol::i18n::{message, tr};
 use job_protocol::{ClipCheck, ExportFormat, FileId};
+use job_protocol::{t, tn};
 use leptos::prelude::*;
 
 use crate::config::AppConfig;
 use crate::icons::{self, icon};
-use crate::model::thousands;
 use crate::store::Store;
 use crate::tauri;
 
@@ -31,9 +32,12 @@ pub fn Bulk() -> impl IntoView {
         leptos::task::spawn_local(async move {
             let r: Result<usize, String> = tauri::invoke("job_retry", &Ids { ids }).await;
             match r {
-                Ok(0) => store.say("Nothing to repair again in the selection", false),
-                Ok(k) => store.say(format!("{} queued again", thousands(k)), true),
-                Err(e) => store.say(e, false),
+                Ok(0) => store.say(t!("Nothing to repair again in the selection"), false),
+                Ok(k) => store.say(
+                    tn!(k, "{n} file queued again", "{n} files queued again"),
+                    true,
+                ),
+                Err(e) => store.say(message(&e), false),
             }
         });
     };
@@ -43,9 +47,9 @@ pub fn Bulk() -> impl IntoView {
             let r: Result<Option<ClipCheck>, String> =
                 tauri::invoke("job_retry_with_clip", &Ids { ids }).await;
             match r {
-                Ok(Some(c)) => store.say(c.why, c.ok),
+                Ok(Some(c)) => store.say(message(&c.why), c.ok),
                 Ok(None) => {}
-                Err(e) => store.say(e, false),
+                Err(e) => store.say(message(&e), false),
             }
         });
     };
@@ -68,17 +72,17 @@ pub fn Bulk() -> impl IntoView {
     };
     view! {
         <Show when=move || { n.get() > 1 }>
-            <div class="bulk" role="toolbar" aria-label="Selected files">
-                <b>{move || format!("{} selected", thousands(n.get()))}</b>
-                <button class="btn" on:click=retry title="Repair the selected files again">
-                    {icon(icons::RETRY, "")}"Retry"</button>
+            <div class="bulk" role="toolbar" aria-label=t!("Selected files")>
+                <b>{move || tn!(n.get(), "{n} selected", "{n} selected")}</b>
+                <button class="btn" on:click=retry title=t!("Repair the selected files again")>
+                    {icon(icons::RETRY, "")}{t!("Retry")}</button>
                 <button class="btn" on:click=retry_clip
-                    title="Choose a healthy clip from the same camera and repair the selected files with it">
-                    {icon(icons::CAM, "")}"Retry with a clip"</button>
-                <button class="btn" on:click=reveal>{icon(icons::REVEAL, "")}{cfg.reveal_label}</button>
-                <button class="btn" on:click=export title="Save a report of the selected files (CSV)">
-                    {icon(icons::DOWN, "")}"Export selection"</button>
-                <button class="xb" title="Clear the selection (Esc)"
+                    title=t!("Choose a healthy clip from the same camera and repair the selected files with it")>
+                    {icon(icons::CAM, "")}{t!("Retry with a clip")}</button>
+                <button class="btn" on:click=reveal>{icon(icons::REVEAL, "")}{tr(cfg.reveal_label)}</button>
+                <button class="btn" on:click=export title=t!("Save a report of the selected files (CSV)")>
+                    {icon(icons::DOWN, "")}{t!("Export selection")}</button>
+                <button class="xb" title=t!("Clear the selection (Esc)") aria-label=t!("Clear the selection (Esc)")
                     on:click=move |_| store.picked.set(Default::default())>{icon(icons::X, "")}</button>
             </div>
         </Show>

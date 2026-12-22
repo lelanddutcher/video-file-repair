@@ -6,6 +6,8 @@
 //! shown again by itself. Help → Walkthrough starts it again ([`start`]).
 
 use job_protocol::Phase;
+use job_protocol::i18n::tr;
+use job_protocol::{key, t, tf};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -24,23 +26,31 @@ pub struct Mark {
 pub const MARKS: [Mark; 4] = [
     Mark {
         target: ".wallwrap",
-        title: "Strips",
-        note: "Each video is a strip of its frames. Orange hatching marks picture that could not be read. Grey hatching marks an end the camera never saved.",
+        title: key!("Strips"),
+        note: key!(
+            "Each video is a strip of its frames. Orange hatching marks picture that could not be read. Grey hatching marks an end the camera never saved."
+        ),
     },
     Mark {
         target: ".seg",
-        title: "Strips and List",
-        note: "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows).",
+        title: key!("Strips and List"),
+        note: key!(
+            "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
+        ),
     },
     Mark {
         target: ".insp",
-        title: "Inspector",
-        note: "Click a file to see what was found, what was lost and what the repair did. Esc closes it.",
+        title: key!("Inspector"),
+        note: key!(
+            "Click a file to see what was found, what was lost and what the repair did. Esc closes it."
+        ),
     },
     Mark {
         target: ".foot .btn.pri",
-        title: "Repair",
-        note: "This starts every file that is ready. Repaired copies are new files. Your originals are never changed.",
+        title: key!("Repair"),
+        note: key!(
+            "This starts every file that is ready. Repaired copies are new files. Your originals are never changed."
+        ),
     },
 ];
 
@@ -194,21 +204,21 @@ pub fn Tour() -> impl IntoView {
         let note = format!("left:{left}px;top:{top}px;width:{NOTE_W}px");
         let last = i + 1 == MARKS.len();
         Some(view! {
-            <div class="tour" role="dialog" aria-modal="false" aria-label="Walkthrough">
+            <div class="tour" role="dialog" aria-modal="false" aria-label=t!("Walkthrough")>
                 <div class="tour-ring" style=ring></div>
-                <div class="tour-note" style=note>
-                    <div class="tour-step">{format!("{} of {}", i + 1, MARKS.len())}</div>
-                    <b>{m.title}</b>
-                    <p>{m.note}</p>
+                <div class="tour-note" style=note aria-live="polite">
+                    <div class="tour-step">{tf!("{n} of {all}", n = i + 1, all = MARKS.len())}</div>
+                    <b>{tr(m.title)}</b>
+                    <p>{tr(m.note)}</p>
                     <div class="tour-btns">
-                        <button class="btn" on:click=move |_| end(store)>"Skip tour"</button>
+                        <button class="btn" on:click=move |_| end(store)>{t!("Skip tour")}</button>
                         <div class="sp"></div>
                         {(i > 0).then(|| view! {
-                            <button class="btn" on:click=move |_| store.tour.set(Some(i - 1))>"Back"</button>
+                            <button class="btn" on:click=move |_| store.tour.set(Some(i - 1))>{t!("Back")}</button>
                         })}
                         <button class="btn pri" on:click=move |_| {
                             if last { end(store) } else { store.tour.set(Some(i + 1)) }
-                        }>{if last { "Done" } else { "Next" }}</button>
+                        }>{if last { t!("Done") } else { t!("Next") }}</button>
                     </div>
                 </div>
             </div>

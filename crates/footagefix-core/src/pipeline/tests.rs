@@ -283,6 +283,34 @@ fn picks_the_best_incomplete_candidate_and_keeps_alternatives() {
     assert_eq!(files_in(&s2.out_dir), vec!["broken_repaired.MP4"]);
 }
 
+/// Losers that passed the gates go to the folder the caller names, each with a report of its
+/// own; nothing else is left next to the output.
+#[test]
+fn losing_results_can_be_kept_apart_to_compare() {
+    let s = setup();
+    let strategies = boxed(vec![
+        fake(&s, StrategyId::CanonRepi, true, Some(20), 30),
+        fake(&s, StrategyId::BuiltinProfile, true, Some(25), 30),
+        fake(&s, StrategyId::GenericScan, true, None, 30),
+    ]);
+    let dir = s.out_dir.join(".compare");
+    let o = FixOptions {
+        keep_dir: Some(dir.clone()),
+        ..opts(&s)
+    };
+    let r = fix_with(&s.input, &o, &strategies, &mut |_| {}).unwrap();
+    assert_eq!(r.winner, Some(StrategyId::BuiltinProfile));
+    assert_eq!(files_in(&dir), vec!["broken_repaired.canon_repi.MP4"]);
+    assert_eq!(r.alternatives.len(), 1);
+    let a = &r.alternatives[0];
+    assert_eq!(a.winner, Some(StrategyId::CanonRepi));
+    assert_eq!(a.recovered.as_ref().unwrap().video_frames, 20);
+    assert_eq!(a.output, Some(dir.join("broken_repaired.canon_repi.MP4")));
+    let won: Vec<_> = a.attempts.iter().filter(|a| a.winner).collect();
+    assert_eq!(won.len(), 1);
+    assert_eq!(won[0].strategy, StrategyId::CanonRepi);
+}
+
 #[test]
 fn ties_go_to_the_earlier_strategy() {
     let s = setup();

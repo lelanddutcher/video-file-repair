@@ -26,6 +26,8 @@ pub mod fingerprint;
 pub mod media;
 mod persist;
 mod priority;
+pub mod rates;
+mod report;
 pub mod walk;
 
 #[cfg(test)]
@@ -39,6 +41,7 @@ use std::time::{Duration, Instant};
 
 use footagefix_core::pipeline::LossKind;
 use footagefix_core::repair::ReferenceSource;
+use job_protocol::i18n::{self, LangChoice};
 use job_protocol::{
     Attempt, ClipCheck, ClipSlot, DetailAction, FileDetail, FileId, FileRow, JobEvent, JobView,
     Lost, MethodPlan, Outcome, OutputMode, Phase, PlayerMark, RepairView, ScanView, Settings, Span,
@@ -130,6 +133,9 @@ pub struct FileRec {
     /// the CLI's `--use-anyway` does. Saved with the job, so a reopened job keeps it.
     #[serde(default)]
     pub forced_clip: Option<PathBuf>,
+    /// The frame rate the person chose (`"30000/1001"`): repairs use it ([`rates`]).
+    #[serde(default)]
+    pub frame_rate: Option<String>,
     /// Times a "Not read" file was read again by itself ([`JobHandle::reread_unread`]).
     #[serde(default)]
     pub read_tries: u8,
@@ -195,6 +201,8 @@ pub struct Job {
     by_path: HashSet<PathBuf>,
     next_id: FileId,
     roots: Vec<PathBuf>,
+    /// A root is on a camera's memory card ([`output::card_root`]).
+    on_card: bool,
     clips: BTreeMap<String, PathBuf>,
     settings: Settings,
     /// Folder walks still running.
@@ -458,6 +466,8 @@ impl Job {
             settings: self.settings.clone(),
             reveal,
             auto_repair: self.auto_repair,
+            on_card: self.on_card,
+            system_language: Some(LangChoice::System.resolve(system_languages())),
         }
     }
 
@@ -512,6 +522,7 @@ impl Job {
                 job_camera: None,
                 use_anyway: Vec::new(),
                 forced_clip: None,
+                frame_rate: None,
                 read_tries: 0,
             },
         );
@@ -731,6 +742,18 @@ impl Job {
     }
 }
 
+/// The computer's languages, most wanted first. Read once: the system tells a running app of a
+/// change only through a restart.
+fn system_languages() -> &'static [String] {
+    static LANGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LANGS.get_or_init(|| sys_locale::get_locales().collect())
+}
+
+/// Sets the program's language from the settings.
+fn use_language(s: &Settings) {
+    i18n::set(s.language.resolve(system_languages()));
+}
+
 /// "Shoot" or "Shoot · Card 2 · +3".
 fn title(roots: &[PathBuf]) -> String {
     let names: Vec<String> = roots
@@ -799,6 +822,7 @@ impl JobHandle {
     /// Loads the saved job (if any) and starts the worker and emitter threads.
     pub fn start(dir: PathBuf, settings_file: PathBuf, fallback: PathBuf) -> JobHandle {
         let settings = persist::load_settings(&settings_file);
+        use_language(&settings);
         let mut job = Job {
             auto_repair: settings.repair_as_found,
             settings,
@@ -887,11 +911,13 @@ impl JobHandle {
     /// Adds dropped or chosen files and folders. Folders are walked on a new thread.
     pub fn add_paths(&self, paths: Vec<PathBuf>) {
         let mut dirs = Vec::new();
+        let on_card = paths.iter().any(|p| output::card_root(p).is_some());
         {
             let mut j = self.lock();
             if j.synthetic {
                 return;
             }
+            j.on_card |= on_card;
             for p in paths {
                 if !j.roots.contains(&p) {
                     j.roots.push(p.clone());
@@ -1580,7 +1606,15 @@ impl JobHandle {
                 file_name(&c)
             ));
         }
-        let settings = self.lock().settings.clone();
+        let (settings, frame_rate) = {
+            let j = self.lock();
+            let rate = j.files.get(&id).and_then(|f| f.frame_rate.as_deref());
+            let rate = rate.and_then(|r| rates::parse(&format!("{}:{r}", rates::ACTION)));
+            (j.settings.clone(), rate)
+        };
+        if let Some(r) = frame_rate {
+            log.push(format!("{}  At {:.3} fps, as asked", stamp(t0), r.fps()));
+        }
         let plan = {
             let promised = self.0.promised.lock().unwrap_or_else(|e| e.into_inner());
             output::plan_output(input, size, &settings, &self.0.fallback, &|p| {
@@ -1632,6 +1666,7 @@ impl JobHandle {
             input,
             reference,
             force,
+            frame_rate,
             &plan.path,
             cancel,
             false,
@@ -1744,6 +1779,7 @@ impl JobHandle {
                     summary: Vec::new(),
                     error: Some(format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
                     timing: None,
+                    rate: None,
                     complete: None,
                     settings: None,
                     unassigned_bytes: None,
@@ -1839,6 +1875,7 @@ impl JobHandle {
             j.settings = s.clone();
             j.view_dirty = true;
         }
+        use_language(&s);
         self.0.work.notify_all();
         persist::save_settings(&self.0.settings_file, &s)
     }
@@ -1901,6 +1938,17 @@ impl JobHandle {
         Some(d)
     }
 
+    /// "Report this" for one file ([`report`]). Reads the file; call off the main thread.
+    pub fn report(&self, id: FileId, camera: bool) -> Option<job_protocol::ReportText> {
+        let (path, row) = {
+            let j = self.lock();
+            let f = j.files.get(&id)?;
+            (f.path.clone(), f.row.clone())
+        };
+        let detail = self.detail(id)?;
+        Some(report::build(&path, &row, &detail, camera))
+    }
+
     /// Runs a back-end action from the inspector ([`FileDetail::actions`]). Returns false
     /// when the action does not apply to the file (any more).
     ///
@@ -1936,6 +1984,23 @@ impl JobHandle {
                 f.row.status,
                 Status::Failed | Status::Partly | Status::Recovered | Status::NeedsClip
             );
+            if let Some(rate) = rates::parse(action) {
+                if !matches!(f.row.status, Status::Partly | Status::Recovered) {
+                    return false;
+                }
+                // The file made before stays: the new one gets the next free name.
+                f.frame_rate = Some(format!("{}/{}", rate.num, rate.den));
+                j.paused = false;
+                j.enqueue(&[id]);
+                if let Some(f) = j.files.get_mut(&id) {
+                    f.row.line = "Waiting to repair at the frame rate you chose".into();
+                }
+                j.touch(id);
+                j.save_dirty = true;
+                drop(j);
+                self.0.work.notify_all();
+                return true;
+            }
             match clip {
                 Some(c) if finished => {
                     f.forced_clip = Some(c.clone());
@@ -2221,6 +2286,7 @@ impl JobHandle {
                     job_camera: None,
                     use_anyway: Vec::new(),
                     forced_clip: None,
+                    frame_rate: None,
                     read_tries: 0,
                 };
                 j.files.insert(i, rec);
@@ -2326,6 +2392,7 @@ fn save_bytes(j: &Job) -> Vec<u8> {
         next_id: j.next_id,
         files: j.files.values().collect(),
         auto_repair: j.auto_repair,
+        on_card: j.on_card,
     })
     .unwrap_or_default()
 }
@@ -2338,6 +2405,7 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     job.ran = saved.ran;
     job.next_id = saved.next_id;
     job.auto_repair = saved.auto_repair;
+    job.on_card = saved.on_card;
     job.auto_check = true;
     let mut again = Vec::new();
     let mut interrupted = 0;
@@ -2367,17 +2435,20 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     if !again.is_empty() {
         job.paused = true;
         job.enqueue(&again);
-        job.notice = Some(format!(
-            "FootageFix closed before this job finished. {} {} will start again when you press \
-             Resume{}.",
-            again.len(),
-            if again.len() == 1 { "file" } else { "files" },
-            if interrupted > 0 {
-                format!(" ({interrupted} had started; their partial files were deleted)")
-            } else {
-                String::new()
-            }
-        ));
+        // Whole sentences, one message each, so each has one translation.
+        let mut notice = String::from("FootageFix closed before this job finished. ");
+        notice.push_str(&match again.len() {
+            1 => "1 file will start again when you press Resume.".to_string(),
+            n => format!("{n} files will start again when you press Resume."),
+        });
+        match interrupted {
+            0 => {}
+            1 => notice.push_str(" 1 had started; its partial file was deleted."),
+            n => notice.push_str(&format!(
+                " {n} had started; their partial files were deleted."
+            )),
+        }
+        job.notice = Some(notice);
     }
     job.snapshot = true;
     if saved.walked {
@@ -2464,6 +2535,7 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         copy_text: None,
         players: Vec::new(),
         repair: None,
+        nothing_recorded: false,
     }
 }
 
@@ -2551,6 +2623,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
     };
     detail.players = player_marks(&v.players);
     detail.repair = Some(v.repair.to_string());
+    detail.nothing_recorded = d.nothing_recorded;
     detail.headline = v.headline.clone();
     detail.explanation = v.explanation.clone();
     detail.format = v.format.clone();
@@ -2743,6 +2816,7 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
             .as_ref()
             .map(|e| format!("{}\n{}\n{}", e.title, e.message, e.next_step)),
         timing: o.timing_note.clone(),
+        rate: o.rate.clone(),
         complete: o.complete,
         settings: o.settings.clone(),
         unassigned_bytes: o.unassigned_bytes,
@@ -2970,6 +3044,7 @@ mod tests {
             details: String::new(),
             use_anyway: Vec::new(),
             timing_note: None,
+            rate: None,
             players: Vec::new(),
         };
         let mut d = blank_detail(&rec(1, Status::Partly));
@@ -3021,6 +3096,7 @@ mod tests {
             job_camera: None,
             use_anyway: Vec::new(),
             forced_clip: None,
+            frame_rate: None,
             read_tries: 0,
         }
     }
@@ -3070,6 +3146,7 @@ mod tests {
                 rec(3, Status::Reading),
             ],
             auto_repair: false,
+            on_card: false,
         };
         let mut j = Job::default();
         let rewalk = restore(&mut j, saved);
@@ -3134,6 +3211,7 @@ mod tests {
             details: String::new(),
             use_anyway,
             timing_note: None,
+            rate: None,
             players: Vec::new(),
         }
     }
@@ -3241,6 +3319,7 @@ mod tests {
             summary: Vec::new(),
             error: None,
             timing: None,
+            rate: None,
             complete: Some(true),
             settings: None,
             unassigned_bytes: None,
@@ -3286,6 +3365,25 @@ mod tests {
         apply_outcome(&mut f, &o, &mut d);
         assert_eq!(f.row.status, Status::Recovered);
         assert!(f.use_anyway.is_empty());
+    }
+
+    /// A chosen frame rate queues a repaired file again, is saved with the job, and is refused
+    /// for a file with no result.
+    #[test]
+    fn a_chosen_frame_rate_queues_the_file_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut j = Job::default();
+        j.files.insert(0, rec(0, Status::Recovered));
+        j.files.insert(1, rec(1, Status::Failed));
+        let h = handle(j, dir.path().to_path_buf());
+        assert!(!h.action(1, "frame_rate:25/1"));
+        assert!(!h.action(0, "frame_rate:0/1"));
+        assert!(h.action(0, "frame_rate:30000/1001"));
+        let j = h.lock();
+        assert_eq!(j.files[&0].row.status, Status::Waiting);
+        assert_eq!(j.files[&0].frame_rate.as_deref(), Some("30000/1001"));
+        let saved: persist::Saved = serde_json::from_slice(&save_bytes(&j)).unwrap();
+        assert_eq!(saved.files[0].frame_rate.as_deref(), Some("30000/1001"));
     }
 
     /// Pressing "Use this clip anyway" queues the file with the override; the choice is saved

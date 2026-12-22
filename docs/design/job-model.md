@@ -170,6 +170,23 @@ rule is the same as DATfix's (`engine/output.rs`).
 Each output is planned when its repair starts, so the space checks are current. Two repairs never
 get the same name: names in work are held in a shared set.
 
+## First aid
+
+`JobView::on_card` is true when a dropped file or folder is on a camera memory card (the same test
+as above). The page then asks the person to copy the card first and not to record on it or format
+it. `FileDetail::nothing_recorded` is true for a file with no recording in it (0 bytes, only zeros,
+or a header with nothing after it). `app/ui/shell/src/advice.rs` shows the advice, and the user
+guide has the same steps ("What to do right now").
+
+## Reports
+
+`file_report(id, camera)` returns the text of "Report this" and the issue form it belongs in
+(`job/report.rs`). The text is built only from the engine's private diagnosis, from numbers, and
+from the app's own sentences with their values taken out (`i18n::scrub`): a sentence that is not in
+the catalogue becomes "(text left out)". `nothing_personal_gets_into_the_report` puts names,
+dates, places and serial numbers in every field and in the file, and looks for them in the report.
+`open_report_form(form)` opens one of three fixed addresses, without the report in it.
+
 ## Saved job
 
 The job is saved as JSON in the app's data folder (`job/job.json`, plus one detail file per file
@@ -277,3 +294,29 @@ clip, "Use this clip anyway", with the reason it may be wrong. Pressing it (`job
    lengths disagree.
 
 A new clip for the group (`job_set_clip`) replaces a forced one.
+
+### Which frame rate?
+
+When nothing in a recording says how long each frame lasted, the engine gives every frame the
+healthy clip's length and says so. That is a guess, so the page asks: `Outcome::rate` holds the
+usual rates as buttons, likely ones first with a reason (`job/rates.rs`). Pressing one sends
+`job_action` with `frame_rate:<num>/<den>`. The file is repaired again with
+`FixOptions::frame_rate` into a new file; the first file stays. The choice is saved with the job
+(`FileRec::frame_rate`).
+
+`rates::likely` is the place to read rates that the engine works out from the sound or from clips
+beside the file. It returns none today.
+
+## Languages
+
+The back-end writes every text in English: `line`, `note`, notices, the detail, the log. English is
+also what the saved job, the reports and "Copy details" hold. The page translates as it draws, with
+`job_protocol::i18n` (`app/protocol/src/i18n.rs`): fixed texts by their English words, finished
+sentences by finding the entry they were made from (`Saved in {folder} because {reason}.`). So a
+saved job reopens in whatever language is chosen now, and the engine holds no translations.
+
+- `Settings::language` is the person's choice. `JobView::system_language` is the computer's
+  language as the back-end reads it (a web view inside an app may report the app's own).
+- The back-end translates only what it draws itself: the menu bar, file dialogs, the notification.
+- An app that shares the shell and has texts of its own (DATfix) registers its `.po` files with
+  `i18n::add_catalogs` before `job_shell::mount`.
