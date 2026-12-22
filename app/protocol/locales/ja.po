@@ -72,6 +72,9 @@ msgstr "終わりが少し欠けています"
 msgid "About {app}"
 msgstr "{app}について"
 
+msgid "About {time} from {time2} was damaged in the file. The picture stands still there and goes on at the next one that can be shown."
+msgstr "ファイル内で{time2}から約{time}が破損していました。その間は映像が静止し、次に表示できる映像から再開します。"
+
 msgid "about {time} of {total}"
 msgstr "{total}のうち約{time}"
 
@@ -1746,6 +1749,9 @@ msgstr "カードまたはディスクのイメージです"
 msgid "The label says Partly because recorded data inside the file is lost."
 msgstr "ファイル内の記録データが失われているため、「一部」と表示しています。"
 
+msgid "The last {time} ({n} frames) could not be shown: they are damaged or build on a picture that is lost."
+msgstr "最後の{time}({n}フレーム)は表示できませんでした。破損しているか、失われた映像をもとにしています。"
+
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "リストでは同じファイルを表で表示します。どの列でも並べ替えられます。⌘1と⌘2（WindowsではCtrl）で切り替えます。"
 
@@ -2235,6 +2241,9 @@ msgstr "{n}個のフォルダを開けませんでした（権限がないか、
 msgid "{n} found"
 msgstr "{n}件検出"
 
+msgid "{n} frame(s) at {time} are damaged or build on a lost picture and were left out"
+msgstr "{time}の{n}フレームは破損しているか、失われた映像をもとにしているため除外しました"
+
 msgid "{n} had started; their partial files were deleted."
 msgstr "{n}件は途中だったため、作りかけのファイルを削除しました。"
 
@@ -2258,6 +2267,9 @@ msgstr "{n}パーセント"
 
 msgid "{n} recovered"
 msgstr "{n}件を復元"
+
+msgid "{n} s of sound at {time} are lost; silence takes their place"
+msgstr "{time}の音声{n}秒が失われ、無音になっています"
 
 msgid "{n} selected"
 msgstr "{n}件を選択中"

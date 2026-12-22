@@ -618,30 +618,29 @@ impl Strategy for GenericScan {
         };
         for h in &built.holds {
             let from = h.at + shift;
-            let left_out = closed
-                .holes
-                .iter()
-                .find(|c| c.before == h.frame + 1)
-                .map_or(0, |c| c.left_out);
-            let sound = if h.silence > 0.0 {
-                format!(" {:.2} s of sound are gone too and are silent.", h.silence)
-            } else {
-                String::new()
-            };
-            let frames = if left_out > 0 {
-                format!(
-                    " {left_out} frame(s) that are damaged or build on a lost picture were left \
-                     out."
-                )
-            } else {
-                String::new()
-            };
+            if let Some(c) = closed.holes.iter().find(|c| c.before == h.frame + 1) {
+                if c.left_out > 0 {
+                    notes.push(format!(
+                        "{} frame(s) at {} are damaged or build on a lost picture and were left \
+                         out",
+                        c.left_out,
+                        super::score::clock(from)
+                    ));
+                }
+            }
+            if h.silence > 0.0 {
+                notes.push(format!(
+                    "{:.2} s of sound at {} are lost; silence takes their place",
+                    h.silence,
+                    super::score::clock(from)
+                ));
+            }
             losses.push(
                 Loss::held(
                     h.seconds,
                     format!(
                         "About {} from {} was damaged in the file. The picture stands still \
-                         there and goes on at the next one that can be shown.{frames}{sound}",
+                         there and goes on at the next one that can be shown.",
                         super::score::clock(h.seconds),
                         super::score::clock(from),
                     ),

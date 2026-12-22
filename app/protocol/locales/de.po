@@ -72,6 +72,9 @@ msgstr "am Ende fehlt ein wenig"
 msgid "About {app}"
 msgstr "Über {app}"
 
+msgid "About {time} from {time2} was damaged in the file. The picture stands still there and goes on at the next one that can be shown."
+msgstr "Etwa {time} ab {time2} waren in der Datei beschädigt. Das Bild steht dort still und läuft beim nächsten darstellbaren weiter."
+
 msgid "about {time} of {total}"
 msgstr "etwa {time} von {total}"
 
@@ -1746,6 +1749,9 @@ msgstr "das ist ein Karten- oder Festplattenabbild"
 msgid "The label says Partly because recorded data inside the file is lost."
 msgstr "Der Status lautet „Teilweise“, weil aufgezeichnete Daten in der Datei verloren sind."
 
+msgid "The last {time} ({n} frames) could not be shown: they are damaged or build on a picture that is lost."
+msgstr "Die letzten {time} ({n} Bilder) konnten nicht gezeigt werden: Sie sind beschädigt oder bauen auf einem verlorenen Bild auf."
+
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "Die Liste zeigt dieselben Dateien als Tabelle. Sortieren Sie nach jeder Spalte. Wechseln Sie mit ⌘1 und ⌘2 (Strg unter Windows)."
 
@@ -2235,6 +2241,9 @@ msgstr "{n} Ordner ließen sich nicht öffnen (keine Berechtigung, oder das Lauf
 msgid "{n} found"
 msgstr "{n} gefunden"
 
+msgid "{n} frame(s) at {time} are damaged or build on a lost picture and were left out"
+msgstr "{n} Bild(er) bei {time} sind beschädigt oder bauen auf einem verlorenen Bild auf und wurden weggelassen"
+
 msgid "{n} had started; their partial files were deleted."
 msgstr "{n} hatten schon begonnen; die unfertigen Dateien wurden gelöscht."
 
@@ -2258,6 +2267,9 @@ msgstr "{n} Prozent"
 
 msgid "{n} recovered"
 msgstr "{n} gerettet"
+
+msgid "{n} s of sound at {time} are lost; silence takes their place"
+msgstr "{n} s Ton bei {time} sind verloren; dort ist Stille"
 
 msgid "{n} selected"
 msgstr "{n} ausgewählt"

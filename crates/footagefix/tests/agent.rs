@@ -735,13 +735,7 @@ fn an_agent_repairs_a_folder_through_the_tools_only() {
         assert!(p.is_file(), "{name} is missing\n{table}");
         let n = count_frames(&p);
         println!("{name}: {n} of {frames} intact frames");
-        // After a zeroed start the engine can lose up to three intact groups of 15 frames; how
-        // many depends on where the zeros end. `footagefix fix` does the same.
-        let known_loss = if name.contains("0004") { 45 } else { 0 };
-        assert!(
-            (frames - known_loss..=*frames).contains(&n),
-            "{name}: {n} of {frames}\n{table}"
-        );
+        assert_eq!(n, *frames, "{name}\n{table}");
         let o = Command::new("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(&p)
