@@ -1,8 +1,9 @@
 //! Where a repaired file goes.
 //!
 //! The person chooses in Settings: **next to the original** (the default) or **in one folder**.
-//! The name is always `<name>_repaired.mp4`, then `<name>_repaired-2.mp4` and so on; an
-//! existing file is never replaced.
+//! The name is always `<name>_repaired.mp4`, then `<name>_repaired-2.mp4` and so on (`.mov`
+//! for recordings whose sound or picture belongs in a MOV, such as AVCHD with uncompressed
+//! sound); an existing file is never replaced.
 //!
 //! "Next to the original" falls back to a folder, with a one-line notice, when the original's
 //! folder cannot take the file:
@@ -21,6 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
+use footagefix_core::pipeline::rewrap;
 use footagefix_core::volume::{self, VolumeInfo};
 use job_protocol::{OutputMode, Settings};
 use serde::Serialize;
@@ -272,12 +274,13 @@ pub fn unique_name(input: &Path, dir: &Path, taken: &dyn Fn(&Path) -> bool) -> P
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("recording");
+    let ext = rewrap::output_extension_for(input).to_ascii_lowercase();
     (1..)
         .map(|n| {
             let name = if n == 1 {
-                format!("{stem}_repaired.mp4")
+                format!("{stem}_repaired.{ext}")
             } else {
-                format!("{stem}_repaired-{n}.mp4")
+                format!("{stem}_repaired-{n}.{ext}")
             };
             dir.join(name)
         })

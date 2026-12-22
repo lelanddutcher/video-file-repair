@@ -10,7 +10,7 @@
 pub mod datacheck;
 pub mod device;
 pub mod private;
-mod probe;
+pub(crate) mod probe;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -372,6 +372,9 @@ pub struct Diagnosis {
     pub audio: Option<String>,
     /// What the payload bytes show when there is no index.
     pub payload: Option<PayloadProbe>,
+    /// What a container other than MP4 and MOV holds, and what is wrong with it
+    /// ([`crate::container::examine`]).
+    pub contents: Option<crate::container::Facts>,
     pub decode: DecodeSupport,
     pub estimate: Option<Estimate>,
     /// Zero bytes at the end of the file (never written).
@@ -520,6 +523,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         video: None,
         audio: None,
         payload: None,
+        contents: None,
         decode: DecodeSupport {
             ffmpeg_found: !opts.structure_only && crate::ffmpeg::ffmpeg_path().is_some(),
             ..Default::default()
@@ -557,9 +561,15 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         c
     } else if looks_like_card(&head) {
         Container::CardImage
+    } else if let Some(c) = crate::container::find_inside(&crate::container::ByRef(src)) {
+        // The first bytes are damaged, but the rows of packets behind them are not.
+        c
     } else {
         Container::Unknown
     };
+    if crate::container::handles(d.container) {
+        d.contents = crate::container::examine(&crate::container::ByRef(src), d.container);
+    }
     d.tail_zero_bytes = tail_zeros(src, &tail);
     let all_zero = !head.is_empty() && head.iter().all(|&b| b == 0) && d.tail_zero_bytes == len;
 
@@ -1057,6 +1067,16 @@ fn video_and_audio<R: ReadAt + ?Sized>(src: &R, d: &mut Diagnosis, head: &[u8]) 
             }
         }
     }
+    // From the packets of a transport stream and the like.
+    if let Some(f) = &d.contents {
+        if d.video.is_none() {
+            d.video = f.video.clone();
+        }
+        if d.audio.is_none() && !f.audio.is_empty() {
+            d.audio = Some(f.audio.join("; "));
+        }
+        d.notes.extend(f.notes.iter().cloned());
+    }
     // From the payload bytes, when there is no usable index.
     if d.payload.is_some() {
         return;
@@ -1133,7 +1153,9 @@ fn no_player_opens(d: &Diagnosis) -> Option<String> {
     match (d.container, d.verdict.kind) {
         (Container::CanonDat, _) => Some("a Canon recording file without its index".to_string()),
         (Container::Headerless, _) => Some("the start of the file is missing".to_string()),
-        (_, K::MissingIndex) => Some("its index (moov) was never written".to_string()),
+        (_, K::MissingIndex) if d.contents.is_none() => {
+            Some("its index (moov) was never written".to_string())
+        }
         _ => None,
     }
 }
@@ -1151,7 +1173,9 @@ fn decision_of(d: &Diagnosis) -> Option<crate::playability::decision::Decision> 
         K::Empty | K::NotAVideo | K::CardImage => return None,
     };
     let no_player_opens = no_player_opens(d);
+    let found = d.contents.as_ref().and_then(|f| f.problems.first());
     let finding = match d.verdict.kind {
+        _ if found.is_some() => found.map(|(_, text)| text.trim_end_matches('.').to_string()),
         K::Truncated => Some("the file ends before the data its index lists".to_string()),
         K::DamagedIndex => Some("the index is damaged".to_string()),
         K::DamagedData => Some("part of the recording's data is damaged".to_string()),
@@ -1322,6 +1346,87 @@ fn vlc_check(d: &mut Diagnosis) {
     }
 }
 
+/// The verdict of a container FootageFix rewrites ([`crate::container`]): from its own packets
+/// first, then from the "VLC-class" check. `None` when neither found anything wrong.
+fn contents_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
+    use crate::container::Problem;
+    use crate::playability::{Issue, Plays, WhyUnknown};
+    use VerdictKind as K;
+    let f = d.contents.as_ref()?;
+    let what = d.container.describe();
+    let end = |message: String, kind| {
+        let after = match &f.obstacle {
+            Some(o) => format!(" FootageFix cannot repair it: {o}."),
+            None => " FootageFix can write what is left into a new file.".into(),
+        };
+        Some(Verdict {
+            kind: if f.repairable { kind } else { K::Unsupported },
+            message: message + &after,
+        })
+    };
+    if let Some((problem, _)) = f.problems.first() {
+        let kind = match problem {
+            Problem::DamagedData => K::DamagedData,
+            Problem::DamagedIndex => K::DamagedIndex,
+            Problem::Unfinished => K::MissingIndex,
+            Problem::CutOff => K::Truncated,
+        };
+        let text: Vec<&str> = f.problems.iter().map(|p| p.1.as_str()).collect();
+        return end(
+            format!(
+                "{name} is {} {what} with damage. {}",
+                article(what),
+                text.join(" ")
+            ),
+            kind,
+        );
+    }
+    // The packets are in order, but the picture inside them does not decode.
+    let Some(checked) = &d.decode.vlc else {
+        return (f.repairable && f.complete).then(|| Verdict {
+            kind: K::Healthy,
+            message: format!(
+                "{name} is {} {what}. Every packet is there and in order. Its picture was not \
+                 decoded, because no FFmpeg was found or it was not asked for.",
+                article(what)
+            ),
+        });
+    };
+    match &checked.plays {
+        Plays::Unknown {
+            why: WhyUnknown::Uncertain,
+        } if f.repairable => end(
+            format!(
+                "{name} is {} {what}. Its packets are in order, but FFmpeg prints errors when it \
+                 decodes the start or the end: the data may be damaged.",
+                article(what)
+            ),
+            K::DamagedData,
+        ),
+        Plays::No { reason } if reason.is_damage() => end(
+            format!(
+                "{name} is {} {what}. Its packets are in order, but its start does not decode.",
+                article(what)
+            ),
+            K::DamagedData,
+        ),
+        Plays::WithIssues { issues } => {
+            let early = issues.iter().any(|i| matches!(i, Issue::StopsEarly { .. }));
+            let glitch = issues.iter().any(|i| matches!(i, Issue::Glitches { .. }));
+            (early || glitch).then_some(())?;
+            end(
+                format!(
+                    "{name} is {} {what}. Its start decodes, but its end does not decode \
+                     cleanly: the file may be cut short.",
+                    article(what)
+                ),
+                if early { K::Truncated } else { K::DamagedData },
+            )
+        }
+        _ => None,
+    }
+}
+
 /// The verdict of a container FootageFix cannot repair, from the "VLC-class" check. `None`
 /// when the check did not decide (no ffmpeg, no decoder, an unknown message): then the
 /// container's own message stands.
@@ -1448,6 +1553,9 @@ fn verdict(d: &Diagnosis) -> Verdict {
                  with `footagefix fix <card image>`."
             ),
         );
+    }
+    if let Some(v) = contents_verdict(d, &name) {
+        return v;
     }
     if let Some(v) = checked_container_verdict(d, &name) {
         return v;
