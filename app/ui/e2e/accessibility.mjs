@@ -162,6 +162,46 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     expect(sent.length === 1 && Object.keys(sent[0][1]).join() === "form", "the form opens once, without the report in its address");
     await page.close();
   }
+  {
+    // The player: play, jump to damage, compare, keep, close. No mouse needed.
+    const { page } = await draw(browser, site.url, scenarios.playerFallback);
+    const at = () => page.evaluate(() => +document.querySelector(".scrub input").value);
+    const calls = (name) => page.evaluate((n) => window.__calls.filter((c) => c[0] === n).map((c) => c[1]), name);
+    await page.waitForSelector(".stage canvas");
+    await page.waitForFunction(() => !document.querySelector(".stage .wait"), null, { timeout: 15000 });
+    expect(await page.isVisible(".stage .low"), "a file the web view cannot play shows as a preview that says so");
+    const lit = () => page.evaluate(() => { const c = document.querySelector(".stage canvas"); return c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 !== 3 && v > 40); });
+    expect(await lit(), "the preview shows a picture");
+    await page.focus(".scrub input");
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(1500);
+    const one = await at();
+    expect(one > 0.3 && one < 3, `Space plays (at ${one} s)`);
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(100);
+    const two = await at();
+    await page.waitForTimeout(300);
+    expect((await at()) === two, "Space pauses");
+    await page.focus(".jump:nth-child(2)");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(700);
+    const there = await at();
+    expect(there > 13 && there < 16, `the button goes to just before the damage (at ${there} s)`);
+    await page.focus(".cmp.on");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(200);
+    expect((await page.getAttribute(".cmp:nth-child(2)", "aria-checked")) === "true", "the arrow keys choose a result");
+    expect(Math.abs((await at()) - there) < 2, "the other result opens at the same moment");
+    await page.click(".cmps > .btn");
+    await page.waitForTimeout(300);
+    expect((await calls("player_keep")).some((a) => a.which === 1), "Keep this one keeps the chosen result");
+    expect(/19.4/.test(await page.textContent(".cmp:has(em)")), "the kept result is marked");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => !document.querySelector(".player") && document.activeElement.matches(".play")), "Esc closes the player and gives the focus back");
+    expect((await calls("player_close")).length === 1, "closing stops the work");
+    await page.close();
+  }
   await browser.close();
 }
 site.close();

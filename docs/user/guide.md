@@ -51,6 +51,24 @@ If you can never film it again, ask a data recovery company before you try more 
    - **Show in Finder** (or **Show in Explorer**), **Play** and **Save as…**;
    - under **Details**, the score of every method FootageFix tried.
 
+### Watch the result
+
+Press **Play** (or the space bar on a selected file) to see and hear the repaired file inside
+FootageFix, without opening another program.
+
+- Marks on the time line show where the recording was damaged. The buttons below it start playing
+  2 seconds before each place, so you can judge the repair there.
+- "Preview, lower quality" on the picture means that this computer's built-in player cannot show the
+  format (for example 10-bit 4:2:2 or ProRes). You then see a small copy at 12 pictures a second.
+  The repaired file itself has the full quality. If a video looks wrong and the note is not there,
+  press **Not playing properly?** to see the small copy.
+- When more than one method gave a usable result, the button says **Play and compare**. Choose a
+  result, look at the same moment in each, and press **Keep this one** to save that one instead. You
+  can change it back until you start a new job or close the app; then the others are deleted. They
+  are only made when the drive has room for them.
+
+**Open** plays the file in your usual video player. Nothing is sent anywhere.
+
 ### Which frame rate?
 
 Sometimes nothing in a broken file says how long each picture was shown. FootageFix then takes the
@@ -161,7 +179,7 @@ Items that cannot act now are grey. For example, **Pause** works only while repa
 | Tab, ⇧Tab | Go to the next or previous control |
 | Enter | Go from the selected file to its details; Esc goes back |
 | ← → | Change the tab, when one has the focus |
-| Space | Play the selected repaired file |
+| Space | Play the selected repaired or healthy file; in the player: play and pause |
 | Esc | Close the walkthrough, the settings, the picked files, then the details |
 | ⌘O | Open a folder |
 | ⇧⌘O | Add files |

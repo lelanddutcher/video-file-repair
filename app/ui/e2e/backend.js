@@ -11,6 +11,39 @@
     change(scenario);
     send("changed");
   };
+  // What `player::pack` makes: fps, sound rate, work in ms, frame count; each JPEG with its
+  // length; then 16-bit stereo sound.
+  const segment = async (part) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 180 });
+    const g = canvas.getContext("2d");
+    const [fps, rate, n] = [12, 8000, Math.round(part.seconds * 12)];
+    const jpegs = [];
+    for (let i = 0; i < n; i++) {
+      const t = part.from + i / fps;
+      const sky = g.createLinearGradient(0, 0, 0, 180);
+      sky.addColorStop(0, "#24405f");
+      sky.addColorStop(1, "#c98f5a");
+      g.fillStyle = sky;
+      g.fillRect(0, 0, 320, 180);
+      g.fillStyle = "#f3d27a";
+      g.beginPath();
+      g.arc(20 + t * 11, 60, 14, 0, 7);
+      g.fill();
+      g.fillStyle = "#33463a";
+      g.fillRect(0, 130, 320, 50);
+      jpegs.push(new Uint8Array(await (await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8))).arrayBuffer()));
+    }
+    const sound = part.sound ? Math.round(part.seconds * rate) * 4 : 0;
+    const out = new DataView(new ArrayBuffer(16 + jpegs.reduce((s, j) => s + 4 + j.length, 0) + sound));
+    [fps, rate, 40, n].forEach((v, i) => out.setUint32(i * 4, v, true));
+    let at = 16;
+    for (const j of jpegs) {
+      out.setUint32(at, j.length, true);
+      new Uint8Array(out.buffer).set(j, at + 4);
+      at += 4 + j.length;
+    }
+    return out.buffer;
+  };
   const answers = {
     job_subscribe: (a) => {
       channel = a.onEvent;
@@ -47,6 +80,15 @@
         "  methods that apply: generic_scan (needs a clip)",
       ].join("\n"),
     }),
+    // The kept result plays as segments; `scenario.play` holds what the player may show.
+    player_open: () => scenario.play || [],
+    player_segment: (a) => segment(a.part),
+    player_keep: (a) => {
+      const all = scenario.play;
+      const [kept, other] = [all[0], all.find((r) => r.which === a.which)];
+      scenario.play = [{ ...other, which: 0 }, ...all.slice(1).map((r) => (r === other ? { ...kept, which: a.which } : r))];
+      return null;
+    },
     previews_cache_info: () => ({ bytes: 48300000, files: 212 }),
     previews_clear: () => ({ bytes: 0, files: 0 }),
     update_available: () => true,
@@ -57,6 +99,7 @@
   };
   window.__TAURI__ = {
     core: {
+      convertFileSrc: (path) => "asset://localhost/" + encodeURIComponent(path),
       Channel: class {
         onmessage() {}
       },

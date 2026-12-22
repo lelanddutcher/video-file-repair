@@ -24,6 +24,18 @@ console_error_panic_hook = "0.1"
 [dependencies.web-sys]
 version = "0.3"
 features = [
+  "AudioBuffer",
+  "AudioBufferSourceNode",
+  "AudioContext",
+  "AudioContextState",
+  "AudioDestinationNode",
+  "AudioNode",
+  "AudioScheduledSourceNode",
+  "Blob",
+  "BlobPropertyBag",
+  "HtmlMediaElement",
+  "HtmlVideoElement",
+  "ImageBitmap",
   "CanvasPattern",
   "CanvasRenderingContext2d",
   "ImageData",

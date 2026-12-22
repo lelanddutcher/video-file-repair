@@ -566,6 +566,32 @@ pub struct FileDetail {
     /// after it.
     #[serde(default)]
     pub nothing_recorded: bool,
+    /// Results of other methods that can be compared with this one.
+    #[serde(default)]
+    pub others: u32,
+}
+
+/// What the player can show for one file (`player_open`): the kept result first, then the results
+/// of other methods.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayResult {
+    /// 0 is the file that is kept; `player_keep` takes the others.
+    pub which: u32,
+    /// The method that made it ("Fix the file's table of contents"); empty for a healthy file.
+    pub method: String,
+    pub status: Status,
+    pub note: Option<String>,
+    /// The result's length in seconds.
+    pub seconds: f64,
+    pub spans: Vec<Span>,
+    /// The file, for the web view's own player.
+    pub path: String,
+    /// The web view can probably play it.
+    pub native: bool,
+    /// Degrees to turn preview frames clockwise.
+    pub turn: u32,
+    pub sound: bool,
 }
 
 /// "Report this": a text about one file that is safe to post in public (`report.rs` in the

@@ -69,3 +69,5 @@ recording is used, and nothing from the corpus goes into git.
 | 2026-12-22 | A cut fragmented file could be planned to copy past its own end | `mp4/fragment.rs` in canon-dat |
 | 2026-12-22 | A 3 KB index that claims millions of PCM samples took their memory, up to 1.3 GB | `mp4/remux.rs`, and `mp4/tables.rs` in canon-dat |
 | 2026-12-22 | Finding the table entry of each chunk took time in proportion to chunks times entries | the same two files |
+| 2026-12-22 | A box in the index that claims almost 2^64 bytes stopped the diagnosis, also in the released app | `diagnose/device.rs` |
+| 2026-12-22 | A damaged job file overflowed the byte totals | `app/src-tauri/src/job/mod.rs` |
