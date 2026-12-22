@@ -436,7 +436,8 @@ fn codec_text(s: &str) -> String {
     ];
     let listed = NAMES.contains(&name)
         || matches!(name, "unknown" | "AAC (ADTS)" | "Opus" | "MPEG-2")
-        || numbers_only(name)
+        // "24-bit PCM". Not a code of digits, such as a year.
+        || (name.ends_with("PCM") && numbers_only(name))
         || <[u8; 4]>::try_from(name.as_bytes()).is_ok_and(|c| code(FourCC(c)) != UNLISTED);
     match (listed, numbers_only(rest)) {
         (true, true) => s.to_string(),
@@ -485,6 +486,19 @@ fn state_name(a: &Applicability) -> &'static str {
 fn cause(d: &Diagnosis) -> &'static str {
     use VerdictKind as K;
     let m = d.mp4.as_ref();
+    if let Some((p, _)) = d.contents.as_ref().and_then(|f| f.problems.first()) {
+        use crate::container::Problem;
+        return match p {
+            Problem::DamagedData => "Packets are missing or overwritten inside the file.",
+            Problem::DamagedIndex => {
+                "The tables that say what is where in the file are missing or do not fit."
+            }
+            Problem::Unfinished => {
+                "The recording stopped before the file was finished. Its packets are in the file."
+            }
+            Problem::CutOff => "The file ends too early. The end was cut off.",
+        };
+    }
     match d.verdict.kind {
         K::Healthy => "The structure is complete. Nothing needs repair.",
         K::HealthyButHard => {
@@ -772,6 +786,7 @@ mod tests {
         }
         assert_eq!(codec_text("ANNA, 2 ch, 48000 Hz"), "????, 2 ch, 48000 Hz");
         assert_eq!(codec_text("ANNA"), "????");
+        assert_eq!(codec_text("2019"), "????");
         assert_eq!(codec_text("AAC, ANNA"), "AAC");
         let e =
             index_error("inside trak: box ANNA at position 4 claims 9 bytes but only 8 are left");

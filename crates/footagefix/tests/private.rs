@@ -510,3 +510,16 @@ fn codes_that_spell_a_name_are_hidden() {
         }
     }
 }
+
+/// A debug listing of the engine prints file names: the private report does not start with it.
+#[test]
+fn private_refuses_a_listing_of_names() {
+    let f = Fixture::new();
+    let out = Command::new(env!("CARGO_BIN_EXE_footagefix"))
+        .args(["diagnose", "--private", f.folder_arg()])
+        .env("FOOTAGEFIX_SETTINGS_DEBUG", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    f.assert_private(&out);
+}

@@ -50,9 +50,9 @@ pub const SAMPLES_ISSUE_URL: &str = concat!(
 );
 
 /// File extensions a dropped folder is searched for.
-const VIDEO_EXTENSIONS: [&str; 15] = [
+const VIDEO_EXTENSIONS: [&str; 18] = [
     "dat", "mp4", "mov", "m4v", "insv", "lrv", "lrf", "3gp", "mts", "m2ts", "mxf", "avi", "rsv",
-    "mdt", "braw",
+    "mdt", "braw", "m2t", "ts", "tod",
 ];
 /// How deep a dropped folder is searched (a card's `DCIM/100GOPRO` is two levels down).
 const FOLDER_DEPTH: usize = 4;
@@ -457,11 +457,15 @@ pub fn method_label(s: StrategyId) -> &'static str {
         StrategyId::GenericScan => "Find every frame and rebuild the file",
         StrategyId::CardCarve => "Search the card image for recordings",
         StrategyId::Salvage => "Keep the parts that play",
+        StrategyId::Rewrap => "Move the picture and sound into a new file",
     }
 }
 
 /// The plain name of a format FootageFix cannot repair yet, if the file is one.
 fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
+    if d.contents.as_ref().is_some_and(|c| c.repairable) {
+        return None;
+    }
     // A file whose header is gone says nothing about its format but its name. An MXF or AVCHD
     // file with a blank header is still an MXF or AVCHD file: FootageFix cannot rebuild those,
     // and scanning them as MP4 data fails. Say Unsupported, not Failed.
@@ -896,7 +900,8 @@ fn fps_text(f: f64) -> String {
 // Output name and disk checks
 // ---------------------------------------------------------------------------------------------
 
-/// A free output path: `<dir>/<stem>_repaired.MP4`, then `<stem>_repaired (2).MP4`, ... `dir`
+/// A free output path: `<dir>/<stem>_repaired.MP4`, then `<stem>_repaired (2).MP4`, ... (`.MOV`
+/// for some recordings, see [`pipeline::rewrap::output_extension`]). `dir`
 /// defaults to the input's folder. Never the input, never an existing file, never one of
 /// `taken` (names promised to other files of a batch).
 pub fn suggest_output(input: &Path, dir: Option<&Path>, taken: &[PathBuf]) -> PathBuf {
@@ -908,12 +913,13 @@ pub fn suggest_output(input: &Path, dir: Option<&Path>, taken: &[PathBuf]) -> Pa
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("recording");
+    let ext = pipeline::rewrap::output_extension_for(input);
     (1..)
         .map(|n| {
             let name = if n == 1 {
-                format!("{stem}_repaired.MP4")
+                format!("{stem}_repaired.{ext}")
             } else {
-                format!("{stem}_repaired ({n}).MP4")
+                format!("{stem}_repaired ({n}).{ext}")
             };
             dir.join(name)
         })
