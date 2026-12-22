@@ -67,6 +67,12 @@ The samples follow the header. Section 5 gives the exact spacing rules.
 | `aac ` | AAC frames (note trailing space) | `mp4a` | per-sample table |
 | `tdmt` | Canon per-frame metadata | `cndm` (handler `meta`) | fixed 717 (R5 II), 1476/1484 (C80) |
 
+**Timecode mode.** A `tmcd` sample is a plain frame count. The `.DAT` does not say whether the
+camera shows it as drop-frame; only a finished clip's `tmcd` sample entry does (flag bit 0;
+bit 1 is "24 hours"). Drop-frame exists at 29.97, 59.94 and 119.88 fps, never at 23.976 fps or at
+whole rates. A repair copies the flag from the healthy clip. Without a clip that has timecode it
+assumes drop-frame at the three rates above, and the report says so.
+
 No other type appears in the corpus or in the healthy files we walked.
 
 ## 4. Body families
@@ -113,8 +119,17 @@ the rate, or take it from a reference clip:
    a frame or two. Over the whole file: rate = video frames ÷ (AAC frames × 1024 ÷ 48000). Over
    20 intervals this tells 25p from 23.976p (4 % apart). Over about 1,000 intervals it tells
    23.976p from 24p (0.1 % apart). Checked on cut copies of healthy R5 (24.00p), R6 II (23.976p)
-   and R6 (59.94p) AAC clips.
-3. **No sound (family A), or too little AAC.** The rate is unknown. F only narrows it down. DATfix
+   and R6 (59.94p) AAC clips, and on EOS R5 25p, 50p and 29.97p AAC clips (FHD and 4K DCI).
+
+   The count is off by less than one AAC frame per unbroken run of intervals: a group boundary
+   falls inside an AAC frame. On those real files it was off by 0.2 to 0.5 of a frame. Over a
+   short recording that is too coarse to tell a rate from its twin (29.97p from 30p, 23.976p
+   from 24p, 59.94p from 60p): a 9.4 s R5 29.97p recording counted 29.991. When the count lies
+   within one AAC frame per run of both twins, FootageFix names both ("29.97p or 30p"). It works
+   with 29.97p, 59.94p and 119.88p, because Canon's EOS bodies do not record 30p, 60p or 120p,
+   and with the nearer of 23.976p and 24p, which the R5 records both. A clip of either twin is
+   accepted, and the clip's exact rate is then used.
+3. **No sound (family A), or too little AAC.** The rate is unknown. F only narrows it down. FootageFix
    shows the candidates as an estimate, never turns away a clip because of the estimate, and takes
    the exact rate from the clip whose group size matches.
 
