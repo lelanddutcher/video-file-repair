@@ -203,7 +203,7 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
     };
     let stsc = tables::parse_stsc(payload(stbl, b"stsc")?)?;
     let composition = match stbl.child(b"ctts").and_then(Atom::payload) {
-        Some(p) => tables::parse_ctts(p)?,
+        Some(p) => tables::parse_ctts_first(p, n)?,
         None => Vec::new(),
     };
 

@@ -19,7 +19,7 @@ footagefix-core = { path = "crates/footagefix-core" }
 footagefix-agent = { path = "crates/footagefix-agent" }
 # The Canon engine and the MP4 code, shared with DATfix. To move the pin: change `rev`, run
 # `cargo update -p canon-dat`, run the tests.
-canon-dat = { git = "https://github.com/lelanddutcher/dat-file-repair", rev = "3b357d95d11caf0759674b09789fc7901724a652" }
+canon-dat = { git = "https://github.com/lelanddutcher/dat-file-repair", rev = "bee0faf5ca46899ea77c3d36819876d71b7f1a77" }
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

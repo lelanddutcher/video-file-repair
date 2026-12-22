@@ -71,3 +71,5 @@ recording is used, and nothing from the corpus goes into git.
 | 2026-12-22 | Finding the table entry of each chunk took time in proportion to chunks times entries | the same two files |
 | 2026-12-22 | A box in the index that claims almost 2^64 bytes stopped the diagnosis, also in the released app | `diagnose/device.rs` |
 | 2026-12-22 | A damaged job file overflowed the byte totals | `app/src-tauri/src/job/mod.rs` |
+| 2026-12-22 | Eight bytes of a `ctts` table that claim millions of offsets took their memory, 512 MB | `mp4/tables.rs` in canon-dat |
+| 2026-12-22 | A sound track with an absurd channel count overflowed its frame size | `scan/mod.rs` |
