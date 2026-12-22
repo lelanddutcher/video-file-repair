@@ -35,7 +35,7 @@ and offsets, and it does nothing about an agent that can open the files itself.
 - **Relay**: `footagefix agent connect`. An MCP client starts its servers itself, so the server's
   command line is in the client's settings, where the agent may read it. The relay's command line
   has an address and a key and no path. It copies bytes between the client and the broker.
-- **Session folder**: `<out>/.footagefix-agent`, readable by the person only. It holds the map from
+- **Session folder**: `<out>/.footagefix-agent`, readable by the person only (on Windows: as open as `<out>`). It holds the map from
   ids to names, the audit log, unfinished jobs and the attempts' video files.
 
 ## 3. What is protected, and from whom
@@ -182,20 +182,39 @@ so, in the startup message and in `session_info`, with one of these words:
 
 | `protection` | When | Meaning |
 |---|---|---|
-| `none` | the agent's side connects as the same user, or as an administrator | Rules 1–3 hold for these tools only. |
-| `folder_open` | another user, but file permissions let others reach the folder | As `none`. The message says which permission to change. |
+| `none` | the agent's side connects as the same user, as the administrator, or as a user in a group that can become the administrator (`sudo`, `admin`, `docker`, …); or stdio | Rules 1–3 hold for these tools only. |
+| `folder_open` | another user, but other users can reach the folder, or its drive may ignore permissions | As `none`. The message says what to do. |
 | `separate_user` | another user, and no other user can enter the folder | The system enforces the boundary. |
-| `not_checked` | the broker cannot tell (a TCP connection, or stdio) | It depends on the person's set-up. |
+| `not_checked` | the broker cannot tell (a TCP connection) | It depends on the person's set-up. |
 
 The system reports the user at the other end of a local socket, so `separate_user` is a check
 and not a claim by the agent. `--require-separate-user` refuses every other connection.
 
+The check has limits:
+
+- It sees the user of the program that connected. If only `agent connect` runs as another user, and
+  the agent itself runs as the person, the check is satisfied and the boundary does not exist.
+- It is made once, when the agent connects.
+- A drive must keep to its permissions. macOS ignores ownership on external drives and disk
+  images by default: on APFS and exFAT every user then counts as the owner, and can open a folder
+  with mode 700. FUSE and Windows network drives make
+  their own rules. Such a folder counts as open.
+- It knows common administrator groups, not each rule in `/etc/sudoers`.
+- Links in the input folder are left out, because they can lead to a file in an open folder.
+
+A new output folder is closed to other users. `scripts/agent-boundary-test.py` tests all this with a
+real second account, on macOS and Linux, in CI.
+
 Four ways to make the boundary real, from the simplest:
 
 1. **An agent with no other tools.** For example Claude Code with its built-in tools turned off.
-   The agent program enforces it, not the system. The broker cannot check it.
-2. **Another user account** on the same computer, with the folder closed to other users.
-3. **A container** that has only the broker's socket.
+   The agent program enforces it, not the system. The broker cannot check it. The agent program can
+   also tell the model things on its own: Claude Code sends the person's `CLAUDE.md`, the output of
+   hooks and the current folder. The printed command turns this off (`--restricted`, a neutral
+   folder). `scripts/agent-recipe-test.py` runs the printed command in CI and reads what would be sent.
+2. **Another user account** on the same computer, with the folder closed to other users, in a login
+   session of its own. With `su` the two users share a terminal, and a program can type into it.
+3. **A container** that has only the broker's socket, as a user that is not the administrator.
 4. **Another machine.** The broker stays on the person's computer; the agent's machine reaches it
    through an SSH tunnel, and has no login on the person's computer.
 
@@ -217,6 +236,11 @@ make it impossible. They cannot rebuild a name, a picture or a sound.
 Outside this design:
 
 - What the person types to the agent. If they write "the wedding files", the agent knows.
+- What the agent program tells the model on its own (see §8).
+- On a shared computer, what every user can see: account names, and command lines of other programs.
+- With `--tcp`: another user of the computer who takes the port while the broker is stopped. The
+  relay would send that program the key. It opens the tools, not the files.
+- On Windows, the permissions of the output folder. The names and the log are as open as that folder.
 - A repaired file that the person then shares. It keeps the recording's own metadata.
 - A fault in the operating system, or a person's account that the agent can log in to.
 
@@ -256,6 +280,10 @@ for each logged message. The bundled ffmpeg needs the `rawvideo` encoder and mux
 - **Ceiling test**: §6.
 - **End to end**: a folder of synthetic broken files, repaired by a client that uses only the MCP
   tools. The originals' checksums must not change.
+- **Attacks** (`crates/footagefix/tests/agent_attack`): one test for each way around these rules that a
+  review found.
+- **A second user** (`scripts/agent-boundary-test.py`) and **the printed commands**
+  (`scripts/agent-recipe-test.py`), on real machines in CI.
 
 ## 14. Not in the first version
 
