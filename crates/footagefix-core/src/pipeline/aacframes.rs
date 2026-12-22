@@ -341,13 +341,6 @@ pub fn check<R: ReadAt + ?Sized>(
                  {n_frames} frames"
             ));
         }
-        if !unsplit.is_empty() {
-            result.notes.push(format!(
-                "{} AAC sample(s) decoded as more than one frame and could not be split; a \
-                 silent frame takes the place of each, so the sound stays in step",
-                unsplit.len()
-            ));
-        }
         if !replace.is_empty() {
             changed = true;
             replace.sort_by_key(|r| std::cmp::Reverse(r.0));
@@ -364,6 +357,26 @@ pub fn check<R: ReadAt + ?Sized>(
         });
     }
     result
+}
+
+/// The report's sentences for samples that could not be split: `done` of `listed` were replaced
+/// by [`silence`].
+pub fn silence_notes(listed: usize, done: usize) -> Vec<String> {
+    let mut notes = Vec::new();
+    if done > 0 {
+        notes.push(format!(
+            "{done} AAC sample(s) decoded as more than one frame and could not be split; a \
+             silent frame takes the place of each, so the sound stays in step"
+        ));
+    }
+    if listed > done {
+        notes.push(format!(
+            "{} AAC sample(s) decoded as more than one frame and were left as they are; the \
+             sound may jump there",
+            listed - done
+        ));
+    }
+    notes
 }
 
 /// Replaces each listed sample of the plans with one silent AAC frame. Samples that are no
@@ -482,6 +495,14 @@ mod tests {
         // A buffer that does not end like a frame is never split.
         buf.push(0);
         assert_eq!(split_points(&buf, &cfg, 2, 9.0), None);
+    }
+
+    #[test]
+    fn notes_say_what_was_silenced_and_what_was_left() {
+        assert!(silence_notes(0, 0).is_empty());
+        assert_eq!(silence_notes(3, 3).len(), 1);
+        let n = silence_notes(3, 1);
+        assert!(n[0].starts_with("1 AAC") && n[1].starts_with("2 AAC"));
     }
 
     #[test]

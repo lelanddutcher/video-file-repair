@@ -843,8 +843,12 @@ pub fn write_rebuild<R: ReadAt + ?Sized>(
     let aac = super::aacframes::check(templates, src, scan);
     let scan = aac.scan.as_ref().unwrap_or(scan);
     let mut built = build_output(reference, templates, codec.as_ref(), src, scan)?;
-    super::aacframes::silence(&mut built.plans, reference, &aac.silence);
+    let silenced = super::aacframes::silence(&mut built.plans, reference, &aac.silence);
     built.audio.notes.extend(aac.notes);
+    built
+        .audio
+        .notes
+        .extend(super::aacframes::silence_notes(aac.silence.len(), silenced));
     // Inserted silence: PCM zeros in one block after the copied payload, then silent AAC
     // frames.
     let silence = built
