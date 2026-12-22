@@ -1,9 +1,9 @@
 //! `rewrap`: containers other than MP4 and MOV.
 //!
-//! The strategy reads the packets that are left in a damaged AVCHD or MPEG transport stream and
-//! writes their pictures and sound, unchanged, into a new MP4 or MOV
-//! ([`crate::container::rebuild`]). It needs no healthy clip: these containers carry the
-//! decoder settings inside the recording.
+//! The strategy reads the packets that are left in a damaged AVCHD, MPEG transport stream or MXF
+//! file and writes their pictures and sound, unchanged, into a new MP4 or MOV
+//! ([`crate::container::rebuild`]). It needs no healthy clip: these containers carry the decoder
+//! settings inside the recording.
 
 use std::path::Path;
 
@@ -51,7 +51,7 @@ impl Strategy for Rewrap {
     fn applies(&self, d: &Diagnosis, _: &Context) -> Applicability {
         let na = |why: String| Applicability::NotApplicable { why };
         let Some(f) = &d.contents else {
-            return na("only for AVCHD and MPEG transport streams".into());
+            return na("only for AVCHD, MPEG transport streams and MXF".into());
         };
         if !f.repairable {
             return na(f

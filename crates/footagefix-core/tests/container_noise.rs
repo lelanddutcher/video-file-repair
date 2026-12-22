@@ -166,3 +166,36 @@ fn transport_streams() {
         ],
     );
 }
+
+#[test]
+fn mxf() {
+    let pcm = ["-c:a", "pcm_s24le"];
+    let with = |more: &[&'static str]| [more, &pcm[..]].concat();
+    run(
+        "a.mxf",
+        Container::Mxf,
+        &with(&["-c:v", "mpeg2video", "-pix_fmt", "yuv422p", "-bf", "2"]),
+    );
+    run("b.mxf", Container::Mxf, &with(&["-c:v", "prores_ks"]));
+    run(
+        "c.mxf",
+        Container::Mxf,
+        &with(&["-c:v", "dnxhd", "-profile:v", "dnxhr_lb", "-s", "256x144"]),
+    );
+    run(
+        "d.mxf",
+        Container::Mxf,
+        &[
+            "-map",
+            "0:v",
+            "-c:v",
+            "dnxhd",
+            "-profile:v",
+            "dnxhr_lb",
+            "-s",
+            "256x144",
+            "-f",
+            "mxf_opatom",
+        ],
+    );
+}

@@ -15,13 +15,19 @@
 //! | [`build`] | The timeline (what plays when, what is lost) and the output file. |
 //! | [`check`] | Asking a decoder which frames are damaged. |
 //! | [`ts`] | MPEG transport streams: AVCHD, HDV, `.ts`. |
+//! | [`mxf`] | MXF: XDCAM, XAVC, XF-AVC, P2, Avid, ProRes recorders. |
+//! | [`avci`] | The settings of AVC-Intra streams that leave them out. |
+//! | [`intra`] | Pictures that stand alone: DNxHD, DNxHR, ProRes, DV. |
 //!
 //! [`examine`] looks at a file for the diagnosis; [`rebuild`] writes the new file.
 
 pub mod audio;
+pub mod avci;
 pub mod build;
 pub mod check;
 pub mod entries;
+pub mod intra;
+pub mod mxf;
 pub mod ts;
 pub mod video;
 
@@ -100,13 +106,14 @@ const EXAMINE_LIMIT: Duration = Duration::from_secs(8);
 
 /// True for the containers this module repairs.
 pub fn handles(c: Container) -> bool {
-    matches!(c, Container::MpegTs)
+    matches!(c, Container::MpegTs | Container::Mxf)
 }
 
 /// Looks at a file without writing anything. `None` for containers this module does not read.
 pub fn examine(src: &(dyn ReadAt + Sync), c: Container) -> Option<Facts> {
     match c {
         Container::MpegTs => ts::examine(src, EXAMINE_LIMIT).ok(),
+        Container::Mxf => mxf::examine(src, EXAMINE_LIMIT).ok(),
         _ => None,
     }
 }
@@ -115,13 +122,20 @@ pub fn examine(src: &(dyn ReadAt + Sync), c: Container) -> Option<Facts> {
 pub fn writes_quicktime(src: &(dyn ReadAt + Sync), c: Container) -> Option<bool> {
     match c {
         Container::MpegTs => ts::probe(src).ok().map(|p| p.quicktime()),
+        Container::Mxf => Some(mxf::quicktime()),
         _ => None,
     }
 }
 
 /// Finds a container whose first bytes are damaged, so that its usual signature is gone.
 pub fn find_inside(src: &(dyn ReadAt + Sync)) -> Option<Container> {
-    ts::find(src).then_some(Container::MpegTs)
+    if ts::find(src) {
+        Some(Container::MpegTs)
+    } else if mxf::find(src) {
+        Some(Container::Mxf)
+    } else {
+        None
+    }
 }
 
 /// A finished new file.
@@ -152,6 +166,7 @@ pub fn rebuild(
 ) -> Result<Rebuilt> {
     match c {
         Container::MpegTs => ts::rebuild(src, out, job),
+        Container::Mxf => mxf::rebuild(src, out, job),
         c => Err(Error::Unsupported(format!(
             "FootageFix does not read {} files yet",
             c.describe()
