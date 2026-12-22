@@ -975,6 +975,9 @@ msgstr "kein Index"
 msgid "No information about {player}."
 msgstr "Keine Angaben zu {player}."
 
+msgid "No known camera mode fits this recording as a whole. Its picture settings were put together from known ones and checked by decoding its first frames. A decoder cannot notice slightly wrong colours: compare them with another clip of this camera."
+msgstr "Kein bekannter Kameramodus passt vollständig zu dieser Aufnahme. Die Bildeinstellungen wurden aus bekannten zusammengesetzt und durch Dekodieren der ersten Bilder geprüft. Leicht falsche Farben kann ein Decoder nicht bemerken: Vergleichen Sie sie mit einem anderen Clip dieser Kamera."
+
 msgid "No matching clip found"
 msgstr "Kein passender Clip gefunden"
 
@@ -2279,6 +2282,12 @@ msgstr "{size} in {n} Datei"
 
 msgid "{size} in {n} files"
 msgstr "{size} in {n} Dateien"
+
+msgid "{sound} for the sound, and {picture} for the picture"
+msgstr "{sound} für den Ton und {picture} für das Bild"
+
+msgid "{sound} for the sound, and {picture} for the picture, set to {width}x{height}"
+msgstr "{sound} für den Ton und {picture} für das Bild, auf {width}x{height} gesetzt"
 
 msgid "{status}, {n} file"
 msgstr "{status}, {n} Datei"

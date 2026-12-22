@@ -975,6 +975,9 @@ msgstr "目次なし"
 msgid "No information about {player}."
 msgstr "{player}の情報はありません。"
 
+msgid "No known camera mode fits this recording as a whole. Its picture settings were put together from known ones and checked by decoding its first frames. A decoder cannot notice slightly wrong colours: compare them with another clip of this camera."
+msgstr "この録画全体に合う既知のカメラモードはありません。映像の設定は既知のものを組み合わせ、最初のフレームをデコードして確認しました。わずかな色の違いはデコーダーでは検出できません。このカメラの別のクリップと比べてください。"
+
 msgid "No matching clip found"
 msgstr "合うクリップが見つかりません"
 
@@ -2279,6 +2282,12 @@ msgstr "{n}ファイル、{size}"
 
 msgid "{size} in {n} files"
 msgstr "{n}ファイル、{size}"
+
+msgid "{sound} for the sound, and {picture} for the picture"
+msgstr "音声は{sound}、映像は{picture}"
+
+msgid "{sound} for the sound, and {picture} for the picture, set to {width}x{height}"
+msgstr "音声は{sound}、映像は{picture}({width}x{height}に設定)"
 
 msgid "{status}, {n} file"
 msgstr "{status}、{n}件"

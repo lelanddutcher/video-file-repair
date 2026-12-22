@@ -13,8 +13,10 @@
 //! The arithmetic coding of H.264 and HEVC loses its place at once with a wrong setting or a
 //! wrong width, and ffmpeg reports it. An H.264 picture also shows its height: decoded into a
 //! picture that is too tall, the decoder says how many blocks were missing. So any H.264 size
-//! is found, up to the crop of its last blocks. HEVC says less about a picture that is too
-//! tall, so only known sizes are tried, from the most to the least common.
+//! is found, up to the crop of its last blocks. An HEVC decoder says nothing when a frame ends
+//! before the picture does, and a wrong width can pass that way too. So the keyframe must fill
+//! the picture to its last row ([`Picture::filled`]), and only known sizes are tried: the widths
+//! from the most to the least common, and the tallest picture of each width first.
 //!
 //! What a decoder cannot notice stays a guess: a chroma offset or the colour description of
 //! another model changes colours without an error. The caller reports where settings came from.
@@ -190,6 +192,37 @@ impl Picture {
     fn decodes(&self, frames: &[u8], cancel: &AtomicBool) -> bool {
         self.check(frames, cancel)
             .is_some_and(|c| c.errors == 0 && c.missing_blocks == 0)
+    }
+
+    /// HEVC: true when the keyframe fills the whole picture. A decoder says nothing when a frame
+    /// ends before the picture does, so a wrong size can decode without an error; the part no
+    /// block was written to is still zero, a colour no camera writes. `None` when this ffmpeg
+    /// cannot say.
+    fn filled(&self, key: &[u8], cancel: &AtomicBool) -> Option<bool> {
+        let sps = crate::codec::hevc::parse_sps(&unescape(self.sps.first()?.get(2..)?)).ok()?;
+        let raw = match ffmpeg::first_picture(true, self.stream(key), DECODE_LIMIT, cancel) {
+            ffmpeg::FirstPicture::Raw(raw) => raw,
+            ffmpeg::FirstPicture::NoRaw => return None,
+            ffmpeg::FirstPicture::Nothing => return Some(false),
+        };
+        let bytes = if sps.bit_depth > 8 { 2 } else { 1 };
+        let (w, h) = (sps.display.0 as usize, sps.display.1 as usize);
+        let (cw, ch) = match sps.chroma_format_idc {
+            1 => (w.div_ceil(2), h.div_ceil(2)),
+            2 => (w.div_ceil(2), h),
+            3 => (w, h),
+            _ => return None,
+        };
+        // The first colour plane follows the brightness plane.
+        let end = (w * h + cw * ch) * bytes;
+        let row = raw.get(end - cw * bytes..end);
+        Some(row.is_some_and(|row| {
+            let set = row
+                .chunks_exact(bytes)
+                .filter(|v| v.iter().any(|&b| b != 0))
+                .count();
+            set * 50 >= cw * 49
+        }))
     }
 
     /// The same settings for another picture size. `grid`: the coded size is rounded up to a
@@ -598,7 +631,17 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             own.push((i, p));
         }
     }
-    let judge = |q: &Picture| -> Option<u32> {
+    let key = &frames.stream[..frames.key.min(frames.few)];
+    let judge = |q: &Picture, resized: bool| -> Option<u32> {
+        if q.hevc {
+            // A size of our own making needs this proof; a clip's own settings only must not
+            // fail it.
+            match q.filled(key, cancel) {
+                Some(true) => {}
+                None if !resized => {}
+                _ => return None,
+            }
+        }
         if !q.decodes(few, cancel) {
             return None;
         }
@@ -617,7 +660,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
                 p.size()
             );
         }
-        judge(p).map(|e| (e, (*p).clone()))
+        judge(p, false).map(|e| (e, (*p).clone()))
     }) {
         return Some(Found {
             picture,
@@ -646,6 +689,13 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
     }
     let until = Some(Instant::now() + BUDGET);
     let (from, picture) = if families.first()?.1.hevc {
+        // A picture that is cut too short decodes without an error and is full: of the sizes
+        // of one width, the tallest that fits is right.
+        let rank: Vec<u32> = sizes.iter().map(|s| s.0).collect();
+        sizes.sort_by_key(|s| {
+            let at = rank.iter().position(|&w| w == s.0);
+            (at, std::cmp::Reverse(s.1))
+        });
         let mut tries = Vec::new();
         for &size in &sizes {
             for (f, (_, _, s)) in families.iter().enumerate() {
@@ -658,7 +708,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
         }
         let (k, q) = fewest(&tries, cancel, until, |&(f, size, grid)| {
             let q = families[f].1.resized(size, grid)?;
-            judge(&q).map(|e| (e, q))
+            judge(&q, true).map(|e| (e, q))
         })?;
         (tries[k].0, q)
     } else {
@@ -683,9 +733,12 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             let size = sizes.iter().find(|s| coded(s) == (w, h)).copied();
             let q = p.resized(size.unwrap_or((w, h)), 16)?;
             if debug {
-                eprintln!("picture: family {f} at {w}: height {h}, {:?}", judge(&q));
+                eprintln!(
+                    "picture: family {f} at {w}: height {h}, {:?}",
+                    judge(&q, true)
+                );
             }
-            judge(&q).map(|e| (e, q))
+            judge(&q, true).map(|e| (e, q))
         })?;
         (tries[k].0, q)
     };
