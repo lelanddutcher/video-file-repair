@@ -13,6 +13,10 @@
 //! repair method. [`PrivateDiagnosis::strict`] replaces each code that is not a standard brand
 //! with [`CAMERA_BRAND`], for users who do not want to show the camera maker.
 //!
+//! A code that is in none of this program's lists is shown as [`UNLISTED`], not as it is: four
+//! characters from a file can spell part of a name. The parser's error texts can quote such a
+//! code, so they are replaced by fixed sentences.
+//!
 //! [`PrivateRepair`] does the same for a repair: outcome, method and numbers, no paths.
 //!
 //! Diagnose with [`DiagnoseOptions::structure_only`] so that no external program runs.
@@ -206,8 +210,12 @@ impl PrivateDiagnosis {
             };
             let damaged = m.data_check.as_ref().filter(|c| c.is_damaged());
             PrivateIndex {
-                major_brand: m.major_brand.map(|b| b.to_string()),
-                compatible_brands: m.compatible_brands.iter().map(|b| b.to_string()).collect(),
+                major_brand: m.major_brand.map(|b| brand(b).to_string()),
+                compatible_brands: m
+                    .compatible_brands
+                    .iter()
+                    .map(|&b| brand(b).to_string())
+                    .collect(),
                 moov: m.moov,
                 moov_offset: m.moov_offset,
                 moov_size: m
@@ -216,7 +224,7 @@ impl PrivateDiagnosis {
                     .find(|b| b.kind.0 == *b"moov")
                     .map(|b| b.size),
                 moov_after_mdat: m.moov_after_mdat,
-                moov_error: m.moov_error.clone(),
+                moov_error: m.moov_error.as_deref().map(|e| index_error(e).to_string()),
                 mdat: m.mdat.clone(),
                 fragmented: m.fragmented,
                 fragments: m.fragments,
@@ -241,7 +249,17 @@ impl PrivateDiagnosis {
             head_zero_bytes: d.head_zero_bytes,
             tail_zero_bytes: d.tail_zero_bytes,
             payload_offset: d.payload_offset,
-            boxes: m.map(|m| m.boxes.clone()).unwrap_or_default(),
+            boxes: m
+                .map(|m| {
+                    m.boxes
+                        .iter()
+                        .map(|b| BoxFact {
+                            kind: code(b.kind),
+                            ..b.clone()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             box_count: m.map_or(0, |m| m.box_count),
             ends_inside_box: m.is_some_and(|m| m.ends_inside_box),
             trailing_bytes: m.map_or(0, |m| m.trailing_bytes),
@@ -252,8 +270,8 @@ impl PrivateDiagnosis {
                         .iter()
                         .map(|t| PrivateTrack {
                             track_id: t.track_id,
-                            handler: t.handler,
-                            codec: t.codec,
+                            handler: code(t.handler),
+                            codec: code(t.codec),
                             samples: t.samples,
                             samples_in_file: t.samples_in_file,
                             seconds: t.seconds,
@@ -268,7 +286,7 @@ impl PrivateDiagnosis {
                 })
                 .unwrap_or_default(),
             video: d.video.as_ref().map(|v| PrivateVideo {
-                codec: v.codec.clone(),
+                codec: codec_text(&v.codec),
                 profile: v.profile.clone(),
                 width: v.width,
                 height: v.height,
@@ -278,14 +296,14 @@ impl PrivateDiagnosis {
                 nal_length_size: v.nal_length_size,
                 in_band_parameter_sets: v.in_band_parameter_sets,
             }),
-            audio: d.audio.clone(),
+            audio: d.audio.as_deref().map(codec_text),
             canon: d.canon.as_ref().map(|c| PrivateCanon {
                 payload_start: c.payload_start,
                 groups_sampled: c.groups_sampled,
                 walked_to_end: c.walked_to_end,
                 fps: c.fps,
                 byte_rate: c.byte_rate,
-                pattern: c.pattern.clone(),
+                pattern: c.pattern.iter().map(|&k| code(k)).collect(),
             }),
             expected: d.estimate.as_ref().map(|e| PrivateEstimate {
                 seconds: e.seconds,
@@ -340,8 +358,115 @@ pub const STANDARD_BRANDS: [&str; 33] = [
     "3gp7", "3g2a", "dash", "msdh", "msix", "cmfc", "cmf2", "mif1", "msf1",
 ];
 
+/// What the report shows for a four-character code that is in no list of this program.
+pub const UNLISTED: FourCC = FourCC(*b"????");
+
+/// Brand codes that name a camera maker or a maker's format.
+const MAKER_BRANDS: [&[u8; 4]; 14] = [
+    b"CAEP", b"XFVC", b"crx ", b"XAVC", b"MSNV", b"NIKO", b"niko", b"RED1", b"RED2", b"GPRO",
+    b"pana", b"dby1", b"heic", b"avif",
+];
+
+/// Box, handler and codec codes that this program knows.
+const CODES: [&[u8; 4]; 128] = [
+    // Boxes.
+    b"ftyp", b"styp", b"moov", b"hoov", b"mdat", b"moof", b"mfra", b"mfhd", b"traf", b"tfhd",
+    b"tfdt", b"trun", b"sidx", b"ssix", b"prft", b"free", b"skip", b"wide", b"junk", b"pnot",
+    b"uuid", b"udta", b"meta", b"trak", b"mdia", b"minf", b"stbl", b"mvhd", b"tkhd", b"mdhd",
+    b"hdlr", b"edts", b"elst", b"stsd", b"stts", b"ctts", b"stsc", b"stsz", b"stz2", b"stco",
+    b"co64", b"stss", b"PICT", b"emsg", b"gpmd", b"inst", // Handlers.
+    b"vide", b"soun", b"tmcd", b"hint", b"text", b"sbtl", b"subt", b"clcp", b"mdta", b"data",
+    b"alis", b"url ", b"camm", b"tdmt", b"repi", b"rtmd", b"djmd", b"dbgi", b"mebx", b"cndm",
+    // Video.
+    b"avc1", b"avc2", b"avc3", b"avc4", b"hvc1", b"hev1", b"dvh1", b"dvhe", b"dvav", b"dva1",
+    b"av01", b"vp08", b"vp09", b"apch", b"apcn", b"apcs", b"apco", b"ap4h", b"ap4x", b"aprn",
+    b"aprh", b"mp4v", b"jpeg", b"mjpa", b"mjpb", b"AVdn", b"AVdh", b"CFHD", b"dvc ", b"dvcp",
+    b"dvpp", b"dv5n", b"dv5p", b"dvh5", b"dvh6", b"s263", b"h263", b"m2v1", b"CRAW", b"braw",
+    // Sound.
+    b"mp4a", b"lpcm", b"ipcm", b"fpcm", b"sowt", b"twos", b"in24", b"in32", b"fl32", b"fl64",
+    b"raw ", b"NONE", b"ac-3", b"ec-3", b"ac-4", b"Opus", b"alac", b"fLaC", b"apac", b"ulaw",
+    b"alaw", b"samr",
+];
+
+/// `c` when this program knows it, else [`UNLISTED`].
+fn code(c: FourCC) -> FourCC {
+    if CODES.iter().any(|k| **k == c.0) {
+        c
+    } else {
+        UNLISTED
+    }
+}
+
+/// `b` when it is a standard brand or a maker's code this program knows, else [`UNLISTED`].
+fn brand(b: FourCC) -> FourCC {
+    if STANDARD_BRANDS.iter().any(|k| k.as_bytes() == b.0)
+        || MAKER_BRANDS.iter().any(|k| **k == b.0)
+    {
+        b
+    } else {
+        UNLISTED
+    }
+}
+
+/// A codec text of the diagnosis ("HEVC", "24-bit PCM, 2 ch, 48000 Hz"). A codec without a
+/// name appears there as its code from the file: keep the code only when it is listed.
+fn codec_text(s: &str) -> String {
+    const NAMES: [&str; 13] = [
+        "HEVC",
+        "H.264",
+        "Apple ProRes",
+        "AV1",
+        "VP9",
+        "VP8",
+        "MPEG-4 Part 2",
+        "Motion JPEG",
+        "Apple Positional Audio (APAC)",
+        "AAC",
+        "AC-3",
+        "E-AC-3",
+        "ALAC",
+    ];
+    let (name, rest) = s.split_once(", ").map_or((s, ""), |(a, b)| (a, b));
+    let numbers_only = |t: &str| {
+        t.split([' ', ',', '-', '.'])
+            .all(|w| w.bytes().all(|b| b.is_ascii_digit()) || WORDS.contains(&w))
+    };
+    const WORDS: [&str; 9] = [
+        "x", "bit", "stereo", "mono", "PCM", "ch", "Hz", "kHz", "AAC",
+    ];
+    let listed = NAMES.contains(&name)
+        || matches!(name, "unknown" | "AAC (ADTS)" | "Opus" | "MPEG-2")
+        || numbers_only(name)
+        || <[u8; 4]>::try_from(name.as_bytes()).is_ok_and(|c| code(FourCC(c)) != UNLISTED);
+    match (listed, numbers_only(rest)) {
+        (true, true) => s.to_string(),
+        (false, true) if !rest.is_empty() => format!("{UNLISTED}, {rest}"),
+        (true, false) => name.to_string(),
+        _ => UNLISTED.to_string(),
+    }
+}
+
+/// The parser's error in fixed words. Its own text can quote a box code from the file.
+fn index_error(e: &str) -> &'static str {
+    if e == "the index is empty" {
+        "the index is empty"
+    } else if e == "the index lists no tracks" {
+        "the index lists no tracks"
+    } else if e.starts_with("the index is implausibly large") {
+        "the index is implausibly large"
+    } else if e.contains("stray bytes after the last box") {
+        "bytes after the last box of the index"
+    } else if e.contains(" claims ") || e.contains("truncated 64-bit size") {
+        "a box in the index claims a size that does not fit"
+    } else if e.starts_with("no ") {
+        "a table that a track needs is missing"
+    } else {
+        "the index cannot be parsed"
+    }
+}
+
 fn strict_brand(code: &str) -> String {
-    if code == CAMERA_BRAND || STANDARD_BRANDS.contains(&code) {
+    if code == CAMERA_BRAND || code == "????" || STANDARD_BRANDS.contains(&code) {
         code.to_string()
     } else {
         CAMERA_BRAND.to_string()
@@ -623,6 +748,35 @@ mod tests {
             expected: None,
             strategies: Vec::new(),
         }
+    }
+
+    /// Text from a file never comes through a code, a codec name or a parser error.
+    #[test]
+    fn unlisted_codes_and_parser_text_are_hidden() {
+        assert_eq!(code(FourCC(*b"hvc1")), FourCC(*b"hvc1"));
+        assert_eq!(code(FourCC(*b"ANNA")), UNLISTED);
+        assert_eq!(brand(FourCC(*b"XAVC")), FourCC(*b"XAVC"));
+        assert_eq!(brand(FourCC(*b"mp42")), FourCC(*b"mp42"));
+        assert_eq!(brand(FourCC(*b"ANNA")), UNLISTED);
+        for keep in [
+            "HEVC",
+            "Apple ProRes",
+            "AAC, 2 ch, 48000 Hz",
+            "24-bit PCM, 1 ch, 48000 Hz",
+            "4 x 24-bit PCM, 48 kHz",
+            "16-bit stereo PCM, 48 kHz",
+            "AAC (ADTS)",
+            "samr, 1 ch, 8000 Hz",
+        ] {
+            assert_eq!(codec_text(keep), keep);
+        }
+        assert_eq!(codec_text("ANNA, 2 ch, 48000 Hz"), "????, 2 ch, 48000 Hz");
+        assert_eq!(codec_text("ANNA"), "????");
+        assert_eq!(codec_text("AAC, ANNA"), "AAC");
+        let e =
+            index_error("inside trak: box ANNA at position 4 claims 9 bytes but only 8 are left");
+        assert_eq!(e, "a box in the index claims a size that does not fit");
+        assert_eq!(index_error("ANNA"), "the index cannot be parsed");
     }
 
     /// Strict mode hides the makers' codes and keeps the standard ones.

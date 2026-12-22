@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>0-Byte Video File on a Card: Can You Recover It?</title>
+<meta name="description" content="A 0-byte MP4 or DAT is empty, but the recording may still be on the memory card. What to do first, for Canon and for other cameras.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/0-byte-video-file/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="0-byte video file: is the recording gone?">
+<meta property="og:description" content="A 0-byte MP4 or DAT is empty, but the recording may still be on the memory card. What to do first, for Canon and for other cameras.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/0-byte-video-file/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>0-byte video file: is the recording gone?</h1>
+  <p class="lead">A file of 0 bytes is empty. No program can repair it. But the camera may have written the video to the card without linking it to the file. In that case the recording is still on the card, as long as nothing overwrites it.</p>
+</section>
+
+<section>
+  <h2>Do this first</h2>
+  <ol class="steps">
+    <li><strong>Stop using the card now.</strong> Do not record, format or "repair" it. This matters more than anything else on this page.</li>
+    <li><strong>Lock the card</strong> if it has a lock switch.</li>
+    <li><strong>Make an image of the whole card.</strong> An image is a copy of every part of the card, also the parts that no file uses. A normal copy of the files does not include them.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>If it is a Canon camera</h2>
+  <p>FootageFix and <a href="https://lelanddutcher.github.io/dat-file-repair/">DATfix</a> can search the card for lost Canon recordings and repair what they find. Open the app and choose <strong>Recover from a memory card…</strong>. It can make the card image for you. The <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md#recover-a-0-byte-or-missing-dat">user guide</a> has every step.</p>
+  <p>This is tested on exFAT and FAT32 card images with real Canon <code>.DAT</code> recordings.</p>
+</section>
+
+<section>
+  <h2>If it is another camera</h2>
+  <ol class="steps">
+    <li><strong>FootageFix cannot search these cards.</strong> Its card search finds Canon recordings only.</li>
+    <li><strong>Use a file recovery program on the card image.</strong> <a href="https://www.cgsecurity.org/wiki/PhotoRec">PhotoRec</a> is free and open source. Save the results to another disk, never to the card.</li>
+    <li><strong>If a recovered MP4 or MOV does not open,</strong> <a href="../moov-atom-not-found/">try to rebuild its index</a> with a healthy clip from the same camera.</li>
+  </ol>
+  <p>If the recording cannot be repeated, ask a data recovery company before you try more tools.</p>
+</section>
+
+<section>
+  <h2>If the file is 0 bytes on a computer</h2>
+  <p>Look for the original on the card or phone and copy it again. A 0-byte copy often means that the transfer failed, and the original is fine.</p>
+</section>
+
+<section>
+  <h2>What cannot be recovered</h2>
+  <ul class="steps">
+    <li>Video that new recordings or a full format have overwritten.</li>
+    <li>Video that the camera never wrote to the card.</li>
+    <li>Some long recordings that the card stored in many separate pieces.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/discussions">Questions and discussion</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>

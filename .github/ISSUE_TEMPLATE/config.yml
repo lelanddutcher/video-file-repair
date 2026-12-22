@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Question or help with a repair
+    url: https://github.com/lelanddutcher/video-file-repair/discussions/categories/q-a
+    about: Ask here if you are not sure that something is a bug. Discussions are public.
   - name: Security problem
     url: https://github.com/lelanddutcher/video-file-repair/security/advisories/new
     about: Report security problems privately, not in a public issue.

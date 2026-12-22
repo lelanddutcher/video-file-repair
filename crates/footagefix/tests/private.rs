@@ -23,9 +23,16 @@ const ENCODER: &str = "LeakyEncoderZQX-9";
 const TITLE: &str = "TitleSecretWQV";
 const GPS: &str = "+12.3456-098.7654/";
 const PAYLOAD: &str = "PayloadSecretMarker";
+/// A brand code, a box code and an index box code that spell a name.
+const CODES: [&str; 3] = ["ANNA", "BETH", "CARA"];
+const CODED: &str = "CodedSecretClip_0004.MP4";
 
 /// Every string that must never be printed (paths are added per test).
-const SECRETS: [&str; 11] = [
+const SECRETS: [&str; 15] = [
+    CODES[0],
+    CODES[1],
+    CODES[2],
+    "CodedSecret",
     FOLDER,
     DAT,
     CLIP,
@@ -463,4 +470,43 @@ fn strict_needs_private() {
     let f = Fixture::new();
     let out = f.run(&["diagnose", "--strict", f.folder_arg()]);
     assert!(!out.status.success());
+}
+
+/// Four-character codes from a file are text too: a brand, a box and a damaged index that spell
+/// names must not come through, in any mode.
+#[test]
+fn codes_that_spell_a_name_are_hidden() {
+    let f = Fixture::new();
+    let mut b = Atom::leaf(b"ftyp", b"ANNA\0\0\0\0ANNAmp42".to_vec()).to_bytes();
+    b.extend(Atom::leaf(b"BETH", vec![1; 40]).to_bytes());
+    b.extend(Atom::leaf(b"mdat", vec![7; 4000]).to_bytes());
+    // An index whose only box claims more bytes than there are: the parser's error quotes it.
+    let mut moov = Vec::new();
+    moov.extend_from_slice(&900u32.to_be_bytes());
+    moov.extend_from_slice(b"CARA");
+    moov.extend_from_slice(&[0; 16]);
+    b.extend_from_slice(&(8 + moov.len() as u32).to_be_bytes());
+    b.extend_from_slice(b"moov");
+    b.extend(moov);
+    let p = f.folder.join(CODED);
+    std::fs::write(&p, b).unwrap();
+    // The codes are really in the normal report.
+    let open = f.run(&["--json", "diagnose", p.to_str().unwrap()]);
+    let open = String::from_utf8_lossy(&open.stdout).into_owned();
+    assert!(CODES.iter().all(|c| open.contains(c)), "{open}");
+    for extra in [&[][..], &["--strict"][..]] {
+        for json in [&[][..], &["--json"][..]] {
+            let mut args = json.to_vec();
+            args.extend(["diagnose", "--private", p.to_str().unwrap()]);
+            args.extend(extra);
+            let out = f.run(&args);
+            assert!(out.status.success(), "{out:?}");
+            f.assert_private(&out);
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                text.contains("????") && text.contains("does not fit"),
+                "{text}"
+            );
+        }
+    }
 }

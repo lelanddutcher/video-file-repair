@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Memory Card Pulled While Recording? Save the Video</title>
+<meta name="description" content="You removed the SD or CFexpress card before recording stopped. What to do now, how to rebuild the file for free, and what is lost for good.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/memory-card-pulled-while-recording/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="Memory card pulled out while recording: get the video back">
+<meta property="og:description" content="You removed the SD or CFexpress card before recording stopped. What to do now, how to rebuild the file for free, and what is lost for good.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/memory-card-pulled-while-recording/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>Memory card pulled out while recording: get the video back</h1>
+  <p class="lead">If you remove the card before the camera stops, the camera cannot finish the file. The clip may not open, may show 0 bytes or may be missing. The video that was already written is usually still on the card.</p>
+</section>
+
+<section>
+  <h2>Do this first</h2>
+  <ol class="steps">
+    <li><strong>Stop using the card.</strong> Do not record on it, format it or let a computer "repair" it. New data can overwrite your video.</li>
+    <li><strong>Copy the whole card to your computer.</strong> Work on the copy and keep the card as it is until you have your video.</li>
+    <li><strong>Say no if the computer offers to format or repair the card.</strong> If it cannot read the card at all, make an image of the whole card instead of a copy.</li>
+    <li><strong>Look for the file and check its size.</strong> The size decides what you do next.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>What did you find?</h2>
+  <ul class="steps">
+    <li><strong>A file with a size that will not open:</strong> repair it with the steps below.</li>
+    <li><strong>A Canon <code>.DAT</code>:</strong> use <a href="https://lelanddutcher.github.io/dat-file-repair/">DATfix</a>.</li>
+    <li><strong>A 0-byte file, or no file:</strong> see <a href="../0-byte-video-file/">0-byte video files</a>.</li>
+    <li><strong>A Sony <code>.RSV</code> or Panasonic <code>.MDT</code>:</strong> not supported yet. Keep the file. <a href="../samples-needed/">We need samples</a>.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Repair the file with FootageFix</h2>
+  <ol class="steps">
+    <li><strong>Get one healthy clip.</strong> Use a clip that plays, from the same camera, with the same resolution, frame rate and codec. If you have none, record 10 to 20 seconds with the same settings on a different card.</li>
+    <li><strong>Drop the broken file into FootageFix.</strong> It says what is wrong, and asks for the healthy clip if it needs one.</li>
+    <li><strong>Press Repair, then watch the result.</strong> FootageFix writes a new file and lists anything that was lost. The original file is not changed.</li>
+  </ol>
+  <div class="cta">
+    <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
+    <p id="dl-note" class="note">Free and open source, for Mac and Windows. Nothing is uploaded. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md">User guide</a>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>What you can expect</h2>
+  <p>We cut healthy clips from many cameras short, at 37 % or 91 % of their length. In 84 % of 73 cases with a healthy clip, every video frame came back. A pulled card can also damage the card's list of files, and this test does not cover that. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/testing/cutoff-results.md">See the test</a>.</p>
+</section>
+
+<section>
+  <h2>What cannot be recovered</h2>
+  <ul class="steps">
+    <li>The video that was still in the camera's memory when you removed the card.</li>
+    <li>Anything that new footage has overwritten.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/discussions">Questions and discussion</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics. The download button asks GitHub&#39;s public API for the newest release.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>
