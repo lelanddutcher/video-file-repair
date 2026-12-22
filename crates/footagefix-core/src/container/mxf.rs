@@ -600,8 +600,11 @@ const RATES: [(u32, u32); 9] = [
 
 /// The frame rate and the bytes of one sound sample, from the bytes per frame of 48 kHz sound.
 /// `rate` is given when it is known.
-fn guess_sound(bytes: f64, rate: Option<(u32, u32)>) -> Option<((u32, u32), u32)> {
-    let rates = rate.map_or(RATES.to_vec(), |r| vec![r]);
+fn guess_sound(bytes: f64, rate: Option<(u32, u32)>, fast: bool) -> Option<((u32, u32), u32)> {
+    let mut rates = rate.map_or(RATES.to_vec(), |r| vec![r]);
+    if fast && rate.is_none() {
+        rates.retain(|r| r.0 / r.1 > 40);
+    }
     // Cameras write one channel per stream, with 24 or 16 bits.
     for block in [3u32, 2, 6, 4, 8, 12, 24, 32] {
         for &r in &rates {
@@ -695,11 +698,13 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
     let mut info = video::VideoInfo::default();
     let mut frame_size = None;
     let mut sets = Vec::new();
+    // 720-line AVC-Intra has 50 or 60 pictures a second.
+    let mut fast = false;
     // The frame rate as the sound per frame tells it.
     let heard = found
         .iter()
         .filter(|f| f.1 == Item::Sound && f.5 > 3)
-        .find_map(|f| guess_sound(f.4 as f64 / f.5 as f64, None))
+        .find_map(|f| guess_sound(f.4 as f64 / f.5 as f64, None, false))
         .map(|g| g.0);
     let mut stated = None;
     for (number, item, unit, v, _, _) in &found {
@@ -748,7 +753,9 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
                     if let (Some(last), true) = (avci::last_slice(v), info.width == 0) {
                         let d = meta.descriptor(*number, 2);
                         let rate = meta.rate(*number).or(heard);
-                        let (mode, sure) = intra_mode(d, last, one, rate);
+                        let ntsc = rate.is_some_and(|r| r.1 == 1001);
+                        let (mode, sure) = intra_mode(d, last, ntsc);
+                        fast = mode.lines == 720;
                         sets = mode.sets();
                         let mut s = video::Splitter::new(*c);
                         s.push(&sets);
@@ -803,7 +810,10 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
             }
         } else if let Some(k) = meta.descriptor(*number, 3).and_then(described_sound) {
             k
-        } else if let Some((r, block)) = (!clip).then(|| guess_sound(per_package, rate)).flatten() {
+        } else if let Some((r, block)) = (!clip)
+            .then(|| guess_sound(per_package, rate, fast))
+            .flatten()
+        {
             if rate.is_none() {
                 rate = Some(r);
             }
@@ -868,43 +878,31 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
 }
 
 /// The AVC-Intra mode of a stream without parameter sets, and whether the metadata says so.
-fn intra_mode(
-    d: Option<&Descriptor>,
-    last_slice: u32,
-    size: u64,
-    rate: Option<(u32, u32)>,
-) -> (avci::Mode, bool) {
-    // SMPTE RP 2027 labels end in 32 21 (class 50) or 32 31 (class 100), and the mode.
+fn intra_mode(d: Option<&Descriptor>, last_slice: u32, ntsc: bool) -> (avci::Mode, bool) {
+    // A picture has ten slices of about the same height, so where the last one starts tells
+    // the number of 16 by 16 blocks in the picture or field: columns, rows, class 50, lines.
+    const SIZES: [(u32, u32, bool, u32, bool); 6] = [
+        (60, 45, true, 720, false),
+        (90, 34, true, 1080, true),
+        (80, 45, false, 720, false),
+        (120, 34, false, 1080, true),
+        (90, 68, true, 1080, false),
+        (120, 68, false, 1080, false),
+    ];
+    let far = |s: &(u32, u32, bool, u32, bool)| (s.0 * s.1 * 9 / 10).abs_diff(last_slice);
+    let (_, _, class_50, lines, interlaced) = SIZES.into_iter().min_by_key(far).unwrap_or(SIZES[5]);
+    // SMPTE RP 2027 labels: 32 21 is class 50, 32 31 class 100.
     let label = d
         .and_then(|d| d.coding)
         .filter(|c| c[8..14] == [4, 1, 2, 2, 1, 0x32])
-        .map(|c| (c[14], c[15]));
-    let stored = d.and_then(|d| d.width);
-    let class_50 = match (label, stored) {
-        (Some((0x21, _)), _) | (_, Some(1440 | 960)) => Some(true),
-        (Some((0x31 | 0x41, _)), _) | (_, Some(1920 | 1280)) => Some(false),
-        _ => None,
-    };
-    let lines = match (label, stored, d.and_then(|d| d.height)) {
-        (Some((_, 8 | 9)), ..) | (_, Some(1280 | 960), _) | (_, _, Some(720)) => Some(720),
-        (Some((_, 1..=4)), ..) | (_, Some(1920 | 1440), _) => Some(1080),
-        _ => None,
-    };
-    let fps = rate.map_or(25.0, |r| r.0 as f64 / r.1 as f64);
-    // Without the metadata: 1080-line pictures have 472 or 568 KB in class 100 and half of it
-    // in class 50; 720-line ones have half of either.
-    let guess_720 = fps > 31.0;
-    let lines_ = lines.unwrap_or(if guess_720 { 720 } else { 1080 });
-    let limit = if lines_ == 720 { 180_000 } else { 380_000 };
-    let class_50_ = class_50.unwrap_or(size < limit);
-    let blocks = if class_50_ { 90 * 68 } else { 120 * 68 };
+        .map(|c| c[14] == 0x21);
     let mode = avci::Mode {
-        class_50: class_50_,
-        lines: lines_,
-        interlaced: lines_ == 1080 && last_slice < blocks / 2,
-        ntsc: rate.is_some_and(|r| r.1 == 1001),
+        class_50: label.unwrap_or(class_50),
+        lines,
+        interlaced,
+        ntsc,
     };
-    (mode, class_50.is_some() && lines.is_some())
+    (mode, label == Some(class_50))
 }
 
 /// Whether a unit holds more than one picture (two fields count as one).
@@ -1017,7 +1015,7 @@ struct Place {
     inside: Vec<(u32, u64)>,
     /// Bytes are damaged or missing before the next unit.
     hole: bool,
-    /// Frames are missing before the current package.
+    /// Data may be missing before this unit: every stream must check its place.
     gap: bool,
     most: i64,
 }
@@ -1044,6 +1042,7 @@ impl Place {
     fn unit(&mut self, u: &Unit, item: Item, count: Option<u16>) -> bool {
         let number = u.number();
         let hole = std::mem::take(&mut self.hole);
+        self.gap |= hole;
         let counted = match (self.counted, self.counter, count) {
             (true, Some((a, frame)), Some(b)) => Some((frame, b.wrapping_sub(a) as i64)),
             _ => None,
@@ -1245,11 +1244,11 @@ fn read(
                     out.picture(&still(v, frame * tick, broken, gap, u.at))?;
                 }
                 Feed::Pcm { pcm, track } => {
-                    let at = frame * tick * pcm.rate as i64 / probe.rate.0 as i64;
+                    let at = sound_at(frame, pcm.rate, probe.rate);
                     out.pcm(*track, &v, Some(at), gap, u.at)?;
                 }
                 Feed::Aes3 { mask, track } => {
-                    let at = frame * tick * 48_000 / probe.rate.0 as i64;
+                    let at = sound_at(frame, 48_000, probe.rate);
                     out.pcm(*track, &aes3(&v, *mask), Some(at), gap, u.at)?;
                 }
             }
@@ -1270,6 +1269,14 @@ fn read(
         }
     }
     Ok((coded, health, last + 1))
+}
+
+/// The sound sample a frame starts at. At 29.97 frames a second these are not whole numbers;
+/// writers round them (1602, 1601, 1602, 1601 and 1602 samples).
+fn sound_at(frame: i64, rate: u32, fps: (u32, u32)) -> i64 {
+    let n = frame as i128 * fps.1 as i128 * rate as i128;
+    let d = fps.0.max(1) as i128;
+    ((n + d / 2) / d) as i64
 }
 
 /// A picture that stands alone.
@@ -1329,6 +1336,15 @@ fn missing_in(u: &Unit, units: &Units) -> u64 {
         .checked_sub(u.len)
         .filter(|&n| n < u.len)
         .unwrap_or(0)
+}
+
+/// How many frames of `n` bytes go by with the next `step` bytes. When these end too early,
+/// what is missing in the unit is missing here.
+fn frames_in(step: u64, n: u64, gone: &mut u64) -> i64 {
+    if step >= n {
+        return 1;
+    }
+    (((step + std::mem::take(gone)) as f64 / n as f64).round() as i64).max(1)
 }
 
 /// Reads a unit that holds a whole stream.
@@ -1401,8 +1417,9 @@ fn clip(
                     while let Some(p) = s.next_picture() {
                         out.picture(&p)?;
                     }
-                    r.count += 1;
-                    at += v.len().max(1) as u64;
+                    let step = v.len().max(1) as u64;
+                    r.count += frames_in(step, n, &mut gone);
+                    at += step;
                     if r.count % 256 == 0 && stop(at.min(end), job.progress) {
                         return Err(Error::Cancelled);
                     }
@@ -1486,8 +1503,9 @@ fn clip(
                 }
                 let gap = std::mem::take(&mut r.gap);
                 out.picture(&still(v, r.count * tick, broken, gap, at))?;
-                r.count += 1;
-                at += early.map_or(n, |i| i as u64);
+                let step = early.map_or(n, |i| i as u64);
+                r.count += frames_in(step, n, &mut gone);
+                at += step;
             }
         }
     }
@@ -1692,13 +1710,13 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
         f.problem(Problem::DamagedIndex, "The header at its start is damaged.");
     }
     let closed = header.is_some_and(|p| matches!(p.status, 2 | 4) || p.footer > 0);
-    if h.cut || !footer && closed {
-        f.problem(Problem::CutOff, "The end of the file is missing.");
-    } else if !footer && f.video.is_some() {
+    if !footer && !closed && f.video.is_some() {
         f.problem(
             Problem::Unfinished,
             "The recording was never finished: the end part with its index was not written.",
         );
+    } else if h.cut || !footer {
+        f.problem(Problem::CutOff, "The end of the file is missing.");
     }
     let stated = h
         .partitions
