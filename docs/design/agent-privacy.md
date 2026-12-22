@@ -1,0 +1,238 @@
+# Agent mode: repair without showing the files
+
+Status: design, 2026-12-22. The code is `crates/footagefix-agent` and `footagefix agent`.
+The user guide is `docs/user/agent.md`.
+
+## 1. The problem
+
+A person has a folder of broken videos that they do not want to show anyone. They want an AI
+agent to do the repair work: find out what is wrong, choose methods, change settings, compare
+results, over many files. The agent must never receive a file name, a path, a date, a location, a
+serial number, a title, a picture, a sound, or bytes from which any of those could be rebuilt.
+The person gets the repaired files under their real names.
+
+`footagefix diagnose --private` does not solve this. It prints one report, it gives exact sizes
+and offsets, and it does nothing about an agent that can open the files itself.
+
+## 2. The parts
+
+```text
+ person's side (trusted)                         |  agent's side (not trusted)
+                                                 |
+ folder of videos ──read only──┐                 |
+                               ▼                 |
+ output folder ◄──new files── broker ──typed ────┼──► footagefix agent connect ──stdio──► MCP client
+                               │      answers    |     (a relay; knows no path)            and agent
+                               ▼                 |
+                        session folder           |
+                 (id → name, audit log, attempts)|
+```
+
+- **Broker**: `footagefix agent start <folder> --out <folder>`. The person runs it. It holds the
+  real paths, runs the engine and ffmpeg, and answers requests.
+- **Agent**: any MCP client. MCP (Model Context Protocol) is the standard way to give an AI agent
+  tools. The agent sees only the broker's answers.
+- **Relay**: `footagefix agent connect`. An MCP client starts its servers itself, so the server's
+  command line is in the client's settings, where the agent may read it. The relay's command line
+  has an address and a key and no path. It copies bytes between the client and the broker.
+- **Session folder**: `<out>/.footagefix-agent`, readable by the person only. It holds the map from
+  ids to names, the audit log, unfinished jobs and the attempts' video files.
+
+## 3. What is protected, and from whom
+
+**Protected:** names, paths, folder structure, dates, location, device serials, titles and other
+metadata text, camera model, pictures, sound, and the media bytes.
+
+**The attacker** is the agent, or anyone who reads its transcript. It may be curious, may be
+steered by text it reads elsewhere, and may ask any number of well-chosen questions. It can send
+any bytes to the broker. The files may be hostile too: text planted in a file must not reach the
+agent, because that text can also be an instruction to it.
+
+**Trusted:** the person's computer, the broker, ffmpeg, and the person.
+
+**Not protected:** see §9.
+
+## 4. Rule 1: only typed values leave
+
+The answer type (`wire::Val`) has no way to hold text made at run time. Its leaves are:
+
+| Leaf | Where its value comes from |
+|---|---|
+| word | a list in the program (`vocab.rs`); anything else becomes `other` |
+| number | a whole number, rounded by a named grid (§5) |
+| yes/no | — |
+| id | made by the broker from the system's random source |
+
+A name, an error message, a four-character code or a line of ffmpeg output cannot become a leaf.
+There is no function for it. Every tool also declares its answer as a schema. Before an answer
+is sent, the broker checks the finished JSON against that schema: each key, each word, each
+number's grid and each id. An answer that fails is not sent; the agent gets the fixed error
+`blocked`. The same schema is published to the client as `outputSchema`, so anyone can read the
+complete list of what can leave.
+
+More rules that follow from this:
+
+- **Ids** (`f_…` file, `a_…` attempt, `j_…` job, `g_…` group) are random. They are not a hash of a
+  name or of contents. Lists are in id order, so the order says nothing about names or dates.
+- **Errors** are codes from the list. The broker never repeats what the agent sent, except the
+  request id that JSON-RPC requires.
+- **Crashes** are caught. The panic message, which can hold a path, is replaced by fixed text.
+- **Process list.** On macOS and Linux every user can read every process's arguments (`ps`). The
+  broker therefore hands ffmpeg neutral paths (links named by id in a private folder), and starts
+  itself again without the folder in its arguments.
+
+## 5. Rule 2: numbers are coarse
+
+An exact size or duration can identify a file that someone already has. A list of frame sizes
+can identify a film and can reveal speech and movement even without the pictures. So exact
+numbers never leave, at any level.
+
+| Grid | `standard` | `strict` |
+|---|---|---|
+| size (KB), counts of frames and errors | 2 digits (4 700 000) | 1-2-5 steps (5 000 000) |
+| seconds | whole seconds to 99, then 2 digits | 1-2-5 steps |
+| share of a whole | 1 % | 5 % |
+| score (0–1000) | steps of 5 | steps of 25 |
+| sound length against picture length | 10 ms | 40 ms |
+| positions | 20 bands of 5 % | 10 bands of 10 % |
+| picture size, frame rate | the usual class (`2160p`, `29.97`) | three or four classes |
+| bit depth, colour sampling, camera maker | shown | hidden |
+
+Shares round so that they stay honest: "recovered" rounds down (100 % means all of it), "damaged"
+rounds up (0 % means none).
+
+The agent never needs exact values. The broker has them and does the exact work; the agent
+chooses between methods and settings and compares results. Ranks are computed from the exact
+scores.
+
+## 6. Rule 3: asking more does not tell more
+
+A coarse answer is no protection if the agent can ask a thousand slightly different questions
+and combine the answers. Three things prevent that:
+
+1. **Facts are fixed.** The broker rounds each fact about a file once, when it reads the file, and
+   stores only the rounded value for answers. The same question gives the same answer. No noise is added, so
+   there is nothing to average away.
+2. **There is no "read" tool.** No tool takes a byte offset, a frame number or a time. The only
+   request that varies what is measured is a repair attempt. Its settings are choices from short
+   lists, and the window to scan moves in steps of 5 % (`strict`: 10 %).
+3. **Attempts are counted.** Each file has a limit: 24 attempts (`strict`: 8). The person can raise
+   it (`--attempts`).
+
+So there is a hard ceiling. Each leaf has a known number of possible values, so each answer has
+a largest possible information content: the sum of log2 of those numbers. The ceiling for a file
+is the facts, plus the clip checks, plus the limit times one attempt. The program computes it from the schemas
+(`wire::bits`), `session_info` reports it, and a test fails if it grows past
+**1 KB for `standard` and 256 bytes for `strict`**. One small thumbnail needs more than that, and most of
+those bits are spent on facts that say nothing about content.
+
+What stays open is **time**: how long an attempt takes depends on the file. The broker shows
+progress in steps of 5 % and reports an attempt as finished only at the next whole second (`strict`: 5 s).
+This reduces the channel. It does not close it.
+
+## 7. The tools
+
+| Tool | What it does |
+|---|---|
+| `session_info` | level, protection in force, limits, counts |
+| `list_files` | ids with kind, verdict, group, state and best score; filters and pages |
+| `diagnose` | the facts of one file, and which methods apply |
+| `structure_map` | what each band of the file holds (media, zeros, index), and the main boxes |
+| `find_clips` | which healthy files' settings read this file |
+| `try_repair` | starts one attempt with a method and settings |
+| `batch_repair` | the same for many files |
+| `job_status`, `cancel_job`, `resume_job` | long work; a job survives a restart of the broker |
+| `compare_attempts` | every attempt on a file, ranked, with its measures |
+| `accept`, `accept_best` | give the person this result under the real name |
+| `reject`, `reopen` | close a file without a result, or open it again |
+
+A **group** joins files with the same recording settings, without naming the camera. A healthy
+file in the same group is the first choice as the healthy clip.
+
+An attempt is measured in numbers: score, share recovered, decode errors, frozen, black, flat
+and silent shares, difference between sound and picture length, and one state per band. The
+broker decodes the result to a tiny grey picture in memory, computes these numbers, and discards the
+picture. Black and silent shares do say a little about content; that is why they are coarse.
+
+## 8. Rule 4: be honest about the boundary
+
+**The broker controls only what it sends.** An agent that runs as the same user, with a shell or
+file tools, can open the folder itself. No text in this program can stop that. The broker says
+so, in the startup message and in `session_info`, with one of these words:
+
+| `protection` | When | Meaning |
+|---|---|---|
+| `none` | the agent's side connects as the same user, or as an administrator | Rules 1–3 hold for these tools only. |
+| `folder_open` | another user, but file permissions let others reach the folder | As `none`. The message says which permission to change. |
+| `separate_user` | another user, and no other user can enter the folder | The system enforces the boundary. |
+| `not_checked` | the broker cannot tell (a TCP connection, or stdio) | It depends on the person's set-up. |
+
+The system reports the user at the other end of a local socket, so `separate_user` is a check
+and not a claim by the agent. `--require-separate-user` refuses every other connection.
+
+Four ways to make the boundary real, from the simplest:
+
+1. **An agent with no other tools.** For example Claude Code with its built-in tools turned off.
+   The agent program enforces it, not the system. The broker cannot check it.
+2. **Another user account** on the same computer, with the folder closed to other users.
+3. **A container** that has only the broker's socket.
+4. **Another machine.** The broker stays on the person's computer; the agent's machine reaches it
+   through an SSH tunnel, and has no login on the person's computer.
+
+The broker listens only on a local socket or on 127.0.0.1, never on the network. A connection
+needs a 256-bit key.
+
+## 9. What an agent can still learn
+
+- How many files there are, and which share recording settings.
+- For each file: the format, codec, picture class, frame rate, sound type, camera maker (not in
+  `strict`), rounded size and length, what is broken and roughly where.
+- For each attempt: how well it worked, and roughly where it is damaged, frozen, black or silent.
+- Timing, as in §6.
+
+Together these can **recognise** a file that the agent's side already knows about, for example one
+published clip with an unusual length and format. `strict` makes that much harder; it does not
+make it impossible. They cannot rebuild a name, a picture or a sound.
+
+Outside this design:
+
+- What the person types to the agent. If they write "the wedding files", the agent knows.
+- A repaired file that the person then shares. It keeps the recording's own metadata.
+- A fault in the operating system, or a person's account that the agent can log in to.
+
+## 10. The audit log
+
+`<out>/.footagefix-agent/audit.jsonl` has one line for each message, in both directions, with
+the time and the exact text. All sending goes through one function, which writes the log first. If the log
+cannot be written, nothing is sent. `footagefix agent log <out>` prints it.
+
+## 11. Data safety
+
+- Originals are opened for reading only.
+- Attempts are new files in the session folder. The three best per file are kept until one is accepted.
+- `accept` moves the attempt to `<out>/<same subfolder>/<name>_repaired.MP4`. If that name is taken by
+  a file that this session did not write, the broker adds a number. It never replaces a file.
+- The output folder may not be inside the input folder, nor the other way round.
+
+## 12. For the app
+
+The crate is a library; the CLI is a thin layer over it. The app needs `Broker::open(Config)`,
+`Broker::listen`, `Broker::names` (id → path, for the person's screen) and `Broker::on_audit`, a callback
+for each logged message. The bundled ffmpeg needs the `rawvideo` encoder and muxer
+(`scripts/build-ffmpeg.sh`) for the frozen, black and flat measures. Without them these measures are `not_checked`.
+
+## 13. Tests
+
+- **Leak test**: unique marker strings in file names, folders, MP4 metadata, brand and box codes,
+  text in the media, missing and unreadable files, and the environment. The test drives every
+  tool and searches every byte that left, and the process list.
+- **Property test**: random diagnoses full of random text, and real files with random bytes
+  changed. Every answer must pass the schema check, and every string must be a listed word or an id.
+- **Ceiling test**: §6.
+- **End to end**: a folder of synthetic broken files, repaired by a client that uses only the MCP
+  tools. The originals' checksums must not change.
+
+## 14. Not in the first version
+
+- Card images: recordings found inside one image. They need ids for files that do not exist yet.
+- The app button.
