@@ -243,7 +243,7 @@ Order (least invasive first):
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
 | 5 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
 | 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
-| 7 | `rewrap` | A container in `container::handles` (AVCHD and MPEG transport streams) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.3): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
+| 7 | `rewrap` | A container in `container::handles` (AVCHD and MPEG transport streams) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.4): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
