@@ -38,6 +38,7 @@
 
 pub mod bank;
 pub mod codec;
+pub mod container;
 pub mod diagnose;
 pub mod ffmpeg;
 pub mod mp4;

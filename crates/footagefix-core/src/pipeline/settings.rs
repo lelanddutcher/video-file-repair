@@ -710,7 +710,9 @@ fn in_file_header(d: &Diagnosis, src: &FileSource, start: u64) -> Option<Setting
     let block = 8u64 << 20;
     let mut at = start;
     while at < end {
-        let len = block.min(end - at) as usize + 8;
+        // 8 bytes more, for a name on the border of two blocks; never past the end of the file,
+        // or the read fails and a header in the last block is missed.
+        let len = (block.min(end - at) + 8).min(src.size() - at) as usize;
         let buf = src.read_vec(at, len).ok()?;
         let mut i = 4;
         while i + 4 <= buf.len() {

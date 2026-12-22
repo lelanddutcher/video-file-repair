@@ -30,6 +30,27 @@ msgstr "29.97pまたは30p"
 msgid "59.94p or 60p"
 msgstr "59.94pまたは60p"
 
+msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
+msgstr "それでも先頭または末尾のデコードで FFmpeg がエラーを出します。データが破損している可能性があります。"
+
+msgid "FootageFix can write what is left into a new file."
+msgstr "FootageFix は残っている内容を新しいファイルに書き出せます。"
+
+msgid "FootageFix cannot repair it: {reason}."
+msgstr "FootageFix では修復できません: {reason}。"
+
+msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
+msgstr "FFmpeg が見つからないか、指定されなかったため、映像はデコードしていません。"
+
+msgid "Its start decodes, but its end does not decode cleanly: the file may be cut short."
+msgstr "先頭はデコードできますが、末尾は正しくデコードできません。ファイルが途中で切れている可能性があります。"
+
+msgid "Its start does not decode: the data is damaged."
+msgstr "先頭をデコードできません。データが破損しています。"
+
+msgid "Move the picture and sound into a new file"
+msgstr "映像と音声を新しいファイルに移す"
+
 msgid "a Canon recording file without its index"
 msgstr "目次のないCanonの録画ファイル"
 
@@ -107,6 +128,9 @@ msgstr "1つのフォルダにまとめる"
 
 msgid "also ends {time} early"
 msgstr "さらに終わりが{time}欠けています"
+
+msgid "an MPEG transport stream"
+msgstr "MPEG トランスポートストリーム"
 
 msgid "an earlier, less invasive strategy already recovered everything"
 msgstr "先に試した、より簡単な方法ですべて復元できました"
@@ -2330,6 +2354,12 @@ msgstr "{name}は完全な動画ファイルで、壊れた録画ではありま
 
 msgid "{name} is a folder."
 msgstr "{name}はフォルダです。"
+
+msgid "{name} is {kind} whose packets are in order."
+msgstr "{name} は{kind}で、パケットの順序は正しく保たれています。"
+
+msgid "{name} is {kind} with damage."
+msgstr "{name} は{kind}で、破損があります。"
 
 msgid "{name} is {what}. FootageFix needs a video clip that plays normally."
 msgstr "{name}は{what}です。普通に再生できる動画クリップが必要です。"

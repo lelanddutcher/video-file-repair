@@ -18,6 +18,7 @@ mod holes;
 pub mod picture;
 pub mod rate;
 pub mod report;
+pub mod rewrap;
 pub mod score;
 pub mod settings;
 pub mod strategies;
@@ -46,6 +47,7 @@ pub enum StrategyId {
     GenericScan,
     CardCarve,
     Salvage,
+    Rewrap,
 }
 
 impl StrategyId {
@@ -58,6 +60,7 @@ impl StrategyId {
             StrategyId::GenericScan => "generic_scan",
             StrategyId::CardCarve => "card_carve",
             StrategyId::Salvage => "salvage",
+            StrategyId::Rewrap => "rewrap",
         }
     }
 
@@ -74,6 +77,9 @@ impl StrategyId {
             }
             StrategyId::CardCarve => "search the card image for recordings",
             StrategyId::Salvage => "keep only the parts that decode",
+            StrategyId::Rewrap => {
+                "read the picture and sound packets that are left and write them into a new file"
+            }
         }
     }
 }
@@ -330,6 +336,7 @@ pub fn default_strategies() -> Vec<Box<dyn Strategy>> {
         Box::new(generic::GenericScan),
         Box::new(strategies::CardCarve),
         Box::new(strategies::Salvage),
+        Box::new(rewrap::Rewrap),
     ]
 }
 
@@ -386,9 +393,15 @@ pub fn default_output_name(input: &Path) -> PathBuf {
     PathBuf::from(format!("{stem}_repaired.MP4"))
 }
 
+/// [`default_output_name`] with the extension of the container the repair writes.
+pub fn output_name(d: &Diagnosis) -> PathBuf {
+    default_output_name(&d.path).with_extension(rewrap::output_extension(d))
+}
+
 /// File extensions `fix <folder>` looks at.
-const VIDEO_EXTENSIONS: [&str; 12] = [
-    "dat", "mp4", "mov", "m4v", "rsv", "mdt", "insv", "lrf", "3gp", "mts", "mxf", "avi",
+const VIDEO_EXTENSIONS: [&str; 16] = [
+    "dat", "mp4", "mov", "m4v", "rsv", "mdt", "insv", "lrf", "3gp", "mts", "m2ts", "m2t", "ts",
+    "tod", "mxf", "avi",
 ];
 
 /// Repairs a file, every video file in a folder, or the recordings on a card image.
@@ -459,10 +472,6 @@ pub fn fix_with(
         .clone()
         .or_else(|| opts.output.as_ref().map(|o| crate::volume::parent_dir(o)))
         .unwrap_or_else(|| PathBuf::from("."));
-    let output = opts
-        .output
-        .clone()
-        .unwrap_or_else(|| out_dir.join(default_output_name(input)));
     let mut d = diagnose::diagnose_with(
         input,
         &diagnose::DiagnoseOptions {
@@ -470,6 +479,10 @@ pub fn fix_with(
             ..Default::default()
         },
     )?;
+    let output = opts
+        .output
+        .clone()
+        .unwrap_or_else(|| out_dir.join(output_name(&d)));
     let cancel = opts
         .cancel
         .clone()

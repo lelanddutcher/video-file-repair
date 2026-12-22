@@ -30,6 +30,27 @@ msgstr "29.97p o 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p o 60p"
 
+msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
+msgstr "Aun así, FFmpeg da errores al decodificar el principio o el final: los datos pueden estar dañados."
+
+msgid "FootageFix can write what is left into a new file."
+msgstr "FootageFix puede escribir lo que queda en un archivo nuevo."
+
+msgid "FootageFix cannot repair it: {reason}."
+msgstr "FootageFix no puede repararlo: {reason}."
+
+msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
+msgstr "No se decodificó la imagen, porque no se encontró FFmpeg o no se pidió."
+
+msgid "Its start decodes, but its end does not decode cleanly: the file may be cut short."
+msgstr "El principio se decodifica, pero el final no lo hace sin errores: el archivo puede estar cortado."
+
+msgid "Its start does not decode: the data is damaged."
+msgstr "El principio no se puede decodificar: los datos están dañados."
+
+msgid "Move the picture and sound into a new file"
+msgstr "Pasar la imagen y el sonido a un archivo nuevo"
+
 msgid "a Canon recording file without its index"
 msgstr "un archivo de grabación Canon sin su índice"
 
@@ -107,6 +128,9 @@ msgstr "Todos en una carpeta"
 
 msgid "also ends {time} early"
 msgstr "además termina {time} antes"
+
+msgid "an MPEG transport stream"
+msgstr "un flujo de transporte MPEG"
 
 msgid "an earlier, less invasive strategy already recovered everything"
 msgstr "un método anterior y más sencillo ya lo recuperó todo"
@@ -2330,6 +2354,12 @@ msgstr "{name} es un vídeo completo, no una grabación dañada."
 
 msgid "{name} is a folder."
 msgstr "{name} es una carpeta."
+
+msgid "{name} is {kind} whose packets are in order."
+msgstr "{name} es {kind} con los paquetes en orden."
+
+msgid "{name} is {kind} with damage."
+msgstr "{name} es {kind} con daños."
 
 msgid "{name} is {what}. FootageFix needs a video clip that plays normally."
 msgstr "{name} es {what}. FootageFix necesita un clip que se reproduzca bien."

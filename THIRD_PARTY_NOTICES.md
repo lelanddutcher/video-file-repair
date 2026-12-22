@@ -34,7 +34,7 @@ below).
 --enable-demuxer=mov,mxf,h264,hevc,obu,aac,ac3,eac3,mp3,wav
 --enable-demuxer=matroska,avi,mpegts,mpegps,mpegvideo,asf,flv,ogg,dv,m4v,h263,ivf
 --enable-muxer=null,image2pipe
---enable-encoder=wrapped_avframe,pcm_s16le,mjpeg
+--enable-encoder=wrapped_avframe,pcm_s16le,mjpeg,rawvideo
 --enable-decoder=h264,hevc,prores,libdav1d,mpeg2video,mpeg4,mjpeg,dnxhd
 --enable-decoder=vp8,vp9,dvvideo,cfhd,mpeg1video,h263,flv,theora,vc1,wmv1,wmv2,wmv3
 --enable-decoder=msmpeg4v1,msmpeg4v2,msmpeg4v3

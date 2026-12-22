@@ -30,6 +30,27 @@ msgstr "29.97p oder 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p oder 60p"
 
+msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
+msgstr "FFmpeg meldet trotzdem Fehler beim Dekodieren von Anfang oder Ende: Die Daten können beschädigt sein."
+
+msgid "FootageFix can write what is left into a new file."
+msgstr "FootageFix kann das Vorhandene in eine neue Datei schreiben."
+
+msgid "FootageFix cannot repair it: {reason}."
+msgstr "FootageFix kann sie nicht reparieren: {reason}."
+
+msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
+msgstr "Das Bild wurde nicht dekodiert, weil kein FFmpeg gefunden wurde oder es nicht verlangt war."
+
+msgid "Its start decodes, but its end does not decode cleanly: the file may be cut short."
+msgstr "Der Anfang lässt sich dekodieren, das Ende aber nicht fehlerfrei: Die Datei kann abgeschnitten sein."
+
+msgid "Its start does not decode: the data is damaged."
+msgstr "Der Anfang lässt sich nicht dekodieren: Die Daten sind beschädigt."
+
+msgid "Move the picture and sound into a new file"
+msgstr "Bild und Ton in eine neue Datei übernehmen"
+
 msgid "a Canon recording file without its index"
 msgstr "eine Canon-Aufnahme ohne Index"
 
@@ -107,6 +128,9 @@ msgstr "Alle in einem Ordner"
 
 msgid "also ends {time} early"
 msgstr "endet außerdem {time} zu früh"
+
+msgid "an MPEG transport stream"
+msgstr "ein MPEG-Transportstrom"
 
 msgid "an earlier, less invasive strategy already recovered everything"
 msgstr "eine frühere, schonendere Methode hat bereits alles gerettet"
@@ -2330,6 +2354,12 @@ msgstr "{name} ist eine vollständige Videodatei, keine defekte Aufnahme."
 
 msgid "{name} is a folder."
 msgstr "{name} ist ein Ordner."
+
+msgid "{name} is {kind} whose packets are in order."
+msgstr "{name} ist {kind}, die Pakete sind in Ordnung."
+
+msgid "{name} is {kind} with damage."
+msgstr "{name} ist {kind} mit Schäden."
 
 msgid "{name} is {what}. FootageFix needs a video clip that plays normally."
 msgstr "{name} ist {what}. FootageFix braucht einen normal spielenden Videoclip."

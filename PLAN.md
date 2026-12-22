@@ -55,6 +55,7 @@ every check in `AGENTS.md` moves a format to "Works".
 | MP4/MOV without index, ProRes + PCM/AAC | `generic_scan` (self-delimiting `icpf` frames) | Damaged copies of 4 DJI and Apple originals (21 of 22 cases score 900–1000, every frame found); real: 4 pass every check (999–1000), 1 iPhone ProRes copy at 836 (AAC timing) |
 | MP4 without index, AV1 + AAC | `generic_scan` (OBU walk) | Damaged copies of 9 GoPro, DJI and Apple originals: every `no_moov` copy 950–1000, every frame; real: 1 encode at 999, 1 transcoder temp file fails (settings differ from the reference) |
 | AC-3, E-AC-3, constant-bit-rate Opus audio | `generic_scan` | ffmpeg fixtures only; no corpus file has them |
+| AVCHD, HDV and other MPEG transport streams | `rewrap` (`container/`) | Lab: 50 of 50 damaged copies of 5 ffmpeg recordings, every recovered picture identical; field-coded H.264 with public conformance streams; no real broken file yet |
 | MXF, BRAW, ProRes RAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
 
 ## Open work
