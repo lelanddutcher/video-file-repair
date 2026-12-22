@@ -110,8 +110,9 @@ The system enforces this one, and the agent may have a shell.
    be in a group such as `sudo` or `docker`.
 2. Install `footagefix` where that user can run it, for example in `/usr/local/bin`. Install the
    agent program for that user.
-3. Keep the videos and the results on the computer's own disk. macOS ignores permissions on external
-   drives by default, so there every user can open every file.
+3. Keep the videos and the results on the computer's own disk. macOS ignores permissions on most
+   external drives (APFS, exFAT) by default, so there every user can open every file. FootageFix
+   counts every such drive as open.
 4. Close your folders to other users:
 
    ```sh
