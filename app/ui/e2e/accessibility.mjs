@@ -144,6 +144,24 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     expect(/recovered.*(not be repaired|failed)/i.test(await heard()), `the result is spoken (heard "${await heard()}")`);
     await page.close();
   }
+  {
+    // "Report this" shows the report, copies exactly that, and opens a form with nothing in it.
+    const { page } = await draw(browser, site.url, scenarios.heroFailed, {
+      answers: "navigator.clipboard && Object.defineProperty(navigator.clipboard, 'writeText', { value: async (t) => { window.__copied = t; } })",
+    });
+    await page.click(".rep");
+    await page.waitForFunction(() => document.querySelector(".report pre").textContent.includes("Result"));
+    expect((await page.textContent(".report pre")).includes("Camera"), "the report names the camera while the box is ticked");
+    await page.click(".report .chk input");
+    await page.waitForFunction(() => !document.querySelector(".report pre").textContent.includes("Camera"));
+    const shown = await page.textContent(".report pre");
+    await page.click(".report .btn.pri");
+    await page.waitForTimeout(80);
+    const [copied, sent] = await page.evaluate(() => [window.__copied, window.__calls.filter((c) => c[0] === "open_report_form")]);
+    expect(copied === shown, "the copied text is the shown text");
+    expect(sent.length === 1 && Object.keys(sent[0][1]).join() === "form", "the form opens once, without the report in its address");
+    await page.close();
+  }
   await browser.close();
 }
 site.close();

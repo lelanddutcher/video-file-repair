@@ -330,8 +330,14 @@ msgstr "Vollständig: Mehr lässt sich aus dieser Datei nicht retten."
 msgid "Copied the details of {name}"
 msgstr "Details von {name} kopiert"
 
+msgid "Copied. Paste it into the form in your browser."
+msgstr "Kopiert. Fügen Sie den Text in das Formular im Browser ein."
+
 msgid "Copy"
 msgstr "Kopieren"
+
+msgid "Copy and open the form"
+msgstr "Kopieren und Formular öffnen"
 
 msgid "Copy Details"
 msgstr "Details kopieren"
@@ -347,6 +353,9 @@ msgstr "Kopieren Sie die Datei zuerst auf Ihren Computer (ein Rettungsprogramm f
 
 msgid "Copy the whole card"
 msgstr "Die ganze Karte kopieren"
+
+msgid "Could not copy. Select the text and copy it yourself."
+msgstr "Kopieren ging nicht. Markieren Sie den Text und kopieren Sie ihn selbst."
 
 msgid "Could not repair"
 msgstr "Reparatur nicht möglich"
@@ -810,6 +819,9 @@ msgstr "Ende"
 msgid "Left out"
 msgstr "Ausgelassen"
 
+msgid "Left out: file and folder names, dates, places, serial numbers, picture and sound."
+msgstr "Nicht enthalten: Datei- und Ordnernamen, Daten, Orte, Seriennummern, Bild und Ton."
+
 msgid "Length"
 msgstr "Länge"
 
@@ -828,6 +840,9 @@ msgstr "Bilder werden geladen…"
 msgid "Log"
 msgstr "Protokoll"
 
+msgid "Looking at the file…"
+msgstr "Die Datei wird untersucht …"
+
 msgid "Looking for a healthy clip…"
 msgstr "Intakter Clip wird gesucht…"
 
@@ -842,6 +857,9 @@ msgstr "Verloren: {time}"
 
 msgid "Make a copy and give the copy a name that ends in .MP4, then open it in any video player. Nothing needs repairing."
 msgstr "Erstellen Sie eine Kopie mit einem Namen auf .MP4 und öffnen Sie sie in einem Player. Nichts zu reparieren."
+
+msgid "Make a report without names, places or dates"
+msgstr "Einen Bericht ohne Namen, Orte und Daten erstellen"
 
 msgid "may not play smoothly"
 msgstr "spielt vielleicht nicht flüssig"
@@ -1362,6 +1380,12 @@ msgstr "Problem melden…"
 msgid "Report CSV"
 msgstr "Bericht CSV"
 
+msgid "Report this"
+msgstr "Dieses Ergebnis melden"
+
+msgid "Report this…"
+msgstr "Melden …"
+
 msgid "Resume"
 msgstr "Fortsetzen"
 
@@ -1415,6 +1439,9 @@ msgstr "Speichern Sie auf einem anderen Laufwerk (dem internen, oder einem mit e
 
 msgid "Saved in {folder} because {why}."
 msgstr "In {folder} gespeichert, weil {why}."
+
+msgid "Say which camera made it"
+msgstr "Kamera nennen"
 
 msgid "screen recorders and other apps"
 msgstr "Bildschirmrekorder und andere Apps"
@@ -1746,6 +1773,9 @@ msgstr "Das reparierte Video braucht etwa {size}, aber in {folder} sind nur {fre
 msgid "The repaired video will be {size}, but the drive with {folder} uses {format}, which can't store files larger than {limit}."
 msgstr "Das reparierte Video wird {size} groß, aber das Laufwerk mit {folder} nutzt {format} und speichert nur bis {limit}."
 
+msgid "The report"
+msgstr "Der Bericht"
+
 msgid "The save drive can't hold a file this big"
 msgstr "Das Ziellaufwerk kann keine so große Datei aufnehmen"
 
@@ -1832,6 +1862,9 @@ msgstr "Diese Datei ist leer: Sie enthält keine Aufnahmedaten."
 
 msgid "This file is incomplete: it stops before the end of the recording, often because a copy or download stopped early."
 msgstr "Diese Datei ist unvollständig: Sie endet vor dem Ende der Aufnahme, oft weil eine Kopie oder ein Download abbrach."
+
+msgid "This file is no longer in the list."
+msgstr "Diese Datei ist nicht mehr in der Liste."
 
 msgid "This file is not a recording from a Canon camera: {what}"
 msgstr "Diese Datei ist keine Aufnahme einer Canon-Kamera: {what}"
@@ -2039,6 +2072,9 @@ msgstr "Sie können helfen: Bieten Sie eine defekte Datei und einen intakten Cli
 
 msgid "Your display may still turn off."
 msgstr "Der Bildschirm kann sich trotzdem ausschalten."
+
+msgid "Your report helps FootageFix repair more files. This is all of it, in English. FootageFix sends nothing: you paste the text into a public form on GitHub."
+msgstr "Ihr Bericht hilft FootageFix, mehr Dateien zu reparieren. Das hier ist alles, auf Englisch. FootageFix sendet nichts: Sie fügen den Text in ein öffentliches Formular auf GitHub ein."
 
 msgid "Zoom"
 msgstr "Zoom"

@@ -26,6 +26,7 @@ pub mod fingerprint;
 pub mod media;
 mod persist;
 mod priority;
+mod report;
 pub mod walk;
 
 #[cfg(test)]
@@ -1920,6 +1921,17 @@ impl JobHandle {
         }
         d.copy_text = Some(copy_text(&d));
         Some(d)
+    }
+
+    /// "Report this" for one file ([`report`]). Reads the file; call off the main thread.
+    pub fn report(&self, id: FileId, camera: bool) -> Option<job_protocol::ReportText> {
+        let (path, row) = {
+            let j = self.lock();
+            let f = j.files.get(&id)?;
+            (f.path.clone(), f.row.clone())
+        };
+        let detail = self.detail(id)?;
+        Some(report::build(&path, &row, &detail, camera))
     }
 
     /// Runs a back-end action from the inspector ([`FileDetail::actions`]). Returns false

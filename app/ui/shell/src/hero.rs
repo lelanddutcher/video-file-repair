@@ -172,6 +172,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
             <div class="badge">{icon(icons::SHIELD, "")}{t!("Originals untouched")}</div>
             <div class="sp"></div>
             <button class="btn" title=t!("Start a new, empty job") on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>{t!("New job")}</button>
+            {crate::report::wanted(st).then(|| view! { <crate::report::Button id=id/> })}
             {retry.then(|| view! {
                 <button class="btn" title=t!("Choose a healthy clip from the same camera, then repair again")
                     on:click=move |_| crate::clipslot::choose_clip(store, camera.clone())>

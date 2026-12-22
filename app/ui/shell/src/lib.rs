@@ -34,6 +34,7 @@ pub mod model;
 mod progress;
 mod rail;
 mod repaint;
+pub(crate) mod report;
 mod settings;
 pub mod store;
 mod strips;
@@ -367,6 +368,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
             <Show when=move || store.settings_open.get()>
                 <settings::Sheet/>
             </Show>
+            {move || store.report.get().map(|id| view! { <report::Sheet id=id/> })}
             <Show when=move || store.advice_open.get()>
                 <advice::Sheet/>
             </Show>
