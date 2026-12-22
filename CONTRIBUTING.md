@@ -51,6 +51,35 @@ Tests on real recordings are skipped unless their environment variable is set. S
 the top of each file in `crates/footagefix-core/tests/`. The Canon corpus test is in the shared
 engine's repository (`crates/canon-dat/tests/corpus.rs`, `DATFIX_CORPUS`).
 
+### Accessibility
+
+Every control works from the keyboard, has a name, and shows its state without relying on colour.
+`npm run check:accessibility` checks that in `app/`; the rules and what a person must still test are in
+`docs/testing/accessibility.md`.
+
+### Translations
+
+The app speaks English, Spanish, German and Japanese. **The Spanish, German and Japanese texts are
+machine translations.** No native speaker has checked them all, so corrections are very welcome,
+also for a single word.
+
+- The texts are in `app/protocol/locales/es.po`, `de.po` and `ja.po`. Open a file in a text editor
+  or in [Poedit](https://poedit.net), change the `msgstr` line under the English `msgid`, and open
+  a pull request. If you do not use Git, open an issue with the English text and your version.
+- Keep every `{name}` place as it is. A value goes there. You may move it inside the sentence.
+- Buttons and column names have little room. Prefer the shorter word.
+- In code, wrap every text in `t!`, `tf!` or `tn!` (`app/protocol/src/i18n.rs` explains them) and
+  add it to all three files. A machine translation is fine for a start; say so in the pull request.
+- Sentences the repair engine writes stay English in the code; the app finds their translation by
+  the English words, with `{name}` for each value. When you add or change one that people see, add
+  it to the three files. Technical detail may stay English: list it in
+  `app/src-tauri/tests/texts_in_english.txt`. `cargo test -p footagefix-app --test texts` tells you
+  which sentence is missing.
+- `cargo test --manifest-path app/ui/Cargo.toml --workspace` fails when a text has no translation.
+  `cd app && npm ci && npm run check:languages` draws every screen in every language and fails
+  when a text is cut off (build the page first; it needs a Playwright browser:
+  `npx playwright-core install chromium`).
+
 ### Rules
 
 - **Never write to the input.** The engine opens the input and the reference read-only, and the

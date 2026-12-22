@@ -208,6 +208,9 @@ pub struct Session {
     pub key: String,
     /// The name of the folder that holds the socket and the neutral links.
     pub link_name: String,
+    /// The private folder of the last run: links and scratch files.
+    #[serde(default)]
+    pub private_dir: Option<PathText>,
     /// Port of the TCP listener, once one was used.
     pub port: Option<u16>,
     /// The group id of each settings key ([`crate::facts::group_key`]).
@@ -334,6 +337,7 @@ impl Session {
                 roots: Vec::new(),
                 key: random_hex(),
                 link_name: format!("footagefix-agent-{}", &random_hex()[..10]),
+                private_dir: None,
                 port: None,
                 groups: BTreeMap::new(),
                 files: BTreeMap::new(),

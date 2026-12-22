@@ -17,16 +17,16 @@ use serde::{Deserialize, Serialize};
 
 /// The ticket, for `connect`.
 const TICKET_ENV: &str = "FOOTAGEFIX_AGENT_TICKET";
-/// The options of `start`, for the program that replaces it ([`hide_arguments`]).
+/// The person's command, for the program that replaces it ([`hide_arguments`]).
 const START_ENV: &str = "FOOTAGEFIX_AGENT_START";
 
 #[derive(Subcommand)]
 pub enum AgentCommand {
     /// For you: open a folder for an agent. Keep it running while the agent works.
     Start(StartArgs),
-    /// Used by `start`: the same, without your folders in the process list.
+    /// Used by the commands for you: the same, without your folders in the process list.
     #[command(hide = true)]
-    Serve,
+    Hidden,
     /// For the agent's program (the MCP client): connect to a running `start`. Takes the ticket
     /// that `start` printed from FOOTAGEFIX_AGENT_TICKET.
     Connect {
@@ -82,22 +82,42 @@ pub struct StartArgs {
     stdio: bool,
 }
 
+/// A command with folders in it.
+#[derive(Serialize, Deserialize)]
+enum Private {
+    Start(StartArgs),
+    Names(PathBuf),
+    Log(PathBuf),
+    Forget(PathBuf),
+}
+
+impl Private {
+    fn run(self) -> Result<(), String> {
+        match self {
+            Private::Start(a) => start(&a),
+            Private::Names(out) => names(&out),
+            Private::Log(out) => log(&out),
+            Private::Forget(out) => footagefix_agent::forget(&out)
+                .map(|()| println!("The session is deleted. Accepted files are still there."))
+                .map_err(|e| format!("cannot delete the session: {e}")),
+        }
+    }
+}
+
 pub fn run(c: AgentCommand) -> ExitCode {
     let r = match c {
-        AgentCommand::Start(a) => hide_arguments(&a).unwrap_or_else(|| start(&a)),
-        AgentCommand::Serve => match std::env::var(START_ENV)
+        AgentCommand::Start(a) => hide_arguments(Private::Start(a)),
+        AgentCommand::Names { out } => hide_arguments(Private::Names(out)),
+        AgentCommand::Log { out } => hide_arguments(Private::Log(out)),
+        AgentCommand::Forget { out } => hide_arguments(Private::Forget(out)),
+        AgentCommand::Hidden => match std::env::var(START_ENV)
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| serde_json::from_str::<Private>(&s).ok())
         {
-            Some(a) => start(&a),
+            Some(p) => p.run(),
             None => Err("use `footagefix agent start`".into()),
         },
         AgentCommand::Connect { ticket } => connect(ticket),
-        AgentCommand::Names { out } => names(&out),
-        AgentCommand::Log { out } => log(&out),
-        AgentCommand::Forget { out } => footagefix_agent::forget(&out)
-            .map(|()| println!("The session is deleted. Accepted files are still there."))
-            .map_err(|e| format!("cannot delete the session: {e}")),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -109,23 +129,28 @@ pub fn run(c: AgentCommand) -> ExitCode {
 }
 
 /// Every user can see every process's arguments on macOS and Linux. This replaces the program
-/// by itself, with the folders in its environment, which only this user can read.
+/// by itself, with the folders in its environment, which only this user can read. `start` also
+/// gets a private folder for scratch files, which hold real sound and pictures.
 #[cfg(unix)]
-fn hide_arguments(a: &StartArgs) -> Option<Result<(), String>> {
+fn hide_arguments(p: Private) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
-    let exe = std::env::current_exe().ok()?;
-    // Paths that are not valid Unicode do not fit into JSON: start with the arguments then.
-    let text = serde_json::to_string(a).ok()?;
-    let e = std::process::Command::new(exe)
-        .args(["agent", "serve"])
-        .env(START_ENV, text)
-        .exec();
-    Some(Err(format!("cannot start: {e}")))
+    let exe = std::env::current_exe().map_err(|e| format!("cannot start: {e}"))?;
+    let text = serde_json::to_string(&p)
+        .map_err(|_| "a folder's name is not valid Unicode text. Rename the folder first")?;
+    let mut c = std::process::Command::new(exe);
+    c.args(["agent", "hidden"]).env(START_ENV, text);
+    if matches!(p, Private::Start(_)) {
+        let temp = footagefix_agent::private_temp()
+            .map_err(|e| format!("cannot make a private temporary folder: {e}"))?;
+        c.env("TMPDIR", temp);
+    }
+    Err(format!("cannot start: {}", c.exec()))
 }
 
+/// Windows does not show arguments to other users, and its temporary folder is the user's own.
 #[cfg(not(unix))]
-fn hide_arguments(_: &StartArgs) -> Option<Result<(), String>> {
-    None
+fn hide_arguments(p: Private) -> Result<(), String> {
+    p.run()
 }
 
 fn start(a: &StartArgs) -> Result<(), String> {
@@ -149,6 +174,10 @@ fn start(a: &StartArgs) -> Result<(), String> {
         attempts: a.attempts,
     })
     .map_err(|e| {
+        // The folder that `hide_arguments` made for this run, when nothing used it. (This never
+        // deletes a folder that holds something.)
+        #[cfg(unix)]
+        let _ = std::fs::remove_dir(std::env::temp_dir());
         if a.stdio {
             "agent mode cannot start on these folders. Run it without --stdio to see why".into()
         } else {
