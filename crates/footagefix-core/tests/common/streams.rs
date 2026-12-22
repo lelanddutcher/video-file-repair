@@ -25,19 +25,31 @@ fn ffmpeg() -> Command {
 /// Makes a recording: a moving pattern with noise, so that no two frames are the same, and a
 /// tone that changes every second. `None` when this ffmpeg lacks an encoder.
 pub fn make(dir: &Path, name: &str, size: &str, rate: &str, args: &[&str]) -> Option<PathBuf> {
+    make_long(dir, name, size, rate, args, SECONDS)
+}
+
+/// [`make`] with another length.
+pub fn make_long(
+    dir: &Path,
+    name: &str,
+    size: &str,
+    rate: &str,
+    args: &[&str],
+    seconds: u32,
+) -> Option<PathBuf> {
     let out = dir.join(name);
     let o = ffmpeg()
         .args(["-f", "lavfi", "-i"])
         .arg(format!(
-            "testsrc2=s={size}:r={rate}:d={SECONDS},noise=alls=3:allf=t"
+            "testsrc2=s={size}:r={rate}:d={seconds},noise=alls=3:allf=t"
         ))
         .args(["-f", "lavfi", "-i"])
         .arg(format!(
-            "aevalsrc='0.3*sin(2*PI*(300+50*floor(t))*t)|0.3*sin(2*PI*500*t)':s=48000:d={SECONDS}"
+            "aevalsrc='0.3*sin(2*PI*(300+50*floor(t))*t)|0.3*sin(2*PI*500*t)':s=48000:d={seconds}"
         ))
         .args(["-threads", "4"])
         .args(args)
-        .args(["-t", &SECONDS.to_string()])
+        .args(["-t", &seconds.to_string()])
         .arg(&out)
         .output()
         .ok()?;
@@ -46,6 +58,22 @@ pub fn make(dir: &Path, name: &str, size: &str, rate: &str, args: &[&str]) -> Op
         return None;
     }
     Some(out)
+}
+
+/// Moves the streams of `from` into another container without encoding them again.
+pub fn copy(from: &Path, to: &Path, args: &[&str]) -> bool {
+    let o = ffmpeg()
+        .arg("-i")
+        .arg(from)
+        .args(["-map", "0", "-c", "copy"])
+        .args(args)
+        .arg(to)
+        .output()
+        .unwrap();
+    if !o.status.success() {
+        eprintln!("skipped: {}", String::from_utf8_lossy(&o.stderr));
+    }
+    o.status.success()
 }
 
 /// Runs the whole pipeline on `bytes`, saved under `name`.
@@ -77,14 +105,7 @@ pub fn pictures(path: &Path) -> Vec<(f64, String)> {
     let o = ffmpeg()
         .arg("-i")
         .arg(path)
-        .args([
-            "-map",
-            "0:v:0",
-            "-fps_mode",
-            "passthrough",
-            "-pix_fmt",
-            "yuv422p",
-        ])
+        .args(["-map", "0:v:0", "-fps_mode", "passthrough"])
         .args(["-f", "framemd5", "-"])
         .output()
         .unwrap();
@@ -173,9 +194,6 @@ pub fn errors(path: &Path) -> Vec<String> {
         // After a gap the stream may tell the decoder to forget a picture that is gone.
         .filter(|l| !l.contains("mmco: unref short failure"))
         .filter(|l| !l.contains("Last message repeated"))
-        // ffmpeg 9 tries to fill the place of a picture that is gone, and its own empty output
-        // then complains about the time stamps. It says nothing about the file.
-        .filter(|l| !(l.starts_with("[null @") && l.contains("non monotonically increasing dts")))
         .map(str::to_string)
         .collect()
 }
