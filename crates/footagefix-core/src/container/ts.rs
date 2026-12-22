@@ -163,17 +163,33 @@ impl<'a> Packets<'a> {
         Ok(None)
     }
 
+    /// The size of the packets in a row that starts right behind the packet at `sync`.
+    fn row_behind(&self, sync: u64) -> Option<usize> {
+        let end = sync + PACKET as u64;
+        STRIDES.into_iter().find(|&s| {
+            let p = end + Self::lead(s) as u64;
+            p < self.size && self.chain(p, s)
+        })
+    }
+
     fn next(&mut self) -> io::Result<Option<Item>> {
         if self.pos >= self.size {
             return Ok(None);
         }
-        self.fill(self.pos, 2 * 204 + 8)?;
+        self.fill(self.pos, (CHAIN + 2) * 204)?;
         if self.stride != 0 {
             let sync = self.pos + Self::lead(self.stride) as u64;
             let next = sync + self.stride as u64;
             let good = self.sync_at(sync) == Some(true);
             let whole = sync + PACKET as u64 <= self.size;
-            if good && whole && (next >= self.size || self.sync_at(next) == Some(true)) {
+            // One sync byte in the right place can be chance: where the packet size changes, a
+            // byte inside the next packet may look like it. The one after that tells, unless a
+            // row of another size starts right behind this packet.
+            let follows = next >= self.size
+                || (self.sync_at(next) == Some(true)
+                    && (self.sync_at(next + self.stride as u64) != Some(false)
+                        || self.row_behind(sync).is_none_or(|s| s == self.stride)));
+            if good && whole && follows {
                 let at = self.pos;
                 self.pos = (at + self.stride as u64).min(self.size);
                 return Ok(Some(Item::Packet {
@@ -184,18 +200,14 @@ impl<'a> Packets<'a> {
             if good && whole {
                 // The next packet is not where it should be. This one is whole when a new row
                 // starts right behind it.
-                let end = sync + PACKET as u64;
-                for s in STRIDES {
-                    let p = end + Self::lead(s) as u64;
-                    if p < self.size && self.chain(p, s) {
-                        let at = self.pos;
-                        self.stride = s;
-                        self.pos = end;
-                        return Ok(Some(Item::Packet {
-                            at,
-                            from: (sync - self.base) as usize,
-                        }));
-                    }
+                if let Some(s) = self.row_behind(sync) {
+                    let at = self.pos;
+                    self.stride = s;
+                    self.pos = sync + PACKET as u64;
+                    return Ok(Some(Item::Packet {
+                        at,
+                        from: (sync - self.base) as usize,
+                    }));
                 }
             }
             if good && !whole {
@@ -1378,6 +1390,26 @@ mod tests {
         assert_eq!(w.len(), 20, "{w:?}");
         assert!(w.iter().all(|x| x.1 == 0));
         assert_eq!(w[10].0, change);
+    }
+
+    #[test]
+    fn a_sync_byte_inside_a_packet_does_not_hide_a_new_size() {
+        for (from, to) in [(4, 0), (0, 4)] {
+            let mut d = Vec::new();
+            let mut starts = Vec::new();
+            for i in 0..20u8 {
+                starts.push((d.len() as u64, 0));
+                let lead = if i < 10 { from } else { to };
+                // Where the old size expects the next sync byte, there is one by chance.
+                d.extend(vec![if i == 10 { SYNC } else { 0 }; lead]);
+                let mut p = packet(100, i, i);
+                if i == 10 {
+                    p[4] = SYNC;
+                }
+                d.extend(p);
+            }
+            assert_eq!(walk(&d), starts, "{from} to {to}");
+        }
     }
 
     #[test]
