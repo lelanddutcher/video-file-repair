@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use crate::read_at::ReadAt;
 
 use super::atom::{Atom, TopBox};
-use super::bytes::PutBe;
 use super::fragment;
 use super::remux;
 use super::tables::{self, MAX_EXPANDED_SAMPLES, TimedHeader};
@@ -278,6 +277,7 @@ fn be32(p: &[u8], at: usize) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bytes::PutBe;
     use super::*;
 
     fn boxed(kind: &[u8; 4], p: &[u8]) -> Vec<u8> {

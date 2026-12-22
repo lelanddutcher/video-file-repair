@@ -122,7 +122,6 @@ fn write(
         for l in &r.lost {
             let kind = match l.kind {
                 LossKind::Cutoff => "not saved",
-                LossKind::Timing => "frame lengths not known",
                 _ if l.audio_only => "sound lost",
                 _ => "lost",
             };

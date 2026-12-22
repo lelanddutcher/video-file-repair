@@ -141,13 +141,19 @@ fn steady(mut leads: Vec<f64>) -> Option<(f64, f64)> {
 fn leads(p: &TrackPlan, dur: f64, clock: &Clock, holds: &[Hold]) -> Vec<(u64, usize, f64)> {
     let mut out = Vec::new();
     let mut a = 0u64;
+    let mut n = 0usize;
     for (i, c) in p.chunks.iter().enumerate() {
         let next = clock.offsets.partition_point(|&o| o < c.offset);
         let inside = holds.iter().any(|h| (h.from..h.to).contains(&c.offset));
         if i > 0 && !c.silence && !inside && next < clock.offsets.len() {
             out.push((c.offset, next, a as f64 * dur - clock.time(next, holds)));
         }
-        a += c.samples as u64;
+        let end = n + c.samples as usize;
+        a += match p.steps.get(n..end) {
+            Some(s) => s.iter().map(|&s| s as u64).sum(),
+            None => c.samples as u64,
+        };
+        n = end;
     }
     out
 }
@@ -235,6 +241,26 @@ fn insert_silence(p: &mut TrackPlan, offset: u64, n: u64, aac: Option<&[u8]>) ->
     true
 }
 
+/// Makes the last sample before `offset` last `n` samples longer. For sound that has no silence to
+/// put in (AC-3, Opus): players are silent until the next sample is due.
+fn wait(p: &mut TrackPlan, offset: u64, n: u64) -> bool {
+    let before: usize = p
+        .chunks
+        .iter()
+        .take_while(|c| c.silence || c.offset < offset)
+        .map(|c| c.samples as usize)
+        .sum();
+    if before == 0 || p.fixed_size > 0 || before >= p.sample_count as usize {
+        return false;
+    }
+    if p.steps.is_empty() {
+        p.steps = vec![1; p.sample_count as usize];
+    }
+    let step = &mut p.steps[before - 1];
+    *step = (*step as u64 + n).min(u32::MAX as u64) as u32;
+    true
+}
+
 fn ref_runs(reference: &Reference, i: usize) -> Option<Runs> {
     let runs = track_runs(reference, &reference.tracks[i]).ok()?;
     Some(runs.iter().map(|r| (r.offset, r.samples as u64)).collect())
@@ -301,6 +327,9 @@ fn add_silence(p: &mut TrackPlan, n: u64, front: bool, aac: Option<&[u8]>) {
 fn drop_front(p: &mut TrackPlan, mut n: u64) {
     n = n.min(p.sample_count);
     let mut sizes_dropped = 0usize;
+    if !p.steps.is_empty() {
+        p.steps.drain(..n as usize);
+    }
     while n > 0 {
         let Some(c) = p.chunks.first_mut() else { break };
         let take = (c.samples as u64).min(n);
@@ -358,14 +387,19 @@ pub fn fit_audio(
             .zip(ref_runs(reference, track))
             .and_then(|(v, a)| lead(&a, sample_seconds(reference, track), v, ref_vdur))
     };
-    let is_sound = |p: &TrackPlan| {
-        matches!(
-            reference.tracks[p.ref_track].kind,
-            TrackKind::PcmAudio | TrackKind::CompressedAudio
-        ) && p.steps.is_empty()
-            && sample_seconds(reference, p.ref_track) > 0.0
-            && video_dur > 0.0
-    };
+    let sound: Vec<usize> = plans
+        .iter()
+        .filter(|p| {
+            matches!(
+                reference.tracks[p.ref_track].kind,
+                TrackKind::PcmAudio | TrackKind::CompressedAudio
+            ) && p.steps.is_empty()
+                && sample_seconds(reference, p.ref_track) > 0.0
+                && video_dur > 0.0
+        })
+        .map(|p| p.ref_track)
+        .collect();
+    let is_sound = |p: &TrackPlan| sound.contains(&p.ref_track);
     // 0. Damage in the middle.
     for hi in 0..holds.len() {
         let mut first = true;
@@ -380,9 +414,14 @@ pub fn fit_audio(
             }
             first = false;
             let most = holds[hi].extra as f64 * video_dur + MAX_SPREAD;
-            if gap >= MIN_SILENCE.max(exact) && gap <= most && can_pad {
+            if gap >= MIN_SILENCE.max(exact) && gap <= most {
                 let n = (gap / adur).round() as u64;
-                if insert_silence(p, holds[hi].lost_at, n, aac) {
+                let filled = if can_pad {
+                    insert_silence(p, holds[hi].lost_at, n, aac)
+                } else {
+                    wait(p, holds[hi].lost_at, n)
+                };
+                if filled {
                     holds[hi].silence = holds[hi].silence.max(n as f64 * adur);
                 }
             }
@@ -577,6 +616,13 @@ mod tests {
         assert!(gap.abs() < 1e-6, "{gap}");
         assert_eq!(p.sizes.len() as u64, p.sample_count);
         assert_eq!(p.sizes[54..66], [10, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 10]);
+        // Sound that knows no silence waits instead.
+        let mut w = plan(1, &sound, 0);
+        assert!(wait(&mut w, 5130, 10));
+        assert_eq!(w.steps[54], 11);
+        assert_eq!(w.sample_count + 10, w.duration_units());
+        let (gap, _) = missing_sound(&w, 0.1, &clock, &[hold(7)], 0, None);
+        assert!(gap.abs() < 1e-6, "{gap}");
     }
 
     #[test]
