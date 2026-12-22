@@ -14,7 +14,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use footagefix_core::Error as CoreError;
@@ -31,10 +33,12 @@ use super::{AppError, AppResult, file_name, gb, map_error};
 /// Finished clips copied from the card per recording, as references (same as the CLI).
 const MAX_REFERENCES: usize = 3;
 /// Folder names that mark a camera card.
+#[cfg(target_os = "macos")]
 const CARD_MARKERS: [&str; 4] = ["DCIM", "XFVC", "PRIVATE", "CONTENTS"];
 /// Progress updates are sent at most this often.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 /// Imaging block size. A multiple of every sector size.
+#[cfg(target_os = "macos")]
 const IMAGE_BLOCK: usize = 4 << 20;
 
 // ---------------------------------------------------------------------------------------------

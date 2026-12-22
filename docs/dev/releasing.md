@@ -1,23 +1,22 @@
-# Building and releasing on local machines
+# Building and releasing
 
-This note is for maintainers. It explains how FootageFix release files are built and how the
-pull-request checks are run. Both run on local machines.
+This note is for maintainers. It explains how the pull-request checks run and how FootageFix
+release files are built.
 
 ## Background
 
 - **GitHub Actions** is GitHub's service that runs jobs on GitHub's own computers ("hosted
-  runners"). FootageFix used three such jobs, called workflows: `rust` (the pull-request
-  checks), `ffmpeg` (the bundled ffmpeg) and `release` (the release files). Their files are in
-  `.github/workflows/`.
-- On 2026-11-30 the maintainer decided that builds run on local machines, not on GitHub's
-  computers. The repository is private, and hosted minutes on private repositories cost money.
-  macOS minutes cost the most.
-- The three workflows are disabled on GitHub. Their only trigger is a manual one
-  (`workflow_dispatch`). The files stay as a reference for what a release must contain. Do not
-  enable them, and do not add push, pull-request or tag triggers.
-- Two scripts replace them. Both run on a Mac and are started by hand:
-  - `scripts/check-local.sh` runs the pull-request checks.
-  - `scripts/release-local.sh` builds every release file.
+  runners"). The jobs are described by files called workflows, in `.github/workflows/`:
+  - `ci` runs the checks on every pull request and on `main`.
+  - `release` builds the Windows release files for a version tag. It publishes nothing.
+  - `ffmpeg` builds the bundled ffmpeg. `release` calls it, and it runs when its recipe changes.
+- From 2026-11-30 to 2026-12-22 all builds ran on local machines, because the repository was
+  private and hosted minutes cost money. The repository is now public, so the maintainer
+  reversed that decision.
+- Three things stay on the maintainer's Mac: Mac signing and notarization, the update signature,
+  and tests that need private media. No certificate, signing key or recording goes to GitHub.
+- The workflows have read-only permissions and use no secrets. Every action is pinned to a
+  commit. Keep it that way: pull requests from strangers run this code.
 
 ## The machines
 
@@ -64,9 +63,24 @@ winget install -e --id 7zip.7zip
 - A build over ssh runs in session 0, which has no desktop. The build does not need one.
 - Disk: the work folder grows to a few GB (compiled code is kept between runs).
 
-## Pull-request checks: `scripts/check-local.sh`
+## Pull-request checks
 
-Run it before you open or merge a pull request:
+The `ci` workflow runs on every pull request and on every push to `main`:
+
+| Job | Where | What |
+|---|---|---|
+| `interface` | Linux | `cargo fmt` for both workspaces; clippy (WebAssembly) and tests of `app/ui`; `trunk build --release` |
+| `rust` | macOS, Windows, Linux | `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`, with ffmpeg installed |
+
+- Many tests make their own small clips with ffmpeg, and skip themselves when there is none. The
+  `rust` job installs ffmpeg and **fails** if such a test was skipped. Its summary lists the tests
+  that were skipped for another reason, such as a missing private recording.
+- The Rust and Trunk versions are pinned at the top of the workflow. Raise them in their own pull
+  request.
+
+### The same checks on one machine: `scripts/check-local.sh`
+
+Use it when you want an answer before you push:
 
 ```sh
 scripts/check-local.sh             # this Mac only
