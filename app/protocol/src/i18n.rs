@@ -555,6 +555,8 @@ pub fn count(n: usize) -> String {
 /// `7` for every value. Test modules, comments and words that never reach a person (`skip`) are
 /// left out. Used by tests only.
 pub fn uncovered(source: &str, skip: &[&str]) -> Vec<String> {
+    // Windows checks sources out with CRLF.
+    let source = source.replace("\r\n", "\n");
     let code = source.split("#[cfg(test)]\nmod ").next().unwrap_or("");
     let code: String = code
         .lines()
