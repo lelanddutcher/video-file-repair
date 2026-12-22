@@ -163,7 +163,7 @@ Logs, timings and the release notes go to `dist/<version>.logs/`.
 6. **ffmpeg source.** `scripts/build-ffmpeg.sh sources` copies the checked source tarballs and
    the script into the release folder.
 7. **Release notes and `SHA256SUMS.txt`.** The notes are `.github/workflows/release-notes.md`
-   with the README's "Supported formats" table. Every expected file must exist and be non-empty
+   with the text of `docs/release-notes/<v>.md`. Every expected file must exist and be non-empty
    before the checksums are written and verified.
 8. **Optional draft release** (`--draft-release`). `gh release create v<v> --draft
    --verify-tag` uploads the files. This uses the GitHub API only, no runners.
@@ -184,7 +184,8 @@ At the end it prints a time for each part.
 
 ### To cut a release
 
-1. Set `version` in `[workspace.package]` (`Cargo.toml`) and in `app/package.json`. Run
+1. Write `docs/release-notes/<v>.md`: what changed and the known problems, for people who do not
+   program. Set `version` in `[workspace.package]` (`Cargo.toml`) and in `app/package.json`. Run
    `cargo build` so `Cargo.lock` follows. Merge to `main`.
 2. Check that the `ci` workflow passed on that `main` commit.
 3. Tag and push the tag: `git tag v<v> && git push origin v<v>`. The tag starts the `release`
@@ -196,7 +197,7 @@ At the end it prints a time for each part.
    scripts/release-local.sh --version <v> --windows-from-github --sign --draft-release
    ```
 
-5. Check the files (next section). Open the draft release on GitHub, edit "Changes", publish.
+5. Check the files (next section). Read the draft release on GitHub, then publish it.
 6. Commit `docs/appcast.xml` and `docs/appcast-windows.xml` (written in step 4) to `main`, so
    installed copies see the new version ("Updates", below).
 

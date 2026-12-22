@@ -351,19 +351,14 @@ step "ffmpeg and dav1d source"
 scripts/build-ffmpeg.sh sources "$OUT" | sed 's/^/  /'
 
 # ---- 7. Release notes, SHA256SUMS -----------------------------------------------------------
-python3 -I - "$VERSION" "v$VERSION" "$LOGS/release-notes.md" <<'PY'
-import sys
-version, tag, out = sys.argv[1:4]
-readme = open("README.md", encoding="utf-8").read()
-parts = readme.split("## Supported formats", 1)
-if len(parts) != 2:
-    sys.exit("README.md has no '## Supported formats' section")
-table = "\n".join(l for l in parts[1].split("\n## ", 1)[0].splitlines() if l.startswith("|"))
-if not table:
-    sys.exit("README.md has no Supported formats table")
+CHANGES="docs/release-notes/$BASE_VERSION.md"
+[ -s "$CHANGES" ] || [ $DEV = 1 ] || die "write $CHANGES first: what changed and the known problems, in plain English"
+python3 -I - "$VERSION" "v$VERSION" "$LOGS/release-notes.md" "$CHANGES" <<'PY'
+import os, sys
+version, tag, out, changes = sys.argv[1:5]
+text = open(changes, encoding="utf-8").read().strip() if os.path.exists(changes) else "(no release notes yet)"
 notes = open(".github/workflows/release-notes.md", encoding="utf-8").read()
-notes = (notes.replace("{{VERSION}}", version).replace("{{TAG}}", tag)
-              .replace("{{FORMATS}}", "## Supported formats\n\n" + table))
+notes = notes.replace("{{CHANGES}}", text).replace("{{VERSION}}", version).replace("{{TAG}}", tag)
 open(out, "w", encoding="utf-8").write(notes)
 PY
 
