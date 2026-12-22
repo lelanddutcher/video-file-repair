@@ -21,7 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::session::Session;
-use crate::wire::{Id, IdKind};
+use crate::wire::Id;
 
 /// Names the folder that holds these folders, instead of `/tmp`.
 pub const BASE_ENV: &str = "FOOTAGEFIX_AGENT_TMP";
@@ -30,10 +30,11 @@ fn above() -> PathBuf {
     std::env::var_os(BASE_ENV).map_or_else(|| "/tmp".into(), PathBuf::from)
 }
 
+#[cfg(unix)]
 fn random_name() -> String {
     format!(
         "footagefix-agent-{}",
-        &Id::random(IdKind::Job).as_str()[2..]
+        &Id::random(crate::wire::IdKind::Job).as_str()[2..]
     )
 }
 
