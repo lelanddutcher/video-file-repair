@@ -62,6 +62,9 @@ footagefix agent names ~/Movies/repaired
 
 The repaired files are in the output folder, in the same subfolders, as `<name>_repaired.MP4`.
 
+FootageFix keeps up to three results for each file until one is accepted, so leave free space for them
+on the output drive.
+
 You can stop FootageFix with Ctrl-C at any time. Start it again with the same command to go on; the
 agent can then resume its job.
 
