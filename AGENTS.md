@@ -56,9 +56,9 @@ A repair counts only when all of these pass:
 
 ## Dev loop
 
-Builds and checks run on local machines, never on GitHub-hosted runners. `scripts/check-local.sh`
-runs the pull-request checks (the first four lines below; `--windows` adds `cargo test` on the
-Windows build host). `scripts/release-local.sh` builds a release. See `docs/dev/releasing.md`.
+GitHub runs the checks below on every pull request and on `main`, on macOS, Windows and Linux
+(`.github/workflows/ci.yml`). `scripts/check-local.sh` runs the same checks on one machine. Tests
+that need private media, and Mac signing, run only on local machines. See `docs/dev/releasing.md`.
 
 ```sh
 cargo fmt --all --check
