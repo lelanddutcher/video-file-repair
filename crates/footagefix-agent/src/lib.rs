@@ -51,10 +51,21 @@ pub use precision::Level;
 pub use transport::{Address, News, Rules, Ticket, relay};
 
 /// Deletes a session: the names, the log, the results that were not accepted. Accepted files
-/// stay.
+/// stay. Refuses while a broker runs on it: that broker would go on without a log.
 pub fn forget(out: &std::path::Path) -> std::io::Result<()> {
+    let folder = session::Session::folder_in(out);
+    let lock = broker::lock(&folder.join("lock")).map_err(|e| match e {
+        session::OpenError::Io(_, e) => e,
+        e => std::io::Error::other(format!("{e}. Stop it first")),
+    })?;
     if let Ok(s) = session::Session::load(out) {
         links::Links::of(&s).remove();
     }
-    std::fs::remove_dir_all(session::Session::folder_in(out))
+    // Windows does not delete an open file.
+    #[cfg(windows)]
+    drop(lock);
+    std::fs::remove_dir_all(folder)?;
+    #[cfg(not(windows))]
+    drop(lock);
+    Ok(())
 }

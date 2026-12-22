@@ -22,7 +22,7 @@ use crate::protect;
 use crate::schema;
 use crate::session::{
     Attempt, Decision, File, Item, ItemState, Job, OpenError, PathText, Request, Root, Session,
-    Settings, settle,
+    Settings, settle, stamp,
 };
 use crate::tools::Refusal;
 use crate::wire::{Checked, Id, IdKind, Val};
@@ -365,7 +365,9 @@ impl Broker {
             }
             f.used += 1;
             // Saved before the work, so a crash cannot give attempts back.
-            let _ = s.save();
+            if s.save().is_err() {
+                return skip;
+            }
             (file, request, real, s.attempt_path(&id), s.level, clip)
         };
         let Ok(input) = self.0.links.input(&file, &real) else {
@@ -603,16 +605,12 @@ impl Broker {
         }
         take_back(&mut s, &file)?;
         let f = &s.files[&file];
-        let rel = s.output_for(f);
-        let to = s.out().join(&rel);
-        to.parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::rename(s.attempt_path(attempt), &to))
-            .map_err(|_| Refusal::SaveFailed)?;
+        let (rel, stamp) = give(&s, f, attempt).map_err(|_| Refusal::SaveFailed)?;
         if let Some(f) = s.files.get_mut(&file) {
             f.decision = Decision::Accepted {
                 attempt: attempt.clone(),
                 output: PathText::new(&rel),
+                stamp: Some(stamp),
             };
         }
         prune(&mut s, &file, 0);
@@ -664,17 +662,54 @@ fn fits(path: &Path, clips: &[(Id, PathBuf)]) -> Vec<(&'static str, Option<f64>)
         .collect()
 }
 
+/// Moves an attempt's video to a free name in the output folder. Returns that name and the
+/// file's stamp.
+fn give(s: &Session, f: &File, attempt: &Id) -> std::io::Result<(PathBuf, (u64, u64))> {
+    loop {
+        let rel = s.output_for(f);
+        let to = s.out().join(&rel);
+        let dir = to.parent().unwrap_or(s.out());
+        // A link in the output folder could lead into the originals.
+        let real = dir.ancestors().find_map(|a| a.canonicalize().ok());
+        if !real.is_some_and(|r| r.starts_with(s.out())) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::create_dir_all(dir)?;
+        // Takes the name first: a file that appears there in the meantime is not replaced.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&to)
+        {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            r => drop(r?),
+        }
+        if let Err(e) = std::fs::rename(s.attempt_path(attempt), &to) {
+            let _ = std::fs::remove_file(&to);
+            return Err(e);
+        }
+        return Ok((rel, stamp(&std::fs::metadata(&to)?)));
+    }
+}
+
 /// Moves an accepted result back into the session folder.
 fn take_back(s: &mut Session, file: &Id) -> Result<(), Refusal> {
     let Some(f) = s.files.get(file) else {
         return Ok(());
     };
-    let Decision::Accepted { attempt, output } = f.decision.clone() else {
+    let Decision::Accepted {
+        attempt,
+        output,
+        stamp: ours,
+    } = f.decision.clone()
+    else {
         return Ok(());
     };
     let from = s.out().join(output.path());
-    // The person may have moved it already: then it is theirs.
-    let kept = from.is_file();
+    // The person may have moved it already, or put another file there: then it is theirs.
+    let kept = from
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && Some(stamp(&m)) == ours);
     if kept {
         std::fs::rename(from, s.attempt_path(&attempt)).map_err(|_| Refusal::SaveFailed)?;
     }
@@ -718,7 +753,7 @@ pub(crate) fn open_for_repair(s: &Session, f: &File) -> bool {
 }
 
 /// Holds `p` as long as the returned file lives, against a second broker.
-fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
+pub(crate) fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
     let mut o = std::fs::OpenOptions::new();
     o.create(true).write(true).truncate(false);
     #[cfg(windows)]

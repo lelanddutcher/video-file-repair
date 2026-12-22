@@ -214,7 +214,8 @@ Outside this design:
 
 `<out>/.footagefix-agent/audit.jsonl` has one line for each message, in both directions, with
 the time and the exact text. All sending goes through one function, which writes the log first. If the log
-cannot be written, nothing is sent. `footagefix agent log <out>` prints it.
+cannot be written, or was deleted, nothing is sent. `footagefix agent log <out>` prints it.
+`forget` refuses while a broker runs, because that broker would go on without a log.
 
 ## 11. Data safety
 
@@ -222,6 +223,10 @@ cannot be written, nothing is sent. `footagefix agent log <out>` prints it.
 - Attempts are new files in the session folder. The three best per file are kept until one is accepted.
 - `accept` moves the attempt to `<out>/<same subfolder>/<name>_repaired.MP4`. If that name is taken by
   a file that this session did not write, the broker adds a number. It never replaces a file.
+- `reopen` and `reject` take an accepted result back. The broker compares size and time first: a
+  file that the person changed or put there stays where it is.
+- Links are not followed in the output folder, and the session folder may not be a link. So no
+  result can land among the originals.
 - The output folder may not be inside the input folder, nor the other way round.
 
 ## 12. For the app

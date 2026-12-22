@@ -219,6 +219,80 @@ fn a_running_command_hides_the_output_folder() {
     assert!(!shown.contains(s.out.to_str().unwrap()), "{shown}");
 }
 
+/// The person put another file in the place of an accepted result. The agent takes the result
+/// back: the person's file stays.
+#[test]
+fn a_file_of_the_person_is_never_deleted() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    let a = c.repair(json!({ "file": broken, "clip": clip }));
+    c.ok("accept", json!({ "attempt": a }));
+    let result = s.out.join("SECRET_Wedding_repaired.MP4");
+    assert!(result.is_file());
+    std::fs::write(&result, b"edited by the person").unwrap();
+    c.ok(
+        "reject",
+        json!({ "file": broken, "reason": "not_repairable" }),
+    );
+    assert_eq!(std::fs::read(&result).unwrap(), b"edited by the person");
+}
+
+/// A link in the output folder leads into the originals: nothing is written there.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_output_folder_is_not_followed() {
+    let Some(s) = small() else { return };
+    let day = s.input.join("day1");
+    std::fs::create_dir(&day).unwrap();
+    std::fs::rename(s.input.join("SECRET_Wedding.MP4"), day.join("w.MP4")).unwrap();
+    std::fs::create_dir(&s.out).unwrap();
+    std::os::unix::fs::symlink(&day, s.out.join("day1")).unwrap();
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    let a = c.repair(json!({ "file": broken, "clip": clip }));
+    let _ = c.call("accept", json!({ "attempt": a }));
+    assert_eq!(std::fs::read_dir(&day).unwrap().count(), 1);
+}
+
+/// `forget` while the program runs would leave it working without a log.
+#[test]
+fn forget_waits_for_the_program_to_stop() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    c.pair();
+    let forget = || {
+        let o = s.command(&["agent", "forget"]).arg(&s.out).output();
+        o.unwrap().status.success()
+    };
+    assert!(
+        !forget(),
+        "the session was deleted under the running program"
+    );
+    c.ok("session_info", json!({}));
+    c.end();
+    assert!(forget());
+    assert!(!s.session().exists());
+}
+
+/// Without a log nothing is sent.
+#[cfg(unix)]
+#[test]
+fn nothing_is_sent_without_a_log() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    c.pair();
+    std::fs::remove_file(s.session().join("audit.jsonl")).unwrap();
+    let before = c.seen();
+    let _ = writeln!(c.to, r#"{{"jsonrpc":"2.0","id":99,"method":"ping"}}"#);
+    std::thread::sleep(Duration::from_millis(500));
+    let after = c.seen();
+    assert!(
+        !after[before.len()..].contains("\"id\":99"),
+        "sent without a log"
+    );
+}
+
 /// Only tools: no resources, prompts, logging, completion or requests from the server.
 #[test]
 fn the_protocol_offers_only_tools() {
@@ -255,4 +329,38 @@ fn the_protocol_offers_only_tools() {
         let v: Value = serde_json::from_str(l).unwrap();
         assert!(v.get("method").is_none() && v.get("id").is_some(), "{l}");
     }
+}
+
+/// A link in the place of the session folder would send the names somewhere else.
+#[cfg(unix)]
+#[test]
+fn a_session_folder_that_is_a_link_is_refused() {
+    let Some(s) = small() else { return };
+    let other = s.tmp.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::create_dir(&s.out).unwrap();
+    std::os::unix::fs::symlink(&other, s.session()).unwrap();
+    let o = s.start().stdin(Stdio::null()).output().unwrap();
+    assert!(!o.status.success());
+    assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
+}
+
+/// A file that could not be read is read at the next start, when the person has opened it.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_file_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(s) = small() else { return };
+    let mode = |m| {
+        let p = s.input.join("SECRET_Wedding.MP4");
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    mode(0o000);
+    let mut c = Client::new(s.start());
+    c.wait_until_read();
+    assert_eq!(c.files(json!({ "verdict": "unreadable" })).len(), 1);
+    c.end();
+    mode(0o600);
+    let mut c = Client::new(s.start());
+    c.pair();
 }
