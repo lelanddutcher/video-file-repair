@@ -9,11 +9,71 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "X-Translation-Source: machine\n"
 
+msgid ".{ext} file without its header"
+msgstr "archivo .{ext} sin cabecera"
+
+msgid "1 file will start again when you press Resume."
+msgstr "1 archivo empezará de nuevo cuando pulses Reanudar."
+
+msgid "1 folder could not be opened (no permission, or the drive did not answer), so its files are not in this job: {names}."
+msgstr "No se pudo abrir 1 carpeta (sin permiso, o el disco no respondió), así que sus archivos no están en este trabajo: {names}."
+
+msgid "1 had started; its partial file was deleted."
+msgstr "1 ya había empezado; se borró su archivo parcial."
+
+msgid "23.98p or 24p"
+msgstr "23.98p o 24p"
+
+msgid "29.97p or 30p"
+msgstr "29.97p o 30p"
+
+msgid "59.94p or 60p"
+msgstr "59.94p o 60p"
+
+msgid "a Canon recording file without its index"
+msgstr "un archivo de grabación Canon sin su índice"
+
 msgid "A card, a folder or single files. Nothing is changed and nothing leaves this computer."
 msgstr "Una tarjeta, una carpeta o archivos sueltos. No se modifica nada y nada sale de este ordenador."
 
+msgid "A clip helps"
+msgstr "Un clip ayuda"
+
+msgid "A clip shot just before or after this one is best."
+msgstr "Lo mejor es un clip grabado justo antes o después de este."
+
+msgid "A disk error stopped the job"
+msgstr "Un error de disco detuvo el trabajo"
+
+msgid "a few frames are missing"
+msgstr "faltan algunos fotogramas"
+
+msgid "a few frames may show glitches"
+msgstr "algunos fotogramas pueden mostrar defectos"
+
+msgid "A file is missing. The card or drive may have been removed."
+msgstr "Falta un archivo. Puede que se haya retirado la tarjeta o el disco."
+
+msgid "A file with that name already exists"
+msgstr "Ya existe un archivo con ese nombre"
+
+msgid "a healthy clip found nearby"
+msgstr "un clip sano encontrado cerca"
+
+msgid "a healthy clip found nearby ({name})"
+msgstr "un clip sano encontrado cerca ({name})"
+
+msgid "A healthy clip from the same camera, recorded with the same settings, may let FootageFix recover more."
+msgstr "Con un clip sano de la misma cámara y los mismos ajustes, FootageFix quizá pueda recuperar más."
+
+msgid "a little is missing at the end"
+msgstr "falta un poco al final"
+
 msgid "About {app}"
 msgstr "Acerca de {app}"
+
+msgid "about {time} of {total}"
+msgstr "unos {time} de {total}"
 
 msgid "Actual Size"
 msgstr "Tamaño real"
@@ -36,11 +96,32 @@ msgstr "Todos los archivos, {n}"
 msgid "All in one folder"
 msgstr "Todos en una carpeta"
 
+msgid "also ends {time} early"
+msgstr "además termina {time} antes"
+
+msgid "an earlier, less invasive strategy already recovered everything"
+msgstr "un método anterior y más sencillo ya lo recuperó todo"
+
+msgid "an exported copy"
+msgstr "una copia exportada"
+
+msgid "an exported copy, not a camera original"
+msgstr "una copia exportada, no un original de cámara"
+
+msgid "An internal error stopped the job."
+msgstr "Un error interno detuvo el trabajo."
+
 msgid "Any camera. Folders are scanned inside out."
 msgstr "De cualquier cámara. Las carpetas se examinan por completo."
 
+msgid "Apple device"
+msgstr "Dispositivo Apple"
+
 msgid "As name_repaired.mp4. If that folder is read-only, on a memory card, FAT32 for a file of 4 GB or more, or full, the file goes to the folder below."
 msgstr "Como nombre_repaired.mp4. Si esa carpeta es de solo lectura, está en una tarjeta de memoria, está llena o usa FAT32 y el archivo ocupa 4 GB o más, el archivo va a la carpeta de abajo."
+
+msgid "Atomos recorders and some cameras"
+msgstr "grabadores Atomos y algunas cámaras"
 
 msgid "Audio"
 msgstr "Audio"
@@ -48,8 +129,17 @@ msgstr "Audio"
 msgid "Back"
 msgstr "Atrás"
 
+msgid "Bad index"
+msgstr "Índice dañado"
+
+msgid "Blackmagic cameras"
+msgstr "cámaras Blackmagic"
+
 msgid "Building previews"
 msgstr "Creando vistas previas"
+
+msgid "camcorders"
+msgstr "videocámaras"
 
 msgid "Camera"
 msgstr "Cámara"
@@ -63,6 +153,24 @@ msgstr "Cancelar"
 msgid "Cancel scan"
 msgstr "Cancelar búsqueda"
 
+msgid "Canon .DAT recording"
+msgstr "Grabación Canon .DAT"
+
+msgid "Canon recovery index found; built-in settings need no reference clip"
+msgstr "índice de recuperación de Canon encontrado; los ajustes incluidos no necesitan clip"
+
+msgid "Canon recovery index found; settings from a clip next to the file, else built in"
+msgstr "índice de recuperación de Canon encontrado; ajustes de un clip junto al archivo o incluidos"
+
+msgid "Canon recovery index found; settings from {source}"
+msgstr "índice de recuperación de Canon encontrado; ajustes de {source}"
+
+msgid "Canon's recovery index is used instead"
+msgstr "se usa el índice de recuperación de Canon"
+
+msgid "Card image"
+msgstr "Imagen de tarjeta"
+
 msgid "Change…"
 msgstr "Cambiar…"
 
@@ -75,8 +183,35 @@ msgstr "Buscar actualizaciones…"
 msgid "Check for updates…"
 msgstr "Buscar actualizaciones…"
 
+msgid "Check that it is the .DAT file from a Canon camera card."
+msgstr "Comprueba que sea el archivo .DAT de una tarjeta de cámara Canon."
+
+msgid "Check that it is the MP4 file from a Canon camera card."
+msgstr "Compruebe que sea el archivo MP4 de la tarjeta de una cámara Canon."
+
+msgid "Check that the card or drive is still connected and has free space, then try again."
+msgstr "Comprueba que la tarjeta o el disco siga conectado y tenga espacio, e inténtalo de nuevo."
+
+msgid "Check that the file opens in Finder or Explorer. On a Mac, allow FootageFix in System Settings > Privacy & Security > Files and Folders."
+msgstr "Comprueba que el archivo se abre en el Finder o el Explorador. En un Mac, permite FootageFix en Ajustes del Sistema > Privacidad y seguridad > Archivos y carpetas."
+
+msgid "Check that you picked the right file."
+msgstr "Comprueba que elegiste el archivo correcto."
+
 msgid "Checked"
 msgstr "Comprobado"
+
+msgid "checked here: it opens"
+msgstr "comprobado aquí: se abre"
+
+msgid "checked here: samples across the file decode"
+msgstr "comprobado aquí: muestras de todo el archivo se decodifican"
+
+msgid "checked here: the first and last seconds decode"
+msgstr "comprobado aquí: los primeros y últimos segundos se decodifican"
+
+msgid "checked here: the whole file decodes"
+msgstr "comprobado aquí: todo el archivo se decodifica"
 
 msgid "Checked on this computer"
 msgstr "Comprobado en este ordenador"
@@ -84,8 +219,29 @@ msgstr "Comprobado en este ordenador"
 msgid "Checking {name}…"
 msgstr "Comprobando {name}…"
 
+msgid "Choose a clip recorded on the same camera with the same resolution, frame rate and sound settings."
+msgstr "Elige un clip de la misma cámara con la misma resolución, velocidad de fotogramas y ajustes de sonido."
+
+msgid "Choose a clip that plays normally, recorded on the same camera with the same settings."
+msgstr "Elige un clip que se reproduzca bien, de la misma cámara y con los mismos ajustes."
+
+msgid "Choose a clip that plays normally, recorded on the same camera."
+msgstr "Elige un clip que se reproduzca bien, grabado con la misma cámara."
+
 msgid "Choose a folder for repaired files"
 msgstr "Elige una carpeta para los archivos reparados"
+
+msgid "Choose a folder on another drive in Settings."
+msgstr "Elige en Ajustes una carpeta de otro disco."
+
+msgid "Choose a folder on your computer's drive in Settings."
+msgstr "Elige en Ajustes una carpeta del disco de tu ordenador."
+
+msgid "Choose a folder that is not on a memory card"
+msgstr "Elige una carpeta que no esté en una tarjeta de memoria"
+
+msgid "Choose a folder that is not on the memory card"
+msgstr "Elige una carpeta que no esté en la tarjeta de memoria"
 
 msgid "Choose a healthy clip from the same camera"
 msgstr "Elige un clip sano de la misma cámara"
@@ -98,6 +254,24 @@ msgstr "Elegir un clip sano de la misma cámara y volver a reparar"
 
 msgid "Choose a healthy clip from {camera}"
 msgstr "Elige un clip sano de {camera}"
+
+msgid "Choose an .MP4 clip that plays, recorded on the same camera with the same settings."
+msgstr "Elige un clip .MP4 que funcione, de la misma cámara y con los mismos ajustes."
+
+msgid "Choose another folder in Settings."
+msgstr "Elige otra carpeta en Ajustes."
+
+msgid "Choose another folder to save the repaired video, for example one on your computer's internal drive."
+msgstr "Elige otra carpeta para el vídeo reparado, por ejemplo en el disco interno del ordenador."
+
+msgid "Choose another folder to save to. On a Mac, check System Settings > Privacy & Security > Files and Folders."
+msgstr "Elige otra carpeta para guardar. En un Mac, revisa Ajustes del Sistema > Privacidad y seguridad > Archivos y carpetas."
+
+msgid "Choose another name for the repaired video."
+msgstr "Elige otro nombre para el vídeo reparado."
+
+msgid "Choose another name or folder for the repaired video."
+msgstr "Elige otro nombre o carpeta para el vídeo reparado."
 
 msgid "Choose files…"
 msgstr "Elegir archivos…"
@@ -144,6 +318,9 @@ msgstr "Cerrar los detalles"
 msgid "Close Window"
 msgstr "Cerrar ventana"
 
+msgid "Complete: nothing more can be recovered from this file."
+msgstr "Completo: no se puede recuperar nada más de este archivo."
+
 msgid "Copied the details of {name}"
 msgstr "Detalles de {name} copiados"
 
@@ -156,6 +333,9 @@ msgstr "Copiar detalles"
 msgid "Copy details"
 msgstr "Copiar detalles"
 
+msgid "Copy the file to your computer's internal drive first (a card recovery tool can help), then repair the copy."
+msgstr "Copia primero el archivo al disco interno del ordenador (una herramienta de recuperación puede ayudar) y repara la copia."
+
 msgid "Could not repair"
 msgstr "No se pudo reparar"
 
@@ -167,6 +347,15 @@ msgstr "Ctrl+"
 
 msgid "Cut"
 msgstr "Cortar"
+
+msgid "Cut off before saving"
+msgstr "Cortado antes de guardar"
+
+msgid "Damage mid-file"
+msgstr "Daño en el interior"
+
+msgid "damage near the end"
+msgstr "daño cerca del final"
 
 msgid "Dark"
 msgstr "Oscuro"
@@ -201,8 +390,17 @@ msgstr "Suelta aquí"
 msgid "Drop the folder"
 msgstr "Suelta la carpeta"
 
+msgid "Drop the video file itself, or drop the folder to repair every video in it."
+msgstr "Suelta el archivo de vídeo, o la carpeta para reparar todos sus vídeos."
+
+msgid "Drop the video file itself."
+msgstr "Suelta el archivo de vídeo."
+
 msgid "Drop videos or folders"
 msgstr "Suelta vídeos o carpetas"
+
+msgid "DVD and older camcorders"
+msgstr "DVD y videocámaras antiguas"
 
 msgid "Each file shows what came back and marks what could not be read."
 msgstr "Cada archivo muestra lo que se recuperó y marca lo que no se pudo leer."
@@ -213,14 +411,47 @@ msgstr "Cada vídeo es una tira de sus fotogramas. El rayado naranja marca image
 msgid "Edit"
 msgstr "Edición"
 
+msgid "Empty file"
+msgstr "Archivo vacío"
+
+msgid "Ends early"
+msgstr "Termina antes"
+
 msgid "ends early by {time}"
 msgstr "termina {time} antes"
+
+msgid "ends early · last {time} had no sound saved"
+msgstr "últimos {time} sin sonido guardado"
+
+msgid "ends early · last {time} never saved"
+msgstr "termina antes · últimos {time} nunca guardados"
+
+msgid "ends early · last {time} not in this file"
+msgstr "termina antes · últimos {time} no están en este archivo"
 
 msgid "ends −{time}"
 msgstr "final −{time}"
 
+msgid "Even used anyway, this clip does not fit: its timing shows it was recorded at another frame rate or in another recording mode. Choose a clip recorded in the same mode as this .DAT."
+msgstr "Ni usándolo de todos modos sirve este clip: sus tiempos muestran que se grabó con otra frecuencia de imagen u otro modo. Elija un clip grabado en el mismo modo que este .DAT."
+
+msgid "every fragment is complete"
+msgstr "todos los fragmentos están completos"
+
+msgid "every frame is a keyframe"
+msgstr "todos los fotogramas son clave"
+
 msgid "Every method that applies is tried. The best result is kept as a new file."
 msgstr "Se prueban todos los métodos posibles. El mejor resultado se guarda como archivo nuevo."
+
+msgid "Every repair method FootageFix tried failed. Nothing was saved, and your file was not changed."
+msgstr "Todos los métodos probados fallaron. No se guardó nada y tu archivo no se modificó."
+
+msgid "Expected to play in {player}, but {what}."
+msgstr "Debería reproducirse en {player}, pero {what}."
+
+msgid "Expected to play in {player}."
+msgstr "Debería reproducirse en {player}."
 
 msgid "Expected, from published support lists"
 msgstr "Previsto, según listas de compatibilidad publicadas"
@@ -234,14 +465,23 @@ msgstr "Exportar informe como JSON…"
 msgid "Export selection"
 msgstr "Exportar selección"
 
+msgid "Exported with {app}"
+msgstr "Exportado con {app}"
+
 msgid "Failed"
 msgstr "Fallido"
+
+msgid "ffmpeg cannot open the file: {why}"
+msgstr "ffmpeg no puede abrir el archivo: {why}"
 
 msgid "File"
 msgstr "Archivo"
 
 msgid "File details"
 msgstr "Detalles del archivo"
+
+msgid "File not found"
+msgstr "Archivo no encontrado"
 
 msgid "Files"
 msgstr "Archivos"
@@ -252,8 +492,14 @@ msgstr "Filtrar"
 msgid "Filter by name, folder or camera"
 msgstr "Filtrar por nombre, carpeta o cámara"
 
+msgid "Find every frame and rebuild the file"
+msgstr "Buscar cada fotograma y reconstruir el archivo"
+
 msgid "Find…"
 msgstr "Buscar…"
+
+msgid "Fix the file's table of contents"
+msgstr "Corregir el índice del archivo"
 
 msgid "Flat"
 msgstr "Sin grupos"
@@ -273,17 +519,77 @@ msgstr "carpetas"
 msgid "FootageFix asks GitHub for the list of versions. Nothing about you or your files is sent."
 msgstr "FootageFix pide a GitHub la lista de versiones. No se envía nada sobre ti ni sobre tus archivos."
 
+msgid "FootageFix can make a copy that skips the damaged part and keeps the sound in sync."
+msgstr "FootageFix puede crear una copia que omite la parte dañada y mantiene el sonido sincronizado."
+
 msgid "FootageFix can repair it with a healthy clip from the same camera."
 msgstr "FootageFix puede repararlo con un clip sano de la misma cámara."
 
 msgid "FootageFix can repair it."
 msgstr "FootageFix puede repararlo."
 
+msgid "FootageFix can search it for recordings."
+msgstr "FootageFix puede buscar grabaciones en ella."
+
+msgid "FootageFix can't open this file"
+msgstr "FootageFix no puede abrir este archivo"
+
+msgid "FootageFix can't read this recording yet"
+msgstr "FootageFix aún no puede leer esta grabación"
+
+msgid "FootageFix can't repair this kind of file ({format}) yet."
+msgstr "FootageFix aún no puede reparar este tipo de archivo ({format})."
+
 msgid "FootageFix can't repair this kind of file yet."
 msgstr "FootageFix aún no puede reparar este tipo de archivo."
 
+msgid "FootageFix can't repair {format} files yet."
+msgstr "FootageFix aún no puede reparar archivos {format}."
+
+msgid "FootageFix can't save in that folder"
+msgstr "FootageFix no puede guardar en esa carpeta"
+
+msgid "FootageFix cannot save in that folder"
+msgstr "FootageFix no puede guardar en esa carpeta"
+
 msgid "FootageFix checked what is in the repaired file: frames that decode, sound in step, keyframes in place."
 msgstr "FootageFix comprobó el contenido del archivo reparado: fotogramas que se decodifican, sonido sincronizado y fotogramas clave en su sitio."
+
+msgid "FootageFix checked {n} clip(s) in {folder} and turned each one away."
+msgstr "FootageFix comprobó {n} clip(s) en {folder} y los descartó todos."
+
+msgid "FootageFix closed before this job finished."
+msgstr "FootageFix se cerró antes de terminar este trabajo."
+
+msgid "FootageFix could not repair this file"
+msgstr "FootageFix no pudo reparar este archivo"
+
+msgid "FootageFix has no built-in settings for this recording ({camera})."
+msgstr "FootageFix no incluye ajustes para esta grabación ({camera})."
+
+msgid "FootageFix has no way to repair this file yet."
+msgstr "FootageFix aún no tiene forma de reparar este archivo."
+
+msgid "FootageFix has not looked inside this file yet, so it says nothing about it."
+msgstr "FootageFix aún no ha mirado dentro de este archivo, así que no dice nada sobre él."
+
+msgid "FootageFix is not allowed to read or write here. A locked card or a read-only folder causes this."
+msgstr "FootageFix no tiene permiso para leer o escribir aquí. Lo causa una tarjeta bloqueada o una carpeta de solo lectura."
+
+msgid "FootageFix needs a healthy clip to be sure"
+msgstr "FootageFix necesita un clip sano para estar seguro"
+
+msgid "FootageFix only repairs the .DAT files that Canon cameras leave when a recording is cut off."
+msgstr "FootageFix solo repara los .DAT que dejan las cámaras Canon cuando se corta una grabación."
+
+msgid "FootageFix only repairs the MP4 files that Canon cameras leave when a recording is cut off."
+msgstr "Aquí FootageFix solo repara los archivos MP4 que dejan las cámaras Canon cuando se corta una grabación."
+
+msgid "FootageFix turned away {clips} on its frame-rate or recording-mode check, and that check can be wrong. Nothing was saved, and your file was not changed."
+msgstr "FootageFix descartó {clips} al comprobar la velocidad de fotogramas o el modo de grabación, y esa comprobación puede equivocarse. No se guardó nada y tu archivo no se modificó."
+
+msgid "FootageFix turned {name} away on its frame rate or recording mode, and that check can be wrong. Use it only if you know it was recorded on the same camera in the same mode. Every frame is still checked against it, and the result says if the sound and picture lengths disagree."
+msgstr "FootageFix descartó {name} por su velocidad de fotogramas o modo de grabación, y esa comprobación puede equivocarse. Úsalo solo si sabes que se grabó con la misma cámara y en el mismo modo. Cada fotograma se sigue comprobando, y el resultado indica si el sonido y la imagen no duran lo mismo."
 
 msgid "FootageFix User Guide"
 msgstr "Guía de uso de FootageFix"
@@ -294,11 +600,20 @@ msgstr "Para trabajos de 30 segundos o más."
 msgid "Format"
 msgstr "Formato"
 
+msgid "Format not supported"
+msgstr "Formato no compatible"
+
 msgid "Found"
 msgstr "Encontrados"
 
 msgid "Found:"
 msgstr "Encontrado:"
+
+msgid "fragmented MP4 video"
+msgstr "vídeo MP4 fragmentado"
+
+msgid "Frame timing is estimated: no record of each frame's length survived, so every frame was given the same length ({fps} fps)."
+msgstr "El ritmo de los fotogramas es una estimación: no quedó registro de cuánto dura cada uno, así que todos duran lo mismo ({fps} fps)."
 
 msgid "Frames after the repair"
 msgstr "Fotogramas tras la reparación"
@@ -306,14 +621,32 @@ msgstr "Fotogramas tras la reparación"
 msgid "Frames and sound of repaired files, made for the rows on screen. The oldest go first when the cache is full."
 msgstr "Fotogramas y sonido de archivos reparados, creados para las filas visibles. Cuando la caché se llena, primero se borran los más antiguos."
 
+msgid "Free up space, or choose another drive to save to."
+msgstr "Libera espacio o elige otro disco para guardar."
+
+msgid "Free up space, or choose another folder in Settings."
+msgstr "Libera espacio o elige otra carpeta en Ajustes."
+
+msgid "full decode"
+msgstr "decodificación completa"
+
 msgid "Fully recovered"
 msgstr "Recuperado por completo"
+
+msgid "Header missing"
+msgstr "Falta la cabecera"
 
 msgid "Healthy"
 msgstr "Sano"
 
 msgid "Healthy clip"
 msgstr "Clip sano"
+
+msgid "Healthy, hard to play"
+msgstr "Sano, difícil de reproducir"
+
+msgid "Healthy."
+msgstr "Sano."
 
 msgid "Help"
 msgstr "Ayuda"
@@ -333,11 +666,83 @@ msgstr "Ocultar {app}"
 msgid "How it works"
 msgstr "Cómo funciona"
 
+msgid "If it still fails, make a full copy of the card with a recovery tool (such as ddrescue or PhotoRec), then repair the {file} from that copy."
+msgstr "Si vuelve a fallar, haz una copia completa de la tarjeta con una herramienta de recuperación (como ddrescue o PhotoRec) y repara el {file} desde esa copia."
+
+msgid "If they were recorded in the same mode as this {file}, this may be a fault in FootageFix, not in your clips."
+msgstr "Si se grabaron en el mismo modo que este {file}, puede ser un fallo de FootageFix y no de tus clips."
+
+msgid "If this was recorded on a Sony pro camcorder (FX6, FX9, F55, PMW), put the card back in the camera and accept \"Restore Media\" when it starts. Do this before you copy anything off: after offload the camera can no longer restore the clip."
+msgstr "Si se grabó con una videocámara profesional Sony (FX6, FX9, F55, PMW), vuelve a poner la tarjeta en la cámara y acepta \"Restore Media\" al encenderla. Hazlo antes de copiar nada: después la cámara ya no puede restaurar el clip."
+
+msgid "If you are sure these clips match, please report it (Copy details, then a GitHub issue)."
+msgstr "Si estás seguro de que estos clips coinciden, informa de ello (Copiar detalles y una incidencia en GitHub)."
+
+msgid "If you have a healthy clip from the same camera, recorded with the same settings, choose it and try again. Otherwise, you can offer this file as a sample so a later version can repair it."
+msgstr "Si tienes un clip sano de la misma cámara, grabado con los mismos ajustes, elígelo e inténtalo de nuevo. Si no, puedes ofrecer este archivo como muestra para que una versión futura pueda repararlo."
+
+msgid "If you know the clip was recorded on the same camera in the same mode, press Use this clip anyway. FootageFix still checks every frame against it. Please also report this, so FootageFix can learn this mode."
+msgstr "Si sabes que el clip se grabó con la misma cámara y en el mismo modo, pulsa Usar este clip de todos modos. FootageFix sigue comprobando cada fotograma. Informa también de esto para que FootageFix aprenda este modo."
+
+msgid "Incomplete copy"
+msgstr "Copia incompleta"
+
 msgid "Indexing"
 msgstr "Buscando archivos"
 
 msgid "Inspector"
 msgstr "Inspector"
+
+msgid "Insta360 offers a free official tool, Insta360 File Repair. For .insv files it needs a healthy clip from the same camera."
+msgstr "Insta360 ofrece una herramienta oficial gratuita, Insta360 File Repair. Para archivos .insv necesita un clip sano de la misma cámara."
+
+msgid "it does not fit these files"
+msgstr "no sirve para estos archivos"
+
+msgid "it does not read this kind of file"
+msgstr "no lee este tipo de archivo"
+
+msgid "It doesn't contain the recovery index that Canon cameras write into a .DAT file while they record."
+msgstr "No contiene el índice de recuperación que las cámaras Canon escriben en un .DAT al grabar."
+
+msgid "It doesn't contain the recovery index that Canon cameras write into a {file} while they record."
+msgstr "No contiene el índice de recuperación que las cámaras Canon escriben en un {file} al grabar."
+
+msgid "it is a FootageFix output, not a camera original"
+msgstr "es un resultado de FootageFix, no un original de cámara"
+
+msgid "it is damaged too"
+msgstr "también está dañado"
+
+msgid "it is not a video FootageFix can read"
+msgstr "no es un vídeo que FootageFix pueda leer"
+
+msgid "it lacks this codec"
+msgstr "le falta este códec"
+
+msgid "It may be damaged or still copying."
+msgstr "Puede estar dañado o copiándose todavía."
+
+msgid "It needs one clip that plays normally, so it can copy the settings from it."
+msgstr "Necesita un clip que se reproduzca bien para copiar sus ajustes."
+
+msgid "It plays as it is in the players checked. A repair is optional: it rebuilds the index so it ends where the data ends."
+msgstr "Se reproduce tal cual en los reproductores comprobados. Reparar es opcional: solo ajusta el índice al final de los datos."
+
+msgid "It plays as it is. Nothing needs repairing; a repair would only end the file's index where its data ends."
+msgstr "Se reproduce tal cual. No hay nada que reparar; una reparación solo ajustaría el índice al final de los datos."
+
+msgid "it refuses the HEVC label {label}"
+msgstr "rechaza la etiqueta HEVC {label}"
+
+msgid "it refuses this file's HEVC label"
+msgstr "rechaza la etiqueta HEVC de este archivo"
+
+msgid "its index (moov) was never written"
+msgstr "su índice (moov) nunca se escribió"
+
+msgid "its sound is {got}; these files have {want}"
+msgstr "su sonido es {got}; estos archivos tienen {want}"
 
 msgid "Job"
 msgstr "Trabajo"
@@ -351,11 +756,26 @@ msgstr "Mantener el ordenador activo"
 msgid "Keep the Mac awake"
 msgstr "Mantener el Mac activo"
 
+msgid "Keep the parts that play"
+msgstr "Conservar las partes que se reproducen"
+
+msgid "Keep the {file} unchanged. Please report it so a later version can repair it: {link} (include the details below)."
+msgstr "Conserva el {file} sin cambios. Informa de ello para que una versión futura pueda repararlo: {link} (incluye los detalles)."
+
+msgid "Keep the {file} unchanged. Please share a sample in a GitHub issue ({link}) so a later version of FootageFix can support this camera."
+msgstr "Conserva el {file} sin cambios. Ofrece una muestra en una incidencia de GitHub ({link}) para que una versión futura admita esta cámara."
+
 msgid "Keep up to"
 msgstr "Guardar hasta"
 
 msgid "Language"
 msgstr "Idioma"
+
+msgid "Large parts of the {file} can't be read."
+msgstr "No se pueden leer grandes partes del {file}."
+
+msgid "Last GOP"
+msgstr "Final"
 
 msgid "Left out"
 msgstr "Omitido"
@@ -387,14 +807,41 @@ msgstr "Perdido"
 msgid "Lost {time}"
 msgstr "Perdido: {time}"
 
+msgid "Make a copy and give the copy a name that ends in .MP4, then open it in any video player. Nothing needs repairing."
+msgstr "Haz una copia con un nombre que termine en .MP4 y ábrela en cualquier reproductor. No hay nada que reparar."
+
+msgid "may not play smoothly"
+msgstr "puede no ir fluido"
+
+msgid "media data without an index; settings from a clip in the folder"
+msgstr "datos sin índice; ajustes de un clip de la carpeta"
+
+msgid "media data without an index; settings from a healthy clip nearby, the file itself or a built-in profile"
+msgstr "datos sin índice; ajustes de un clip cercano, del propio archivo o de un perfil incluido"
+
+msgid "media data without an index; settings from the file itself or a built-in camera profile"
+msgstr "datos sin índice; ajustes del propio archivo o de un perfil incluido"
+
+msgid "media data without an index; settings from the healthy clip"
+msgstr "datos sin índice; ajustes del clip sano"
+
 msgid "Methods tried"
 msgstr "Métodos probados"
+
+msgid "Middle"
+msgstr "Mitad"
 
 msgid "Minimize"
 msgstr "Minimizar"
 
 msgid "More is faster on fast drives. While files are still being read, half as many run."
 msgstr "Más es más rápido en discos rápidos. Mientras se leen archivos, se ejecuta la mitad."
+
+msgid "More than one set of built-in settings fits this recording ({camera}), and the video alone can't tell which one is right."
+msgstr "Más de un ajuste incluido sirve para esta grabación ({camera}), y el vídeo solo no permite saber cuál es el correcto."
+
+msgid "MP4 video"
+msgstr "Vídeo MP4"
 
 msgid "Name"
 msgstr "Nombre"
@@ -407,6 +854,15 @@ msgstr "Necesita un clip sano"
 
 msgid "Needs clip"
 msgstr "Falta clip"
+
+msgid "Needs repair."
+msgstr "Necesita reparación."
+
+msgid "needs the name to end in .{ext}"
+msgstr "el nombre debe terminar en .{ext}"
+
+msgid "needs the {name}"
+msgstr "necesita {name}"
 
 msgid "Never saved"
 msgstr "Nunca guardado"
@@ -429,17 +885,101 @@ msgstr "Junto a cada original"
 msgid "Next to originals"
 msgstr "Junto a los originales"
 
+msgid "no audio track"
+msgstr "sin pista de sonido"
+
+msgid "No built-in settings fit this recording"
+msgstr "Ningún ajuste incluido sirve para esta grabación"
+
+msgid "no Canon recovery index (repi) in the file"
+msgstr "el archivo no tiene índice de recuperación de Canon (repi)"
+
+msgid "no decoder for {codec}"
+msgstr "sin decodificador para {codec}"
+
+msgid "no FFmpeg was found"
+msgstr "no se encontró FFmpeg"
+
 msgid "No files match"
 msgstr "Ningún archivo coincide"
 
 msgid "NO FRAME"
 msgstr "SIN IMAGEN"
 
+msgid "no index"
+msgstr "sin índice"
+
+msgid "No information about {player}."
+msgstr "Sin información sobre {player}."
+
+msgid "No matching clip found"
+msgstr "No se encontró ningún clip adecuado"
+
+msgid "No permission"
+msgstr "Sin permiso"
+
+msgid "no picture"
+msgstr "sin imagen"
+
+msgid "No player can open it: {why}."
+msgstr "Ningún reproductor puede abrirlo: {why}."
+
+msgid "no player check could run on this computer"
+msgstr "no se pudo comprobar ningún reproductor en este ordenador"
+
 msgid "No Recent Folders"
 msgstr "No hay carpetas recientes"
 
+msgid "No recording data"
+msgstr "Sin datos de grabación"
+
+msgid "No repair method fits this file yet. Nothing was saved, and your file was not changed."
+msgstr "Ningún método sirve aún para este archivo. No se guardó nada y tu archivo no se modificó."
+
+msgid "no sound"
+msgstr "sin sonido"
+
+msgid "No video was saved in this {file}"
+msgstr "No se guardó ningún vídeo en este {file}"
+
+msgid "None of your clips passed FootageFix's check"
+msgstr "Ninguno de tus clips superó la comprobación de FootageFix"
+
 msgid "none of {n} clips nearby fits · drop one here"
 msgstr "ninguno de los {n} clips cercanos sirve · suelta uno aquí"
+
+msgid "not a card or disk image"
+msgstr "no es una imagen de tarjeta o disco"
+
+msgid "Not a video"
+msgstr "No es un vídeo"
+
+msgid "not an MP4 or MOV file"
+msgstr "no es un archivo MP4 o MOV"
+
+msgid "not built yet (a later version keeps only the parts that decode)"
+msgstr "aún no disponible (llegará en una versión futura)"
+
+msgid "Not checked in {player}."
+msgstr "No comprobado en {player}."
+
+msgid "Not checked in {player}: {why}."
+msgstr "No comprobado en {player}: {why}."
+
+msgid "Not checked."
+msgstr "No comprobado."
+
+msgid "Not checked: {why}."
+msgstr "No comprobado: {why}."
+
+msgid "Not confirmed by a player."
+msgstr "No confirmado con un reproductor."
+
+msgid "Not enough free space"
+msgstr "No hay espacio suficiente"
+
+msgid "Not expected to play in {player}: {why}."
+msgstr "No se espera que se reproduzca en {player}: {why}."
 
 msgid "Not in this file"
 msgstr "No está en este archivo"
@@ -449,6 +989,9 @@ msgstr "no está en este archivo"
 
 msgid "Not read"
 msgstr "No leído"
+
+msgid "Not read yet: {why}"
+msgstr "Aún no leído: {why}"
 
 msgid "Not used: {why}"
 msgstr "No usado: {why}"
@@ -462,8 +1005,23 @@ msgstr "No falta nada"
 msgid "Nothing needed repairing."
 msgstr "No había nada que reparar."
 
+msgid "Nothing needs repairing."
+msgstr "No hay nada que reparar."
+
+msgid "Nothing needs repairing. No player was checked."
+msgstr "No hay nada que reparar. No se comprobó ningún reproductor."
+
+msgid "Nothing needs repairing. Players lists which players open it and which lack what it needs."
+msgstr "No hay nada que reparar. En Reproductores verás cuáles lo abren y a cuáles les falta algo."
+
+msgid "Nothing needs repairing. Try another player, such as VLC."
+msgstr "No hay nada que reparar. Prueba otro reproductor, como VLC."
+
 msgid "Nothing to repair again in the selection"
 msgstr "No hay nada que volver a reparar en la selección"
+
+msgid "Nothing to repair: the file is healthy"
+msgstr "Nada que reparar: el archivo está sano"
 
 msgid "Nothing uploaded"
 msgstr "No se sube nada"
@@ -477,6 +1035,27 @@ msgstr "Avisarme cuando termine un trabajo largo"
 msgid "Now: {used}"
 msgstr "Ahora: {used}"
 
+msgid "older cameras"
+msgstr "cámaras antiguas"
+
+msgid "older web downloads"
+msgstr "descargas web antiguas"
+
+msgid "One sound track could not be recovered."
+msgstr "No se pudo recuperar una pista de sonido."
+
+msgid "one track left out"
+msgstr "una pista omitida"
+
+msgid "Only its name ends in .DAT."
+msgstr "Solo su nombre termina en .DAT."
+
+msgid "Only the first camera angle was recovered; the file had more than one."
+msgstr "Solo se recuperó el primer ángulo de cámara; el archivo tenía más de uno."
+
+msgid "only the last {time} of {what} is missing"
+msgstr "solo faltan los últimos {time} de {what}"
+
 msgid "Open"
 msgstr "Abrir"
 
@@ -486,11 +1065,20 @@ msgstr "Abre primero una carpeta. El recorrido señala sus archivos."
 msgid "Open Folder…"
 msgstr "Abrir carpeta…"
 
+msgid "Open it in software that decodes it in hardware, or make an editable copy (for example ProRes)."
+msgstr "Ábrelo en un programa que lo decodifique por hardware o crea una copia editable (por ejemplo ProRes)."
+
 msgid "Open Recent"
 msgstr "Abrir recientes"
 
+msgid "open-source apps"
+msgstr "apps de código abierto"
+
 msgid "or drop one here"
 msgstr "o suelta uno aquí"
+
+msgid "Or repair without a clip: FootageFix then uses its built-in settings."
+msgstr "O repara sin clip: FootageFix usará sus ajustes incluidos."
 
 msgid "Original"
 msgstr "Original"
@@ -507,11 +1095,32 @@ msgstr "Resultado"
 msgid "Overview"
 msgstr "Resumen"
 
+msgid "Panasonic GH6, GH7, S5II and S5IIX can repair MOV and Apple ProRes recordings in the camera (Playback, Edit Image, Video Repair). It does not work for MP4 recordings. Use the same camera, with free space on the card."
+msgstr "Las Panasonic GH6, GH7, S5II y S5IIX pueden reparar grabaciones MOV y Apple ProRes en la cámara (Reproducción, Editar imagen, Reparar vídeo). No funciona con MP4. Usa la misma cámara, con espacio libre en la tarjeta."
+
+msgid "part of the data is damaged"
+msgstr "parte de los datos está dañada"
+
+msgid "Part of the file could not be read from the card or disk."
+msgstr "No se pudo leer parte del archivo de la tarjeta o el disco."
+
+msgid "part of the recording's data is damaged"
+msgstr "parte de los datos de la grabación está dañada"
+
+msgid "Part of this recording is damaged: some of its video was overwritten, often by a card or copy error."
+msgstr "Parte de esta grabación está dañada: se sobrescribió algo de vídeo, a menudo por un error de la tarjeta o de la copia."
+
 msgid "Partly"
 msgstr "Parcial"
 
 msgid "Partly recovered"
 msgstr "Recuperado en parte"
+
+msgid "Partly recovered ({why})"
+msgstr "Recuperado en parte ({why})"
+
+msgid "Passed the checks of the repaired file"
+msgstr "Superó las comprobaciones del archivo reparado"
 
 msgid "Paste"
 msgstr "Pegar"
@@ -522,11 +1131,32 @@ msgstr "Pausar"
 msgid "paused"
 msgstr "en pausa"
 
+msgid "Phones and screen recorders vary frame length; if this one did, the sound can drift from the picture."
+msgstr "Los móviles y grabadores de pantalla varían la duración de los fotogramas; si fue el caso, el sonido puede desfasarse."
+
 msgid "Planned methods"
 msgstr "Métodos previstos"
 
 msgid "Players"
 msgstr "Reproductores"
+
+msgid "Plays in {player} ({how})."
+msgstr "Se reproduce en {player} ({how})."
+
+msgid "Plays in {player}, but {what} (checked here)."
+msgstr "Se reproduce en {player}, pero {what} (comprobado aquí)."
+
+msgid "Plays in {player}."
+msgstr "Se reproduce en {player}."
+
+msgid "Plays, minor fault"
+msgstr "Se reproduce, fallo leve"
+
+msgid "Plays."
+msgstr "Se reproduce."
+
+msgid "Please use Copy details and report this as a bug."
+msgstr "Usa Copiar detalles e informa de este fallo."
 
 msgid "Preview"
 msgstr "Vista previa"
@@ -546,11 +1176,47 @@ msgstr "Fotogramas y sonido de archivos reparados y sanos (creados para las fila
 msgid "Previews"
 msgstr "Miniaturas"
 
+msgid "Probably broken: {why}."
+msgstr "Probablemente dañado: {why}."
+
+msgid "Put the card back in the drone and switch it off and on: many DJI drones restore an interrupted file at start-up. The last 2 to 3 seconds are usually lost. The .LRF file next to it is a low-resolution copy."
+msgstr "Vuelve a poner la tarjeta en el dron, apágalo y enciéndelo: muchos drones DJI restauran un archivo interrumpido al arrancar. Suelen perderse los últimos 2 o 3 segundos. El archivo .LRF de al lado es una copia de baja resolución."
+
+msgid "Put the card back in the GoPro and turn it on. If it shows the SOS or repair icon, press any button and the camera repairs the file."
+msgstr "Vuelve a poner la tarjeta en la GoPro y enciéndela. Si muestra el icono SOS o de reparación, pulsa cualquier botón y la cámara repara el archivo."
+
+msgid "Put the drive back in the Atomos recorder: on restart or playback it offers to recover the file (all but the last few seconds)."
+msgstr "Vuelve a poner el disco en la grabadora Atomos: al reiniciar o reproducir ofrece recuperar el archivo (salvo los últimos segundos)."
+
+msgid "QuickTime (MOV) video"
+msgstr "Vídeo QuickTime (MOV)"
+
 msgid "Quit {app}"
 msgstr "Salir de {app}"
 
+msgid "Read again"
+msgstr "Leer de nuevo"
+
+msgid "Read the file again, once its drive is connected and awake."
+msgstr "Lee el archivo de nuevo cuando su disco esté conectado y activo."
+
 msgid "Reading"
 msgstr "Leyendo"
+
+msgid "Reading stopped because the drive did not answer in time. Network drives and USB drives that go to sleep do this."
+msgstr "La lectura se detuvo porque el disco no respondió a tiempo. Ocurre con discos de red y USB en reposo."
+
+msgid "Reading the file"
+msgstr "Leyendo el archivo"
+
+msgid "Reading the file with the clip"
+msgstr "Leyendo el archivo con el clip"
+
+msgid "reads these files"
+msgstr "lee estos archivos"
+
+msgid "reads these files (an exported copy)"
+msgstr "lee estos archivos (una copia exportada)"
 
 msgid "Ready"
 msgstr "Listo"
@@ -558,17 +1224,47 @@ msgstr "Listo"
 msgid "Ready to repair"
 msgstr "Listo para reparar"
 
+msgid "Rebuild from Canon's backup index"
+msgstr "Reconstruir con el índice de reserva de Canon"
+
+msgid "Rebuild with built-in Canon camera settings"
+msgstr "Reconstruir con los ajustes Canon incluidos"
+
+msgid "Reconnect the card and try again."
+msgstr "Vuelve a conectar la tarjeta e inténtalo de nuevo."
+
+msgid "Reconnect the card or drive, then add the file again."
+msgstr "Vuelve a conectar la tarjeta o el disco y añade el archivo de nuevo."
+
+msgid "recorded with {camera}"
+msgstr "grabado con {camera}"
+
 msgid "Recovered"
 msgstr "Recuperado"
 
+msgid "Recovered (ends {time} early: had no sound saved)"
+msgstr "Recuperado (los últimos {time} no tienen sonido guardado)"
+
+msgid "Recovered (ends {time} early: never saved)"
+msgstr "Recuperado (termina {time} antes: nunca se guardó)"
+
+msgid "Recovered (ends {time} early: not in this file)"
+msgstr "Recuperado (termina {time} antes: no está en este archivo)"
+
 msgid "Recovered {time}"
 msgstr "Recuperado: {time}"
+
+msgid "RED cameras"
+msgstr "cámaras RED"
 
 msgid "Redo"
 msgstr "Rehacer"
 
 msgid "Rejected"
 msgstr "Descartado"
+
+msgid "Rejected: {why}"
+msgstr "Descartado: {why}"
 
 msgid "Repair"
 msgstr "Reparar"
@@ -642,6 +1338,15 @@ msgstr "Filas más amplias"
 msgid "Same as the computer"
 msgstr "Como el ordenador"
 
+msgid "Same camera"
+msgstr "Misma cámara"
+
+msgid "Same camera and mode ({mode})"
+msgstr "Misma cámara y modo ({mode})"
+
+msgid "sampled decode"
+msgstr "decodificación por muestras"
+
 msgid "Save a report of every file (CSV)"
 msgstr "Guardar un informe de todos los archivos (CSV)"
 
@@ -660,8 +1365,23 @@ msgstr "Guardar el informe"
 msgid "Save to"
 msgstr "Guardar en"
 
+msgid "Save to another drive (your computer's internal drive, or one formatted as exFAT, APFS or NTFS)."
+msgstr "Guarda en otro disco (el interno del ordenador, o uno con formato exFAT, APFS o NTFS)."
+
+msgid "Saved in {folder} because {why}."
+msgstr "Guardado en {folder} porque {why}."
+
+msgid "screen recorders and other apps"
+msgstr "grabadores de pantalla y otras apps"
+
+msgid "Search the card image for recordings"
+msgstr "Buscar grabaciones en la imagen de la tarjeta"
+
 msgid "See what was lost"
 msgstr "Mira qué se perdió"
+
+msgid "seeking may show a broken picture"
+msgstr "al saltar puede verse una imagen rota"
 
 msgid "Select a file first."
 msgstr "Selecciona primero un archivo."
@@ -726,8 +1446,32 @@ msgstr "Omitir"
 msgid "Skipped"
 msgstr "Omitido"
 
+msgid "skipping through it may stutter"
+msgstr "puede ir a saltos al avanzar"
+
+msgid "some data could not be placed"
+msgstr "algunos datos no se pudieron situar"
+
+msgid "some drones and apps"
+msgstr "algunos drones y apps"
+
+msgid "Something went wrong inside FootageFix"
+msgstr "Algo falló dentro de FootageFix"
+
+msgid "Sony, Canon and broadcast cameras"
+msgstr "cámaras Sony, Canon y de televisión"
+
+msgid "sound lost at the start"
+msgstr "sonido perdido al principio"
+
 msgid "Spanish, German and Japanese are machine translations. Corrections are welcome on GitHub."
 msgstr "El español, el alemán y el japonés son traducciones automáticas. Se agradecen correcciones en GitHub."
+
+msgid "Spatial audio could not be recovered. The video and the normal sound were."
+msgstr "No se pudo recuperar el audio espacial. El vídeo y el sonido normal, sí."
+
+msgid "spatial audio left out"
+msgstr "audio espacial omitido"
 
 msgid "Start a new, empty job"
 msgstr "Empezar un trabajo nuevo y vacío"
@@ -740,6 +1484,15 @@ msgstr "Detener"
 
 msgid "Stop reading; files not read yet leave the job"
 msgstr "Dejar de leer; los archivos aún no leídos salen del trabajo"
+
+msgid "Stopped"
+msgstr "Detenido"
+
+msgid "Stopped. Ready to repair"
+msgstr "Detenido. Listo para reparar"
+
+msgid "stops before the end"
+msgstr "se detiene antes del final"
 
 msgid "Strategies"
 msgstr "Métodos"
@@ -756,11 +1509,137 @@ msgstr "Clip sugerido"
 msgid "That clip does not fit: {why}"
 msgstr "Ese clip no sirve: {why}"
 
+msgid "That drive cannot hold the repaired video"
+msgstr "Ese disco no admite el vídeo reparado"
+
+msgid "That file can't be the healthy clip"
+msgstr "Ese archivo no puede ser el clip sano"
+
 msgid "That folder or file is no longer there."
 msgstr "Esa carpeta o archivo ya no está ahí."
 
+msgid "That would overwrite the original"
+msgstr "Eso reemplazaría el original"
+
+msgid "the built-in profile for {camera}"
+msgstr "el perfil incluido para {camera}"
+
+msgid "The camera created the file, but the video was never saved into it, so there is nothing to rebuild here."
+msgstr "La cámara creó el archivo, pero el vídeo nunca se guardó en él, así que aquí no hay nada que reconstruir."
+
+msgid "The card or disk reported a read error"
+msgstr "La tarjeta o el disco dio un error de lectura"
+
+msgid "The card or drive may have been removed, or it is failing."
+msgstr "Puede que se haya retirado la tarjeta o el disco, o que esté fallando."
+
+msgid "the check cannot read this file"
+msgstr "la comprobación no puede leer este archivo"
+
+msgid "the check could not tell"
+msgstr "la comprobación no fue concluyente"
+
+msgid "the check took too long"
+msgstr "la comprobación tardó demasiado"
+
+msgid "The clip doesn't match this {file}"
+msgstr "El clip no coincide con este {file}"
+
+msgid "The codec settings are not in the file and no built-in profile or nearby clip fits it. A healthy clip recorded with the same camera and settings is needed."
+msgstr "Los ajustes del códec no están en el archivo y ningún perfil incluido ni clip cercano sirve. Hace falta un clip sano de la misma cámara con los mismos ajustes."
+
+msgid "the codec settings are not in the file; a healthy clip from the same camera with the same settings is needed"
+msgstr "los ajustes del códec no están en el archivo; hace falta un clip sano de la misma cámara y con los mismos ajustes"
+
+msgid "the data is damaged"
+msgstr "los datos están dañados"
+
+msgid "The disk is full"
+msgstr "El disco está lleno"
+
+msgid "The drive did not answer"
+msgstr "El disco no respondió"
+
+msgid "The drive ran out of space while writing. The partial file was removed."
+msgstr "El disco se quedó sin espacio al escribir. Se borró el archivo parcial."
+
+msgid "The drive refused to make the file any larger. Drives formatted as FAT32 can't store files of 4 GB or more."
+msgstr "El disco no dejó ampliar más el archivo. Los discos FAT32 no admiten archivos de 4 GB o más."
+
+msgid "the file already has an index"
+msgstr "el archivo ya tiene un índice"
+
+msgid "the file does not open: {why}"
+msgstr "el archivo no se abre: {why}"
+
+msgid "The file ended early"
+msgstr "El archivo terminó antes de tiempo"
+
+msgid "the file ends before the data its index lists"
+msgstr "el archivo termina antes que los datos de su índice"
+
+msgid "the file has an index"
+msgstr "el archivo tiene un índice"
+
+msgid "the file has no readable index to rewrite"
+msgstr "el archivo no tiene un índice legible"
+
+msgid "the file holds no media data"
+msgstr "el archivo no contiene datos de vídeo ni sonido"
+
+msgid "the file is not there"
+msgstr "el archivo no está ahí"
+
+msgid "The file is shorter than expected. It may still be copying."
+msgstr "El archivo es más corto de lo esperado. Puede que aún se esté copiando."
+
+msgid "The file itself is fine (checked here)."
+msgstr "El archivo está bien (comprobado aquí)."
+
+msgid "the file was cut inside its last fragment; the complete fragments are kept"
+msgstr "el archivo se cortó en su último fragmento; se conservan los completos"
+
+msgid "the file's own index"
+msgstr "el índice del propio archivo"
+
 msgid "The filters hide every file in this job."
 msgstr "Los filtros ocultan todos los archivos de este trabajo."
+
+msgid "The folder {folder} can't be written to."
+msgstr "No se puede escribir en la carpeta {folder}."
+
+msgid "The folder {folder} does not exist."
+msgstr "La carpeta {folder} no existe."
+
+msgid "The folder {folder} is on a read-only drive (a locked card or a read-only share)."
+msgstr "La carpeta {folder} está en un disco de solo lectura (una tarjeta bloqueada o un recurso compartido)."
+
+msgid "the healthy clip"
+msgstr "el clip sano"
+
+msgid "The healthy clip can't be read"
+msgstr "No se puede leer el clip sano"
+
+msgid "The healthy clip varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
+msgstr "El clip sano varía la duración de sus fotogramas, así que esta grabación probablemente también: comprueba que el sonido siga a la imagen."
+
+msgid "the index is complete and points inside the file"
+msgstr "el índice está completo y es correcto"
+
+msgid "the index is cut at the end; its readable tracks and tables are used"
+msgstr "el índice está cortado al final; se usa lo que se puede leer"
+
+msgid "the index is damaged"
+msgstr "el índice está dañado"
+
+msgid "the index lists {n} sample(s) past the end of the file"
+msgstr "el índice nombra {n} muestra(s) más allá del final del archivo"
+
+msgid "the index points to {n} damaged sample(s); they can be left out"
+msgstr "el índice apunta a {n} muestra(s) dañada(s); se pueden omitir"
+
+msgid "the input is a card or disk image"
+msgstr "es una imagen de tarjeta o disco"
 
 msgid "The label says Partly because recorded data inside the file is lost."
 msgstr "La etiqueta dice Parcial porque se perdieron datos grabados dentro del archivo."
@@ -768,14 +1647,191 @@ msgstr "La etiqueta dice Parcial porque se perdieron datos grabados dentro del a
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "La lista muestra los mismos archivos en una tabla. Ordena por cualquier columna. Cambia con ⌘1 y ⌘2 (Ctrl en Windows)."
 
+msgid "The operating system reported an error while reading or writing."
+msgstr "El sistema operativo dio un error al leer o escribir."
+
+msgid "The Opus sound track could not be recovered."
+msgstr "No se pudo recuperar la pista de sonido Opus."
+
+msgid "the original is on a memory card"
+msgstr "el original está en una tarjeta de memoria"
+
+msgid "the original's drive cannot hold files of 4 GB or more"
+msgstr "el disco del original no admite archivos de 4 GB o más"
+
+msgid "the original's drive does not have enough free space"
+msgstr "el disco del original no tiene espacio suficiente"
+
+msgid "the original's folder is read-only"
+msgstr "la carpeta del original es de solo lectura"
+
+msgid "The part of this file that tells players where the video is has been damaged."
+msgstr "La parte de este archivo que indica a los reproductores dónde está el vídeo está dañada."
+
+msgid "The recording is not in this file, so there is nothing to rebuild."
+msgstr "La grabación no está en este archivo, así que no hay nada que reconstruir."
+
+msgid "The recording may still be on the memory card. Stop using the card and don't format it; FootageFix can search it."
+msgstr "La grabación puede seguir en la tarjeta de memoria. Deja de usar la tarjeta y no la formatees; FootageFix puede buscar en ella."
+
+msgid "The repair also found damaged data inside the file: {time} of sound could not be read ({places}) and was left out."
+msgstr "La reparación también encontró datos dañados dentro del archivo: {time} de sonido no se pudieron leer ({places}) y se omitieron."
+
+msgid "The repair also found damaged data inside the file: {time} of sound could not be read and was left out."
+msgstr "La reparación también encontró datos dañados dentro del archivo: {time} de sonido no se pudieron leer y se omitieron."
+
+msgid "The repair also found damaged data inside the file: {time} of video could not be read ({places}) and was left out."
+msgstr "La reparación también encontró datos dañados dentro del archivo: {time} de vídeo no se pudieron leer ({places}) y se omitieron."
+
+msgid "The repair also found damaged data inside the file: {time} of video could not be read and was left out."
+msgstr "La reparación también encontró datos dañados dentro del archivo: {time} de vídeo no se pudieron leer y se omitieron."
+
+msgid "The repaired video is about {size}, but {folder} is on a {format} drive, which cannot hold files of 4 GB or more."
+msgstr "El vídeo reparado ocupa unos {size}, pero {folder} está en un disco {format}, que no admite archivos de 4 GB o más."
+
+msgid "The repaired video needs about {size} but {folder} has only {free} free."
+msgstr "El vídeo reparado necesita unos {size}, pero {folder} solo tiene {free} libres."
+
+msgid "The repaired video will be {size}, but the drive with {folder} uses {format}, which can't store files larger than {limit}."
+msgstr "El vídeo reparado ocupará {size}, pero el disco de {folder} usa {format}, que no admite archivos de más de {limit}."
+
+msgid "The save drive can't hold a file this big"
+msgstr "El disco de destino no admite un archivo tan grande"
+
+msgid "The save location is the {file} itself. The original is never changed."
+msgstr "El destino es el propio {file}. El original nunca se modifica."
+
+msgid "The scan found no video frames in the file."
+msgstr "La búsqueda no encontró fotogramas de vídeo en el archivo."
+
+msgid "The settings fit this {file}, but the camera arranged the video inside it in a way FootageFix does not understand yet."
+msgstr "Los ajustes sirven para este {file}, pero la cámara ordenó el vídeo de una forma que FootageFix aún no entiende."
+
+msgid "the sound and the picture end at different times"
+msgstr "el sonido y la imagen terminan en momentos distintos"
+
+msgid "the start of the file is missing"
+msgstr "falta el principio del archivo"
+
+msgid "The start of this file is missing or blank, so players can't open it."
+msgstr "El principio de este archivo falta o está en blanco, así que los reproductores no pueden abrirlo."
+
+msgid "The structure is complete."
+msgstr "La estructura está completa."
+
+msgid "the structure is damaged"
+msgstr "la estructura está dañada"
+
+msgid "The system did not let FootageFix read it."
+msgstr "El sistema no permitió que FootageFix lo leyera."
+
+msgid "The video checker (ffmpeg) is missing, so repaired files are not checked and no preview frames are made. Repairs still work. Reinstall FootageFix to fix this."
+msgstr "Falta el comprobador de vídeo (ffmpeg), así que los archivos reparados no se comprueban ni hay vistas previas. Las reparaciones funcionan. Reinstala FootageFix para solucionarlo."
+
+msgid "The video data is still there. FootageFix can rebuild a file that plays."
+msgstr "Los datos de vídeo siguen ahí. FootageFix puede reconstruir un archivo que se reproduzca."
+
+msgid "The video data is still there. FootageFix needs one more thing to rebuild it."
+msgstr "Los datos de vídeo siguen ahí. FootageFix necesita una cosa más para reconstruirlo."
+
+msgid "The video is {codec}. Rebuilding a file without an index works for H.264, HEVC, Apple ProRes and AV1 video so far; {other} frames cannot be found yet."
+msgstr "El vídeo es {codec}. Reconstruir sin índice funciona por ahora con H.264, HEVC, Apple ProRes y AV1; aún no se pueden encontrar los fotogramas {other}."
+
+msgid "The video may still be on the card. Stop using the card and do not format it."
+msgstr "El vídeo puede seguir en la tarjeta. Deja de usarla y no la formatees."
+
 msgid "the {n} clip nearby does not fit · drop one here"
 msgstr "el único clip cercano ({n}) no sirve · suelta uno aquí"
 
 msgid "Theme"
 msgstr "Tema"
 
+msgid "There are no .MP4 clips in {folder}."
+msgstr "No hay clips .MP4 en {folder}."
+
+msgid "there is no video track"
+msgstr "no hay pista de vídeo"
+
+msgid "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card."
+msgstr "En este archivo no hay nada que reparar. Si viene de una tarjeta de memoria, la grabación puede seguir en la tarjeta."
+
+msgid "This camera's .DAT can't be repaired yet"
+msgstr "El .DAT de esta cámara aún no se puede reparar"
+
+msgid "This file already plays"
+msgstr "Este archivo ya se reproduce"
+
+msgid "This file can't be repaired"
+msgstr "Este archivo no se puede reparar"
+
+msgid "This file has a header but none of the recording's data."
+msgstr "Este archivo tiene cabecera, pero ningún dato de la grabación."
+
+msgid "This file holds only zeros: the recording was never written into it."
+msgstr "Este archivo solo contiene ceros: la grabación nunca se escribió en él."
+
+msgid "This file is empty: it has no recorded data at all."
+msgstr "Este archivo está vacío: no tiene ningún dato grabado."
+
+msgid "This file is incomplete: it stops before the end of the recording, often because a copy or download stopped early."
+msgstr "Este archivo está incompleto: termina antes que la grabación, a menudo porque una copia o descarga se interrumpió."
+
+msgid "This file is not a recording from a Canon camera: {what}"
+msgstr "Este archivo no es una grabación de una cámara Canon: {what}"
+
+msgid "This file is not broken, but this computer has no hardware decoder for its video at this picture size and frame rate, so it may stutter here."
+msgstr "Este archivo no está dañado, pero este ordenador no tiene decodificador por hardware para este tamaño y velocidad, así que puede ir a saltos aquí."
+
+msgid "This file looks healthy, but this computer may struggle to play it."
+msgstr "Este archivo parece sano, pero a este ordenador puede costarle reproducirlo."
+
+msgid "This file lost the part that says how the video was recorded. A short healthy clip from the same camera, recorded with the same settings, lets FootageFix fill it in."
+msgstr "Este archivo perdió la parte que indica cómo se grabó el vídeo. Con un clip sano corto de la misma cámara y los mismos ajustes, FootageFix puede completarla."
+
+msgid "This file's structure is complete."
+msgstr "La estructura de este archivo está completa."
+
+msgid "This iPhone recording has spatial audio. Spatial audio can't be rebuilt; the video and the normal sound can."
+msgstr "Esta grabación de iPhone tiene audio espacial, que no se puede reconstruir; el vídeo y el sonido normal sí."
+
+msgid "This is a copy of a whole memory card or disk, not a single video."
+msgstr "Es una copia de toda una tarjeta o disco, no un solo vídeo."
+
+msgid "This is a folder"
+msgstr "Esto es una carpeta"
+
+msgid "This is a gap in FootageFix, not a problem with your clip: choosing another clip will not help."
+msgstr "Es una carencia de FootageFix, no un problema de tu clip: elegir otro no ayudará."
+
+msgid "This is a {format} file, a format used by {who}."
+msgstr "Es un archivo {format}, un formato que usan {who}."
+
+msgid "This is an {format} file, a format used by {who}."
+msgstr "Es un archivo {format}, un formato que usan {who}."
+
+msgid "This is not a video file (it is a picture)."
+msgstr "Esto no es un archivo de vídeo (es una imagen)."
+
+msgid "This is not a video file."
+msgstr "Esto no es un archivo de vídeo."
+
+msgid "This isn't a Canon camera .DAT"
+msgstr "Esto no es un .DAT de cámara Canon"
+
+msgid "This recording was cut off before the camera finished saving it."
+msgstr "Esta grabación se cortó antes de que la cámara terminara de guardarla."
+
+msgid "This recording was cut off before the camera or app finished saving it."
+msgstr "Esta grabación se cortó antes de que la cámara o la app terminara de guardarla."
+
 msgid "This starts every file that is ready. Repaired copies are new files. Your originals are never changed."
 msgstr "Esto empieza con todos los archivos listos. Las copias reparadas son archivos nuevos. Tus originales nunca se modifican."
+
+msgid "This {file} can't be repaired yet"
+msgstr "Este {file} aún no se puede reparar"
+
+msgid "This {file} is empty"
+msgstr "Este {file} está vacío"
 
 msgid "Time that was never saved is not counted as damage."
 msgstr "El tiempo que nunca se guardó no cuenta como daño."
@@ -785,6 +1841,9 @@ msgstr "A escala"
 
 msgid "Toggle Full Screen"
 msgstr "Pantalla completa"
+
+msgid "Too much of the card can't be read"
+msgstr "Hay demasiadas partes ilegibles en la tarjeta"
 
 msgid "Tracks"
 msgstr "Pistas"
@@ -798,6 +1857,18 @@ msgstr "menos de un minuto"
 msgid "Undo"
 msgstr "Deshacer"
 
+msgid "unfinished recording: no index"
+msgstr "grabación sin terminar: falta el índice"
+
+msgid "Unknown"
+msgstr "Desconocida"
+
+msgid "Unknown camera"
+msgstr "Cámara desconocida"
+
+msgid "Unknown · {mode}"
+msgstr "Desconocida · {mode}"
+
 msgid "Unsupported"
 msgstr "No compatible"
 
@@ -810,8 +1881,20 @@ msgstr "Las actualizaciones funcionan en la app instalada."
 msgid "Use"
 msgstr "Usar"
 
+msgid "Use REDUNDEAD, RED's free recovery tool, then trim in REDCINE-X."
+msgstr "Usa REDUNDEAD, la herramienta gratuita de RED, y luego recorta en REDCINE-X."
+
+msgid "Use this clip anyway"
+msgstr "Usar este clip de todos modos"
+
+msgid "Use {name} anyway"
+msgstr "Usar {name} de todos modos"
+
 msgid "Used"
 msgstr "Usado"
+
+msgid "Used for {cameras}"
+msgstr "Usado para {cameras}"
 
 msgid "Using {name}: {why}"
 msgstr "Usando {name}: {why}"
@@ -819,17 +1902,41 @@ msgstr "Usando {name}: {why}"
 msgid "Video"
 msgstr "Vídeo"
 
+msgid "video and sound"
+msgstr "vídeo y sonido"
+
+msgid "video data without a file header"
+msgstr "datos de vídeo sin cabecera"
+
 msgid "videos"
 msgstr "vídeos"
 
 msgid "View"
 msgstr "Visualización"
 
+msgid "Wait until the copy is finished, then try again."
+msgstr "Espera a que termine la copia e inténtalo de nuevo."
+
 msgid "Waiting"
 msgstr "En espera"
 
+msgid "Waiting to repair"
+msgstr "En espera de reparación"
+
+msgid "Waiting to repair with the clip, as asked"
+msgstr "En espera de reparación con el clip elegido"
+
+msgid "Wake or reconnect the drive, then try again."
+msgstr "Active o vuelva a conectar la unidad e inténtelo otra vez."
+
+msgid "Wake or reconnect the drive. FootageFix reads the file again when it can."
+msgstr "Activa o vuelve a conectar el disco. FootageFix leerá el archivo de nuevo cuando pueda."
+
 msgid "Walkthrough"
 msgstr "Recorrido"
+
+msgid "web browsers and screen recorders"
+msgstr "navegadores web y grabadores de pantalla"
 
 msgid "What was checked"
 msgstr "Qué se comprobó"
@@ -849,6 +1956,24 @@ msgstr "Se ejecutará"
 msgid "Window"
 msgstr "Ventana"
 
+msgid "Windows apps and older cameras"
+msgstr "apps de Windows y cámaras antiguas"
+
+msgid "Won't open in {player} ({why})."
+msgstr "No se abre en {player} ({why})."
+
+msgid "Won't open in {player}: {why}."
+msgstr "No se abre en {player}: {why}."
+
+msgid "Won't play in {player}: the data is damaged ({detail})."
+msgstr "No se reproduce en {player}: los datos están dañados ({detail})."
+
+msgid "Won't play in {player}: {why} (expected)."
+msgstr "No se reproducirá en {player}: {why} (previsto)."
+
+msgid "You can help: offer a broken file and a healthy clip from the same camera, so a later version can repair it."
+msgstr "Puedes ayudar: ofrece un archivo dañado y un clip sano de la misma cámara para que una versión futura pueda repararlo."
+
 msgid "Your display may still turn off."
 msgstr "La pantalla puede apagarse igualmente."
 
@@ -864,14 +1989,71 @@ msgstr "Reducir"
 msgid "Zoom: full rows to a dense barcode"
 msgstr "Zoom: de filas completas a un código de barras denso"
 
+msgid "{first} and {second}"
+msgstr "{first} y {second}"
+
+msgid "{first}, {second} and {n} more"
+msgstr "{first}, {second} y {n} más"
+
+msgid "{folder} is missing or read-only."
+msgstr "{folder} no existe o es de solo lectura."
+
+msgid "{folder} is on a camera memory card."
+msgstr "{folder} está en una tarjeta de memoria de cámara."
+
+msgid "{folder} is on the memory card the original is on. FootageFix never writes to the card it is rescuing."
+msgstr "{folder} está en la misma tarjeta que el original. FootageFix nunca escribe en la tarjeta que está rescatando."
+
+msgid "{got}; these files are {want}"
+msgstr "{got}; estos archivos son {want}"
+
+msgid "{how}: no damage"
+msgstr "{how}: sin daños"
+
 msgid "{h} h {m} min"
 msgstr "{h} h {m} min"
+
+msgid "{maker} camera"
+msgstr "Cámara {maker}"
+
+msgid "{maker}: before you copy anything off the card: {advice}"
+msgstr "{maker}: antes de copiar nada de la tarjeta: {advice}"
+
+msgid "{method}: the rebuilt file did not play."
+msgstr "{method}: el archivo reconstruido no se pudo reproducir."
 
 msgid "{m} min"
 msgstr "{m} min"
 
+msgid "{m} min {s} s"
+msgstr "{m} min {s} s"
+
+msgid "{names} and {n} more"
+msgstr "{names} y {n} más"
+
+msgid "{name} can't be opened as a video."
+msgstr "{name} no se puede abrir como vídeo."
+
 msgid "{name} does not fit: {why}"
 msgstr "{name} no sirve: {why}"
+
+msgid "{name} holds no recording data ({detail})."
+msgstr "{name} no contiene datos de grabación ({detail})."
+
+msgid "{name} is a Canon recording, but it stopped before the first complete video frame was written, so there is no picture to recover."
+msgstr "{name} es una grabación Canon, pero se detuvo antes de escribir el primer fotograma completo, así que no hay imagen que recuperar."
+
+msgid "{name} is a complete video file, not a broken recording."
+msgstr "{name} es un vídeo completo, no una grabación dañada."
+
+msgid "{name} is a folder."
+msgstr "{name} es una carpeta."
+
+msgid "{name} is {what}. FootageFix needs a video clip that plays normally."
+msgstr "{name} es {what}. FootageFix necesita un clip que se reproduzca bien."
+
+msgid "{name} was recorded with different settings than this {file}."
+msgstr "{name} se grabó con ajustes distintos a los de este {file}."
 
 msgid "{n} at once"
 msgstr "{n} a la vez"
@@ -900,6 +2082,9 @@ msgstr "{n} archivos como barras; usa las flechas para moverte"
 msgid "{n} files queued again"
 msgstr "{n} archivos de nuevo en cola"
 
+msgid "{n} files will start again when you press Resume."
+msgstr "{n} archivos empezarán de nuevo cuando pulses Reanudar."
+
 msgid "{n} files: a healthy clip helps"
 msgstr "{n} archivos: un clip sano ayuda"
 
@@ -909,8 +2094,14 @@ msgstr "{n} carpeta"
 msgid "{n} folders"
 msgstr "{n} carpetas"
 
+msgid "{n} folders could not be opened (no permission, or the drive did not answer), so their files are not in this job: {names}."
+msgstr "No se pudieron abrir {n} carpetas (sin permiso, o el disco no respondió), así que sus archivos no están en este trabajo: {names}."
+
 msgid "{n} found"
 msgstr "{n} encontrados"
+
+msgid "{n} had started; their partial files were deleted."
+msgstr "{n} ya habían empezado; se borraron sus archivos parciales."
 
 msgid "{n} need a healthy clip"
 msgstr "{n} necesitan un clip sano"
@@ -939,6 +2130,18 @@ msgstr "{n} seleccionados"
 msgid "{n} waiting on a clip"
 msgstr "{n} esperan un clip"
 
+msgid "{path} already exists. FootageFix never replaces files."
+msgstr "{path} ya existe. FootageFix nunca reemplaza archivos."
+
+msgid "{players} play the start and the end."
+msgstr "{players} reproducen el principio y el final."
+
+msgid "{player} can't play it."
+msgstr "{player} no puede reproducirlo."
+
+msgid "{player} reads this kind of file, but this copy needs repair first (not checked here)."
+msgstr "{player} lee este tipo de archivo, pero esta copia necesita reparación (no comprobado aquí)."
+
 msgid "{size} in {n} file"
 msgstr "{size} en {n} archivo"
 
@@ -959,6 +2162,15 @@ msgstr "{time} perdidos"
 
 msgid "{time} not saved"
 msgstr "{time} sin guardar"
+
+msgid "{time} of damaged video left out"
+msgstr "{time} de vídeo dañado descartados"
+
+msgid "{time} of damaged video skipped"
+msgstr "{time} de vídeo dañado omitidos"
+
+msgid "{time} of video could not be read ({places}) and was left out."
+msgstr "{time} de vídeo no se pudieron leer ({places}) y se omitieron."
 
 msgid "{time} recovered"
 msgstr "{time} recuperados"

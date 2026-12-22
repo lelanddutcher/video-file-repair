@@ -173,7 +173,7 @@ const all = [
     spans: [{ from: 95, to: 98.3, kind: "cutoff" }],
     detail: { outcome: outcome({ recoveredSeconds: 95, endsEarly: 3.3 }), output: "/Volumes/Work/Harbour film/Drone/DJI_0093_repaired.mp4" },
   }),
-  file(8, "DJI_0094.MP4", "unread", { camera: "DJI Mini 4 Pro", folder: "Harbour film/Drone", line: "Not read yet: the drive did not answer", seconds: null }),
+  file(8, "DJI_0094.MP4", "unread", { camera: "DJI Mini 4 Pro", folder: "Harbour film/Drone", line: "Not read yet: The drive did not answer", seconds: null }),
   file(9, "DJI_0095.MP4", "ready", { camera: "DJI Mini 4 Pro", folder: "Harbour film/Drone" }),
 ];
 

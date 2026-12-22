@@ -1,0 +1,260 @@
+7 already exists. Choose another output name, or pass --force to replace it.
+7 cannot be the reference clip: it is 7
+7 holds no complete video frame: 7
+7 holds no recording data (7): the data isn't in this file. The card's file table points at empty space. Search the card (or an image of it) for the recording with `footagefix scan` (in the app: "Recover from a memory card"); it only reads the card. If that finds nothing, try PhotoRec (free, https://www.cgsecurity.org) and run footagefix on the .DAT or .MP4 pieces it finds.
+7 is already a complete MP4 (7); it does not need repairing. Rename it to .MP4 or open it directly.
+7 of 7 bytes could not be read (last error at byte 7: 7); stopped, because a result this incomplete would not be useful
+If you are sure one of these clips was recorded on the same camera in the same mode, use it anyway: footagefix fix --reference <clip> --use-anyway. FootageFix still checks every frame against it. Please also report this (Copy details, then a GitHub issue) so FootageFix can learn this mode.
+If you are sure this clip was recorded on the same camera in the same mode, use it anyway: footagefix fix --reference <clip> --use-anyway. FootageFix still checks every frame against the clip, and the score drops if the sound and picture lengths disagree.
+If you expected a longer clip, the rest may still be on the card. Stop using the card and let FootageFix search it ("Recover from a memory card" in the app, `footagefix scan` on the command line). If that finds nothing, try PhotoRec (free, https://www.cgsecurity.org).
+Start the repair again when you are ready.
+The folder 7 7.
+The repair was stopped. No partial file was left behind.
+The video may still be on the card. Stop using the card and do not format it. Let FootageFix search the card for the recording: in the FootageFix app, choose "Recover from a memory card"; on the command line, run `footagefix scan` on the card or an image of it. Both only read the card. If FootageFix finds nothing, a general recovery tool such as PhotoRec (free, https://www.cgsecurity.org) may still help.
+This .DAT file
+This 7 file
+This 7 file can't
+This camera's .DAT can't
+can't be written to
+cannot open
+cannot read
+cannot write to the folder 7: 7
+does not exist
+in 7 files
+in a 7 file
+is on a read-only drive (a locked card or a read-only share)
+no built-in profile fits this .DAT (7).\n7\nPass --reference with a healthy MP4 recorded on the same camera with the same resolution, frame rate and codec.
+no compatible reference clip found in 7.\n7
+several built-in profiles fit this .DAT (7) and the frames alone cannot tell them apart:\n7\nPass --reference with a healthy clip from the same camera and mode.
+the .DAT file
+the 7 file
+the output path is the same file as the input. The input is never modified.
+the recording
+the reference clip 7 cannot be used: 7
+the reference clip 7 does not match this .DAT:\n7\nPick a healthy clip recorded on the same camera with the same resolution, frame rate, codec and audio settings.
+the repaired file needs 7 bytes but 7 has only 7 bytes free
+the repaired file would be 7 bytes, but 7 is on a 7 volume, which cannot hold files larger than 7 bytes
+this .DAT file
+this .DAT's layout is not supported yet: 7. The decoder settings fit; the sample layout could not be followed. Please report it: 7
+this 7 file
+this isn't a Canon camera file: 7
+7 can't play it
+Not checked in 7
+Not checked: 7.7
+Plays in 7
+Won't open in 7 (7)
+32-bit chunk offsets that wrapped past 4 GiB were corrected; the new index uses 64-bit offsets.
+32-bit offsets wrapped around 4 GiB
+7 MB could not be read from the card
+7 complete fragment(s) kept; the last fragment keeps 7 of its 7 samples.
+7 damaged audio packet(s) were left out (a short silence at each).
+7 lost from 7 to 7: 7. The picture holds and the sound is silent there.
+7 lost in 7 place(s): 7. The picture holds and the sound is silent there.
+7 of video from 7 to 7 (7 frames) was damaged and was left out; the picture holds still there while the sound plays on.
+7 was left out (it could not be shortened correctly)
+7 was left out: none of its samples are in the file
+The last 7 (7 frames) listed in the file's index are not in the file: the file was cut short.
+The last 7 (7 frames) of the last fragment are not in the file: the file was cut short.
+The last 7 (7 frames) were damaged and were left out.
+The last 7 (7 frames) were never completely written: the camera stopped in the middle of them.
+The last 7 MB of the file are empty (zeros): the camera reserved the space but recorded nothing there.
+The last 7 bytes hold an incomplete piece of 7 that the camera never finished writing; it was left out (less than one group of samples).
+Whole-file indexes (sidx, mfra) were blanked; they described the uncut file.
+built-in settings were chosen; see builtin_profile
+cannot create 7
+cannot open 7
+cannot read 7
+cannot read the input
+cannot write 7
+complete video frames in Canon's recovery index
+found a 7 at byte 7 (7 bytes)
+frames of the file's index that are inside the file
+frames of the file's index that are inside the file and undamaged
+frames of the fragments that are inside the file
+keeping the complete fragments
+recording at byte 7 saved as 7
+rewriting the index
+salvage is not built yet
+the data there is damaged
+the file was cut inside its first fragment: no complete fragment is left
+the file's index
+the fragments cannot be cut: 7
+the index cannot be rewritten: 7
+the index has no video track
+track 7 (7): 7 sample(s) after the last video frame were left out to keep sound and picture the same length
+7 frames (no count to compare with)7
+7 keyframes, at most 7 s apart7
+7 of 7 audio track(s) within one frame of the video (largest difference 7 s)
+7 of 7 frames (7)7
+7 of about 7 recovered (7 %, expected from 7)7
+7 recovered (no estimate to compare with)
+7: 7 damaged spot(s)7, first: 7
+7: no damage; the last packets at 7 s are missing
+; 7 % of the media data was placed in a track
+; only 7 of them decode
+; the first frame is not a keyframe
+at 7
+before fitting, the sound lasted 7 s and the picture 7 s: the frame rate may be wrong
+broken moov: 7
+cannot open: 7
+cannot read the boxes: 7
+empty moov
+first frame
+gates ensure a video track
+no ftyp box
+no moov box
+not checked (ffmpeg not installed or turned off)
+not checked: this ffmpeg cannot read it (7)
+the moov box is cut off
+the reference clip's data rate (the media data holds about 7)
+the share of the media data placed in a track (7 %)
+track 7 (7) is empty
+track 7 points 7 sample(s) outside the file
+track 7 uses 32-bit offsets (stco) in a file over 4 GiB
+7 MB of data could not be assigned to any track and were left out.
+7 frame(s) before the first keyframe were left out: they need the lost picture before them
+7 frame(s) could not be read and may show artifacts
+7 was not rebuilt
+About 7 from 7 was damaged in the file (7 MB 7) and was left out.
+Apple does not publish the APAC format, so its packets cannot be found without the index.
+Opus packets carry no length, so only constant-bit-rate Opus can be split without the index.
+The 7 audio track could not be rebuilt and was left out; the video and the other tracks were rebuilt.7
+The first 7 (7 frames) could not be shown: the picture they build on was lost with the start of the file.
+The healthy clip has 7 video tracks (one per lens or angle). Only the first was rebuilt; the frames of the others are left out.
+The healthy clip's 7 settings (avcC/hvcC) are missing from its sample entry, so its frames cannot be read (7).
+The recording ends about 7 early: the file stops 7 MB before the end its media data was meant to have, so that part was never saved in this file.
+The recording ends about 7 early: the last 7 MB were never completely written.
+cannot open 7
+cannot read the media data
+checked above
+codec settings from 7 (scanner: 7)
+looking for the codec settings
+no index; estimate only
+no media data
+no video plan
+no video track
+of zeros
+only MP4 and MOV payloads are scanned
+scanning 7 MB for frames with 7
+that hold no readable frame
+the AAC sound is 7 Hz: at that rate it is as long as the picture
+the frame scanner for files without an index is not built yet
+the frame scanner is not built yet
+the frames are 7x7 pixels and the healthy clip's are 7; the rebuilt file uses the frames' size
+the healthy clip has no video track
+the last video frame was only partly written (its end is zeros) and was left out
+the scan found no video frames in the file
+, frame rate not stated: 29.97 fps assumed
+7 parameter sets repeated in the stream (7x77)
+ProRes frames (7x7)
+byte 7
+cannot open 7
+codec settings: 7 (it placed 7 % of the first 7 MB in a track)
+decoding a few frames with up to 7 close candidates
+it has no video track
+it is not a readable MP4 or MOV
+its settings do not read these files (another mode)
+no media data
+settings: 7 video 7 bytes 7 frames  7
+settings: decode 7 errors in 7 s  7
+the broken file cannot be read
+the broken file holds no media data
+the camera wrote a provisional header at byte 7; its codec settings, rotation and date are used
+the frame scanner is missing
+the recording's own provisional header (written by the camera while it recorded)
+the stream's own settings: 7
+trying 7 built-in camera profile(s)
+trying 7 healthy clip(s) found nearby
+7 The data after it looks like 7 frames, so most of the recording is probably still there. Rebuilding it needs a healthy clip from the same camera with the same settings.
+7 audio packet(s)
+7 from 7
+7 has a file header but no recorded data. The data is not in this file.
+7 has no file header: it starts directly with media data.
+7 has no video track (it may be an audio-only file).
+7 holds only zero bytes where the recording should be. The data is not in this file. Search the card it came from (`footagefix fix <card image>`).
+7 is 7, and its start does not decode (7). FootageFix cannot repair these files yet.
+7 is 7, but FFmpeg finds no picture stream it knows in it, only sound or data. FootageFix cannot check or repair its picture.
+7 is 7. Its first and last seconds decode cleanly with FFmpeg's decoders, which VLC also uses. It needs no repair.
+7 is 7. Its start decodes, but its end does not decode cleanly: the file may be cut short. FootageFix cannot repair these files yet.
+7 is a 7. FootageFix cannot check or repair these yet; a player with its own decoders, such as VLC, opens them.
+7 is a 7. FootageFix cannot check these yet. They play without their index (seeking may be slow); try VLC.
+7 is a 7. Nothing is missing from the stream itself; it needs a container to play in most players.
+7 is a RED camera file. FootageFix cannot repair R3D files.
+7 is a memory card or disk image. FootageFix searches it for recordings, including deleted, 0-byte and unfinished ones. It only reads the card.
+7 is a photo, not a video.
+7 is an 7. These streams need no index: a player such as VLC opens them, and a cut-off file plays up to the cut.
+7 is an AVI video. FootageFix cannot check or repair AVI files yet.
+7 is an MXF video. FootageFix cannot check or repair MXF files yet.
+7 is empty (0 bytes). The recording is not in this file. If it came from a memory card, the data may still be on the card: search an image of the card with `footagefix fix <card image>`.
+7 is not a video file FootageFix recognizes.
+7 video at 7 × 7
+7 video frame(s)7
+7 x 7-bit PCM, 48 kHz
+7-bit stereo PCM, 48 kHz
+Apple device (iPhone, iPad or Mac)
+Canon metadata box (uuid)
+Canon recovery index (repi)
+DJI metadata records fill the 7 bytes before the first frame
+Finish the MXF with ARRI Reference Tool CLI: art-cmd copy --input <file>.mxf --output <new>.mxf
+Flash video (FLV)
+It is complete, but it has an unfinished-download name (.7): rename it to end in .7 and every player will open it.
+MPEG program stream
+MPEG transport stream
+Matroska (MKV) video
+Not checked by decoding: 7. That says nothing about the file.
+OBS Studio (screen recording)
+Ogg video
+One track other than video could not be read (7). Players skip it.
+RED camera file (R3D)
+RED file header
+The end of the file is empty (zeros): the camera reserved the space but never wrote it.
+The file ends inside its last box ('7'): data after the media was cut off. Extra data kept there (for some cameras, stabilization or GPS data) may be missing.
+The first 7 MB of 7 are zeros: the file header and index were lost.
+The name ends in .7, which a browser adds to a download that has not finished.
+This 7 ends early: its index lists 7 samples past the end of the file (about 7 of video). The rest can be rebuilt without them.
+This 7 has a complete index, but 7 point to data that is damaged (7). Players freeze, smear or stop there. FootageFix can write a copy that leaves the damaged part out and keeps the sound in sync.
+This 7 has a complete index, but its first frame does not decode here (7).
+This 7 has an index (moov) that cannot be read: 7.
+This 7 is a fragmented recording whose header (moov) is missing. Its fragments are still in the file.
+This 7 is larger than 4 GiB but its index uses 32-bit offsets, so every position past 4 GiB points to the wrong place. It can be fixed by rewriting the index.
+This 7 looks healthy: its index is complete and lists 7 track(s). It does not need repairing.
+This 7 plays to its end. Only the last 7 of 7 is missing (its index lists 7 samples past the end of the file). A repair can tidy the end, but it is optional.
+This 7 was cut off before its index (moov) was written. The video data is still in the file. Rebuilding it needs a healthy clip from the same camera with the same settings (resolution, frame rate, codec).
+This 7 was cut off inside its index (moov), which is at the end of the file. The video data before it is still there.
+This 7 was cut off inside its last fragment. Everything before it should play.
+This Mac has no hardware decoder for 7, and its picture size and frame rate are above what software decoding is trusted to keep up with. QuickTime Player and Final Cut Pro may stutter.
+This is an unfinished Canon recording (7). The camera stopped before it wrote the index that players need. The video is still in the file, and Canon's recovery index lists every frame, so it can be rebuilt.7
+This is an unfinished Canon recording from a body that does not write a recovery index (repi), such as the EOS R or M50 Mark II. FootageFix cannot rebuild these yet. Keep the file unchanged.
+Windows Media video (WMV)
+a Canon recording
+a video (7 format)
+audio fills the 7 bytes before the first frame
+cannot open 7
+cannot read 7
+empty file
+ffmpeg said something not yet understood: 7
+ffmpeg stopped without saying why
+file extension .LRF (DJI low-resolution proxy)
+file extension .MDT (Panasonic interrupted recording)
+file extension .R3D
+file extension .RSV (Sony interrupted recording)
+file extension .braw
+file extension .insv
+in 7 places
+media data without a file header
+memory card or disk image
+no decoder found for:
+raw H.264 video stream (no container)
+raw HEVC video stream (no container)
+recording bytes divided by the data rate of the first 7 groups
+the decode check did not finish
+the first 7 MB are zeros; FootageFix does not recognize the data after them
+this ffmpeg cannot read this file
+this ffmpeg has no decoder for 7
+this ffmpeg has no decoder for this video
+this video
+unfinished Canon recording (.DAT)
+unknown error
+unknown file
+unreadable data
+video frames start at byte 7

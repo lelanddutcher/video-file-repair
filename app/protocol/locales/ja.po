@@ -9,11 +9,71 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "X-Translation-Source: machine\n"
 
+msgid ".{ext} file without its header"
+msgstr "先頭部分のない.{ext}ファイル"
+
+msgid "1 file will start again when you press Resume."
+msgstr "「再開」を押すと、1件をもう一度始めます。"
+
+msgid "1 folder could not be opened (no permission, or the drive did not answer), so its files are not in this job: {names}."
+msgstr "1個のフォルダを開けませんでした（権限がないか、ドライブが応答しません）。その中のファイルは含まれていません: {names}。"
+
+msgid "1 had started; its partial file was deleted."
+msgstr "1件は途中だったため、作りかけのファイルを削除しました。"
+
+msgid "23.98p or 24p"
+msgstr "23.98pまたは24p"
+
+msgid "29.97p or 30p"
+msgstr "29.97pまたは30p"
+
+msgid "59.94p or 60p"
+msgstr "59.94pまたは60p"
+
+msgid "a Canon recording file without its index"
+msgstr "目次のないCanonの録画ファイル"
+
 msgid "A card, a folder or single files. Nothing is changed and nothing leaves this computer."
 msgstr "カード、フォルダ、個別のファイルのどれでも使えます。元のファイルは変更されず、このコンピュータの外に送られることもありません。"
 
+msgid "A clip helps"
+msgstr "クリップがあると改善"
+
+msgid "A clip shot just before or after this one is best."
+msgstr "この録画の直前か直後に撮ったクリップが最適です。"
+
+msgid "A disk error stopped the job"
+msgstr "ディスクのエラーで作業が止まりました"
+
+msgid "a few frames are missing"
+msgstr "一部のコマが欠けています"
+
+msgid "a few frames may show glitches"
+msgstr "一部のコマが乱れることがあります"
+
+msgid "A file is missing. The card or drive may have been removed."
+msgstr "ファイルが見つかりません。カードやドライブが外された可能性があります。"
+
+msgid "A file with that name already exists"
+msgstr "同じ名前のファイルがすでにあります"
+
+msgid "a healthy clip found nearby"
+msgstr "近くにあった正常なクリップ"
+
+msgid "a healthy clip found nearby ({name})"
+msgstr "近くにあった正常なクリップ（{name}）"
+
+msgid "A healthy clip from the same camera, recorded with the same settings, may let FootageFix recover more."
+msgstr "同じカメラ、同じ設定の正常なクリップがあれば、さらに復元できるかもしれません。"
+
+msgid "a little is missing at the end"
+msgstr "終わりが少し欠けています"
+
 msgid "About {app}"
 msgstr "{app}について"
+
+msgid "about {time} of {total}"
+msgstr "{total}のうち約{time}"
 
 msgid "Actual Size"
 msgstr "実際のサイズ"
@@ -36,11 +96,32 @@ msgstr "すべてのファイル、{n}"
 msgid "All in one folder"
 msgstr "1つのフォルダにまとめる"
 
+msgid "also ends {time} early"
+msgstr "さらに終わりが{time}欠けています"
+
+msgid "an earlier, less invasive strategy already recovered everything"
+msgstr "先に試した、より簡単な方法ですべて復元できました"
+
+msgid "an exported copy"
+msgstr "書き出したコピー"
+
+msgid "an exported copy, not a camera original"
+msgstr "カメラの元ファイルではなく、書き出したコピーです"
+
+msgid "An internal error stopped the job."
+msgstr "内部エラーで作業が止まりました。"
+
 msgid "Any camera. Folders are scanned inside out."
 msgstr "どのカメラでも使えます。フォルダは中まですべて調べます。"
 
+msgid "Apple device"
+msgstr "Appleのデバイス"
+
 msgid "As name_repaired.mp4. If that folder is read-only, on a memory card, FAT32 for a file of 4 GB or more, or full, the file goes to the folder below."
 msgstr "「元の名前_repaired.mp4」として保存します。そのフォルダが読み取り専用、メモリーカード上、空き容量不足の場合、またはFAT32で4 GB以上になる場合は、下のフォルダに保存します。"
+
+msgid "Atomos recorders and some cameras"
+msgstr "Atomosのレコーダーや一部のカメラ"
 
 msgid "Audio"
 msgstr "音声"
@@ -48,8 +129,17 @@ msgstr "音声"
 msgid "Back"
 msgstr "戻る"
 
+msgid "Bad index"
+msgstr "目次の破損"
+
+msgid "Blackmagic cameras"
+msgstr "Blackmagicのカメラ"
+
 msgid "Building previews"
 msgstr "プレビューを作成中"
+
+msgid "camcorders"
+msgstr "ビデオカメラ"
 
 msgid "Camera"
 msgstr "カメラ"
@@ -63,6 +153,24 @@ msgstr "キャンセル"
 msgid "Cancel scan"
 msgstr "検索を中止"
 
+msgid "Canon .DAT recording"
+msgstr "Canonの.DAT録画"
+
+msgid "Canon recovery index found; built-in settings need no reference clip"
+msgstr "Canonの復旧用目次を検出。内蔵の設定を使うためクリップは不要です"
+
+msgid "Canon recovery index found; settings from a clip next to the file, else built in"
+msgstr "Canonの復旧用目次を検出。設定は隣のクリップ、なければ内蔵のものから"
+
+msgid "Canon recovery index found; settings from {source}"
+msgstr "Canonの復旧用目次を検出。設定は{source}から"
+
+msgid "Canon's recovery index is used instead"
+msgstr "代わりにCanonの復旧用目次を使います"
+
+msgid "Card image"
+msgstr "カードのイメージ"
+
 msgid "Change…"
 msgstr "変更…"
 
@@ -75,8 +183,35 @@ msgstr "アップデートを確認…"
 msgid "Check for updates…"
 msgstr "アップデートを確認…"
 
+msgid "Check that it is the .DAT file from a Canon camera card."
+msgstr "Canonのカメラのカードにある.DATファイルか確認してください。"
+
+msgid "Check that it is the MP4 file from a Canon camera card."
+msgstr "キヤノンのカメラのカードにあったMP4ファイルかどうか確かめてください。"
+
+msgid "Check that the card or drive is still connected and has free space, then try again."
+msgstr "カードやドライブが接続され、空き容量があることを確認して、もう一度試してください。"
+
+msgid "Check that the file opens in Finder or Explorer. On a Mac, allow FootageFix in System Settings > Privacy & Security > Files and Folders."
+msgstr "Finderまたはエクスプローラーでファイルを開けるか確認してください。Macでは「システム設定 > プライバシーとセキュリティ > ファイルとフォルダ」でFootageFixを許可してください。"
+
+msgid "Check that you picked the right file."
+msgstr "正しいファイルを選んだか確認してください。"
+
 msgid "Checked"
 msgstr "確認済み"
+
+msgid "checked here: it opens"
+msgstr "ここで確認: 開けます"
+
+msgid "checked here: samples across the file decode"
+msgstr "ここで確認: 全体から選んだ部分をデコードできます"
+
+msgid "checked here: the first and last seconds decode"
+msgstr "ここで確認: 最初と最後の数秒をデコードできます"
+
+msgid "checked here: the whole file decodes"
+msgstr "ここで確認: ファイル全体をデコードできます"
 
 msgid "Checked on this computer"
 msgstr "このコンピュータで確認済み"
@@ -84,8 +219,29 @@ msgstr "このコンピュータで確認済み"
 msgid "Checking {name}…"
 msgstr "{name}を確認中…"
 
+msgid "Choose a clip recorded on the same camera with the same resolution, frame rate and sound settings."
+msgstr "同じカメラで、解像度、フレームレート、音声の設定が同じクリップを選んでください。"
+
+msgid "Choose a clip that plays normally, recorded on the same camera with the same settings."
+msgstr "同じカメラ、同じ設定で録画した、普通に再生できるクリップを選んでください。"
+
+msgid "Choose a clip that plays normally, recorded on the same camera."
+msgstr "同じカメラで録画した、普通に再生できるクリップを選んでください。"
+
 msgid "Choose a folder for repaired files"
 msgstr "修復したファイルの保存先フォルダを選択"
+
+msgid "Choose a folder on another drive in Settings."
+msgstr "設定で、別のドライブのフォルダを選んでください。"
+
+msgid "Choose a folder on your computer's drive in Settings."
+msgstr "設定で、コンピュータ本体のフォルダを選んでください。"
+
+msgid "Choose a folder that is not on a memory card"
+msgstr "メモリーカード以外のフォルダを選んでください"
+
+msgid "Choose a folder that is not on the memory card"
+msgstr "メモリーカード以外のフォルダを選んでください"
 
 msgid "Choose a healthy clip from the same camera"
 msgstr "同じカメラの正常なクリップを選択"
@@ -98,6 +254,24 @@ msgstr "同じカメラの正常なクリップを選んで、もう一度修復
 
 msgid "Choose a healthy clip from {camera}"
 msgstr "{camera}の正常なクリップを選択"
+
+msgid "Choose an .MP4 clip that plays, recorded on the same camera with the same settings."
+msgstr "同じカメラ、同じ設定で録画した、再生できる.MP4のクリップを選んでください。"
+
+msgid "Choose another folder in Settings."
+msgstr "設定で別のフォルダを選んでください。"
+
+msgid "Choose another folder to save the repaired video, for example one on your computer's internal drive."
+msgstr "修復した動画の保存先に、コンピュータ本体など別のフォルダを選んでください。"
+
+msgid "Choose another folder to save to. On a Mac, check System Settings > Privacy & Security > Files and Folders."
+msgstr "別の保存先フォルダを選んでください。Macでは「システム設定 > プライバシーとセキュリティ > ファイルとフォルダ」を確認してください。"
+
+msgid "Choose another name for the repaired video."
+msgstr "修復した動画に別の名前を付けてください。"
+
+msgid "Choose another name or folder for the repaired video."
+msgstr "修復した動画に別の名前かフォルダを選んでください。"
 
 msgid "Choose files…"
 msgstr "ファイルを選択…"
@@ -144,6 +318,9 @@ msgstr "詳細を閉じる"
 msgid "Close Window"
 msgstr "ウインドウを閉じる"
 
+msgid "Complete: nothing more can be recovered from this file."
+msgstr "完了: このファイルから復元できるものは、ほかにありません。"
+
 msgid "Copied the details of {name}"
 msgstr "{name}の詳細をコピーしました"
 
@@ -156,6 +333,9 @@ msgstr "詳細をコピー"
 msgid "Copy details"
 msgstr "詳細をコピー"
 
+msgid "Copy the file to your computer's internal drive first (a card recovery tool can help), then repair the copy."
+msgstr "先にファイルをコンピュータ本体へコピーし（カード復旧ツールが役立つことがあります）、そのコピーを修復してください。"
+
 msgid "Could not repair"
 msgstr "修復できませんでした"
 
@@ -167,6 +347,15 @@ msgstr "Ctrl+"
 
 msgid "Cut"
 msgstr "カット"
+
+msgid "Cut off before saving"
+msgstr "保存前に中断"
+
+msgid "Damage mid-file"
+msgstr "途中に破損"
+
+msgid "damage near the end"
+msgstr "終わりの近くに破損があります"
 
 msgid "Dark"
 msgstr "ダーク"
@@ -201,8 +390,17 @@ msgstr "ここにドロップ"
 msgid "Drop the folder"
 msgstr "フォルダをドロップ"
 
+msgid "Drop the video file itself, or drop the folder to repair every video in it."
+msgstr "動画ファイルそのものをドロップするか、フォルダごとドロップして中の動画をすべて修復してください。"
+
+msgid "Drop the video file itself."
+msgstr "動画ファイルそのものをドロップしてください。"
+
 msgid "Drop videos or folders"
 msgstr "動画やフォルダをドロップ"
+
+msgid "DVD and older camcorders"
+msgstr "DVDや古いビデオカメラ"
 
 msgid "Each file shows what came back and marks what could not be read."
 msgstr "ファイルごとに、戻った部分と読み取れなかった部分がわかります。"
@@ -213,14 +411,47 @@ msgstr "動画はそれぞれ、コマを並べたストリップで表示され
 msgid "Edit"
 msgstr "編集"
 
+msgid "Empty file"
+msgstr "空のファイル"
+
+msgid "Ends early"
+msgstr "終わりが欠けている"
+
 msgid "ends early by {time}"
 msgstr "終わりが{time}欠けています"
+
+msgid "ends early · last {time} had no sound saved"
+msgstr "最後の{time}は音声の保存なし"
+
+msgid "ends early · last {time} never saved"
+msgstr "終わりが欠けています · 最後の{time}は未保存"
+
+msgid "ends early · last {time} not in this file"
+msgstr "終わりが欠けています · 最後の{time}はこのファイルになし"
 
 msgid "ends −{time}"
 msgstr "終端 −{time}"
 
+msgid "Even used anyway, this clip does not fit: its timing shows it was recorded at another frame rate or in another recording mode. Choose a clip recorded in the same mode as this .DAT."
+msgstr "それでも使ってみましたが、このクリップは合いません。フレームレートか記録モードが違います。この.DATと同じモードで撮ったクリップを選んでください。"
+
+msgid "every fragment is complete"
+msgstr "すべての断片が完全です"
+
+msgid "every frame is a keyframe"
+msgstr "すべてのコマがキーフレーム"
+
 msgid "Every method that applies is tried. The best result is kept as a new file."
 msgstr "使える方法をすべて試し、最もよい結果を新しいファイルとして保存します。"
+
+msgid "Every repair method FootageFix tried failed. Nothing was saved, and your file was not changed."
+msgstr "試した方法はすべて失敗しました。何も保存しておらず、元のファイルも変更していません。"
+
+msgid "Expected to play in {player}, but {what}."
+msgstr "{player}で再生できる見込みですが、{what}。"
+
+msgid "Expected to play in {player}."
+msgstr "{player}で再生できる見込みです。"
 
 msgid "Expected, from published support lists"
 msgstr "公開されている対応情報による予想"
@@ -234,14 +465,23 @@ msgstr "レポートをJSONで書き出す…"
 msgid "Export selection"
 msgstr "選択項目を書き出す"
 
+msgid "Exported with {app}"
+msgstr "{app}で書き出し"
+
 msgid "Failed"
 msgstr "失敗"
+
+msgid "ffmpeg cannot open the file: {why}"
+msgstr "ffmpegでファイルを開けません: {why}"
 
 msgid "File"
 msgstr "ファイル"
 
 msgid "File details"
 msgstr "ファイルの詳細"
+
+msgid "File not found"
+msgstr "ファイルが見つかりません"
 
 msgid "Files"
 msgstr "ファイル"
@@ -252,8 +492,14 @@ msgstr "フィルタ"
 msgid "Filter by name, folder or camera"
 msgstr "名前、フォルダ、カメラで絞り込む"
 
+msgid "Find every frame and rebuild the file"
+msgstr "すべてのコマを探してファイルを作り直す"
+
 msgid "Find…"
 msgstr "検索…"
+
+msgid "Fix the file's table of contents"
+msgstr "ファイルの目次を直す"
 
 msgid "Flat"
 msgstr "なし"
@@ -273,17 +519,77 @@ msgstr "フォルダ"
 msgid "FootageFix asks GitHub for the list of versions. Nothing about you or your files is sent."
 msgstr "GitHubにバージョンの一覧を問い合わせます。あなたやファイルに関する情報は送信されません。"
 
+msgid "FootageFix can make a copy that skips the damaged part and keeps the sound in sync."
+msgstr "壊れた部分を飛ばし、音声の同期を保ったコピーを作れます。"
+
 msgid "FootageFix can repair it with a healthy clip from the same camera."
 msgstr "同じカメラの正常なクリップがあれば修復できます。"
 
 msgid "FootageFix can repair it."
 msgstr "修復できます。"
 
+msgid "FootageFix can search it for recordings."
+msgstr "この中から録画を探せます。"
+
+msgid "FootageFix can't open this file"
+msgstr "このファイルを開けません"
+
+msgid "FootageFix can't read this recording yet"
+msgstr "この録画はまだ読み取れません"
+
+msgid "FootageFix can't repair this kind of file ({format}) yet."
+msgstr "この種類のファイル（{format}）はまだ修復できません。"
+
 msgid "FootageFix can't repair this kind of file yet."
 msgstr "この種類のファイルはまだ修復できません。"
 
+msgid "FootageFix can't repair {format} files yet."
+msgstr "{format}ファイルはまだ修復できません。"
+
+msgid "FootageFix can't save in that folder"
+msgstr "そのフォルダには保存できません"
+
+msgid "FootageFix cannot save in that folder"
+msgstr "そのフォルダには保存できません"
+
 msgid "FootageFix checked what is in the repaired file: frames that decode, sound in step, keyframes in place."
 msgstr "修復したファイルの中身を確認しました: コマがデコードできること、音声が同期していること、キーフレームが正しい位置にあること。"
+
+msgid "FootageFix checked {n} clip(s) in {folder} and turned each one away."
+msgstr "{folder}のクリップ{n}件を確認しましたが、どれも使えませんでした。"
+
+msgid "FootageFix closed before this job finished."
+msgstr "この作業が終わる前にFootageFixが終了しました。"
+
+msgid "FootageFix could not repair this file"
+msgstr "このファイルは修復できませんでした"
+
+msgid "FootageFix has no built-in settings for this recording ({camera})."
+msgstr "この録画（{camera}）用の内蔵の設定はありません。"
+
+msgid "FootageFix has no way to repair this file yet."
+msgstr "このファイルを修復する方法は、まだありません。"
+
+msgid "FootageFix has not looked inside this file yet, so it says nothing about it."
+msgstr "まだこのファイルの中を見ていないため、状態は不明です。"
+
+msgid "FootageFix is not allowed to read or write here. A locked card or a read-only folder causes this."
+msgstr "ここでの読み書きが許可されていません。ロックされたカードや読み取り専用のフォルダが原因です。"
+
+msgid "FootageFix needs a healthy clip to be sure"
+msgstr "確実に修復するには正常なクリップが必要です"
+
+msgid "FootageFix only repairs the .DAT files that Canon cameras leave when a recording is cut off."
+msgstr "修復できる.DATは、録画が途切れたときにCanonのカメラが残すものだけです。"
+
+msgid "FootageFix only repairs the MP4 files that Canon cameras leave when a recording is cut off."
+msgstr "ここでFootageFixが修復するのは、録画が途切れたときにキヤノンのカメラが残すMP4ファイルだけです。"
+
+msgid "FootageFix turned away {clips} on its frame-rate or recording-mode check, and that check can be wrong. Nothing was saved, and your file was not changed."
+msgstr "{clips}は、フレームレートまたは録画モードの確認で外されましたが、この確認は誤ることがあります。何も保存しておらず、元のファイルも変更していません。"
+
+msgid "FootageFix turned {name} away on its frame rate or recording mode, and that check can be wrong. Use it only if you know it was recorded on the same camera in the same mode. Every frame is still checked against it, and the result says if the sound and picture lengths disagree."
+msgstr "{name}は、フレームレートまたは録画モードの確認で外されましたが、この確認は誤ることがあります。同じカメラの同じモードで録画したとわかっている場合だけ使ってください。すべてのコマは引き続き確認し、音声と映像の長さが違う場合は結果に表示します。"
 
 msgid "FootageFix User Guide"
 msgstr "FootageFixユーザガイド"
@@ -294,11 +600,20 @@ msgstr "30秒以上かかる作業が対象です。"
 msgid "Format"
 msgstr "形式"
 
+msgid "Format not supported"
+msgstr "非対応の形式"
+
 msgid "Found"
 msgstr "検出"
 
 msgid "Found:"
 msgstr "候補:"
+
+msgid "fragmented MP4 video"
+msgstr "分割型MP4動画"
+
+msgid "Frame timing is estimated: no record of each frame's length survived, so every frame was given the same length ({fps} fps)."
+msgstr "コマの間隔は推定です。各コマの長さの記録が残っていないため、すべて同じ長さ（{fps} fps）にしました。"
 
 msgid "Frames after the repair"
 msgstr "修復後にコマを表示"
@@ -306,14 +621,32 @@ msgstr "修復後にコマを表示"
 msgid "Frames and sound of repaired files, made for the rows on screen. The oldest go first when the cache is full."
 msgstr "画面に表示中の行について作成した、修復済みファイルのコマと音声です。いっぱいになると古いものから削除されます。"
 
+msgid "Free up space, or choose another drive to save to."
+msgstr "空き容量を増やすか、別の保存先ドライブを選んでください。"
+
+msgid "Free up space, or choose another folder in Settings."
+msgstr "空き容量を増やすか、設定で別のフォルダを選んでください。"
+
+msgid "full decode"
+msgstr "全体をデコード"
+
 msgid "Fully recovered"
 msgstr "完全に復元"
+
+msgid "Header missing"
+msgstr "先頭部分なし"
 
 msgid "Healthy"
 msgstr "正常"
 
 msgid "Healthy clip"
 msgstr "正常なクリップ"
+
+msgid "Healthy, hard to play"
+msgstr "正常、再生は重い"
+
+msgid "Healthy."
+msgstr "正常です。"
 
 msgid "Help"
 msgstr "ヘルプ"
@@ -333,11 +666,83 @@ msgstr "{app}を隠す"
 msgid "How it works"
 msgstr "使い方"
 
+msgid "If it still fails, make a full copy of the card with a recovery tool (such as ddrescue or PhotoRec), then repair the {file} from that copy."
+msgstr "それでも失敗する場合は、復旧ツール（ddrescueやPhotoRecなど）でカード全体をコピーし、そのコピーの{file}を修復してください。"
+
+msgid "If they were recorded in the same mode as this {file}, this may be a fault in FootageFix, not in your clips."
+msgstr "この{file}と同じモードで録画した場合は、クリップではなくFootageFix側の問題かもしれません。"
+
+msgid "If this was recorded on a Sony pro camcorder (FX6, FX9, F55, PMW), put the card back in the camera and accept \"Restore Media\" when it starts. Do this before you copy anything off: after offload the camera can no longer restore the clip."
+msgstr "Sonyの業務用カムコーダー（FX6、FX9、F55、PMW）で録画した場合は、カードをカメラに戻し、起動時の「Restore Media」を実行してください。必ずコピーの前に行ってください。コピー後はカメラで復元できなくなります。"
+
+msgid "If you are sure these clips match, please report it (Copy details, then a GitHub issue)."
+msgstr "クリップが合うと確信できる場合は、報告してください（詳細をコピーして、GitHubのIssueへ）。"
+
+msgid "If you have a healthy clip from the same camera, recorded with the same settings, choose it and try again. Otherwise, you can offer this file as a sample so a later version can repair it."
+msgstr "同じカメラで同じ設定で録画した正常なクリップがあれば、それを選んでもう一度試してください。ない場合は、このファイルをサンプルとして提供いただくと、今後のバージョンで修復できるかもしれません。"
+
+msgid "If you know the clip was recorded on the same camera in the same mode, press Use this clip anyway. FootageFix still checks every frame against it. Please also report this, so FootageFix can learn this mode."
+msgstr "同じカメラの同じモードで録画したクリップだとわかっている場合は、「このクリップをそのまま使う」を押してください。すべてのコマは引き続き確認します。このモードに対応できるよう、ぜひ報告もお願いします。"
+
+msgid "Incomplete copy"
+msgstr "不完全なコピー"
+
 msgid "Indexing"
 msgstr "ファイルを検索中"
 
 msgid "Inspector"
 msgstr "インスペクタ"
+
+msgid "Insta360 offers a free official tool, Insta360 File Repair. For .insv files it needs a healthy clip from the same camera."
+msgstr "Insta360には無料の公式ツール「Insta360 File Repair」があります。.insvファイルでは、同じカメラの正常なクリップが必要です。"
+
+msgid "it does not fit these files"
+msgstr "これらのファイルに合いません"
+
+msgid "it does not read this kind of file"
+msgstr "この種類のファイルに対応していません"
+
+msgid "It doesn't contain the recovery index that Canon cameras write into a .DAT file while they record."
+msgstr "Canonのカメラが録画中に.DATへ書き込む復旧用の目次がありません。"
+
+msgid "It doesn't contain the recovery index that Canon cameras write into a {file} while they record."
+msgstr "Canonのカメラが録画中に書き込む復旧用の目次がありません（{file}）。"
+
+msgid "it is a FootageFix output, not a camera original"
+msgstr "カメラの元ファイルではなく、FootageFixの出力です"
+
+msgid "it is damaged too"
+msgstr "これも壊れています"
+
+msgid "it is not a video FootageFix can read"
+msgstr "読み取れる動画ではありません"
+
+msgid "it lacks this codec"
+msgstr "このコーデックに対応していません"
+
+msgid "It may be damaged or still copying."
+msgstr "壊れているか、まだコピー中かもしれません。"
+
+msgid "It needs one clip that plays normally, so it can copy the settings from it."
+msgstr "設定をコピーするため、普通に再生できるクリップが1つ必要です。"
+
+msgid "It plays as it is in the players checked. A repair is optional: it rebuilds the index so it ends where the data ends."
+msgstr "確認した再生アプリでは、このまま再生できます。修復は必須ではなく、目次をデータの終わりに合わせるだけです。"
+
+msgid "It plays as it is. Nothing needs repairing; a repair would only end the file's index where its data ends."
+msgstr "このまま再生できます。修復は不要です。修復しても、目次をデータの終わりに合わせるだけです。"
+
+msgid "it refuses the HEVC label {label}"
+msgstr "HEVCの識別「{label}」に対応していません"
+
+msgid "it refuses this file's HEVC label"
+msgstr "このファイルのHEVCの識別に対応していません"
+
+msgid "its index (moov) was never written"
+msgstr "目次（moov）が書き込まれていません"
+
+msgid "its sound is {got}; these files have {want}"
+msgstr "音声が{got}です。これらのファイルは{want}です"
 
 msgid "Job"
 msgstr "作業"
@@ -351,11 +756,26 @@ msgstr "コンピュータをスリープさせない"
 msgid "Keep the Mac awake"
 msgstr "Macをスリープさせない"
 
+msgid "Keep the parts that play"
+msgstr "再生できる部分を残す"
+
+msgid "Keep the {file} unchanged. Please report it so a later version can repair it: {link} (include the details below)."
+msgstr "{file}は変更せずに保管してください。今後のバージョンで修復できるよう、詳細を添えて報告してください: {link}"
+
+msgid "Keep the {file} unchanged. Please share a sample in a GitHub issue ({link}) so a later version of FootageFix can support this camera."
+msgstr "{file}は変更せずに保管してください。今後このカメラに対応できるよう、GitHubのIssue（{link}）でサンプルをご提供ください。"
+
 msgid "Keep up to"
 msgstr "上限"
 
 msgid "Language"
 msgstr "言語"
+
+msgid "Large parts of the {file} can't be read."
+msgstr "{file}の大部分を読み取れません。"
+
+msgid "Last GOP"
+msgstr "終わり"
 
 msgid "Left out"
 msgstr "除外"
@@ -387,14 +807,41 @@ msgstr "損失"
 msgid "Lost {time}"
 msgstr "損失 {time}"
 
+msgid "Make a copy and give the copy a name that ends in .MP4, then open it in any video player. Nothing needs repairing."
+msgstr "コピーを作り、名前の末尾を.MP4にして再生アプリで開いてください。修復は不要です。"
+
+msgid "may not play smoothly"
+msgstr "滑らかに再生できないことがあります"
+
+msgid "media data without an index; settings from a clip in the folder"
+msgstr "目次のないデータ。設定はフォルダ内のクリップから"
+
+msgid "media data without an index; settings from a healthy clip nearby, the file itself or a built-in profile"
+msgstr "目次のないデータ。設定は近くの正常なクリップ、ファイル自体、または内蔵の設定から"
+
+msgid "media data without an index; settings from the file itself or a built-in camera profile"
+msgstr "目次のないデータ。設定はファイル自体または内蔵のカメラ設定から"
+
+msgid "media data without an index; settings from the healthy clip"
+msgstr "目次のないデータ。設定は正常なクリップから"
+
 msgid "Methods tried"
 msgstr "試した方法"
+
+msgid "Middle"
+msgstr "中間"
 
 msgid "Minimize"
 msgstr "しまう"
 
 msgid "More is faster on fast drives. While files are still being read, half as many run."
 msgstr "高速なドライブでは多いほど速くなります。ファイルの読み込み中は半分の数で実行します。"
+
+msgid "More than one set of built-in settings fits this recording ({camera}), and the video alone can't tell which one is right."
+msgstr "この録画（{camera}）に合う内蔵の設定が複数あり、映像だけではどれが正しいか判断できません。"
+
+msgid "MP4 video"
+msgstr "MP4動画"
 
 msgid "Name"
 msgstr "名前"
@@ -407,6 +854,15 @@ msgstr "正常なクリップが必要"
 
 msgid "Needs clip"
 msgstr "要クリップ"
+
+msgid "Needs repair."
+msgstr "修復が必要です。"
+
+msgid "needs the name to end in .{ext}"
+msgstr "名前の末尾を.{ext}にする必要があります"
+
+msgid "needs the {name}"
+msgstr "{name}が必要です"
 
 msgid "Never saved"
 msgstr "未保存"
@@ -429,17 +885,101 @@ msgstr "元のファイルと同じ場所"
 msgid "Next to originals"
 msgstr "元のファイルと同じ場所"
 
+msgid "no audio track"
+msgstr "音声トラックなし"
+
+msgid "No built-in settings fit this recording"
+msgstr "この録画に合う内蔵の設定がありません"
+
+msgid "no Canon recovery index (repi) in the file"
+msgstr "Canonの復旧用目次（repi）がありません"
+
+msgid "no decoder for {codec}"
+msgstr "{codec}のデコーダがありません"
+
+msgid "no FFmpeg was found"
+msgstr "FFmpegが見つかりません"
+
 msgid "No files match"
 msgstr "一致するファイルがありません"
 
 msgid "NO FRAME"
 msgstr "コマなし"
 
+msgid "no index"
+msgstr "目次なし"
+
+msgid "No information about {player}."
+msgstr "{player}の情報はありません。"
+
+msgid "No matching clip found"
+msgstr "合うクリップが見つかりません"
+
+msgid "No permission"
+msgstr "権限がありません"
+
+msgid "no picture"
+msgstr "映像が出ません"
+
+msgid "No player can open it: {why}."
+msgstr "どの再生アプリでも開けません: {why}。"
+
+msgid "no player check could run on this computer"
+msgstr "このコンピュータでは再生の確認ができませんでした"
+
 msgid "No Recent Folders"
 msgstr "最近使ったフォルダはありません"
 
+msgid "No recording data"
+msgstr "録画データなし"
+
+msgid "No repair method fits this file yet. Nothing was saved, and your file was not changed."
+msgstr "このファイルに合う方法はまだありません。何も保存しておらず、元のファイルも変更していません。"
+
+msgid "no sound"
+msgstr "音が出ません"
+
+msgid "No video was saved in this {file}"
+msgstr "この{file}には動画が保存されていません"
+
+msgid "None of your clips passed FootageFix's check"
+msgstr "確認に合格したクリップはありませんでした"
+
 msgid "none of {n} clips nearby fits · drop one here"
 msgstr "近くの{n}件のクリップはどれも合いません · ここにドロップ"
+
+msgid "not a card or disk image"
+msgstr "カードやディスクのイメージではありません"
+
+msgid "Not a video"
+msgstr "動画ではない"
+
+msgid "not an MP4 or MOV file"
+msgstr "MP4またはMOVではありません"
+
+msgid "not built yet (a later version keeps only the parts that decode)"
+msgstr "まだ使えません（今後のバージョンで対応予定）"
+
+msgid "Not checked in {player}."
+msgstr "{player}では未確認です。"
+
+msgid "Not checked in {player}: {why}."
+msgstr "{player}では未確認です: {why}。"
+
+msgid "Not checked."
+msgstr "未確認です。"
+
+msgid "Not checked: {why}."
+msgstr "未確認: {why}。"
+
+msgid "Not confirmed by a player."
+msgstr "再生アプリでは確認していません。"
+
+msgid "Not enough free space"
+msgstr "空き容量が足りません"
+
+msgid "Not expected to play in {player}: {why}."
+msgstr "{player}では再生できない見込みです: {why}。"
 
 msgid "Not in this file"
 msgstr "このファイルになし"
@@ -449,6 +989,9 @@ msgstr "このファイルになし"
 
 msgid "Not read"
 msgstr "未読込"
+
+msgid "Not read yet: {why}"
+msgstr "まだ読み込めていません: {why}"
 
 msgid "Not used: {why}"
 msgstr "使用しません: {why}"
@@ -462,8 +1005,23 @@ msgstr "欠けた部分なし"
 msgid "Nothing needed repairing."
 msgstr "修復が必要なものはありませんでした。"
 
+msgid "Nothing needs repairing."
+msgstr "修復は不要です。"
+
+msgid "Nothing needs repairing. No player was checked."
+msgstr "修復は不要です。再生アプリでの確認はしていません。"
+
+msgid "Nothing needs repairing. Players lists which players open it and which lack what it needs."
+msgstr "修復は不要です。「再生アプリ」に、開けるものと対応していないものが表示されます。"
+
+msgid "Nothing needs repairing. Try another player, such as VLC."
+msgstr "修復は不要です。VLCなど別の再生アプリを試してください。"
+
 msgid "Nothing to repair again in the selection"
 msgstr "選択項目に、もう一度修復するものはありません"
+
+msgid "Nothing to repair: the file is healthy"
+msgstr "修復は不要です: 正常なファイルです"
 
 msgid "Nothing uploaded"
 msgstr "アップロードなし"
@@ -477,6 +1035,27 @@ msgstr "長い作業が終わったら通知する"
 msgid "Now: {used}"
 msgstr "現在: {used}"
 
+msgid "older cameras"
+msgstr "古いカメラ"
+
+msgid "older web downloads"
+msgstr "古いウェブ動画"
+
+msgid "One sound track could not be recovered."
+msgstr "音声トラックを1つ復元できませんでした。"
+
+msgid "one track left out"
+msgstr "トラックを1つ除外"
+
+msgid "Only its name ends in .DAT."
+msgstr "名前の末尾が.DATになっているだけです。"
+
+msgid "Only the first camera angle was recovered; the file had more than one."
+msgstr "最初のカメラアングルだけを復元しました。ファイルには複数ありました。"
+
+msgid "only the last {time} of {what} is missing"
+msgstr "{what}の最後の{time}だけが欠けています"
+
 msgid "Open"
 msgstr "開く"
 
@@ -486,11 +1065,20 @@ msgstr "先にフォルダを開いてください。ガイドはその中のフ
 msgid "Open Folder…"
 msgstr "フォルダを開く…"
 
+msgid "Open it in software that decodes it in hardware, or make an editable copy (for example ProRes)."
+msgstr "ハードウェアでデコードできるソフトで開くか、編集用のコピー（ProResなど）を作ってください。"
+
 msgid "Open Recent"
 msgstr "最近使った項目を開く"
 
+msgid "open-source apps"
+msgstr "オープンソースのアプリ"
+
 msgid "or drop one here"
 msgstr "またはここにドロップ"
+
+msgid "Or repair without a clip: FootageFix then uses its built-in settings."
+msgstr "クリップなしで修復することもできます。その場合は内蔵の設定を使います。"
 
 msgid "Original"
 msgstr "元のファイル"
@@ -507,11 +1095,32 @@ msgstr "出力"
 msgid "Overview"
 msgstr "概要"
 
+msgid "Panasonic GH6, GH7, S5II and S5IIX can repair MOV and Apple ProRes recordings in the camera (Playback, Edit Image, Video Repair). It does not work for MP4 recordings. Use the same camera, with free space on the card."
+msgstr "PanasonicのGH6、GH7、S5II、S5IIXでは、MOVとApple ProResの録画をカメラ内で修復できます（再生 > 画像編集 > 動画修復）。MP4には使えません。同じカメラを使い、カードに空き容量が必要です。"
+
+msgid "part of the data is damaged"
+msgstr "データの一部が壊れています"
+
+msgid "Part of the file could not be read from the card or disk."
+msgstr "ファイルの一部をカードまたはディスクから読み取れませんでした。"
+
+msgid "part of the recording's data is damaged"
+msgstr "録画データの一部が壊れています"
+
+msgid "Part of this recording is damaged: some of its video was overwritten, often by a card or copy error."
+msgstr "録画の一部が壊れています。カードやコピーのエラーで、映像の一部が上書きされたとみられます。"
+
 msgid "Partly"
 msgstr "一部"
 
 msgid "Partly recovered"
 msgstr "一部を復元"
+
+msgid "Partly recovered ({why})"
+msgstr "一部を復元（{why}）"
+
+msgid "Passed the checks of the repaired file"
+msgstr "修復したファイルの確認に合格"
 
 msgid "Paste"
 msgstr "ペースト"
@@ -522,11 +1131,32 @@ msgstr "一時停止"
 msgid "paused"
 msgstr "一時停止中"
 
+msgid "Phones and screen recorders vary frame length; if this one did, the sound can drift from the picture."
+msgstr "スマートフォンや画面録画ではコマの長さが変わります。その場合、音声が映像からずれることがあります。"
+
 msgid "Planned methods"
 msgstr "予定している方法"
 
 msgid "Players"
 msgstr "再生アプリ"
+
+msgid "Plays in {player} ({how})."
+msgstr "{player}で再生できます（{how}）。"
+
+msgid "Plays in {player}, but {what} (checked here)."
+msgstr "{player}で再生できますが、{what}（ここで確認）。"
+
+msgid "Plays in {player}."
+msgstr "{player}で再生できます。"
+
+msgid "Plays, minor fault"
+msgstr "再生可、軽い不具合"
+
+msgid "Plays."
+msgstr "再生できます。"
+
+msgid "Please use Copy details and report this as a bug."
+msgstr "「詳細をコピー」を使って、不具合として報告してください。"
 
 msgid "Preview"
 msgstr "プレビュー"
@@ -546,11 +1176,47 @@ msgstr "修復済みと正常なファイルのコマと音声（画面に表示
 msgid "Previews"
 msgstr "プレビュー"
 
+msgid "Probably broken: {why}."
+msgstr "壊れているようです: {why}。"
+
+msgid "Put the card back in the drone and switch it off and on: many DJI drones restore an interrupted file at start-up. The last 2 to 3 seconds are usually lost. The .LRF file next to it is a low-resolution copy."
+msgstr "カードをドローンに戻し、電源を入れ直してください。多くのDJIドローンは、起動時に途切れたファイルを復元します。通常、最後の2〜3秒は失われます。隣にある.LRFは低解像度のコピーです。"
+
+msgid "Put the card back in the GoPro and turn it on. If it shows the SOS or repair icon, press any button and the camera repairs the file."
+msgstr "カードをGoProに戻して電源を入れてください。SOSまたは修復のアイコンが出たら、どれかのボタンを押すとカメラがファイルを修復します。"
+
+msgid "Put the drive back in the Atomos recorder: on restart or playback it offers to recover the file (all but the last few seconds)."
+msgstr "ドライブをAtomosのレコーダーに戻してください。再起動または再生時に、ファイルの復元（最後の数秒を除く）が提案されます。"
+
+msgid "QuickTime (MOV) video"
+msgstr "QuickTime (MOV) 動画"
+
 msgid "Quit {app}"
 msgstr "{app}を終了"
 
+msgid "Read again"
+msgstr "もう一度読み込む"
+
+msgid "Read the file again, once its drive is connected and awake."
+msgstr "ドライブが接続され動作していることを確認してから、もう一度読み込みます。"
+
 msgid "Reading"
 msgstr "読込中"
+
+msgid "Reading stopped because the drive did not answer in time. Network drives and USB drives that go to sleep do this."
+msgstr "ドライブが時間内に応答しなかったため、読み込みが止まりました。スリープ中のネットワークドライブやUSBドライブで起こります。"
+
+msgid "Reading the file"
+msgstr "ファイルを読み込み中"
+
+msgid "Reading the file with the clip"
+msgstr "クリップを使ってファイルを読み込み中"
+
+msgid "reads these files"
+msgstr "これらのファイルを読み取れます"
+
+msgid "reads these files (an exported copy)"
+msgstr "これらのファイルを読み取れます（書き出したコピー）"
 
 msgid "Ready"
 msgstr "準備完了"
@@ -558,17 +1224,47 @@ msgstr "準備完了"
 msgid "Ready to repair"
 msgstr "修復できます"
 
+msgid "Rebuild from Canon's backup index"
+msgstr "Canonの予備の目次から作り直す"
+
+msgid "Rebuild with built-in Canon camera settings"
+msgstr "内蔵のCanonの設定で作り直す"
+
+msgid "Reconnect the card and try again."
+msgstr "カードをつなぎ直して、もう一度試してください。"
+
+msgid "Reconnect the card or drive, then add the file again."
+msgstr "カードまたはドライブをつなぎ直してから、ファイルをもう一度追加してください。"
+
+msgid "recorded with {camera}"
+msgstr "{camera}で録画"
+
 msgid "Recovered"
 msgstr "復元済み"
 
+msgid "Recovered (ends {time} early: had no sound saved)"
+msgstr "復元済み（終わりの{time}は音声の保存なし）"
+
+msgid "Recovered (ends {time} early: never saved)"
+msgstr "復元済み（終わりの{time}は未保存）"
+
+msgid "Recovered (ends {time} early: not in this file)"
+msgstr "復元済み（終わりの{time}はこのファイルになし）"
+
 msgid "Recovered {time}"
 msgstr "復元 {time}"
+
+msgid "RED cameras"
+msgstr "REDのカメラ"
 
 msgid "Redo"
 msgstr "やり直す"
 
 msgid "Rejected"
 msgstr "不採用"
+
+msgid "Rejected: {why}"
+msgstr "不採用: {why}"
 
 msgid "Repair"
 msgstr "修復"
@@ -642,6 +1338,15 @@ msgstr "行を広く"
 msgid "Same as the computer"
 msgstr "コンピュータと同じ"
 
+msgid "Same camera"
+msgstr "同じカメラ"
+
+msgid "Same camera and mode ({mode})"
+msgstr "同じカメラと同じモード（{mode}）"
+
+msgid "sampled decode"
+msgstr "一部をデコード"
+
 msgid "Save a report of every file (CSV)"
 msgstr "すべてのファイルのレポートを保存 (CSV)"
 
@@ -660,8 +1365,23 @@ msgstr "レポートを保存"
 msgid "Save to"
 msgstr "保存先"
 
+msgid "Save to another drive (your computer's internal drive, or one formatted as exFAT, APFS or NTFS)."
+msgstr "別のドライブ（コンピュータ本体か、exFAT、APFS、NTFSのドライブ）に保存してください。"
+
+msgid "Saved in {folder} because {why}."
+msgstr "{why}ため、{folder}に保存しました。"
+
+msgid "screen recorders and other apps"
+msgstr "画面録画アプリなど"
+
+msgid "Search the card image for recordings"
+msgstr "カードのイメージから録画を探す"
+
 msgid "See what was lost"
 msgstr "失われた部分を確認"
+
+msgid "seeking may show a broken picture"
+msgstr "移動すると映像が乱れることがあります"
 
 msgid "Select a file first."
 msgstr "先にファイルを選択してください。"
@@ -726,8 +1446,32 @@ msgstr "スキップ"
 msgid "Skipped"
 msgstr "省略"
 
+msgid "skipping through it may stutter"
+msgstr "飛ばして見ると引っかかることがあります"
+
+msgid "some data could not be placed"
+msgstr "一部のデータを配置できませんでした"
+
+msgid "some drones and apps"
+msgstr "一部のドローンやアプリ"
+
+msgid "Something went wrong inside FootageFix"
+msgstr "FootageFix内部で問題が起きました"
+
+msgid "Sony, Canon and broadcast cameras"
+msgstr "Sony、Canon、放送用のカメラ"
+
+msgid "sound lost at the start"
+msgstr "冒頭の音声が欠けています"
+
 msgid "Spanish, German and Japanese are machine translations. Corrections are welcome on GitHub."
 msgstr "スペイン語、ドイツ語、日本語は機械翻訳です。GitHubでの修正を歓迎します。"
+
+msgid "Spatial audio could not be recovered. The video and the normal sound were."
+msgstr "空間オーディオは復元できませんでした。映像と通常の音声は復元しました。"
+
+msgid "spatial audio left out"
+msgstr "空間オーディオを除外"
 
 msgid "Start a new, empty job"
 msgstr "新しい空の作業を始めます"
@@ -740,6 +1484,15 @@ msgstr "停止"
 
 msgid "Stop reading; files not read yet leave the job"
 msgstr "読み込みを止めます。未読込のファイルは作業から外れます"
+
+msgid "Stopped"
+msgstr "停止しました"
+
+msgid "Stopped. Ready to repair"
+msgstr "停止しました。修復できます"
+
+msgid "stops before the end"
+msgstr "終わりの前で止まります"
 
 msgid "Strategies"
 msgstr "方法"
@@ -756,11 +1509,137 @@ msgstr "候補のクリップ"
 msgid "That clip does not fit: {why}"
 msgstr "そのクリップは合いません: {why}"
 
+msgid "That drive cannot hold the repaired video"
+msgstr "そのドライブには修復した動画を保存できません"
+
+msgid "That file can't be the healthy clip"
+msgstr "そのファイルは正常なクリップとして使えません"
+
 msgid "That folder or file is no longer there."
 msgstr "そのフォルダまたはファイルは見つかりません。"
 
+msgid "That would overwrite the original"
+msgstr "元のファイルを上書きしてしまいます"
+
+msgid "the built-in profile for {camera}"
+msgstr "{camera}用の内蔵の設定"
+
+msgid "The camera created the file, but the video was never saved into it, so there is nothing to rebuild here."
+msgstr "カメラがファイルを作りましたが、動画は保存されませんでした。ここから作り直せるものはありません。"
+
+msgid "The card or disk reported a read error"
+msgstr "カードまたはディスクで読み取りエラーが起きました"
+
+msgid "The card or drive may have been removed, or it is failing."
+msgstr "カードやドライブが外されたか、故障しかけている可能性があります。"
+
+msgid "the check cannot read this file"
+msgstr "このファイルを読み取れませんでした"
+
+msgid "the check could not tell"
+msgstr "判断できませんでした"
+
+msgid "the check took too long"
+msgstr "確認に時間がかかりすぎました"
+
+msgid "The clip doesn't match this {file}"
+msgstr "クリップがこの{file}と合いません"
+
+msgid "The codec settings are not in the file and no built-in profile or nearby clip fits it. A healthy clip recorded with the same camera and settings is needed."
+msgstr "コーデックの設定がファイルになく、内蔵の設定にも近くのクリップにも合うものがありません。同じカメラ、同じ設定で録画した正常なクリップが必要です。"
+
+msgid "the codec settings are not in the file; a healthy clip from the same camera with the same settings is needed"
+msgstr "コーデックの設定がファイルにありません。同じカメラ、同じ設定の正常なクリップが必要です"
+
+msgid "the data is damaged"
+msgstr "データが壊れています"
+
+msgid "The disk is full"
+msgstr "ディスクがいっぱいです"
+
+msgid "The drive did not answer"
+msgstr "ドライブが応答しませんでした"
+
+msgid "The drive ran out of space while writing. The partial file was removed."
+msgstr "書き込み中に空き容量がなくなりました。作りかけのファイルは削除しました。"
+
+msgid "The drive refused to make the file any larger. Drives formatted as FAT32 can't store files of 4 GB or more."
+msgstr "ドライブがこれ以上大きなファイルを受け付けません。FAT32のドライブには4 GB以上のファイルを保存できません。"
+
+msgid "the file already has an index"
+msgstr "ファイルにはすでに目次があります"
+
+msgid "the file does not open: {why}"
+msgstr "ファイルを開けません: {why}"
+
+msgid "The file ended early"
+msgstr "ファイルが途中で終わっています"
+
+msgid "the file ends before the data its index lists"
+msgstr "目次にあるデータより前でファイルが終わっています"
+
+msgid "the file has an index"
+msgstr "ファイルに目次があります"
+
+msgid "the file has no readable index to rewrite"
+msgstr "書き直せる目次がファイルにありません"
+
+msgid "the file holds no media data"
+msgstr "ファイルに映像や音声のデータがありません"
+
+msgid "the file is not there"
+msgstr "ファイルが見つかりません"
+
+msgid "The file is shorter than expected. It may still be copying."
+msgstr "ファイルが予想より短くなっています。まだコピー中かもしれません。"
+
+msgid "The file itself is fine (checked here)."
+msgstr "ファイル自体は問題ありません（ここで確認）。"
+
+msgid "the file was cut inside its last fragment; the complete fragments are kept"
+msgstr "最後の断片の途中で切れています。完全な断片を残します"
+
+msgid "the file's own index"
+msgstr "ファイル自体の目次"
+
 msgid "The filters hide every file in this job."
 msgstr "フィルタにより、この作業のファイルがすべて隠れています。"
+
+msgid "The folder {folder} can't be written to."
+msgstr "フォルダ{folder}に書き込めません。"
+
+msgid "The folder {folder} does not exist."
+msgstr "フォルダ{folder}がありません。"
+
+msgid "The folder {folder} is on a read-only drive (a locked card or a read-only share)."
+msgstr "フォルダ{folder}は読み取り専用のドライブにあります（ロックされたカードや共有フォルダ）。"
+
+msgid "the healthy clip"
+msgstr "正常なクリップ"
+
+msgid "The healthy clip can't be read"
+msgstr "正常なクリップを読み取れません"
+
+msgid "The healthy clip varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
+msgstr "正常なクリップはコマの長さが変わるため、この録画も同様とみられます。音声と映像が合っているか確認してください。"
+
+msgid "the index is complete and points inside the file"
+msgstr "目次は完全で、正しい場所を指しています"
+
+msgid "the index is cut at the end; its readable tracks and tables are used"
+msgstr "目次の終わりが欠けています。読み取れる部分を使います"
+
+msgid "the index is damaged"
+msgstr "目次が壊れています"
+
+msgid "the index lists {n} sample(s) past the end of the file"
+msgstr "目次がファイルの終わりより後の{n}個のデータを指しています"
+
+msgid "the index points to {n} damaged sample(s); they can be left out"
+msgstr "目次が壊れた{n}個のデータを指しています。省略できます"
+
+msgid "the input is a card or disk image"
+msgstr "カードまたはディスクのイメージです"
 
 msgid "The label says Partly because recorded data inside the file is lost."
 msgstr "ファイル内の記録データが失われているため、「一部」と表示しています。"
@@ -768,14 +1647,191 @@ msgstr "ファイル内の記録データが失われているため、「一部
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "リストでは同じファイルを表で表示します。どの列でも並べ替えられます。⌘1と⌘2（WindowsではCtrl）で切り替えます。"
 
+msgid "The operating system reported an error while reading or writing."
+msgstr "読み書き中にシステムがエラーを報告しました。"
+
+msgid "The Opus sound track could not be recovered."
+msgstr "Opusの音声トラックは復元できませんでした。"
+
+msgid "the original is on a memory card"
+msgstr "元のファイルがメモリーカード上にある"
+
+msgid "the original's drive cannot hold files of 4 GB or more"
+msgstr "元のドライブに4 GB以上のファイルを保存できない"
+
+msgid "the original's drive does not have enough free space"
+msgstr "元のドライブの空き容量が足りない"
+
+msgid "the original's folder is read-only"
+msgstr "元のフォルダが読み取り専用の"
+
+msgid "The part of this file that tells players where the video is has been damaged."
+msgstr "動画の場所を再生アプリに伝える部分が壊れています。"
+
+msgid "The recording is not in this file, so there is nothing to rebuild."
+msgstr "このファイルには録画が入っていないため、作り直せません。"
+
+msgid "The recording may still be on the memory card. Stop using the card and don't format it; FootageFix can search it."
+msgstr "録画はまだメモリーカードに残っているかもしれません。カードの使用をやめ、初期化しないでください。FootageFixで探せます。"
+
+msgid "The repair also found damaged data inside the file: {time} of sound could not be read ({places}) and was left out."
+msgstr "修復中に、ファイル内の壊れたデータも見つかりました。音声{time}（{places}）は読み取れず、除外しました。"
+
+msgid "The repair also found damaged data inside the file: {time} of sound could not be read and was left out."
+msgstr "修復中に、ファイル内の壊れたデータも見つかりました。音声{time}は読み取れず、除外しました。"
+
+msgid "The repair also found damaged data inside the file: {time} of video could not be read ({places}) and was left out."
+msgstr "修復中に、ファイル内の壊れたデータも見つかりました。映像{time}（{places}）は読み取れず、除外しました。"
+
+msgid "The repair also found damaged data inside the file: {time} of video could not be read and was left out."
+msgstr "修復中に、ファイル内の壊れたデータも見つかりました。映像{time}は読み取れず、除外しました。"
+
+msgid "The repaired video is about {size}, but {folder} is on a {format} drive, which cannot hold files of 4 GB or more."
+msgstr "修復した動画は約{size}ですが、{folder}は{format}のドライブにあり、4 GB以上のファイルを保存できません。"
+
+msgid "The repaired video needs about {size} but {folder} has only {free} free."
+msgstr "修復した動画には約{size}必要ですが、{folder}の空きは{free}しかありません。"
+
+msgid "The repaired video will be {size}, but the drive with {folder} uses {format}, which can't store files larger than {limit}."
+msgstr "修復した動画は{size}になりますが、{folder}のドライブ（{format}）には{limit}を超えるファイルを保存できません。"
+
+msgid "The save drive can't hold a file this big"
+msgstr "保存先のドライブには、この大きさのファイルを保存できません"
+
+msgid "The save location is the {file} itself. The original is never changed."
+msgstr "保存先が元の{file}そのものです。元のファイルは決して変更しません。"
+
+msgid "The scan found no video frames in the file."
+msgstr "ファイルの中に動画のコマが見つかりませんでした。"
+
+msgid "The settings fit this {file}, but the camera arranged the video inside it in a way FootageFix does not understand yet."
+msgstr "設定はこの{file}に合いますが、カメラの記録の並べ方にまだ対応していません。"
+
+msgid "the sound and the picture end at different times"
+msgstr "音声と映像の終わりがずれています"
+
+msgid "the start of the file is missing"
+msgstr "ファイルの先頭がありません"
+
+msgid "The start of this file is missing or blank, so players can't open it."
+msgstr "ファイルの先頭が欠けているか空白のため、再生アプリで開けません。"
+
+msgid "The structure is complete."
+msgstr "構造は完全です。"
+
+msgid "the structure is damaged"
+msgstr "構造が壊れています"
+
+msgid "The system did not let FootageFix read it."
+msgstr "システムにより読み取りが許可されませんでした。"
+
+msgid "The video checker (ffmpeg) is missing, so repaired files are not checked and no preview frames are made. Repairs still work. Reinstall FootageFix to fix this."
+msgstr "動画の確認プログラム（ffmpeg）が見つからないため、修復したファイルの確認とプレビューができません。修復はできます。FootageFixを再インストールしてください。"
+
+msgid "The video data is still there. FootageFix can rebuild a file that plays."
+msgstr "動画のデータは残っています。再生できるファイルを作り直せます。"
+
+msgid "The video data is still there. FootageFix needs one more thing to rebuild it."
+msgstr "動画のデータは残っています。作り直すには、もう1つ必要なものがあります。"
+
+msgid "The video is {codec}. Rebuilding a file without an index works for H.264, HEVC, Apple ProRes and AV1 video so far; {other} frames cannot be found yet."
+msgstr "映像は{codec}です。目次なしで作り直せるのは、今のところH.264、HEVC、Apple ProRes、AV1だけです。{other}のコマはまだ探せません。"
+
+msgid "The video may still be on the card. Stop using the card and do not format it."
+msgstr "動画はまだカードに残っているかもしれません。カードの使用をやめ、初期化しないでください。"
+
 msgid "the {n} clip nearby does not fit · drop one here"
 msgstr "近くの{n}件のクリップは合いません · ここにドロップ"
 
 msgid "Theme"
 msgstr "テーマ"
 
+msgid "There are no .MP4 clips in {folder}."
+msgstr "{folder}に.MP4のクリップがありません。"
+
+msgid "there is no video track"
+msgstr "映像トラックがありません"
+
+msgid "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card."
+msgstr "このファイルには修復できるものがありません。メモリーカードから取り出したものなら、録画はまだカードに残っているかもしれません。"
+
+msgid "This camera's .DAT can't be repaired yet"
+msgstr "このカメラの.DATはまだ修復できません"
+
+msgid "This file already plays"
+msgstr "このファイルはすでに再生できます"
+
+msgid "This file can't be repaired"
+msgstr "このファイルは修復できません"
+
+msgid "This file has a header but none of the recording's data."
+msgstr "このファイルには先頭部分だけがあり、録画データがありません。"
+
+msgid "This file holds only zeros: the recording was never written into it."
+msgstr "このファイルの中身はゼロだけです。録画は書き込まれていません。"
+
+msgid "This file is empty: it has no recorded data at all."
+msgstr "このファイルは空です。録画データがまったくありません。"
+
+msgid "This file is incomplete: it stops before the end of the recording, often because a copy or download stopped early."
+msgstr "このファイルは不完全です。録画の終わりまで入っていません。コピーやダウンロードが途中で止まった場合によく起こります。"
+
+msgid "This file is not a recording from a Canon camera: {what}"
+msgstr "このファイルはCanonのカメラの録画ではありません: {what}"
+
+msgid "This file is not broken, but this computer has no hardware decoder for its video at this picture size and frame rate, so it may stutter here."
+msgstr "ファイルは壊れていませんが、このコンピュータにはこの画面サイズとフレームレートに対応したハードウェアデコーダがないため、滑らかに再生できないことがあります。"
+
+msgid "This file looks healthy, but this computer may struggle to play it."
+msgstr "ファイルは正常に見えますが、このコンピュータでは滑らかに再生できないことがあります。"
+
+msgid "This file lost the part that says how the video was recorded. A short healthy clip from the same camera, recorded with the same settings, lets FootageFix fill it in."
+msgstr "このファイルでは、録画方法を示す部分が失われています。同じカメラ、同じ設定で録画した短い正常なクリップがあれば補えます。"
+
+msgid "This file's structure is complete."
+msgstr "このファイルの構造は完全です。"
+
+msgid "This iPhone recording has spatial audio. Spatial audio can't be rebuilt; the video and the normal sound can."
+msgstr "このiPhoneの録画には空間オーディオがあります。空間オーディオは作り直せませんが、映像と通常の音声は作り直せます。"
+
+msgid "This is a copy of a whole memory card or disk, not a single video."
+msgstr "これは1本の動画ではなく、メモリーカードまたはディスク全体のコピーです。"
+
+msgid "This is a folder"
+msgstr "これはフォルダです"
+
+msgid "This is a gap in FootageFix, not a problem with your clip: choosing another clip will not help."
+msgstr "これはFootageFix側の未対応で、クリップの問題ではありません。別のクリップを選んでも解決しません。"
+
+msgid "This is a {format} file, a format used by {who}."
+msgstr "これは{format}ファイルです（{who}で使われる形式）。"
+
+msgid "This is an {format} file, a format used by {who}."
+msgstr "これは{format}ファイルです（{who}で使われる形式）。"
+
+msgid "This is not a video file (it is a picture)."
+msgstr "これは動画ファイルではありません（写真です）。"
+
+msgid "This is not a video file."
+msgstr "これは動画ファイルではありません。"
+
+msgid "This isn't a Canon camera .DAT"
+msgstr "Canonのカメラの.DATではありません"
+
+msgid "This recording was cut off before the camera finished saving it."
+msgstr "この録画は、カメラが保存を終える前に途切れました。"
+
+msgid "This recording was cut off before the camera or app finished saving it."
+msgstr "この録画は、カメラまたはアプリが保存を終える前に途切れました。"
+
 msgid "This starts every file that is ready. Repaired copies are new files. Your originals are never changed."
 msgstr "準備ができたファイルをすべて修復します。修復したものは新しいファイルになり、元のファイルは決して変更されません。"
+
+msgid "This {file} can't be repaired yet"
+msgstr "この{file}はまだ修復できません"
+
+msgid "This {file} is empty"
+msgstr "この{file}は空です"
 
 msgid "Time that was never saved is not counted as damage."
 msgstr "保存されなかった時間は、破損には数えません。"
@@ -785,6 +1841,9 @@ msgstr "同じ尺度"
 
 msgid "Toggle Full Screen"
 msgstr "フルスクリーンの切り替え"
+
+msgid "Too much of the card can't be read"
+msgstr "カードに読み取れない部分が多すぎます"
 
 msgid "Tracks"
 msgstr "トラック"
@@ -798,6 +1857,18 @@ msgstr "1分未満"
 msgid "Undo"
 msgstr "取り消す"
 
+msgid "unfinished recording: no index"
+msgstr "未完了の録画: 目次がありません"
+
+msgid "Unknown"
+msgstr "不明"
+
+msgid "Unknown camera"
+msgstr "不明なカメラ"
+
+msgid "Unknown · {mode}"
+msgstr "不明 · {mode}"
+
 msgid "Unsupported"
 msgstr "非対応"
 
@@ -810,8 +1881,20 @@ msgstr "アップデートは、インストールしたアプリで使えます
 msgid "Use"
 msgstr "使う"
 
+msgid "Use REDUNDEAD, RED's free recovery tool, then trim in REDCINE-X."
+msgstr "REDの無料復旧ツール「REDUNDEAD」を使い、その後REDCINE-Xで不要な部分を切り取ってください。"
+
+msgid "Use this clip anyway"
+msgstr "このクリップをそのまま使う"
+
+msgid "Use {name} anyway"
+msgstr "{name}をそのまま使う"
+
 msgid "Used"
 msgstr "使用"
+
+msgid "Used for {cameras}"
+msgstr "{cameras}に使用"
 
 msgid "Using {name}: {why}"
 msgstr "{name}を使用します: {why}"
@@ -819,17 +1902,41 @@ msgstr "{name}を使用します: {why}"
 msgid "Video"
 msgstr "動画"
 
+msgid "video and sound"
+msgstr "映像と音声"
+
+msgid "video data without a file header"
+msgstr "先頭部分のない動画データ"
+
 msgid "videos"
 msgstr "本の動画"
 
 msgid "View"
 msgstr "表示"
 
+msgid "Wait until the copy is finished, then try again."
+msgstr "コピーが終わってから、もう一度試してください。"
+
 msgid "Waiting"
 msgstr "待機中"
 
+msgid "Waiting to repair"
+msgstr "修復待ち"
+
+msgid "Waiting to repair with the clip, as asked"
+msgstr "指定のクリップでの修復待ち"
+
+msgid "Wake or reconnect the drive, then try again."
+msgstr "ドライブのスリープを解除するか接続し直してから、もう一度試してください。"
+
+msgid "Wake or reconnect the drive. FootageFix reads the file again when it can."
+msgstr "ドライブを起動するか、つなぎ直してください。読み込めるようになると、もう一度読み込みます。"
+
 msgid "Walkthrough"
 msgstr "ガイド"
+
+msgid "web browsers and screen recorders"
+msgstr "ウェブブラウザや画面録画アプリ"
 
 msgid "What was checked"
 msgstr "確認した内容"
@@ -849,6 +1956,24 @@ msgstr "実行予定"
 msgid "Window"
 msgstr "ウインドウ"
 
+msgid "Windows apps and older cameras"
+msgstr "Windowsアプリや古いカメラ"
+
+msgid "Won't open in {player} ({why})."
+msgstr "{player}では開けません（{why}）。"
+
+msgid "Won't open in {player}: {why}."
+msgstr "{player}では開けません: {why}。"
+
+msgid "Won't play in {player}: the data is damaged ({detail})."
+msgstr "{player}では再生できません: データが壊れています（{detail}）。"
+
+msgid "Won't play in {player}: {why} (expected)."
+msgstr "{player}では再生できません: {why}（予想）。"
+
+msgid "You can help: offer a broken file and a healthy clip from the same camera, so a later version can repair it."
+msgstr "ご協力ください: 壊れたファイルと同じカメラの正常なクリップを提供いただければ、今後のバージョンで修復できるようになるかもしれません。"
+
 msgid "Your display may still turn off."
 msgstr "画面は消えることがあります。"
 
@@ -864,14 +1989,71 @@ msgstr "縮小"
 msgid "Zoom: full rows to a dense barcode"
 msgstr "拡大/縮小: 行の表示からバーコード状の表示まで"
 
+msgid "{first} and {second}"
+msgstr "{first}と{second}"
+
+msgid "{first}, {second} and {n} more"
+msgstr "{first}、{second}、ほか{n}件"
+
+msgid "{folder} is missing or read-only."
+msgstr "{folder}が見つからないか、読み取り専用です。"
+
+msgid "{folder} is on a camera memory card."
+msgstr "{folder}はカメラのメモリーカード上にあります。"
+
+msgid "{folder} is on the memory card the original is on. FootageFix never writes to the card it is rescuing."
+msgstr "{folder}は元のファイルと同じメモリーカード上にあります。救出中のカードには決して書き込みません。"
+
+msgid "{got}; these files are {want}"
+msgstr "{got}です。これらのファイルは{want}です"
+
+msgid "{how}: no damage"
+msgstr "{how}: 破損なし"
+
 msgid "{h} h {m} min"
 msgstr "{h}時間{m}分"
+
+msgid "{maker} camera"
+msgstr "{maker}のカメラ"
+
+msgid "{maker}: before you copy anything off the card: {advice}"
+msgstr "{maker}: カードから何かをコピーする前に: {advice}"
+
+msgid "{method}: the rebuilt file did not play."
+msgstr "{method}: 作り直したファイルを再生できませんでした。"
 
 msgid "{m} min"
 msgstr "{m}分"
 
+msgid "{m} min {s} s"
+msgstr "{m}分{s}秒"
+
+msgid "{names} and {n} more"
+msgstr "{names}、ほか{n}件"
+
+msgid "{name} can't be opened as a video."
+msgstr "{name}を動画として開けません。"
+
 msgid "{name} does not fit: {why}"
 msgstr "{name}は合いません: {why}"
+
+msgid "{name} holds no recording data ({detail})."
+msgstr "{name}には録画データがありません（{detail}）。"
+
+msgid "{name} is a Canon recording, but it stopped before the first complete video frame was written, so there is no picture to recover."
+msgstr "{name}はCanonの録画ですが、最初のコマが書き込まれる前に止まったため、復元できる映像がありません。"
+
+msgid "{name} is a complete video file, not a broken recording."
+msgstr "{name}は完全な動画ファイルで、壊れた録画ではありません。"
+
+msgid "{name} is a folder."
+msgstr "{name}はフォルダです。"
+
+msgid "{name} is {what}. FootageFix needs a video clip that plays normally."
+msgstr "{name}は{what}です。普通に再生できる動画クリップが必要です。"
+
+msgid "{name} was recorded with different settings than this {file}."
+msgstr "{name}は、この{file}とは違う設定で録画されています。"
 
 msgid "{n} at once"
 msgstr "同時に{n}件"
@@ -900,6 +2082,9 @@ msgstr "{n}件のファイルをバーで表示。矢印キーで移動します
 msgid "{n} files queued again"
 msgstr "{n}件をもう一度修復します"
 
+msgid "{n} files will start again when you press Resume."
+msgstr "「再開」を押すと、{n}件をもう一度始めます。"
+
 msgid "{n} files: a healthy clip helps"
 msgstr "{n}件: 正常なクリップがあると改善します"
 
@@ -909,8 +2094,14 @@ msgstr "{n}フォルダ"
 msgid "{n} folders"
 msgstr "{n}フォルダ"
 
+msgid "{n} folders could not be opened (no permission, or the drive did not answer), so their files are not in this job: {names}."
+msgstr "{n}個のフォルダを開けませんでした（権限がないか、ドライブが応答しません）。その中のファイルは含まれていません: {names}。"
+
 msgid "{n} found"
 msgstr "{n}件検出"
+
+msgid "{n} had started; their partial files were deleted."
+msgstr "{n}件は途中だったため、作りかけのファイルを削除しました。"
 
 msgid "{n} need a healthy clip"
 msgstr "{n}件に正常なクリップが必要"
@@ -939,6 +2130,18 @@ msgstr "{n}件を選択中"
 msgid "{n} waiting on a clip"
 msgstr "{n}件がクリップ待ち"
 
+msgid "{path} already exists. FootageFix never replaces files."
+msgstr "{path}はすでにあります。FootageFixがファイルを置き換えることはありません。"
+
+msgid "{players} play the start and the end."
+msgstr "{players}では、最初と最後が再生できます。"
+
+msgid "{player} can't play it."
+msgstr "{player}では再生できません。"
+
+msgid "{player} reads this kind of file, but this copy needs repair first (not checked here)."
+msgstr "{player}はこの種類のファイルに対応していますが、先に修復が必要です（ここでは未確認）。"
+
 msgid "{size} in {n} file"
 msgstr "{n}ファイル、{size}"
 
@@ -959,6 +2162,15 @@ msgstr "{time}の損失"
 
 msgid "{time} not saved"
 msgstr "{time}が未保存"
+
+msgid "{time} of damaged video left out"
+msgstr "壊れた映像{time}を除外"
+
+msgid "{time} of damaged video skipped"
+msgstr "壊れた映像{time}を省略"
+
+msgid "{time} of video could not be read ({places}) and was left out."
+msgstr "映像{time}（{places}）は読み取れず、除外しました。"
 
 msgid "{time} recovered"
 msgstr "{time}を復元"
