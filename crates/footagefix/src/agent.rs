@@ -154,6 +154,9 @@ fn hide_arguments(p: Private) -> Result<(), String> {
 }
 
 fn start(a: &StartArgs) -> Result<(), String> {
+    if a.require_separate_user && cfg!(windows) {
+        return Err("--require-separate-user works only on macOS and Linux".into());
+    }
     // A debug listing in the engine prints paths to standard error.
     if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
         return Err("unset FOOTAGEFIX_SETTINGS_DEBUG first: it prints file names".into());
@@ -185,10 +188,7 @@ fn start(a: &StartArgs) -> Result<(), String> {
         }
     })?;
     if a.stdio {
-        eprintln!(
-            "FootageFix agent mode: {}",
-            protect::sentence("not_checked")
-        );
+        eprintln!("FootageFix agent mode: {}", protect::sentence("none"));
         let r = broker.serve_stdio();
         broker.close();
         return r.map_err(|_| "the connection or the log failed".into());

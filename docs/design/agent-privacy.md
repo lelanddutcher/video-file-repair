@@ -182,13 +182,27 @@ so, in the startup message and in `session_info`, with one of these words:
 
 | `protection` | When | Meaning |
 |---|---|---|
-| `none` | the agent's side connects as the same user, or as an administrator | Rules 1–3 hold for these tools only. |
-| `folder_open` | another user, but file permissions let others reach the folder | As `none`. The message says which permission to change. |
+| `none` | the agent's side connects as the same user, as the administrator, or as a user in a group that can become the administrator (`sudo`, `admin`, `docker`, …); or stdio | Rules 1–3 hold for these tools only. |
+| `folder_open` | another user, but other users can reach the folder, or its drive may ignore permissions | As `none`. The message says what to do. |
 | `separate_user` | another user, and no other user can enter the folder | The system enforces the boundary. |
-| `not_checked` | the broker cannot tell (a TCP connection, or stdio) | It depends on the person's set-up. |
+| `not_checked` | the broker cannot tell (a TCP connection) | It depends on the person's set-up. |
 
 The system reports the user at the other end of a local socket, so `separate_user` is a check
 and not a claim by the agent. `--require-separate-user` refuses every other connection.
+
+The check has limits:
+
+- It sees the user of the program that connected. If only `agent connect` runs as another user, and
+  the agent itself runs as the person, the check is satisfied and the boundary does not exist.
+- It is made once, when the agent connects.
+- A drive must keep to its permissions. macOS ignores ownership on external drives and disk
+  images by default: every user then counts as the owner. FUSE and Windows network drives make
+  their own rules. Such a folder counts as open.
+- It knows common administrator groups, not each rule in `/etc/sudoers`.
+- Links in the input folder are left out, because they can lead to a file in an open folder.
+
+A new output folder is closed to other users. `scripts/agent-boundary-test.py` tests all this with a
+real second account, on macOS and Linux, in CI.
 
 Four ways to make the boundary real, from the simplest:
 

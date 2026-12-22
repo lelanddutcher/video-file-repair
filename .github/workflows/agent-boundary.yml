@@ -1,0 +1,56 @@
+# Agent mode promises that an agent on another user account cannot reach the person's files. This
+# makes such an account on a real macOS and Linux machine and tries. See scripts/agent-boundary-test.py.
+#
+# The same safety rules as ci.yml: a read-only token, no secrets, pinned actions.
+name: agent-boundary
+
+on:
+  pull_request:
+    paths:
+      - crates/footagefix-agent/**
+      - crates/footagefix/src/agent.rs
+      - scripts/agent-*.py
+      - .github/workflows/agent-boundary.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-boundary-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  RUST_VERSION: 1.100.0
+
+jobs:
+  separate-user:
+    name: separate user (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: brew install ffmpeg
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo timeout 90 apt-get update -q
+          sudo timeout 300 apt-get install -y -q --no-install-recommends ffmpeg bindfs
+      - run: cargo build --locked -p footagefix
+      - run: python3 -I scripts/agent-boundary-test.py target/debug/footagefix
