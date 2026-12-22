@@ -241,6 +241,11 @@ cargo build --release -p footagefix         # CLI: target/release/footagefix
 cd app && npm ci && npx tauri build          # desktop app (builds app/ui with Trunk first)
 ```
 
+## Questions
+
+Ask in [Discussions](https://github.com/lelanddutcher/video-file-repair/discussions). They are public, so do not post private
+file names or attach footage.
+
 ## Contributing
 
 The most useful thing you can send is a real broken file from a format marked "Needs
