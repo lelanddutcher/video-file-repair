@@ -22,6 +22,13 @@ pub struct Sps {
     pub display: (u32, u32),
     /// Frame rate from the VUI timing information, when the SPS carries it.
     pub fps: Option<f64>,
+    /// Most reference pictures a decoder keeps.
+    pub max_refs: u32,
+    /// 0 monochrome, 1 for 4:2:0, 2 for 4:2:2, 3 for 4:4:4.
+    pub chroma_format_idc: u32,
+    pub bit_depth: u32,
+    /// Shape of a pixel (width : height) from the VUI; `None` when not given (square).
+    pub sar: Option<(u32, u32)>,
 }
 
 /// Fields of a PPS that slice parsing needs.
@@ -112,6 +119,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
     r.skip(16)?; // constraint flags, level_idc
     let id = r.ue()?;
     let mut separate_colour_plane = false;
+    let (mut chroma_format_idc, mut bit_depth) = (1, 8);
     if matches!(
         profile_idc,
         100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
@@ -120,7 +128,8 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
         if chroma == 3 {
             separate_colour_plane = r.flag()?;
         }
-        r.ue()?; // bit_depth_luma_minus8
+        chroma_format_idc = chroma;
+        bit_depth = r.ue()?.saturating_add(8);
         r.ue()?; // bit_depth_chroma_minus8
         r.skip(1)?; // qpprime_y_zero_transform_bypass_flag
         if r.flag()? {
@@ -156,7 +165,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
         }
         _ => {}
     }
-    r.ue()?; // max_num_ref_frames
+    let max_refs = r.ue()?.min(16);
     r.skip(1)?; // gaps_in_frame_num_value_allowed_flag
     let width_mbs = r.ue()? + 1;
     let height_units = r.ue()? + 1;
@@ -167,8 +176,8 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
     }
     let width = width_mbs * 16;
     let height = height_units * 16 * if frame_mbs_only { 1 } else { 2 };
-    let (display, fps) =
-        sps_tail(&mut r, frame_mbs_only, (width, height)).unwrap_or(((width, height), None));
+    let tail = sps_tail(&mut r, frame_mbs_only, chroma_format_idc, (width, height));
+    let (display, vui) = tail.unwrap_or(((width, height), Vui::default()));
     Ok(Sps {
         id,
         separate_colour_plane,
@@ -179,17 +188,29 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, String> {
         width,
         height,
         display,
-        fps,
+        fps: vui.fps,
+        max_refs,
+        chroma_format_idc,
+        bit_depth,
+        sar: vui.sar,
     })
 }
 
+/// What the SPS's optional "video usability information" adds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Vui {
+    fps: Option<f64>,
+    sar: Option<(u32, u32)>,
+}
+
 /// Reads the SPS after `frame_mbs_only_flag`: the cropping rectangle and the VUI timing
-/// (§7.3.2.1.1, Annex E.1.1). Crop units assume 4:2:0, the camera case.
+/// (§7.3.2.1.1, Annex E.1.1). Crop units follow the chroma format (Table 6-1).
 fn sps_tail(
     r: &mut BitReader,
     frame_mbs_only: bool,
+    chroma: u32,
     size: (u32, u32),
-) -> Result<((u32, u32), Option<f64>), String> {
+) -> Result<((u32, u32), Vui), String> {
     if !frame_mbs_only {
         r.skip(1)?; // mb_adaptive_frame_field_flag
     }
@@ -197,26 +218,62 @@ fn sps_tail(
     let mut display = size;
     if r.flag()? {
         let (left, right, top, bottom) = (r.ue()?, r.ue()?, r.ue()?, r.ue()?);
-        let ux = 2;
-        let uy = 2 * if frame_mbs_only { 1 } else { 2 };
-        let w = size.0.saturating_sub(ux * (left + right));
-        let h = size.1.saturating_sub(uy * (top + bottom));
+        let ux = if matches!(chroma, 1 | 2) { 2 } else { 1 };
+        let uy = if chroma == 1 { 2 } else { 1 } * if frame_mbs_only { 1 } else { 2 };
+        let w = size.0.saturating_sub(ux * (left.saturating_add(right)));
+        let h = size.1.saturating_sub(uy * (top.saturating_add(bottom)));
         if w > 0 && h > 0 {
             display = (w, h);
         }
     }
     if !r.flag()? {
-        return Ok((display, None));
+        return Ok((display, Vui::default()));
     }
-    Ok((display, vui_timing(r, false)?))
+    let sar = vui_sar(r)?;
+    // A VUI that ends early still gave the pixel shape.
+    let fps = vui_after_sar(r, false).unwrap_or(None);
+    Ok((display, Vui { fps, sar }))
+}
+
+/// Reads the pixel shape at the start of a VUI (Table E-1).
+fn vui_sar(r: &mut BitReader) -> Result<Option<(u32, u32)>, String> {
+    const SHAPES: [(u32, u32); 17] = [
+        (0, 0),
+        (1, 1),
+        (12, 11),
+        (10, 11),
+        (16, 11),
+        (40, 33),
+        (24, 11),
+        (20, 11),
+        (32, 11),
+        (80, 33),
+        (18, 11),
+        (15, 11),
+        (64, 33),
+        (160, 99),
+        (4, 3),
+        (3, 2),
+        (2, 1),
+    ];
+    if !r.flag()? {
+        return Ok(None);
+    }
+    let shape = match r.u(8)? {
+        255 => (r.u(16)?, r.u(16)?),
+        i => SHAPES.get(i as usize).copied().unwrap_or((0, 0)),
+    };
+    Ok((shape.0 > 0 && shape.1 > 0).then_some(shape))
 }
 
 /// Reads a VUI up to its timing information (H.264 Annex E.1.1; HEVC Annex E.2.1 when
 /// `hevc`). Returns frames per second.
 pub fn vui_timing(r: &mut BitReader, hevc: bool) -> Result<Option<f64>, String> {
-    if r.flag()? && r.u(8)? == 255 {
-        r.skip(32)?; // sar_width, sar_height
-    }
+    vui_sar(r)?;
+    vui_after_sar(r, hevc)
+}
+
+fn vui_after_sar(r: &mut BitReader, hevc: bool) -> Result<Option<f64>, String> {
     if r.flag()? {
         r.skip(1)?; // overscan_appropriate_flag
     }
@@ -268,6 +325,30 @@ pub struct Slice {
     pub poc_type: u32,
     pub poc_lsb: u32,
     pub max_poc_lsb: u32,
+    /// First macroblock of the slice; 0 starts a picture.
+    pub first_mb: u32,
+    /// 0 P, 1 B, 2 I, 3 SP, 4 SI (the header's 5–9 folded onto these).
+    pub slice_type: u32,
+    pub pps_id: u32,
+    pub frame_num: u32,
+    pub max_frame_num: u32,
+    /// `Some(bottom)` for one field of an interlaced picture coded field by field.
+    pub field: Option<bool>,
+    pub idr_pic_id: u32,
+}
+
+impl Slice {
+    /// True when `next` belongs to another picture (§7.4.1.2.4).
+    pub fn starts_new_picture(&self, next: &Slice) -> bool {
+        next.first_mb == 0
+            || self.frame_num != next.frame_num
+            || self.pps_id != next.pps_id
+            || self.field != next.field
+            || self.is_reference != next.is_reference
+            || (self.nal_type == 5) != (next.nal_type == 5)
+            || self.idr_pic_id != next.idr_pic_id
+            || self.poc_lsb != next.poc_lsb
+    }
 }
 
 /// Parses a slice header (§7.3.3) up to `pic_order_cnt_lsb`.
@@ -279,7 +360,7 @@ pub fn parse_slice(nal: &[u8], cfg: &AvcConfig) -> Result<Slice, String> {
     let is_reference = (nal[0] >> 5) & 3 != 0;
     let rbsp = unescape(&nal[1..]);
     let mut r = BitReader::new(&rbsp);
-    r.ue()?; // first_mb_in_slice
+    let first_mb = r.ue()?;
     let slice_type = r.ue()?;
     if slice_type > 9 {
         return Err(format!("invalid slice type {slice_type}"));
@@ -299,13 +380,13 @@ pub fn parse_slice(nal: &[u8], cfg: &AvcConfig) -> Result<Slice, String> {
     if sps.separate_colour_plane {
         r.skip(2)?;
     }
-    r.skip(sps.log2_max_frame_num as usize)?; // frame_num
-    if !sps.frame_mbs_only && r.flag()? {
-        r.skip(1)?; // bottom_field_flag
-    }
-    if t == 5 {
-        r.ue()?; // idr_pic_id
-    }
+    let frame_num = r.u(sps.log2_max_frame_num)?;
+    let field = if !sps.frame_mbs_only && r.flag()? {
+        Some(r.flag()?) // bottom_field_flag
+    } else {
+        None
+    };
+    let idr_pic_id = if t == 5 { r.ue()? } else { 0 };
     let poc_lsb = if sps.poc_type == 0 {
         r.u(sps.log2_max_poc_lsb)?
     } else {
@@ -317,6 +398,13 @@ pub fn parse_slice(nal: &[u8], cfg: &AvcConfig) -> Result<Slice, String> {
         poc_type: sps.poc_type,
         poc_lsb,
         max_poc_lsb: 1 << sps.log2_max_poc_lsb,
+        first_mb,
+        slice_type: slice_type % 5,
+        pps_id,
+        frame_num,
+        max_frame_num: 1 << sps.log2_max_frame_num,
+        field,
+        idr_pic_id,
     })
 }
 
@@ -370,6 +458,24 @@ impl PocTracker {
 mod tests {
     use super::*;
 
+    /// x264 settings blocks: 4:2:2 10-bit at 1920x1080, and 4:2:0 at 1440x1080 with wide pixels.
+    #[test]
+    fn crop_and_pixel_shape_follow_the_settings() {
+        let sps = |nal: &str| {
+            let b: Vec<u8> = (0..nal.len() / 2)
+                .map(|i| u8::from_str_radix(&nal[2 * i..2 * i + 2], 16).unwrap())
+                .collect();
+            parse_sps(&unescape(&b[1..])).unwrap()
+        };
+        let a = sps("677a0028b6cd940780227e27011000000300100000030320f1831960");
+        assert_eq!((a.display, a.sar), ((1920, 1080), Some((1, 1))));
+        assert_eq!((a.chroma_format_idc, a.bit_depth), (2, 10));
+        assert_eq!(a.fps, Some(25.0));
+        let b = sps("67640028acd9405a0227e5c384000003000400000300c83c60c658");
+        assert_eq!((b.display, b.sar), ((1440, 1080), Some((4, 3))));
+        assert_eq!((b.chroma_format_idc, b.bit_depth), (1, 8));
+    }
+
     #[test]
     fn poc_type0_orders_b_frames() {
         let mut p = PocTracker::default();
@@ -379,6 +485,13 @@ mod tests {
             poc_type: 0,
             poc_lsb: lsb,
             max_poc_lsb: 16,
+            first_mb: 0,
+            slice_type: 0,
+            pps_id: 0,
+            frame_num: 0,
+            max_frame_num: 16,
+            field: None,
+            idr_pic_id: 0,
         };
         assert_eq!(p.next(&s(5, true, 0)).unwrap(), (0, 0));
         assert_eq!(p.next(&s(1, true, 6)).unwrap(), (0, 6));
