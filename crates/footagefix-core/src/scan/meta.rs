@@ -379,7 +379,8 @@ pub fn dji_record_start(data: &[u8]) -> bool {
     let Some((len, p)) = varint(data, 1) else {
         return false;
     };
-    if (len as usize) < 2 || p + (len as usize) <= data.len() {
+    // The length is 64 bits of input: compare, never add.
+    if len < 2 || len <= (data.len() - p) as u64 {
         return false;
     }
     proto_prefix(&data[p..], 3).is_some_and(|n| n >= 4)
@@ -418,6 +419,18 @@ fn proto_prefix(d: &[u8], depth: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by fuzzing (`fuzz/fuzz_targets/codec_units.rs`): a field that claims almost 2^64
+    /// bytes overflowed the end position.
+    #[test]
+    fn a_huge_protobuf_length_is_not_a_crash() {
+        let mut d = vec![0x5a];
+        d.extend([0xff; 9]);
+        d.push(0x01);
+        d.extend([0x21, 0xff, 0xff, 0xff]);
+        assert!(!dji_record_start(&d));
+        assert!(!dji_records_at(&d));
+    }
 
     #[test]
     fn sine_is_pcm_and_noise_is_not() {

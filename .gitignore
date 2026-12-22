@@ -31,3 +31,8 @@ node_modules/
 
 # Updater frameworks, staged by scripts/fetch-updater.sh
 /app/src-tauri/vendor/
+
+# cargo-fuzz: inputs come from synthetic seeds and stay on the machine
+/crates/footagefix-core/fuzz/corpus/
+/crates/footagefix-core/fuzz/artifacts/
+/crates/footagefix-core/fuzz/logs/
