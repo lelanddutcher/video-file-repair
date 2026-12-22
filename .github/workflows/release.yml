@@ -1,9 +1,10 @@
-# Builds the Windows release files on GitHub: the setup .exe, the .msi and the CLI zip.
+# Builds the release files on GitHub: the Windows setup .exe, .msi and CLI zip, the unsigned Mac app
+# and the Mac CLI archives.
 #
 # Runs for a version tag (v1.2.3) or by hand (a dry run named 0.0.0-dev+<short sha>). It publishes
 # nothing and uses no secrets: the files are a workflow artifact. scripts/release-local.sh
-# --windows-from-github downloads them, builds, signs and notarizes the macOS app on the
-# maintainer's Mac, and makes the draft release. The Apple certificate and the update-signing key
+# --from-github downloads them, signs and notarizes the Mac app on the maintainer's Mac, and makes
+# the draft release. The Apple certificate and the update-signing key
 # never come to GitHub. See docs/dev/releasing.md.
 name: release
 
@@ -78,7 +79,7 @@ jobs:
           FOOTAGEFIX_UPDATER_CACHE="$RUNNER_TEMP/updater" scripts/fetch-updater.sh win in
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-source
+          name: release-source
           path: in/*
           if-no-files-found: error
           retention-days: 3
@@ -90,7 +91,7 @@ jobs:
     env:
       VERSION: ${{ needs.source.outputs.version }}
     steps:
-      # Only for the build script; the source it builds comes from the "source" job.
+      # For the build script. The source it builds comes from the "source" job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -102,7 +103,7 @@ jobs:
           node-version: 22
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-source
+          name: release-source
           path: build/in
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -117,6 +118,66 @@ jobs:
         with:
           name: windows-release
           path: build/out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  # The app is not signed here: the certificate stays on the maintainer's Mac.
+  macos:
+    needs: [ffmpeg, source]
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-source
+          path: in
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-universal-apple-darwin
+          path: app/src-tauri/binaries
+      - name: Stage the web page, ffmpeg and Sparkle
+        run: |
+          set -euo pipefail
+          tar -xf in/src.tar app/dist
+          chmod 755 app/src-tauri/binaries/* # artifacts lose the executable bit
+          FOOTAGEFIX_UPDATER_CACHE="$RUNNER_TEMP/updater" scripts/fetch-updater.sh mac app/src-tauri/vendor
+      - name: Build the app (unsigned)
+        working-directory: app
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri build --target universal-apple-darwin --bundles app \
+            --config src-tauri/tauri.ffmpeg.conf.json --config src-tauri/tauri.prebuilt.conf.json \
+            --config src-tauri/tauri.sparkle.conf.json
+      - name: Build the command-line tool
+        run: cargo build --release --locked -p footagefix --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir out
+          # tar keeps the framework's symlinks and the executable bits.
+          tar -czf out/FootageFix-unsigned.app.tar.gz -C target/universal-apple-darwin/release/bundle/macos FootageFix.app
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            stage="$(mktemp -d)"
+            cp "target/$t/release/footagefix" README.md LICENSE "$stage/"
+            tar -czf "out/footagefix-cli-$VERSION-$t.tar.gz" -C "$stage" footagefix README.md LICENSE
+          done
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-unsigned
+          path: out/*
           if-no-files-found: error
           retention-days: 14
 
