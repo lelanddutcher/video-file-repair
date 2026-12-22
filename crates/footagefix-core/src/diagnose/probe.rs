@@ -70,12 +70,10 @@ pub fn sniff(head: &[u8], tail: &[u8], ext: Option<&str>) -> Option<Container> {
     if at(0, b"RIFF") && at(8, b"AVI ") {
         return Some(Container::Avi);
     }
-    if at(
-        0,
-        &[
-            0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02,
-        ],
-    ) {
+    const MXF: [u8; 11] = [
+        0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02,
+    ];
+    if at(0, &MXF) {
         return Some(Container::Mxf);
     }
     if at(4, b"RED1") || at(4, b"RED2") {
@@ -89,6 +87,10 @@ pub fn sniff(head: &[u8], tail: &[u8], ext: Option<&str>) -> Option<Container> {
     }
     if let Some(c) = raw_es(head) {
         return Some(c);
+    }
+    // Up to 64 KB may stand before the first unit of an MXF file.
+    if memchr::memmem::find(&head[..head.len().min(65_536 + MXF.len())], &MXF).is_some() {
+        return Some(Container::Mxf);
     }
     let _ = (tail, ext);
     None
