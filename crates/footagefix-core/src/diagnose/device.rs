@@ -261,7 +261,8 @@ fn walk(buf: &[u8], depth: u32, t: &mut Tags, keys: &mut Vec<String>) {
         } else {
             (8, size)
         };
-        if size < hdr || i + size > buf.len() {
+        // The size is 64 bits of input: compare, never add.
+        if size < hdr || size > buf.len() - i {
             break;
         }
         let body = &buf[i + hdr..i + size];
@@ -639,6 +640,22 @@ pub fn identify(moov: &[u8], head: &[u8], tail: &[u8]) -> Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by fuzzing (`fuzz/fuzz_targets/codec_units.rs`): a box after the first one that claims
+    /// almost 2^64 bytes wrapped around, and the diagnosis stopped.
+    #[test]
+    fn a_huge_box_size_is_not_a_crash() {
+        let mut moov = vec![0, 0, 0, 8];
+        moov.extend(b"free");
+        moov.extend([0, 0, 0, 1]);
+        moov.extend(b"udta");
+        for size in [u64::MAX, u64::MAX - 7, u64::MAX - 15] {
+            let mut m = moov.clone();
+            m.extend(size.to_be_bytes());
+            m.extend([0; 32]);
+            assert_eq!(identify(&m, &[], &[]).name(), None);
+        }
+    }
 
     fn bx(kind: &[u8], body: &[u8]) -> Vec<u8> {
         let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
