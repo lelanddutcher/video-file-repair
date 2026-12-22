@@ -2447,7 +2447,7 @@ fn remove_partial_output(output: &Path) {
         }
         if n.ends_with(footagefix_core::pipeline::WORK_SUFFIX) {
             let _ = std::fs::remove_dir_all(e.path());
-        } else if n.ends_with(footagefix_core::repair::PARTIAL_SUFFIX) {
+        } else if n.ends_with(&footagefix_core::repair::partial_suffix()) {
             let _ = std::fs::remove_file(e.path());
         }
     }
