@@ -185,6 +185,31 @@ impl Intra {
         }
     }
 
+    /// DV: every block of 80 bytes says what it holds and its number. False when some do not
+    /// stand where they belong. True for the other formats, which have no such marks.
+    pub fn in_order(&self, b: &[u8]) -> bool {
+        let Codec::Dv { size, .. } = self.codec else {
+            return true;
+        };
+        b.len() >= size as usize
+            && b[..size as usize]
+                .chunks_exact(80)
+                .enumerate()
+                .all(|(i, d)| {
+                    // A sequence: one header, two subcode and three auxiliary blocks, then nine
+                    // times one sound and fifteen picture blocks.
+                    let n = i % 150;
+                    let kind = match n {
+                        0 => 0,
+                        1 | 2 => 1,
+                        3..=5 => 2,
+                        _ if (n - 6) % 16 == 0 => 3,
+                        _ => 4,
+                    };
+                    d[0] >> 5 == kind
+                })
+    }
+
     /// Whether all pictures of a stream have the same size.
     pub fn fixed_size(&self) -> bool {
         !matches!(self.codec, Codec::ProRes)

@@ -1,7 +1,7 @@
 //! `rewrap`: containers other than MP4 and MOV.
 //!
-//! The strategy reads the packets that are left in a damaged AVCHD, MPEG transport stream or MXF
-//! file and writes their pictures and sound, unchanged, into a new MP4 or MOV
+//! The strategy reads the packets that are left in a damaged AVCHD, MPEG transport stream, MXF,
+//! Matroska, WebM or AVI file and writes their pictures and sound, unchanged, into a new MP4 or MOV
 //! ([`crate::container::rebuild`]). It needs no healthy clip: these containers carry the decoder
 //! settings inside the recording.
 
@@ -51,7 +51,7 @@ impl Strategy for Rewrap {
     fn applies(&self, d: &Diagnosis, _: &Context) -> Applicability {
         let na = |why: String| Applicability::NotApplicable { why };
         let Some(f) = &d.contents else {
-            return na("only for AVCHD, MPEG transport streams and MXF".into());
+            return na("only for AVCHD, MPEG transport streams, MXF, MKV, WebM and AVI".into());
         };
         if !f.repairable {
             return na(f

@@ -1617,7 +1617,7 @@ fn verdict(d: &Diagnosis) -> Verdict {
         Container::Avi => {
             return v(
                 K::Unsupported,
-                format!("{name} is an AVI video. FootageFix cannot check or repair AVI files yet."),
+                format!("{name} is an AVI video that FootageFix could not read to its end."),
             );
         }
         Container::MpegTs | Container::MpegPs => {
@@ -1644,8 +1644,8 @@ fn verdict(d: &Diagnosis) -> Verdict {
             return v(
                 K::Unsupported,
                 format!(
-                    "{name} is a {}. FootageFix cannot check these yet. They play without their \
-                     index (seeking may be slow); try VLC.",
+                    "{name} is a {}. FootageFix could not read it to its end. These files play \
+                     without their index (seeking may be slow); try VLC.",
                     d.container.describe()
                 ),
             );
