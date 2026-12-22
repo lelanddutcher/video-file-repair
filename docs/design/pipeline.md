@@ -326,6 +326,9 @@ Runner rules:
   applicable strategy anyway.
 - The winner is renamed to the output path. Losers are deleted, or moved next to the output as
   `<stem>_repaired.<strategy>.MP4` with `--keep-candidates`. The work folder is removed.
+  With `FixOptions::keep_dir` the losers that passed the gates go to that folder instead, and
+  `FixReport::alternatives` reports each one as if it had won. The app uses this to let a person
+  compare results; the caller deletes the files.
 - A strategy error is recorded as a failed attempt; the next strategy runs. Cancel deletes
   everything the run wrote.
 
