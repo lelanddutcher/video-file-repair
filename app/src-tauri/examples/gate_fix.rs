@@ -45,6 +45,7 @@ fn main() -> ExitCode {
         false,
         None,
         Path::new(output),
+        None,
         Arc::default(),
         false,
         &mut |_| {},
