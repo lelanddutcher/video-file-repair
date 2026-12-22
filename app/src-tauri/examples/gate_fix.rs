@@ -43,9 +43,9 @@ fn main() -> ExitCode {
         input,
         source,
         false,
-        None,
+        None, // the frame rate: no person to ask
+        None, // losing results are not kept
         Path::new(output),
-        None,
         Arc::default(),
         false,
         &mut |_| {},
