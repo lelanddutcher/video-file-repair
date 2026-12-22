@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>DJI Video Will Not Open? How to Repair the File</title>
+<meta name="description" content="A DJI drone or Osmo video that will not play after a crash or power loss: let the device repair it, then rebuild the file for free on your computer.">
+<link rel="canonical" href="https://lelanddutcher.github.io/video-file-repair/dji-video-will-not-open/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f2e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="FootageFix">
+<meta property="og:title" content="DJI video will not open: how to repair it">
+<meta property="og:description" content="A DJI drone or Osmo video that will not play after a crash or power loss: let the device repair it, then rebuild the file for free on your computer.">
+<meta property="og:url" content="https://lelanddutcher.github.io/video-file-repair/dji-video-will-not-open/">
+<meta property="og:image" content="https://lelanddutcher.github.io/video-file-repair/site/og_1200x630.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FootageFix: free, open-source repair for broken camera video">
+<meta name="twitter:card" content="summary_large_image">
+<script src="../site/download.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../site/icon.svg" width="32" height="32" alt=""> FootageFix</a>
+  <nav><a href="../#problems">Problems</a> <a href="../#formats">Formats</a> <a href="https://github.com/lelanddutcher/video-file-repair">GitHub</a></nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>DJI video will not open: how to repair it</h1>
+  <p class="lead">A DJI drone or camera leaves a broken video when it loses power before recording stops, for example in a crash or when you turn it off too soon. The device may repair the file itself. If it does not, you can rebuild it on a computer.</p>
+</section>
+
+<section>
+  <h2>Let the device try first</h2>
+  <ol class="steps">
+    <li><strong>Stop using the card.</strong> Do not record on it, format it or let a computer "repair" it. New data can overwrite your video.</li>
+    <li><strong>Copy the whole card to your computer.</strong> Work on the copy and keep the card as it is until you have your video.</li>
+    <li><strong>Put the card back in the drone or camera and turn it on.</strong> For a drone, remove the propellers first. Leave it on for a minute or two, and do not record.</li>
+    <li><strong>Turn it off, then copy the file and play it.</strong></li>
+  </ol>
+  <p>People on <a href="https://forum.dji.com/thread-110043-1-1.html">DJI's forum</a> report mixed results with this. It does not work for every model or every file.</p>
+</section>
+
+<section>
+  <h2>Repair the file with FootageFix</h2>
+  <ol class="steps">
+    <li><strong>Get one healthy clip.</strong> Use a clip that plays, from the same DJI device, with the same resolution, frame rate and codec. If you have none, record 10 to 20 seconds with the same settings on a different card.</li>
+    <li><strong>Drop the broken file into FootageFix.</strong> It says what is wrong, and asks for the healthy clip if it needs one.</li>
+    <li><strong>Press Repair, then watch the result.</strong> FootageFix writes a new file and lists anything that was lost. The original file is not changed.</li>
+  </ol>
+  <div class="cta">
+    <a id="dl" class="button" href="https://github.com/lelanddutcher/video-file-repair/releases/latest">Download FootageFix</a>
+    <p id="dl-note" class="note">Free and open source, for Mac and Windows. Nothing is uploaded. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/user/guide.md">User guide</a>.</p>
+  </div>
+</section>
+
+<section>
+  <h2>What you can expect</h2>
+  <p>We repaired one real interrupted DJI recording. Every video frame came back, but the sound ends half a second before the picture. We also damaged 27 healthy DJI clips on purpose: all video frames came back in 89 % of them. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/testing/cutoff-results.md">See the test</a>.</p>
+</section>
+
+<section>
+  <h2>Look for a second copy</h2>
+  <p>Some DJI apps keep a low-resolution copy of the video on your phone. The quality is lower, but it can save a shot if the repair fails. Check the app's album before you delete anything.</p>
+</section>
+
+<section>
+  <h2>What cannot be recovered</h2>
+  <ul class="steps">
+    <li>Anything the camera had not written to the card when it stopped. That is usually the last moment of the recording.</li>
+    <li>A file of 0 bytes. See <a href="../0-byte-video-file/">what to do with 0-byte files</a>.</li>
+  </ul>
+  <p>If the repair fails, <a href="https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml">offer the file as a sample</a>. The form is public, so describe the file there and do not attach it. We then agree a private way to send it.</p>
+</section>
+</main>
+
+<footer>
+  <p><a href="../">FootageFix</a> · <a href="https://github.com/lelanddutcher/video-file-repair">Source code on GitHub</a> · <a href="https://github.com/lelanddutcher/video-file-repair/discussions">Questions and discussion</a> · <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/LICENSE">MIT license</a> · No cookies, no analytics. The download button asks GitHub&#39;s public API for the newest release.</p>
+  <p>Not affiliated with or endorsed by Canon, GoPro, DJI, Apple, Sony, Panasonic, Insta360, Blackmagic Design, Nikon, Fujifilm, Samsung, Google or the OBS Project. Their names are trademarks of their owners.</p>
+</footer>
+</body>
+</html>

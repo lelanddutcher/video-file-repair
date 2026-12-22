@@ -1,0 +1,18 @@
+[package]
+name = "footagefix-agent"
+description = "Lets an AI agent repair a folder of videos over MCP without seeing names, paths or contents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+footagefix-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Random ids and the connection key (MIT or Apache-2.0).
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true

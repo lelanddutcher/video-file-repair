@@ -1118,6 +1118,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "footagefix-agent"
+version = "0.1.0"
+dependencies = [
+ "footagefix-core",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "footagefix-app"
 version = "0.1.0"
 dependencies = [
