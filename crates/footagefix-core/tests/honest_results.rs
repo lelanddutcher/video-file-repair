@@ -262,6 +262,45 @@ fn frame_lengths_nobody_knows_are_a_loss() {
     assert!(r.lost.is_empty(), "{:?}", r.lost);
 }
 
+/// Two sound tracks with the same settings (a screen recorder's voice and game sound) look the same
+/// in the data. The healthy clip shows how they take turns.
+#[test]
+fn two_sound_tracks_with_the_same_settings_stay_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let two = [
+        "-filter_complex",
+        "[1:a]asplit=2[a][x];[x]tremolo=f=3:d=0.9[b]",
+        "-map",
+        "0:v",
+        "-map",
+        "[a]",
+        "-map",
+        "[b]",
+        "-c:a",
+        "aac",
+    ];
+    // Frame by frame, and half a second of each at a time.
+    for more in [&[][..], &["-chunk_duration", "500000"]] {
+        let args: Vec<&str> = two.iter().chain(more).copied().collect();
+        let Some(clip) = make(dir.path(), "clip.mp4", 8, &args) else {
+            return;
+        };
+        let mut b = std::fs::read(&clip).unwrap();
+        b.truncate(find(&b, b"moov") - 4);
+        let (r, out) = repair(&b, dir.path(), &clip, "mp4");
+        assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+        assert!(r.lost.is_empty(), "{more:?}: {:?}", r.lost);
+        for stream in ["v:0", "a:0", "a:1"] {
+            let sizes = |p: &Path| places(p, stream).iter().map(|x| x.1).collect::<Vec<_>>();
+            let (was, now) = (sizes(&clip), sizes(&out));
+            assert_eq!(was.len(), now.len(), "{more:?} {stream}");
+            // A turn that is one frame longer than the other cannot be told: one frame each.
+            let same = was.iter().zip(&now).filter(|(a, b)| a == b).count();
+            assert!(same * 10 >= was.len() * 9, "{more:?} {stream}: {same}");
+        }
+    }
+}
+
 /// Where the packets of a stream (`v:0`, `a:0`) lie, as (offset, size).
 fn places(clip: &Path, stream: &str) -> Vec<(usize, usize)> {
     let o = Command::new(footagefix_core::ffmpeg::ffprobe_path().unwrap())

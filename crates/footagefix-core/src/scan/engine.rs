@@ -2425,6 +2425,58 @@ impl<'a, 'p> Engine<'a, 'p> {
         Ok(props.first().is_some_and(|p| p.samples.len() >= 3))
     }
 
+    /// Frames of two sound tracks with the same settings look the same, and the walk gives them
+    /// all to one track. How the reference's writer takes turns tells them apart.
+    fn share_among_twins(&mut self) {
+        let Some(layout) = self.layout else { return };
+        let settings = |t: usize| match &self.kinds[t] {
+            ScanKind::Aac(c) if layout.tracks.get(t).is_some_and(|l| l.runs > 0) => Some((
+                c.object_type,
+                c.sf_index,
+                c.channel_config,
+                c.frame_length,
+                c.sbr,
+            )),
+            _ => None,
+        };
+        let mut plans = Vec::new();
+        for t in 0..self.kinds.len() {
+            let Some(of_t) = settings(t) else { continue };
+            if (0..t).any(|u| settings(u) == Some(of_t)) {
+                continue;
+            }
+            let twins: Vec<usize> = (t..self.kinds.len())
+                .filter(|&u| settings(u) == Some(of_t))
+                .collect();
+            plans.extend(layout.turns(&twins));
+        }
+        for turns in plans {
+            let mut i = 0;
+            let mut next = 0;
+            while i < self.out.samples.len() {
+                // A stretch of these tracks without a byte between two frames.
+                let mut n = 0;
+                while let Some(s) = self.out.samples.get(i + n) {
+                    let joined = n == 0 || {
+                        let p = &self.out.samples[i + n - 1];
+                        p.offset + p.size as u64 == s.offset
+                    };
+                    if !turns.order.contains(&s.track) || !joined {
+                        break;
+                    }
+                    n += 1;
+                }
+                for k in 0..n {
+                    self.out.samples[i + k].track = turns.track(k, n, next);
+                }
+                if n > 0 {
+                    next = turns.after(n, next);
+                }
+                i += n.max(1);
+            }
+        }
+    }
+
     fn finish(mut self) -> Result<ScanOutput> {
         if std::env::var_os("FOOTAGEFIX_SCAN_DEBUG").is_some() {
             eprintln!(
@@ -2435,6 +2487,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                 self.started.elapsed().as_secs_f64()
             );
         }
+        self.share_among_twins();
         // Display order for video: rank of each frame's (sequence, POC).
         if let Some((vi, v)) = &self.video {
             let idx: Vec<usize> = self

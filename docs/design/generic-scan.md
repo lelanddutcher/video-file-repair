@@ -388,7 +388,8 @@ changes. Code: `pipeline/aacframes.rs`; test `aac_merged_frames`.
 ### 5.2 PCM
 
 PCM has no syntax. With a layout, chunk sizes come from the reference (Canon: 96 096 bytes;
-R5 Mark II: four mono chunks of 72 072 bytes in a row). Without one:
+R5 Mark II: four mono chunks of 72 072 bytes in a row). A chunk of such a size with a frame right
+after it goes before any end found by looking at every byte. Without one:
 
 - the chunk must start with audio-like bytes (section 5.4), searched a few kilobytes ahead
   past vendor headers and timecode counters;
@@ -398,6 +399,13 @@ R5 Mark II: four mono chunks of 72 072 bytes in a row). Without one:
 - inside blocks that still look like audio, a frame start that passes the blind test (score 4),
   eight timecode counters, or a run of at least 64 bytes of `mebx` items also ends the chunk
   (small screen-recording frames and Canon timecode hide in audio-like blocks).
+
+Sixteen-bit sound holds four bytes and a slice header that read as a frame start now and then, with
+a length of a megabyte or more that ends at something valid by chance. One such match took 55 of 200
+frames. A start whose frame would be more than twice as long as the longest one seen is therefore
+the last choice. If one gets through all the same, `drop_impossible_frames` takes a frame that needs
+others and is over four times as large as every other one out again, so the report says that the
+stretch is lost. Test: `honest_results`.
 
 The scan asks for a chunk end from many nearby starts while it looks ahead, and every walk
 crosses the same blocks. The answer for one block (audio-like or not, and where the chunk ends
@@ -481,6 +489,13 @@ layout, Opus and APAC chunks are not claimed.
   sizes and sample counts, the GCD of run sizes, sample size range and mean;
 - per pair of tracks: how often one follows the other and the gaps between them (most common
   values and the range). Canon's `repi` headers and per-frame records appear here as fixed gaps.
+
+Two AAC tracks with the same settings (voice and game sound of a screen recorder) look the same in
+the data, and the walk gives all their frames to one track. `LayoutModel::turns` reads from the
+transitions how the writer alternates: one frame each, a fixed number each, or one turn of each per
+stretch of sound. `share_among_twins` then deals the frames out in that order. When a turn is one
+frame longer than the other and the stretch does not say which, one frame can land in the wrong
+track. A writer without a steady order, or no layout, leaves them together. Test: `honest_results`.
 
 `learn_layout_from` also reads a few media bytes of the reference: whether HEVC CRA pictures
 are marked as sync samples, whether AAC frames start with data stream elements, and where the
