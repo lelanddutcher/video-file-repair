@@ -14,5 +14,9 @@ serde_json.workspace = true
 # Random ids and the connection key (MIT or Apache-2.0).
 getrandom = "0.3"
 
+# Who is at the other end of a local socket, and the session lock.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile.workspace = true

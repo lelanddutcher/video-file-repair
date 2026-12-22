@@ -1,0 +1,352 @@
+//! `footagefix agent`: the person's side (`start`, `names`, `log`, `forget`) and the agent's side
+//! (`connect`) of agent mode. The work is in the `footagefix-agent` crate.
+//!
+//! Standard error can end up in the agent's own log when an MCP client starts the program, so
+//! nothing printed there in `connect` or with `--stdio` holds a path.
+
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Args, Subcommand};
+use footagefix_agent::{
+    Broker, Config, Level, MAX_ATTEMPTS, Rules, Ticket, audit, names_of, protect, session::Session,
+};
+use serde::{Deserialize, Serialize};
+
+/// The ticket, for `connect`.
+const TICKET_ENV: &str = "FOOTAGEFIX_AGENT_TICKET";
+/// The options of `start`, for the program that replaces it ([`hide_arguments`]).
+const START_ENV: &str = "FOOTAGEFIX_AGENT_START";
+
+#[derive(Subcommand)]
+pub enum AgentCommand {
+    /// For you: open a folder for an agent. Keep it running while the agent works.
+    Start(StartArgs),
+    /// Used by `start`: the same, without your folders in the process list.
+    #[command(hide = true)]
+    Serve,
+    /// For the agent's program (the MCP client): connect to a running `start`. Takes the ticket
+    /// that `start` printed from FOOTAGEFIX_AGENT_TICKET.
+    Connect {
+        /// The ticket. The variable is better: other users can see arguments.
+        ticket: Option<String>,
+    },
+    /// For you: which id is which file.
+    Names {
+        /// The folder given to `start --out`.
+        out: PathBuf,
+    },
+    /// For you: everything that was sent to the agent and received from it.
+    Log {
+        /// The folder given to `start --out`.
+        out: PathBuf,
+    },
+    /// For you: delete the ids, the log and the results that were not accepted. Accepted
+    /// files stay.
+    Forget {
+        /// The folder given to `start --out`.
+        out: PathBuf,
+    },
+}
+
+#[derive(Args, Serialize, Deserialize)]
+pub struct StartArgs {
+    /// The folder of broken videos, with its subfolders, or one file. It is only read.
+    #[arg(required = true)]
+    input: Vec<PathBuf>,
+    /// Where the repaired files go. It must not be inside the input folder.
+    #[arg(short, long)]
+    out: PathBuf,
+    /// A folder of healthy videos from the same cameras. They only lend their settings.
+    #[arg(long)]
+    healthy: Vec<PathBuf>,
+    /// Coarser numbers, fewer attempts, and no camera maker.
+    #[arg(long)]
+    strict: bool,
+    /// Repair attempts allowed for each file. Default: 24, or 8 with --strict.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=MAX_ATTEMPTS as i64))]
+    attempts: Option<u32>,
+    /// Refuse every connection unless the agent runs as another user who cannot open your
+    /// folders (macOS, Linux).
+    #[arg(long, conflicts_with_all = ["tcp", "stdio"])]
+    require_separate_user: bool,
+    /// Listen on 127.0.0.1 and this port, for a container or an SSH tunnel. Without a number:
+    /// any free port, the same one each time. Always used on Windows.
+    #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "0")]
+    tcp: Option<u16>,
+    /// Serve one client on standard input and output instead. The client that starts the
+    /// program then knows this command line, and with it your folder.
+    #[arg(long, conflicts_with = "tcp")]
+    stdio: bool,
+}
+
+pub fn run(c: AgentCommand) -> ExitCode {
+    let r = match c {
+        AgentCommand::Start(a) => hide_arguments(&a).unwrap_or_else(|| start(&a)),
+        AgentCommand::Serve => match std::env::var(START_ENV)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+        {
+            Some(a) => start(&a),
+            None => Err("use `footagefix agent start`".into()),
+        },
+        AgentCommand::Connect { ticket } => connect(ticket),
+        AgentCommand::Names { out } => names(&out),
+        AgentCommand::Log { out } => log(&out),
+        AgentCommand::Forget { out } => footagefix_agent::forget(&out)
+            .map(|()| println!("The session is deleted. Accepted files are still there."))
+            .map_err(|e| format!("cannot delete the session: {e}")),
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(m) => {
+            eprintln!("error: {m}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Every user can see every process's arguments on macOS and Linux. This replaces the program
+/// by itself, with the folders in its environment, which only this user can read.
+#[cfg(unix)]
+fn hide_arguments(a: &StartArgs) -> Option<Result<(), String>> {
+    use std::os::unix::process::CommandExt;
+    let exe = std::env::current_exe().ok()?;
+    // Paths that are not valid Unicode do not fit into JSON: start with the arguments then.
+    let text = serde_json::to_string(a).ok()?;
+    let e = std::process::Command::new(exe)
+        .args(["agent", "serve"])
+        .env(START_ENV, text)
+        .exec();
+    Some(Err(format!("cannot start: {e}")))
+}
+
+#[cfg(not(unix))]
+fn hide_arguments(_: &StartArgs) -> Option<Result<(), String>> {
+    None
+}
+
+fn start(a: &StartArgs) -> Result<(), String> {
+    // A debug listing in the engine prints paths to standard error.
+    if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
+        return Err("unset FOOTAGEFIX_SETTINGS_DEBUG first: it prints file names".into());
+    }
+    // The text of a crash can hold a path.
+    std::panic::set_hook(Box::new(|_| {
+        eprintln!("FootageFix: one step failed inside the program; it goes on.");
+    }));
+    let broker = Broker::open(Config {
+        inputs: a.input.clone(),
+        healthy: a.healthy.clone(),
+        out: a.out.clone(),
+        level: if a.strict {
+            Level::Strict
+        } else {
+            Level::Standard
+        },
+        attempts: a.attempts,
+    })
+    .map_err(|e| {
+        if a.stdio {
+            "agent mode cannot start on these folders. Run it without --stdio to see why".into()
+        } else {
+            e.to_string()
+        }
+    })?;
+    if a.stdio {
+        eprintln!(
+            "FootageFix agent mode: {}",
+            protect::sentence("not_checked")
+        );
+        let r = broker.serve_stdio();
+        broker.close();
+        return r.map_err(|_| "the connection or the log failed".into());
+    }
+    let rules = Rules {
+        require_separate_user: a.require_separate_user,
+    };
+    let news: footagefix_agent::News = Arc::new(|protection, refused| {
+        println!();
+        println!(
+            "{}",
+            if refused {
+                "Refused a connection:"
+            } else {
+                "An agent connected."
+            }
+        );
+        println!("  {}", protect::sentence(protection));
+    });
+    let ticket =
+        listen(&broker, a, rules, news).map_err(|e| format!("cannot listen for the agent: {e}"))?;
+    print_start(&broker, a, &ticket);
+    broker.on_audit(Box::new(show));
+    loop {
+        std::thread::park();
+    }
+}
+
+#[cfg(unix)]
+fn listen(
+    b: &Broker,
+    a: &StartArgs,
+    rules: Rules,
+    news: footagefix_agent::News,
+) -> std::io::Result<Ticket> {
+    match a.tcp {
+        Some(port) => b.listen_tcp(port, rules, news),
+        None => b.listen(rules, news),
+    }
+}
+
+#[cfg(not(unix))]
+fn listen(
+    b: &Broker,
+    a: &StartArgs,
+    rules: Rules,
+    news: footagefix_agent::News,
+) -> std::io::Result<Ticket> {
+    b.listen_tcp(a.tcp.unwrap_or(0), rules, news)
+}
+
+fn print_start(b: &Broker, a: &StartArgs, ticket: &Ticket) {
+    // Complete, because the next commands are typed in another window.
+    let out = std::path::absolute(&a.out).unwrap_or_else(|_| a.out.clone());
+    let out = out.display();
+    println!("FootageFix agent mode is running. Stop it with Ctrl-C; start it again to go on.");
+    println!();
+    println!("Protection");
+    println!("  These tools never send a name, a path, a date, a picture or a sound.");
+    println!("  They cannot stop an agent that can open your files itself.");
+    println!(
+        "  Other users on this computer {} enter your folders.",
+        if cfg!(windows) {
+            "may be able to (not checked)"
+        } else if b.folders_closed() {
+            "cannot"
+        } else {
+            "CAN"
+        }
+    );
+    println!("  What is in force is shown here when an agent connects.");
+    println!();
+    println!("Connect Claude Code, with no other tools:");
+    println!("  export {TICKET_ENV}='{ticket}'");
+    println!("  mkdir -p ~/footagefix-agent && cd ~/footagefix-agent");
+    println!(
+        "  claude --tools \"\" --strict-mcp-config --allowedTools \"mcp__footagefix\" --mcp-config \\"
+    );
+    println!(
+        "    '{{\"mcpServers\":{{\"footagefix\":{{\"command\":\"footagefix\",\"args\":[\"agent\",\"connect\"]}}}}}}'"
+    );
+    println!("  Other set-ups: docs/user/agent.md");
+    println!();
+    println!("For you, in another window:");
+    println!("  footagefix agent names '{out}'    which id is which file");
+    println!("  footagefix agent log '{out}'      everything the agent was sent");
+    let _ = std::io::stdout().flush();
+}
+
+/// One line for each request, on the person's screen.
+fn show(e: &audit::Entry) {
+    if e.to_agent {
+        return;
+    }
+    let v: serde_json::Value = serde_json::from_str(&e.text).unwrap_or_default();
+    if v["method"] == "tools/call" {
+        let args = &v["params"]["arguments"];
+        let args = if args.is_null() {
+            String::new()
+        } else {
+            args.to_string()
+        };
+        println!(
+            "{}  {} {}",
+            e.time,
+            clean(&v["params"]["name"].to_string()),
+            clean(&args)
+        );
+    }
+}
+
+/// An agent chooses this text: nothing in it may control the terminal.
+fn clean(s: &str) -> String {
+    let mut t: String = s.chars().filter(|c| !c.is_control()).take(300).collect();
+    if s.chars().count() > 300 {
+        t.push('…');
+    }
+    t
+}
+
+fn connect(ticket: Option<String>) -> Result<(), String> {
+    let t = ticket
+        .or_else(|| std::env::var(TICKET_ENV).ok())
+        .ok_or(format!(
+            "set {TICKET_ENV} to the ticket that `footagefix agent start` printed"
+        ))?;
+    let t = Ticket::parse(&t).ok_or("this is not a ticket from `footagefix agent start`")?;
+    footagefix_agent::relay(&t).map_err(|e| {
+        match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                "FootageFix refused the connection: an old ticket, or no separate user"
+            }
+            _ => "cannot reach FootageFix. Is `footagefix agent start` running?",
+        }
+        .into()
+    })
+}
+
+fn load(out: &Path) -> Result<Session, String> {
+    Session::load(out).map_err(|e| e.to_string())
+}
+
+fn names(out: &Path) -> Result<(), String> {
+    let s = load(out)?;
+    let list = names_of(&s);
+    let mut o = std::io::stdout().lock();
+    for n in &list {
+        let state = match (&n.output, n.rejected, n.clip_only) {
+            (Some(p), _, _) => format!("repaired: {}", p.display()),
+            (_, true, _) => "closed without a result".into(),
+            (_, _, true) => "healthy clip".into(),
+            _ => "open".into(),
+        };
+        if writeln!(o, "{}  {}\n              {state}", n.id, n.path.display()).is_err() {
+            break;
+        }
+    }
+    if std::io::stdout().is_terminal() {
+        println!("Do not paste this list to the agent.");
+    }
+    Ok(())
+}
+
+fn log(out: &Path) -> Result<(), String> {
+    let list = audit::Audit::read(&Session::folder_in(out))
+        .map_err(|e| format!("cannot read the log: {e}"))?;
+    let mut o = std::io::stdout().lock();
+    for e in list {
+        let way = if e.to_agent {
+            "sent to the agent"
+        } else {
+            "from the agent"
+        };
+        let text: String = e
+            .text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        if writeln!(
+            o,
+            "{}  {}  {way} (connection {})\n  {text}",
+            e.n, e.time, e.connection
+        )
+        .is_err()
+        {
+            break;
+        }
+    }
+    Ok(())
+}
