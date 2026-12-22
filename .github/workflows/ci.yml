@@ -110,6 +110,7 @@ jobs:
 
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo test
+        if: ${{ !cancelled() }} # also after a clippy error, to report both at once
         shell: bash
         run: |
           set -o pipefail
