@@ -138,6 +138,9 @@ msgstr "además termina {time} antes"
 msgid "an MPEG transport stream"
 msgstr "un flujo de transporte MPEG"
 
+msgid "an MXF video"
+msgstr "un vídeo MXF"
+
 msgid "an earlier, less invasive strategy already recovered everything"
 msgstr "un método anterior y más sencillo ya lo recuperó todo"
 
@@ -2366,6 +2369,12 @@ msgstr "{name} es un vídeo completo, no una grabación dañada."
 
 msgid "{name} is a folder."
 msgstr "{name} es una carpeta."
+
+msgid "{name} is an MXF video that FootageFix cannot check."
+msgstr "{name} es un vídeo MXF que FootageFix no puede comprobar."
+
+msgid "{name} is an MXF video."
+msgstr "{name} es un vídeo MXF."
 
 msgid "{name} is {kind} whose packets are in order."
 msgstr "{name} es {kind} con los paquetes en orden."

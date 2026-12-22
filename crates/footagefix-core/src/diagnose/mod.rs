@@ -1746,7 +1746,12 @@ fn verdict(d: &Diagnosis) -> Verdict {
         Container::Mxf => {
             return v(
                 K::Unsupported,
-                format!("{name} is an MXF video. FootageFix cannot check or repair MXF files yet."),
+                match d.contents.as_ref().and_then(|f| f.obstacle.as_ref()) {
+                    Some(why) => {
+                        format!("{name} is an MXF video. FootageFix cannot repair it: {why}.")
+                    }
+                    None => format!("{name} is an MXF video that FootageFix cannot check."),
+                },
             );
         }
         Container::Avi => {
