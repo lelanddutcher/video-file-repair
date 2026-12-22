@@ -408,6 +408,24 @@ impl Diagnosis {
         )
     }
 
+    /// A complete decode found damage that the packets do not show.
+    pub(crate) fn damaged_inside(&mut self, places: usize) {
+        let name = self
+            .path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let what = self.container.describe();
+        self.verdict = Verdict {
+            kind: VerdictKind::DamagedData,
+            message: format!(
+                "{name} is {} {what} whose packets are in order. Its picture does not decode \
+                 cleanly in {places} place(s): the data there is damaged. FootageFix can write \
+                 what is left into a new file.",
+                article(what)
+            ),
+        };
+    }
+
     /// The video track of the index, if any.
     pub fn video_track(&self) -> Option<&TrackFact> {
         self.mp4

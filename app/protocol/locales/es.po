@@ -39,6 +39,9 @@ msgstr "FootageFix puede escribir lo que queda en un archivo nuevo."
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix no puede repararlo: {reason}."
 
+msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
+msgstr "La imagen no se decodifica correctamente en {n} lugar(es): los datos están dañados ahí."
+
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "No se decodificó la imagen, porque no se encontró FFmpeg o no se pidió."
 

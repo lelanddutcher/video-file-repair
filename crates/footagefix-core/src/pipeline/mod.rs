@@ -333,6 +333,34 @@ pub fn default_strategies() -> Vec<Box<dyn Strategy>> {
     ]
 }
 
+/// The places where the picture does not decode, in a file of [`crate::container`] that looks
+/// healthy. Damage inside one picture leaves no sign in the packets, and the diagnosis decodes
+/// only the start and the end. Errors in the first second do not count: a camera may start a
+/// recording with pictures that build on ones it never wrote.
+fn damage_inside(d: &Diagnosis, opts: &FixOptions, cancel: &AtomicBool) -> usize {
+    let checkable = d.is_healthy()
+        && d.contents.as_ref().is_some_and(|f| f.repairable)
+        && match opts.score.decode {
+            DecodeMode::Off => false,
+            DecodeMode::Full => true,
+            DecodeMode::Auto => d.file_size <= crate::ffmpeg::FULL_DECODE_LIMIT,
+        };
+    let quick = |c: crate::ffmpeg::DecodeCheck| c.damage > 0;
+    if !checkable
+        || !crate::ffmpeg::decode_check_until(&d.path, 0.0, true, Some(cancel)).is_some_and(quick)
+    {
+        return 0;
+    }
+    let mut times: Vec<f64> = crate::container::check::errors(&d.path, "0:v:0", cancel)
+        .into_iter()
+        .flatten()
+        .filter(|&t| t > 1.0)
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup_by(|b, a| *b - *a < 0.5);
+    times.len()
+}
+
 /// Which strategies apply to a diagnosed file.
 pub fn plan(d: &Diagnosis, ctx: &Context, strategies: &[Box<dyn Strategy>]) -> Vec<Planned> {
     strategies
@@ -495,6 +523,13 @@ pub fn fix_with(
         decode: opts.score.decode != DecodeMode::Off,
         frame_rate: opts.frame_rate,
     };
+    let places = damage_inside(&d, opts, &ctx.cancel);
+    if ctx.cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
+    if places > 0 {
+        d.damaged_inside(places);
+    }
     d.strategies = plan(&d, &ctx, strategies);
     events(&PipelineEvent::Diagnosed {
         diagnosis: Box::new(d.clone()),
