@@ -258,12 +258,14 @@ fn a_zeroed_block_in_the_middle_costs_only_what_it_took() {
                 bad.iter().copied().fold(0.0, f64::max),
             );
             let held: Vec<_> = r.lost.iter().filter(|l| l.held).collect();
-            assert_eq!(held.len(), 1, "{what}");
-            let span = held[0].span.unwrap();
-            assert!(
-                span[0] >= from - 0.1 && span[1] <= to + 0.2,
-                "{what}: {span:?} is not in {from}..{to}"
-            );
+            // Two when a picture between lost ones can be shown.
+            assert!((1..=2).contains(&held.len()), "{what}");
+            for span in held.iter().map(|l| l.span.unwrap()) {
+                assert!(
+                    span[0] >= from - 0.1 && span[1] <= to + 0.2,
+                    "{what}: {span:?} is not in {from}..{to}"
+                );
+            }
             // Sound: each beep away from the damage at its own time.
             let heard = beeps(&out);
             for s in 0..SECONDS {
