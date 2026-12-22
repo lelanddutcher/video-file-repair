@@ -497,7 +497,17 @@ pub fn fit_audio(
         let want = (video_seconds / adur).round() as u64;
         let have = p.duration_units();
         if have > want {
-            p.truncate(want);
+            // A sample can last longer than one unit (see `wait`).
+            let mut at = 0u64;
+            let whole = p.steps.iter().take_while(|&&s| {
+                at += s as u64;
+                at <= want
+            });
+            let keep = match whole.count() as u64 {
+                _ if p.steps.is_empty() => want,
+                n => n,
+            };
+            p.truncate(keep);
         } else if have < want {
             let short = (want - have) as f64 * adur;
             if short > video_dur / 2.0 && can_pad {
