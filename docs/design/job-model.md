@@ -295,6 +295,18 @@ clip, "Use this clip anyway", with the reason it may be wrong. Pressing it (`job
 
 A new clip for the group (`job_set_clip`) replaces a forced one.
 
+### Which frame rate?
+
+When nothing in a recording says how long each frame lasted, the engine gives every frame the
+healthy clip's length and says so. That is a guess, so the page asks: `Outcome::rate` holds the
+usual rates as buttons, likely ones first with a reason (`job/rates.rs`). Pressing one sends
+`job_action` with `frame_rate:<num>/<den>`. The file is repaired again with
+`FixOptions::frame_rate` into a new file; the first file stays. The choice is saved with the job
+(`FileRec::frame_rate`).
+
+`rates::likely` is the place to read rates that the engine works out from the sound or from clips
+beside the file. It returns none today.
+
 ## Languages
 
 The back-end writes every text in English: `line`, `note`, notices, the detail, the log. English is

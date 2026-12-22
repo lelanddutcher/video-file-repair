@@ -33,6 +33,7 @@ pub mod menu;
 pub mod model;
 mod progress;
 mod rail;
+pub(crate) mod rate;
 mod repaint;
 pub(crate) mod report;
 mod settings;

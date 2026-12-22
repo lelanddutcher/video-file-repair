@@ -51,6 +51,13 @@ If you can never film it again, ask a data recovery company before you try more 
    - **Show in Finder** (or **Show in Explorer**), **Play** and **Save as…**;
    - under **Details**, the score of every method FootageFix tried.
 
+### Which frame rate?
+
+Sometimes nothing in a broken file says how long each picture was shown. FootageFix then takes the
+rate of a healthy clip, says that the timing is estimated, and asks **Which frame rate did you film
+at?**. Play the repaired video first. If the sound drifts away from the picture, press the rate the
+camera was set to. FootageFix makes a new file at that rate and keeps the first one.
+
 ### Report a result
 
 A report helps FootageFix repair more kinds of files. Every file that failed, came back only in

@@ -111,6 +111,9 @@ msgstr "eine exportierte Kopie, kein Kameraoriginal"
 msgid "An internal error stopped the job."
 msgstr "Ein interner Fehler hat den Auftrag gestoppt."
 
+msgid "Another rate makes another new file. The files you have stay."
+msgstr "Eine andere Bildrate ergibt eine weitere neue Datei. Die vorhandenen Dateien bleiben."
+
 msgid "Any camera. Folders are scanned inside out."
 msgstr "Von jeder Kamera. Ordner werden samt Unterordnern durchsucht."
 
@@ -465,6 +468,9 @@ msgstr "Auch trotzdem verwendet passt dieser Clip nicht: Seine Zeiten zeigen ein
 msgid "every fragment is complete"
 msgstr "jedes Fragment ist vollständig"
 
+msgid "Every frame has the same length: {fps} fps, the rate you chose."
+msgstr "Alle Bilder dauern gleich lang: {fps} fps, die Bildrate, die Sie gewählt haben."
+
 msgid "every frame is a keyframe"
 msgstr "jedes Bild ist ein Keyframe"
 
@@ -648,6 +654,9 @@ msgstr "Bilder nach der Reparatur"
 msgid "Frames and sound of repaired files, made for the rows on screen. The oldest go first when the cache is full."
 msgstr "Bilder und Ton reparierter Dateien für die sichtbaren Zeilen. Ist der Cache voll, werden die ältesten zuerst gelöscht."
 
+msgid "frames per second"
+msgstr "Bilder pro Sekunde"
+
 msgid "Free up space, or choose another drive to save to."
 msgstr "Schaffen Sie Platz oder wählen Sie ein anderes Laufwerk."
 
@@ -701,6 +710,9 @@ msgstr "Klappt es wieder nicht, kopieren Sie die ganze Karte mit einem Rettungsp
 
 msgid "If the camera or the computer offers that, say no."
 msgstr "Bietet die Kamera oder der Computer das an, lehnen Sie ab."
+
+msgid "If the sound drifts away from the picture, choose the rate. FootageFix makes a new file with it and keeps this one."
+msgstr "Laufen Ton und Bild auseinander, wählen Sie die Bildrate. FootageFix erstellt damit eine neue Datei und behält diese."
 
 msgid "If they were recorded in the same mode as this {file}, this may be a fault in FootageFix, not in your clips."
 msgstr "Wurden sie im selben Modus wie {file} aufgenommen, liegt der Fehler vielleicht bei FootageFix, nicht bei Ihren Clips."
@@ -1083,6 +1095,9 @@ msgstr "Noch nichts."
 msgid "Notify me when a long job finishes"
 msgstr "Benachrichtigen, wenn ein langer Auftrag fertig ist"
 
+msgid "now"
+msgstr "jetzt"
+
 msgid "Now: {used}"
 msgstr "Jetzt: {used}"
 
@@ -1199,6 +1214,9 @@ msgstr "Geplante Methoden"
 
 msgid "Players"
 msgstr "Player"
+
+msgid "Plays in {player}"
+msgstr "Läuft in {player}"
 
 msgid "Plays in {player} ({how})."
 msgstr "Spielt in {player} ({how})."
@@ -1328,6 +1346,9 @@ msgstr "Verworfen: {why}"
 
 msgid "Repair"
 msgstr "Reparieren"
+
+msgid "Repair again at {fps} frames per second"
+msgstr "Mit {fps} Bildern pro Sekunde neu reparieren"
 
 msgid "Repair All"
 msgstr "Alle reparieren"
@@ -2013,6 +2034,9 @@ msgstr "Wartet"
 msgid "Waiting to repair"
 msgstr "Wartet auf Reparatur"
 
+msgid "Waiting to repair at the frame rate you chose"
+msgstr "Wartet auf die Reparatur mit der gewählten Bildrate"
+
 msgid "Waiting to repair with the clip, as asked"
 msgstr "Wartet auf Reparatur mit dem gewählten Clip"
 
@@ -2039,6 +2063,9 @@ msgstr "Was geprüft wurde"
 
 msgid "Where repaired files go"
 msgstr "Wohin reparierte Dateien kommen"
+
+msgid "Which frame rate did you film at?"
+msgstr "Mit welcher Bildrate haben Sie gefilmt?"
 
 msgid "While repairs run"
 msgstr "Während Reparaturen laufen"
@@ -2069,6 +2096,9 @@ msgstr "Spielt nicht in {player}: {why} (erwartet)."
 
 msgid "You can help: offer a broken file and a healthy clip from the same camera, so a later version can repair it."
 msgstr "Sie können helfen: Bieten Sie eine defekte Datei und einen intakten Clip derselben Kamera an, damit eine spätere Version sie reparieren kann."
+
+msgid "You chose the frame rate. Is the sound in step now?"
+msgstr "Sie haben die Bildrate gewählt. Passt der Ton jetzt?"
 
 msgid "Your display may still turn off."
 msgstr "Der Bildschirm kann sich trotzdem ausschalten."
@@ -2102,6 +2132,9 @@ msgstr "{folder} liegt auf einer Kamera-Speicherkarte."
 
 msgid "{folder} is on the memory card the original is on. FootageFix never writes to the card it is rescuing."
 msgstr "{folder} liegt auf derselben Speicherkarte wie das Original. FootageFix schreibt nie auf die Karte, die gerettet wird."
+
+msgid "{fps} frames per second, used now"
+msgstr "{fps} Bilder pro Sekunde, jetzt verwendet"
 
 msgid "{got}; these files are {want}"
 msgstr "{got}; diese Dateien sind {want}"

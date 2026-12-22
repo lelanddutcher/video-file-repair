@@ -367,12 +367,13 @@ fn translate(c: &Catalog, l: Lang, text: &str, depth: u8) -> (String, bool) {
     for p in c.patterns.iter().filter(|p| p.weight >= min) {
         if let Some(vals) = capture(&p.parts, t) {
             // A value never runs over a sentence's end, and a short pattern ("{maker} camera")
-            // takes short values only: else it would swallow a sentence it does not know.
+            // takes short values, or a text with an entry of its own: else it would swallow a
+            // sentence it does not know.
             let words = if p.weight < 12 { 6 } else { usize::MAX };
             // `{n}` is always a number: "Unknown camera" is not "{n} camera".
             let fits = p.names.iter().zip(&vals).all(|(name, v)| {
                 !v.contains(". ")
-                    && v.split(' ').count() <= words
+                    && (v.split(' ').count() <= words || c.get(v).is_some())
                     && (*name != "n" || v.chars().all(|c| c.is_ascii_digit() || c == ','))
             });
             if !fits {
