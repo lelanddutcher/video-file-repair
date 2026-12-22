@@ -21,6 +21,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import platform
 import queue
 import re
 import shutil
@@ -42,11 +43,14 @@ CELL_SECONDS = 180  # a small file must be repaired in this time
 # The synthetic files
 # ------------------------------------------------------------------------------------------------
 
-X264 = "-c:v libx264 -preset veryfast -threads 2 -pix_fmt yuv420p -b:v 6M -g {gop}"
+# Each encoder is held to instructions that every x86 computer has: with others, the same command
+# makes a slightly different file, and the numbers would depend on the computer.
+X264 = ("-c:v libx264 -preset veryfast -threads 2 -pix_fmt yuv420p -b:v 6M -g {gop} "
+        "-x264-params cpu-independent=1")
 X264_CAM = X264 + " -bf 0"
 X265 = ("-c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -b:v 5M -tag:v hvc1 "
-        "-x265-params log-level=error:pools=2:frame-threads=1:keyint={gop}:min-keyint={gop}")
-AV1 = "-c:v libsvtav1 -preset 10 -pix_fmt yuv420p -b:v 4M -g {gop} -svtav1-params lp=1"
+        "-x265-params log-level=error:asm=SSE4.2:pools=2:frame-threads=1:keyint={gop}:min-keyint={gop}")
+AV1 = "-c:v libsvtav1 -preset 10 -pix_fmt yuv420p -b:v 4M -g {gop} -svtav1-params lp=1:asm=sse4_1"
 PRORES = "-c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le -vendor apl0"
 MPEG2 = "-c:v mpeg2video -b:v 12M -g 12 -bf 2 -pix_fmt yuv420p -threads 1"
 MJPEG = "-c:v mjpeg -q:v 4 -pix_fmt yuvj420p -threads 1"
@@ -93,13 +97,16 @@ SECONDS = 8
 ALSO_ALONE = {"cut", "no-index", "zero-middle-no-index", "no-header"}
 
 
+CPU = ["-cpuflags", "sse4.2"] if platform.machine().lower() in ("x86_64", "amd64") else []
+
+
 def make(name, path, seconds, seed):
     """Makes one healthy file. Each frame and each stretch of sound is unique."""
     video, sound, rate, more = SOURCES[name]
     fps = "60" if rate == "vfr" else rate
     gop = round(eval_rate(fps))
     vf = "noise=alls=14:allf=t:all_seed=%d" % seed
-    cmd = [FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+    cmd = [FFMPEG, "-v", "error"] + CPU + ["-y", "-f", "lavfi", "-i",
            "testsrc2=s=640x360:r=%s:d=%d" % (fps, seconds)]
     if sound:
         for i in range(2 if more == "two" else 1):
@@ -155,7 +162,7 @@ class Decoded:
     def __init__(self, path):
         self.frames = []
         # One thread: how a decoder hides damage then does not depend on the machine.
-        r = run([FFMPEG, "-v", "info", "-nostats", "-threads", "1", "-i", path, "-map", "0:v:0", "-fps_mode",
+        r = run([FFMPEG, "-v", "info", "-nostats"] + CPU + ["-threads", "1", "-i", path, "-map", "0:v:0", "-fps_mode",
                  "passthrough", "-vf", "showinfo", "-f", "null", "-"], timeout=7200)
         for line in r.stderr.decode(errors="replace").splitlines():
             m = re.search(r" pts_time:\s*(\S+).* s:(\S+) .*plane_checksum:\[([^\]]*)\]", line)
@@ -166,7 +173,7 @@ class Decoded:
         kind = run([FFPROBE, "-v", "error", "-select_streams", "a:0", "-show_entries",
                     "stream=codec_name", "-of", "csv=p=0", path]).stdout.decode().strip()
         noise = ["-cons_noisegen", "1"] if kind.startswith(("ac3", "eac3")) else []
-        r = run([FFMPEG, "-v", "info", "-nostats"] + noise + ["-i", path, "-map", "0:a:0", "-af",
+        r = run([FFMPEG, "-v", "info", "-nostats"] + CPU + noise + ["-i", path, "-map", "0:a:0", "-af",
                  "ashowinfo,aformat=sample_fmts=s16", "-f", "s16le", "-"], timeout=7200)
         at = 0
         for line in r.stderr.decode(errors="replace").splitlines():
@@ -193,7 +200,7 @@ class Decoded:
 
 
 def decode_errors(path):
-    r = run([FFMPEG, "-v", "error", "-threads", "1", "-i", path, "-map", "0:v", "-map", "0:a?", "-f", "null", "-"],
+    r = run([FFMPEG, "-v", "error"] + CPU + ["-threads", "1", "-i", path, "-map", "0:v", "-map", "0:a?", "-f", "null", "-"],
             timeout=7200)
     return len([x for x in r.stderr.decode(errors="replace").splitlines() if x.strip()])
 
@@ -326,7 +333,7 @@ def digest(path):
 # ------------------------------------------------------------------------------------------------
 
 KEPT = ("right", "can", "all", "wrong", "errors", "sound", "sync", "drift", "level", "honest",
-        "verdict", "method")
+        "verdict", "method", "file")
 
 
 def differences(old, new):
@@ -357,6 +364,8 @@ def differences(old, new):
                                                       else "now promises more than the file holds"))
     elif RANK[new["level"]] != RANK[old["level"]]:
         note(RANK[new["level"]] < RANK[old["level"]], "label '%s' -> '%s'" % (old["level"], new["level"]))
+    if worse and old.get("file") != new.get("file"):
+        worse.append("the healthy test file is another one than in the baseline: another ffmpeg?")
     return worse, better
 
 
@@ -513,6 +522,7 @@ def cmd_run(a):
                     jobs.append(("%s/%s/%s" % (name, d, mode), job))
                 for key, job in jobs:
                     cells[key] = c = job.result()
+                    c["file"] = digest(healthy)[:12]
                     print("%-52s %-40s %5.1f s  %s" % (key, mark(c), c["seconds"], c["label"]), flush=True)
                 if not a.keep:
                     shutil.rmtree(home, ignore_errors=True)
