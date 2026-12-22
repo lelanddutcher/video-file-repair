@@ -66,8 +66,16 @@ fn read_line(line: &str, last: &mut Option<f64>, out: &mut Vec<Option<f64>>) {
         *last = stamp.or(*last);
         return;
     }
-    // Decoders name themselves: `[h264 @ 0x…] [error] …`. Repeats have no name.
-    let named = l.starts_with('[') && l.contains(" @ 0x");
+    // Decoders name themselves: `[h264 @ 0x55…] [error] …`, on Windows without the `0x`. Repeats
+    // have no name.
+    let named = l
+        .strip_prefix('[')
+        .and_then(|l| l.split_once(']'))
+        .and_then(|(name, _)| name.split_once(" @ "))
+        .is_some_and(|(_, at)| {
+            let at = at.strip_prefix("0x").unwrap_or(at);
+            !at.is_empty() && at.bytes().all(|b| b.is_ascii_hexdigit())
+        });
     if named
         && (l.contains("[error]") || l.contains("[fatal]"))
         && matches!(
@@ -92,9 +100,12 @@ mod tests {
             "[vist#0:0/h264 @ 0x5b] [info] demuxer -> ist_index:0:0 type:video pkt_pts_time:0.3",
             "[hevc @ 0x55] [error] The cu_qp_delta -66 is outside the valid range [-26, 25].",
             "[mov,mp4 @ 0x55] [info] some information",
+            // Windows.
+            "[vist#0:0/h264 @ 0000026f1c140880] [info] decoder -> pts:2002 pts_time:0.0834167",
+            "[h264 @ 0000026f1c140880] [error] corrupted macroblock 78 41 (total_coeff=-1)",
         ] {
             read_line(l, &mut last, &mut out);
         }
-        assert_eq!(out, [None, Some(0.0417083)]);
+        assert_eq!(out, [None, Some(0.0417083), Some(0.0834167)]);
     }
 }
