@@ -144,12 +144,11 @@ pub fn track_runs(reference: &Reference, track: &RefTrack) -> Result<Vec<ChunkRu
     let chunks = tables::parse_chunk_offsets(co)?;
     let mut out: Vec<ChunkRun> = Vec::new();
     let mut sample = 0u64;
+    let mut entries = tables::ChunkEntries::new(&stsc);
     for (ci, &off) in chunks.iter().enumerate() {
         let no = ci as u32 + 1;
-        let spc = stsc
-            .iter()
-            .rev()
-            .find(|e| e.0 <= no)
+        let spc = entries
+            .of(no)
             .map(|e| e.1)
             .ok_or("stsc does not cover the first chunk")?;
         let n = (spc as u64).min((count as u64).saturating_sub(sample)) as u32;

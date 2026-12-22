@@ -169,6 +169,13 @@ fn sound_children_at(entry: &[u8]) -> usize {
     }
 }
 
+/// Bytes per PCM frame, from two numbers of a sound sample entry. `None` when they make no sense:
+/// both are 32 bits of input.
+pub fn frame_bytes(channels: u32, bits: u32) -> Option<u32> {
+    let fb = channels.checked_mul(bits.div_ceil(8))?;
+    (1..=1024).contains(&fb).then_some(fb)
+}
+
 /// Bytes per PCM frame read from a sound sample entry.
 pub fn pcm_frame_bytes(entry: &[u8], codec: FourCC) -> Option<u32> {
     let version = be16(entry, 16)?;
@@ -207,8 +214,7 @@ pub fn pcm_frame_bytes(entry: &[u8], codec: FourCC) -> Option<u32> {
         }
         _ => {}
     }
-    let fb = channels.checked_mul(bits.div_ceil(8))?;
-    (1..=1024).contains(&fb).then_some(fb)
+    frame_bytes(channels, bits)
 }
 
 /// Classifies a template.
