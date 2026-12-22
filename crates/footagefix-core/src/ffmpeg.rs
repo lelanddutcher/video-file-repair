@@ -261,13 +261,16 @@ pub fn classify_line(line: &str) -> LineClass {
         // Windows Media and other MPEG-4 family decoders: "Error at MB: 313".
         "error at mb",
     ];
-    const HARMLESS: [&str; 6] = [
+    const HARMLESS: [&str; 7] = [
         "non-monotonic dts",
         "non monotonically increasing dts",
         "timestamps are unset",
         "unknown side data",
         "pts has no value",
         "invalid timestamps",
+        // The stream tells the decoder to forget a picture that is not there any more. After a
+        // gap this is normal, and the pictures are right.
+        "mmco: unref short failure",
     ];
     // Lines that follow a "cannot check" line and only report its consequence.
     const ECHO: [&str; 4] = [
