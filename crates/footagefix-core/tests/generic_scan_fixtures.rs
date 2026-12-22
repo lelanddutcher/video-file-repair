@@ -150,7 +150,8 @@ const FIXTURES: &[Fixture] = &[
         ],
         audio: &["-c:a", "aac", "-b:a", "128k", "-ac", "2"],
         audio_split: true,
-        cut_slack: 0,
+        // The last whole sound frame before the cut has no next frame to confirm its end.
+        cut_slack: 1,
     },
     Fixture {
         name: "prores_pcm16_mov",
