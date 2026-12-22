@@ -168,7 +168,10 @@ impl Val {
 pub const MAX_EXACT: i64 = 1_000_000;
 
 /// JSON that passed [`Kind::check`]. It can be stored and sent.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+///
+/// Reading one back from disk does not check it again; the whole answer is checked when it is
+/// sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Checked(Value);
 
 impl Checked {

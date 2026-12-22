@@ -92,8 +92,18 @@ jobs:
       - name: Install ffmpeg and WebKitGTK (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg libwebkit2gtk-4.1-dev librsvg2-dev
+          # Takes 40 seconds, but a slow package mirror sometimes hangs for over 10 minutes. Only the
+          # downloads are cut off and tried again, never the installation.
+          packages=(ffmpeg libwebkit2gtk-4.1-dev librsvg2-dev)
+          for attempt in 1 2 3 4; do
+            if sudo timeout 90 apt-get update -q &&
+              sudo timeout 120 apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"; then
+              break
+            fi
+            [ "$attempt" -lt 4 ] || { echo "::error::could not download the packages"; exit 1; }
+            echo "::warning::package download failed or hung (attempt $attempt)"
+          done
+          sudo apt-get install -y -q --no-install-recommends "${packages[@]}"
       - name: Show ffmpeg
         shell: bash
         run: |
