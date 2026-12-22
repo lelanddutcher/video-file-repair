@@ -984,6 +984,7 @@ mod tests {
 
     #[test]
     fn empty_dat_explains_card_recovery() {
+        footagefix_core::init();
         let dir = tempfile::tempdir().unwrap();
         let dat = dir.path().join("EMPTY.DAT");
         std::fs::write(&dat, b"").unwrap();
@@ -1014,6 +1015,7 @@ mod tests {
 
     #[test]
     fn output_cannot_be_the_input() {
+        footagefix_core::init();
         let dir = tempfile::tempdir().unwrap();
         let dat = dir.path().join("A.DAT");
         std::fs::write(&dat, b"x").unwrap();
