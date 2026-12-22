@@ -78,9 +78,18 @@ More rules that follow from this:
   request id that JSON-RPC requires.
 - **Crashes** are caught. The panic message, which can hold a path, is replaced by fixed text.
 - **Process list.** On macOS and Linux every user can read every process's arguments (`ps`). The
-  broker therefore hands ffmpeg neutral paths (links named by id in a private folder), and starts
-  itself again without the folder in its arguments (`start` becomes `serve`). Windows does not show
-  arguments to other standard users; real paths are used there.
+  broker therefore hands ffmpeg neutral paths (links named by id in a private folder). When a link
+  cannot be made, the step fails; the real path is never used instead. `start`, `names`, `log` and
+  `forget` start themselves again without the folder in their arguments; for a few milliseconds
+  before that, the command is visible as it was typed. Windows does not show arguments to other
+  standard users; real paths are used there.
+- **Scratch files.** To test a sound track, the engine writes it to a scratch file and gives that to
+  ffprobe; the Canon engine does the same with the first pictures. `/tmp` on Linux is open to every
+  user. So each run gets a new temporary folder that only the person can open, and the broker
+  refuses to work with an open one. The links are in it too. A run that is stopped with Ctrl-C
+  leaves the folder behind, still closed; the next `start`, or `forget`, deletes it.
+- **Socket folder.** It holds the socket and nothing else, because a container gets this folder and
+  its administrator can open everything in it.
 
 ## 5. Rule 2: numbers are coarse
 
