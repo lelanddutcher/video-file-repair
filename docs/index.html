@@ -119,7 +119,7 @@
       "name": "Can I repair a corrupted video from a GoPro, a DJI drone or an iPhone?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Usually, if the codec is H.264 or HEVC. One real interrupted DJI recording was repaired with every video frame. GoPro and iPhone clips repair in lab tests on copies damaged on purpose, but no real broken file of those kinds has been tested yet. Check the supported formats table first."
+        "text": "Often, if the codec is H.264 or HEVC and you have a healthy clip from the same device. One real interrupted DJI recording was repaired with every video frame. On copies damaged on purpose, every frame came back in 100 % of GoPro cases, 89 % of DJI cases and 86 % of iPhone and iPad cases with a healthy clip. No real broken GoPro or iPhone file has been tested yet. Check the supported formats table first."
       }
     }
   ]
@@ -142,7 +142,7 @@
     <p id="dl-note" class="note">Free. For macOS (signed and notarized) and Windows. <a href="https://github.com/lelanddutcher/video-file-repair/releases/latest">All downloads</a>, including the <code>footagefix</code> command-line tool.</p>
     <p class="note">The Windows installer is not code-signed yet. If SmartScreen warns about an unknown publisher, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
   </div>
-  <p class="facts">Verified on real broken files: Canon <code>.DAT</code>, an MP4 cut short, and ProRes. GoPro, iPhone and Sony clips repair in lab tests and still need real samples. <a href="#formats">See every format</a>.</p>
+  <p class="facts">Verified on real broken files: Canon <code>.DAT</code>, an MP4 cut short, and ProRes. GoPro, iPhone and Sony clips are tested on copies we damaged on purpose, with different results per camera, and still need real samples. <a href="#formats">See every format</a>.</p>
 </section>
 
 <section>
@@ -173,26 +173,28 @@ footagefix fix broken.MP4 --reference healthy.MP4</code></pre>
 
 <section id="formats">
   <h2>Supported formats for MP4 repair and MOV repair</h2>
-  <p><strong>Works</strong> means real broken files of that kind were repaired and passed every check: frame count, a clean full decode, audio and video the same length, and a look at the frames. <strong>Partial</strong> means some real files were repaired, with a loss, an error or a file that did not repair. <strong>Needs community samples</strong> means we have no real broken file of that kind. Most of these repair in the lab, on copies of real camera clips damaged on purpose, but a lab copy is not proof.</p>
+  <p><strong>Works</strong> means real broken files of that kind were repaired and passed every check: frame count, a clean full decode, audio and video the same length, and a look at the frames. <strong>Partial</strong> means some real files were repaired, with a loss, an error or a file that did not repair. <strong>Needs community samples</strong> means we have no real broken file of that kind. Many of these repair in the lab, on copies of real camera clips damaged on purpose, but a lab copy is not proof.</p>
+  <p>The <strong>cut-off test</strong> ran 173 damaged copies and 20 real broken files on 2 December 2026. "Every frame 33 % to 67 %" means that 33 % of the damaged copies came back with all their frames without a healthy clip, and 67 % with one from the same camera. Some groups are small. <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/testing/cutoff-results.md">Full results</a>.</p>
   <div class="table-wrap">
   <table>
     <thead><tr><th>Format</th><th>Status</th><th>Evidence</th></tr></thead>
     <tbody>
       <tr><td>Canon <code>.DAT</code>: EOS R5 Mark II, EOS R5, EOS R3</td><td class="status">Works</td><td>36 real files, 273 GB. 72 of 72 repairs passed.</td></tr>
-      <tr><td>MP4 or MOV cut short (the end of the file is missing)</td><td class="status">Works</td><td>1 real file repaired with a perfect score. Lab: cut copies of iPhone, Canon, Panasonic and Sony clips repair to every frame still in the file.</td></tr>
+      <tr><td>MP4 or MOV cut short (the end of the file is missing)</td><td class="status">Works</td><td>1 real file repaired with a perfect score. Cut-off test, 73 copies from all cameras: every frame 79 % to 84 %.</td></tr>
       <tr><td>ProRes <code>.mov</code> without an index</td><td class="status">Works</td><td>4 real broken files pass every check.</td></tr>
-      <tr><td>DJI drones and Osmo cameras</td><td class="status">Partial</td><td>1 real interrupted recording repaired: every video frame, but its audio ends 0.5 s before the video.</td></tr>
-      <tr><td>Insta360 <code>.insv</code></td><td class="status">Partial</td><td>2 real interrupted files repaired, with AAC audio decode errors.</td></tr>
+      <tr><td>DJI drones and Osmo cameras</td><td class="status">Partial</td><td>1 real interrupted recording repaired: every video frame, but its audio ends 0.5 s before the video. Cut-off test, 27 cases: every frame 89 %.</td></tr>
+      <tr><td>Insta360 <code>.insv</code></td><td class="status">Partial</td><td>2 real interrupted files repaired, with AAC audio decode errors. Cut-off test, 10 cases: every frame 60 %.</td></tr>
       <tr><td>AV1 <code>.mp4</code> without an index</td><td class="status">Partial</td><td>1 real unfinished encode repaired. A second is not.</td></tr>
       <tr><td>Unfinished H.264 or HEVC renders from screen recorders and editors</td><td class="status">Partial</td><td>2 real files: one repaired, one recovered all its frames but with decode errors.</td></tr>
-      <tr><td>iPhone and iPad (Camera app, H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Lab: copies of 30+ iPhone modes with the index removed recover every video frame.</td></tr>
-      <tr><td>GoPro (HERO6 and similar, H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Lab: copies with the index removed recover every video frame.</td></tr>
-      <tr><td>Sony XAVC S and HS (<code>.MP4</code>)</td><td class="status">Needs community samples</td><td>Lab: copies of A7 IV, A7R V and FX3 clips with the index removed recover every video frame.</td></tr>
+      <tr><td>iPhone and iPad (Camera app, H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Cut-off test, 37 cases: every frame 84 % to 86 %, error-free decode 49 % to 84 %.</td></tr>
+      <tr><td>GoPro (HERO6 and similar, H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Cut-off test, 20 cases: every frame 100 %, error-free decode 95 %.</td></tr>
+      <tr><td>Sony XAVC S and HS (<code>.MP4</code>)</td><td class="status">Needs community samples</td><td>Cut-off test, 18 cases: every frame 33 % to 67 %. A healthy clip helps a lot.</td></tr>
       <tr><td>Canon <code>.DAT</code>: R6, R6 Mark II, C70, C80</td><td class="status">Needs community samples</td><td>Same recovery index as the verified cameras. No real broken file yet.</td></tr>
-      <tr><td>Nikon and Fujifilm (H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Not run in this release.</td></tr>
-      <tr><td>Sony <code>.RSV</code>, Panasonic <code>.MDT</code></td><td class="status">Needs community samples</td><td>Not tested.</td></tr>
-      <tr><td>Blackmagic <code>.braw</code></td><td class="status">Needs community samples</td><td>BRAW frames are not scanned yet.</td></tr>
-      <tr><td>MXF, ProRes RAW, VP9</td><td class="status">Not supported yet</td><td>FootageFix says so instead of guessing.</td></tr>
+      <tr><td>Nikon and Fujifilm (H.264 or HEVC)</td><td class="status">Needs community samples</td><td>Cut-off test, 5 cases each: every frame 100 % for Nikon, 80 % for Fujifilm.</td></tr>
+      <tr><td>Android phones</td><td class="status">Needs community samples</td><td>Not tested. A healthy clip from the same phone is needed.</td></tr>
+      <tr><td>Sony <code>.RSV</code>, Panasonic <code>.MDT</code></td><td class="status">Not supported yet</td><td>Not tested. We need samples.</td></tr>
+      <tr><td>Blackmagic <code>.braw</code></td><td class="status">Not supported yet</td><td>We need samples. BRAW frames are not scanned yet.</td></tr>
+      <tr><td>MXF, AVCHD (<code>.MTS</code>), ProRes RAW, VP9</td><td class="status">Not supported yet</td><td>FootageFix says so instead of guessing.</td></tr>
     </tbody>
   </table>
   </div>
@@ -222,7 +224,7 @@ footagefix fix broken.MP4 --reference healthy.MP4</code></pre>
     <h3>Why does FootageFix ask for a healthy clip from the same camera?</h3>
     <p>A file without an index has lost the codec settings a decoder needs to start and the layout of its tracks. A healthy clip from the same camera, recorded with the same resolution, frame rate, codec and audio settings, has both. FootageFix uses only its settings. None of its video goes into the result.</p>
     <h3>Can I repair a corrupted video from a GoPro, a DJI drone or an iPhone?</h3>
-    <p>Usually, if the codec is H.264 or HEVC. One real interrupted DJI recording was repaired with every video frame. GoPro and iPhone clips repair in lab tests on copies damaged on purpose, but no real broken file of those kinds has been tested yet. Check the supported formats table first.</p>
+    <p>Often, if the codec is H.264 or HEVC and you have a healthy clip from the same device. One real interrupted DJI recording was repaired with every video frame. On copies damaged on purpose, every frame came back in 100 % of GoPro cases, 89 % of DJI cases and 86 % of iPhone and iPad cases with a healthy clip. No real broken GoPro or iPhone file has been tested yet. Check the supported formats table first.</p>
   </div>
 </section>
 </main>
