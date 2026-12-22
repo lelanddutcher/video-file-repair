@@ -93,7 +93,8 @@ and damages each in ten ways. All 50 repairs pass these checks:
 
 - every picture is bit for bit a picture of the original, at its original time;
 - the sound equals the original sample by sample wherever it is not silent;
-- FFmpeg reads the new file without a message;
+- FFmpeg decodes the new file without an error. One message is allowed after a gap, `mmco: unref
+  short failure`: the stream tells the decoder to forget a picture that is already gone;
 - sound and picture have the same length within one frame.
 
 A clean cut, a lost table, a mixed packet size or a clock jump costs no picture that is in the
