@@ -1,0 +1,464 @@
+//! Works out the frame rate of a recording that has no index.
+//!
+//! The media data holds frames, not times. In this order of trust:
+//!
+//! 1. **The sound.** Its samples say how long it lasts, and a camera writes sound and picture
+//!    side by side. So the number of frames between two pieces of sound, over the length of the
+//!    sound between them, is the frame rate ([`measure`]).
+//! 2. **What the recording says itself:** the lengths in fragment headers that survived for a few
+//!    frames, or a rate in the video stream.
+//! 3. **Healthy clips from the same camera** beside the recording, or the clip or built-in profile
+//!    the settings came from.
+//!
+//! The result of [`decide`] is still an estimate and the report says so. Rates that stay possible
+//! are listed ([`LikelyRate`]), so that the app can ask. Two guesses are never put on top of each
+//! other: when neither the frame rate nor the sample rate of the sound is known, the sound counts
+//! only if one pair of standard rates fits ([`joint`]).
+
+use std::path::PathBuf;
+
+use serde::Serialize;
+
+use super::generic::{FrameRate, ScanOutput, exact_rate, reference_varies};
+use crate::mp4::reference::{RefTrack, Reference};
+
+/// What speaks for a rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateBasis {
+    /// The sound is as long as the picture at this rate.
+    Sound,
+    /// The recording says so itself.
+    Recording,
+    /// A healthy clip was recorded at it.
+    Clip,
+    /// The built-in profile of the camera has it.
+    Profile,
+}
+
+impl RateBasis {
+    /// One sentence for the person.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            RateBasis::Sound => "The sound is as long as the picture at this rate.",
+            RateBasis::Recording => "The recording itself names this rate.",
+            RateBasis::Clip => "A healthy clip from the same camera has this rate.",
+            RateBasis::Profile => "The built-in profile of this camera has this rate.",
+        }
+    }
+}
+
+/// A rate that something speaks for.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct LikelyRate {
+    pub rate: FrameRate,
+    pub basis: RateBasis,
+}
+
+/// Frames per second of sound.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measured {
+    pub fps: f64,
+    /// The largest error to expect, as a share of `fps`.
+    pub error: f64,
+}
+
+/// The standard rates.
+const STANDARD: [(u32, u32); 13] = [
+    (24000, 1001),
+    (24, 1),
+    (25, 1),
+    (30000, 1001),
+    (30, 1),
+    (48, 1),
+    (50, 1),
+    (60000, 1001),
+    (60, 1),
+    (100, 1),
+    (120000, 1001),
+    (120, 1),
+    (240, 1),
+];
+
+/// Pieces of sound needed for a measurement, and seconds between the first and the last.
+const MIN_PIECES: usize = 8;
+const MIN_SPAN: f64 = 3.0;
+/// A measurement with a larger error says nothing.
+const MAX_ERROR: f64 = 0.02;
+/// Sound and picture may disagree this much with a known rate before the sound is believed.
+const DOUBT: f64 = 0.01;
+/// A measurement this exact tells 29.97 from 30.
+const EXACT: f64 = 0.0004;
+
+/// Clips beside the recording that are opened, at most.
+const NEARBY: usize = 8;
+
+/// The rate as a fraction: a standard one within 0.02 %, else to a thousandth.
+pub fn fraction(fps: f64) -> Option<FrameRate> {
+    if !fps.is_finite() {
+        return None;
+    }
+    STANDARD
+        .iter()
+        .filter_map(|&(n, d)| FrameRate::new(n, d))
+        .find(|r| (r.fps() - fps).abs() <= fps * 2e-4)
+        .or_else(|| FrameRate::new((fps * 1000.0).round().max(0.0) as u32, 1000))
+}
+
+/// The mean rate of a clip's video track.
+pub fn rate_of(t: &RefTrack) -> Option<FrameRate> {
+    let t = exact_rate(t).unwrap_or_else(|| t.clone());
+    (t.mean_delta > 0.0 && t.timescale > 0)
+        .then(|| fraction(t.timescale as f64 / t.mean_delta))
+        .flatten()
+}
+
+/// Measures the frame rate against the sound of track `audio`, where `seconds` gives the length
+/// of one found sample. `step` is one frame in units of the scan's time hints. `None` when there
+/// is too little sound or its pieces do not lie evenly among the frames.
+pub fn measure(
+    scan: &ScanOutput,
+    video: usize,
+    audio: usize,
+    step: i64,
+    seconds: impl Fn(u32) -> f64,
+) -> Option<Measured> {
+    // Each piece of sound: when it starts, and how many frames lie before it in the file. A
+    // place with lost frames ends a run: how many are gone there is itself an estimate.
+    let mut runs: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
+    let (mut frames, mut time) = (0u64, 0.0);
+    let (mut after_video, mut last_hint) = (false, None);
+    for s in &scan.samples {
+        if s.track == video {
+            if let (Some(a), Some(b)) = (last_hint, s.time_hint) {
+                if b - a > step {
+                    runs.push(Vec::new());
+                }
+            }
+            last_hint = s.time_hint;
+            frames += 1;
+            after_video = true;
+        } else if s.track == audio {
+            if after_video {
+                runs.last_mut()?.push((time, frames as f64));
+                after_video = false;
+            }
+            time += seconds(s.size);
+        }
+    }
+    let span = |r: &[(f64, f64)]| match (r.first(), r.last()) {
+        (Some(a), Some(b)) => b.0 - a.0,
+        _ => 0.0,
+    };
+    let run = runs
+        .into_iter()
+        .max_by(|a, b| span(a).total_cmp(&span(b)))?;
+    // Many writers put more sound at the start than later.
+    let run = run.get(1..)?;
+    let length = span(run);
+    if run.len() < MIN_PIECES || length < MIN_SPAN {
+        return None;
+    }
+    // The line through the pieces: its slope is the frame rate.
+    let n = run.len() as f64;
+    let (mx, my) = (
+        run.iter().map(|p| p.0).sum::<f64>() / n,
+        run.iter().map(|p| p.1).sum::<f64>() / n,
+    );
+    let sxx: f64 = run.iter().map(|p| (p.0 - mx).powi(2)).sum();
+    let sxy: f64 = run.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
+    if sxx <= 0.0 || sxy <= 0.0 {
+        return None;
+    }
+    let fps = sxy / sxx;
+    let rest: f64 = run
+        .iter()
+        .map(|p| (p.1 - my - fps * (p.0 - mx)).powi(2))
+        .sum();
+    let slope_error = (rest / (n - 2.0) / sxx).sqrt();
+    // Three standard errors, and half a frame at each end: the pieces have whole frames.
+    let error = 3.0 * slope_error / fps + 1.0 / (fps * length);
+    (error <= MAX_ERROR && (1.0..=1000.0).contains(&fps)).then_some(Measured { fps, error })
+}
+
+/// The standard rates a measurement allows, closest first.
+fn fits(m: Measured) -> Vec<FrameRate> {
+    let off = |r: &FrameRate| (r.fps() / m.fps - 1.0).abs();
+    let mut out: Vec<FrameRate> = STANDARD
+        .iter()
+        .filter_map(|&(n, d)| FrameRate::new(n, d))
+        .filter(|r| off(r) <= m.error)
+        .collect();
+    out.sort_by(|a, b| off(a).total_cmp(&off(b)));
+    out
+}
+
+/// The frame rate and the sample rate of AAC sound when neither is known. `m` was measured as if
+/// the sound had `assumed` samples a second. Recordings have 48 000 or 44 100; a pair is taken
+/// only when every fitting frame rate goes with the same sample rate.
+pub fn joint(m: Measured, assumed: u32) -> Option<(u32, Vec<FrameRate>)> {
+    let mut found: Vec<(u32, Vec<FrameRate>)> = [48_000u32, 44_100]
+        .into_iter()
+        .map(|rate| {
+            let fps = m.fps * rate as f64 / assumed as f64;
+            (rate, fits(Measured { fps, ..m }))
+        })
+        .filter(|(_, f)| !f.is_empty())
+        .collect();
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// What is known about the rate besides the sound.
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    /// The rate the rebuild would use, and what it rests on. `None`: nothing speaks for it.
+    pub current: Option<LikelyRate>,
+    /// The rate the recording's own video stream states.
+    pub stated: Option<FrameRate>,
+    /// The frames of that clip vary in length.
+    pub varies: bool,
+    /// Rates of healthy clips beside the recording with the same picture, most frequent first.
+    pub nearby: Vec<FrameRate>,
+}
+
+/// The rate to use and every rate that something speaks for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Decision {
+    /// `None`: keep the clip's or profile's.
+    pub rate: Option<FrameRate>,
+    /// Best first; the rate in use is the first one when anything speaks for it.
+    pub likely: Vec<LikelyRate>,
+}
+
+/// Picks the rate from the sound first, then what the recording says, then healthy clips.
+pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
+    let same = |a: FrameRate, b: FrameRate| (a.fps() - b.fps()).abs() < 0.005;
+    let others = known.nearby.iter().map(|&rate| LikelyRate {
+        rate,
+        basis: RateBasis::Clip,
+    });
+    // Without the sound: the recording's own word, then the clips beside it, then the profile.
+    let mut order: Vec<LikelyRate> = known
+        .stated
+        .map(|rate| LikelyRate {
+            rate,
+            basis: RateBasis::Recording,
+        })
+        .into_iter()
+        .collect();
+    match known.current {
+        Some(c) if matches!(c.basis, RateBasis::Recording | RateBasis::Clip) => {
+            order.push(c);
+            order.extend(others);
+        }
+        c => {
+            order.extend(others);
+            order.extend(c);
+        }
+    }
+    let mut first: Vec<LikelyRate> = Vec::new();
+    if let Some(m) = measured {
+        let sound = |rate| LikelyRate {
+            rate,
+            basis: RateBasis::Sound,
+        };
+        let off = |r: FrameRate| (r.fps() / m.fps - 1.0).abs();
+        let mut fit = fits(m);
+        // Two rates can fit (29.97 and 30): the one something else speaks for goes first.
+        fit.sort_by_key(|r| {
+            order
+                .iter()
+                .position(|o| same(o.rate, *r))
+                .unwrap_or(usize::MAX)
+        });
+        // A known rate that is no standard one (a phone's mean) can fit too.
+        let agrees = order.iter().find(|o| off(o.rate) <= m.error).copied();
+        if let Some(a) = agrees {
+            first.push(a);
+        } else if m.error <= EXACT || order.iter().all(|o| off(o.rate) > m.error + DOUBT) {
+            if fit.is_empty() && (known.varies || order.is_empty()) {
+                // Frames of varying length: their mean keeps the sound in step.
+                fit.extend(fraction(m.fps));
+            }
+        } else {
+            fit.clear();
+        }
+        first.extend(fit.into_iter().map(sound));
+    }
+    first.extend(order);
+    let mut likely: Vec<LikelyRate> = Vec::new();
+    for l in first {
+        if !likely.iter().any(|k| same(k.rate, l.rate)) {
+            likely.push(l);
+        }
+    }
+    let current = known.current.map(|c| c.rate);
+    Decision {
+        rate: likely
+            .first()
+            .map(|l| l.rate)
+            .filter(|&r| current.is_none_or(|c| !same(c, r))),
+        likely,
+    }
+}
+
+/// Rates of healthy clips beside the recording that have the same codec and picture size, most
+/// frequent first.
+pub fn nearby(clips: &[PathBuf], like: &RefTrack) -> Vec<FrameRate> {
+    let size = |t: &RefTrack| t.video.as_ref().map(|v| (v.width, v.height));
+    let mut found: Vec<(FrameRate, usize)> = Vec::new();
+    for r in clips
+        .iter()
+        .take(NEARBY)
+        .filter_map(|p| Reference::open(p).ok())
+    {
+        let Some(t) = r.video_track() else { continue };
+        if t.codec != like.codec || size(t) != size(like) || reference_varies(t) {
+            continue;
+        }
+        let Some(rate) = rate_of(t) else { continue };
+        match found.iter_mut().find(|f| f.0 == rate) {
+            Some(f) => f.1 += 1,
+            None => found.push((rate, 1)),
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.1));
+    found.into_iter().map(|f| f.0).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::generic::ScannedSample;
+
+    /// `seconds` of recording: half a second of frames, then the 48 kHz sound of that time in
+    /// whole AAC frames, `ahead` seconds early.
+    fn scan(fps: f64, seconds: u32, ahead: f64) -> ScanOutput {
+        let mut out = ScanOutput::default();
+        let (mut v, mut a, mut offset) = (0u64, 0u64, 0u64);
+        let mut put = |track: usize, size: u32| {
+            out.samples.push(ScannedSample {
+                track,
+                offset,
+                size,
+                keyframe: false,
+                time_hint: None,
+            });
+            offset += size as u64;
+        };
+        for half in 1..=seconds * 2 {
+            let t = half as f64 * 0.5;
+            while (a as f64) * 1024.0 / 48000.0 < t + ahead {
+                put(1, 300);
+                a += 1;
+            }
+            while (v as f64) / fps < t {
+                put(0, 9000);
+                v += 1;
+            }
+        }
+        out
+    }
+
+    fn rates(l: &[LikelyRate]) -> Vec<String> {
+        l.iter().map(|l| format!("{:.2}", l.rate.fps())).collect()
+    }
+
+    fn known(fps: f64, basis: RateBasis) -> Known {
+        Known {
+            current: Some(LikelyRate {
+                rate: fraction(fps).unwrap(),
+                basis,
+            }),
+            ..Known::default()
+        }
+    }
+
+    #[test]
+    fn the_sound_gives_the_frame_rate() {
+        for fps in [24.0, 25.0, 30000.0 / 1001.0, 50.0, 60000.0 / 1001.0, 120.0] {
+            for ahead in [0.0, 1.5] {
+                let s = scan(fps, 20, ahead);
+                let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+                assert!((m.fps / fps - 1.0).abs() <= m.error, "{fps}: {m:?}");
+                assert!(m.error < 0.01, "{fps}: {m:?}");
+                // A profile at another rate does not win against it.
+                let wrong = if fps < 40.0 { 60.0 } else { 30.0 };
+                let d = decide(Some(m), &known(wrong, RateBasis::Profile));
+                let got = d.rate.unwrap().fps();
+                assert!((got / fps - 1.0).abs() < 0.0011, "{fps}: {got}");
+                assert_eq!(d.likely[0].basis, RateBasis::Sound);
+            }
+        }
+        // Ten minutes tell 29.97 from 30.
+        let s = scan(30000.0 / 1001.0, 600, 0.0);
+        let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+        let d = decide(Some(m), &known(30.0, RateBasis::Profile));
+        assert_eq!(d.rate, FrameRate::new(30000, 1001));
+    }
+
+    #[test]
+    fn a_short_recording_lists_both_rates_it_cannot_tell_apart() {
+        let s = scan(30000.0 / 1001.0, 20, 0.0);
+        let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+        let d = decide(Some(m), &known(30.0, RateBasis::Clip));
+        assert_eq!(d.rate, None, "the clip's 30 fits and stays");
+        assert_eq!(rates(&d.likely), ["30.00", "29.97"]);
+        assert_eq!(d.likely[0].basis, RateBasis::Clip);
+        assert_eq!(d.likely[1].basis, RateBasis::Sound);
+    }
+
+    #[test]
+    fn without_sound_the_clips_beside_it_come_before_the_profile() {
+        assert_eq!(measure(&scan(25.0, 1, 0.0), 0, 1, 1, |_| 0.02), None);
+        let mut k = known(30.0, RateBasis::Profile);
+        k.nearby = vec![fraction(25.0).unwrap(), fraction(50.0).unwrap()];
+        let d = decide(None, &k);
+        assert_eq!(d.rate, FrameRate::new(25, 1));
+        assert_eq!(rates(&d.likely), ["25.00", "50.00", "30.00"]);
+        // The recording's own word comes first.
+        k.stated = fraction(24.0);
+        assert_eq!(decide(None, &k).rate, FrameRate::new(24, 1));
+        k.stated = None;
+        k.current.as_mut().unwrap().basis = RateBasis::Recording;
+        assert_eq!(decide(None, &k).rate, None);
+        // Nothing speaks for any rate: nothing is claimed.
+        assert_eq!(decide(None, &Known::default()), Decision::default());
+    }
+
+    #[test]
+    fn a_varying_rate_keeps_its_mean_and_a_steady_clip_is_not_doubted_for_it() {
+        let m = Measured {
+            fps: 27.3,
+            error: 0.003,
+        };
+        let mut k = known(29.4, RateBasis::Clip);
+        assert_eq!(decide(Some(m), &k).rate, None);
+        k.varies = true;
+        assert_eq!(decide(Some(m), &k).rate, FrameRate::new(27300, 1000));
+    }
+
+    #[test]
+    fn lost_frames_end_a_run() {
+        let mut s = scan(25.0, 40, 0.0);
+        // A hole of 100 frames after 20 s, found frames numbered with it.
+        let mut n = 0i64;
+        for x in s.samples.iter_mut().filter(|x| x.track == 0) {
+            x.time_hint = Some((n + if n >= 500 { 100 } else { 0 }) * 40);
+            n += 1;
+        }
+        let m = measure(&s, 0, 1, 40, |_| 1024.0 / 48000.0).unwrap();
+        assert!((m.fps / 25.0 - 1.0).abs() <= m.error);
+    }
+
+    #[test]
+    fn two_unknown_rates_count_only_as_one_clear_pair() {
+        let m = |fps| Measured { fps, error: 0.004 };
+        // 25 frames a second with 44.1 kHz sound, measured as 48 kHz.
+        let (rate, fps) = joint(m(25.0 * 48000.0 / 44100.0), 48_000).unwrap();
+        assert_eq!((rate, fps), (44_100, vec![FrameRate::new(25, 1).unwrap()]));
+        let (rate, fps) = joint(m(30.0), 48_000).unwrap();
+        assert_eq!((rate, fps.len()), (48_000, 2));
+        assert_eq!(joint(m(27.9), 48_000), None);
+    }
+}

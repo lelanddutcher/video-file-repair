@@ -63,6 +63,9 @@ msgstr "un clip sano encontrado cerca"
 msgid "a healthy clip found nearby ({name})"
 msgstr "un clip sano encontrado cerca ({name})"
 
+msgid "A healthy clip from the same camera has this rate."
+msgstr "Un clip sano de la misma cámara tiene esta frecuencia."
+
 msgid "A healthy clip from the same camera, recorded with the same settings, may let FootageFix recover more."
 msgstr "Con un clip sano de la misma cámara y los mismos ajustes, FootageFix quizá pueda recuperar más."
 
@@ -1626,6 +1629,9 @@ msgstr "Eso reemplazaría el original"
 msgid "the built-in profile for {camera}"
 msgstr "el perfil incluido para {camera}"
 
+msgid "The built-in profile of this camera has this rate."
+msgstr "El perfil integrado de esta cámara tiene esta frecuencia."
+
 msgid "The camera created the file, but the video was never saved into it, so there is nothing to rebuild here."
 msgstr "La cámara creó el archivo, pero el vídeo nunca se guardó en él, así que aquí no hay nada que reconstruir."
 
@@ -1719,6 +1725,9 @@ msgstr "La carpeta {folder} no existe."
 msgid "The folder {folder} is on a read-only drive (a locked card or a read-only share)."
 msgstr "La carpeta {folder} está en un disco de solo lectura (una tarjeta bloqueada o un recurso compartido)."
 
+msgid "the frame rate is taken to be {fps} fps. {reason}"
+msgstr "se toma una frecuencia de {fps} fps. {reason}"
+
 msgid "the healthy clip"
 msgstr "el clip sano"
 
@@ -1779,6 +1788,9 @@ msgstr "La parte de este archivo que indica a los reproductores dónde está el 
 msgid "The recording is not in this file, so there is nothing to rebuild."
 msgstr "La grabación no está en este archivo, así que no hay nada que reconstruir."
 
+msgid "The recording itself names this rate."
+msgstr "La propia grabación indica esta frecuencia."
+
 msgid "The recording may still be on the memory card. Stop using the card and don't format it; FootageFix can search it."
 msgstr "La grabación puede seguir en la tarjeta de memoria. Deja de usar la tarjeta y no la formatees; FootageFix puede buscar en ella."
 
@@ -1820,6 +1832,9 @@ msgstr "Los ajustes sirven para este {file}, pero la cámara ordenó el vídeo d
 
 msgid "the sound and the picture end at different times"
 msgstr "el sonido y la imagen terminan en momentos distintos"
+
+msgid "The sound is as long as the picture at this rate."
+msgstr "Con esta frecuencia, el sonido dura lo mismo que la imagen."
 
 msgid "the start of the file is missing"
 msgstr "falta el principio del archivo"

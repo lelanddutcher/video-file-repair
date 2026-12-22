@@ -240,6 +240,26 @@ fn ref_runs(reference: &Reference, i: usize) -> Option<Runs> {
     Some(runs.iter().map(|r| (r.offset, r.samples as u64)).collect())
 }
 
+/// Mean frame length of the healthy clip itself. The track's own numbers can already hold this
+/// recording's frame rate.
+fn clip_frame_seconds(reference: &Reference, i: usize) -> f64 {
+    let index = reference.tracks[i].moov_index;
+    crate::mp4::remux::read_tracks(&reference.moov, u64::MAX)
+        .into_iter()
+        .flatten()
+        .find(|t| t.moov_index == index && !t.durations.is_empty() && t.timescale > 0)
+        .map_or_else(
+            || {
+                let t = &reference.tracks[i];
+                t.mean_delta / t.timescale.max(1) as f64
+            },
+            |t| {
+                let sum: u64 = t.durations.iter().map(|&d| d as u64).sum();
+                sum as f64 / t.durations.len() as f64 / t.timescale as f64
+            },
+        )
+}
+
 /// Seconds per sample of a track (one PCM frame, or one compressed packet).
 fn sample_seconds(reference: &Reference, i: usize) -> f64 {
     let t = &reference.tracks[i];
@@ -330,14 +350,7 @@ pub fn fit_audio(
     let mut fit = AudioFit::default();
     let video_dur = clock.frame;
     let ref_video = ref_runs(reference, video_index);
-    let ref_vdur = {
-        let t = &reference.tracks[video_index];
-        if t.timescale == 0 {
-            0.0
-        } else {
-            t.mean_delta / t.timescale as f64
-        }
-    };
+    let ref_vdur = clip_frame_seconds(reference, video_index);
     // How far ahead the camera keeps the sound, from the healthy clip.
     let camera = |track: usize| {
         ref_video

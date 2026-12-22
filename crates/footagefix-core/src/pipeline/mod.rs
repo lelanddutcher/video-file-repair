@@ -16,6 +16,7 @@ pub mod audiofit;
 pub mod generic;
 mod holes;
 pub mod picture;
+pub mod rate;
 pub mod report;
 pub mod score;
 pub mod settings;
@@ -168,6 +169,8 @@ pub struct Candidate {
     /// Where each frame's length came from; `None` when the strategy does not say (Canon
     /// recordings, whose frames all last the same).
     pub timing: Option<Box<generic::FrameTiming>>,
+    /// Frame rates that something speaks for, when the timing is an estimate.
+    pub likely_rates: Vec<rate::LikelyRate>,
 }
 
 /// One input a strategy found inside another (a recording on a card image).

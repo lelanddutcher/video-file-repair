@@ -149,6 +149,7 @@ impl Strategy for Fake {
             notes: Vec::new(),
             settings: None,
             timing: None,
+            likely_rates: Vec::new(),
         }))
     }
 }

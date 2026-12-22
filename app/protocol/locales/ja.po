@@ -63,6 +63,9 @@ msgstr "近くにあった正常なクリップ"
 msgid "a healthy clip found nearby ({name})"
 msgstr "近くにあった正常なクリップ（{name}）"
 
+msgid "A healthy clip from the same camera has this rate."
+msgstr "同じカメラの正常なクリップがこのフレームレートです。"
+
 msgid "A healthy clip from the same camera, recorded with the same settings, may let FootageFix recover more."
 msgstr "同じカメラ、同じ設定の正常なクリップがあれば、さらに復元できるかもしれません。"
 
@@ -1626,6 +1629,9 @@ msgstr "元のファイルを上書きしてしまいます"
 msgid "the built-in profile for {camera}"
 msgstr "{camera}用の内蔵の設定"
 
+msgid "The built-in profile of this camera has this rate."
+msgstr "このカメラの内蔵プロファイルがこのフレームレートです。"
+
 msgid "The camera created the file, but the video was never saved into it, so there is nothing to rebuild here."
 msgstr "カメラがファイルを作りましたが、動画は保存されませんでした。ここから作り直せるものはありません。"
 
@@ -1719,6 +1725,9 @@ msgstr "フォルダ{folder}がありません。"
 msgid "The folder {folder} is on a read-only drive (a locked card or a read-only share)."
 msgstr "フォルダ{folder}は読み取り専用のドライブにあります（ロックされたカードや共有フォルダ）。"
 
+msgid "the frame rate is taken to be {fps} fps. {reason}"
+msgstr "フレームレートは{fps} fpsとみなします。{reason}"
+
 msgid "the healthy clip"
 msgstr "正常なクリップ"
 
@@ -1779,6 +1788,9 @@ msgstr "動画の場所を再生アプリに伝える部分が壊れています
 msgid "The recording is not in this file, so there is nothing to rebuild."
 msgstr "このファイルには録画が入っていないため、作り直せません。"
 
+msgid "The recording itself names this rate."
+msgstr "録画自体がこのフレームレートを示しています。"
+
 msgid "The recording may still be on the memory card. Stop using the card and don't format it; FootageFix can search it."
 msgstr "録画はまだメモリーカードに残っているかもしれません。カードの使用をやめ、初期化しないでください。FootageFixで探せます。"
 
@@ -1820,6 +1832,9 @@ msgstr "設定はこの{file}に合いますが、カメラの記録の並べ方
 
 msgid "the sound and the picture end at different times"
 msgstr "音声と映像の終わりがずれています"
+
+msgid "The sound is as long as the picture at this rate."
+msgstr "このフレームレートで音声と映像の長さが一致します。"
 
 msgid "the start of the file is missing"
 msgstr "ファイルの先頭がありません"

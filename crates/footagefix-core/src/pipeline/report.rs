@@ -167,6 +167,10 @@ pub struct FixReport {
     pub settings_source: Option<super::settings::SettingsSource>,
     /// Where the winner's frame lengths came from ([`super::generic::FrameTiming`]).
     pub frame_timing: Option<super::generic::FrameTiming>,
+    /// Frame rates that something in the recording or a healthy clip speaks for, most likely
+    /// first, when the timing is an estimate. The app asks the person with them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub likely_rates: Vec<super::rate::LikelyRate>,
     pub attempts: Vec<Attempt>,
     pub recovered: Option<Recovered>,
     pub lost: Vec<Loss>,
@@ -219,6 +223,7 @@ impl FixReport {
             winner: None,
             settings_source: None,
             frame_timing: None,
+            likely_rates: Vec::new(),
             attempts: Vec::new(),
             recovered: None,
             lost: Vec::new(),
@@ -358,6 +363,7 @@ impl FixReport {
         r.dropped_bytes = c.dropped_bytes;
         r.settings_source = c.settings.as_deref().cloned();
         r.frame_timing = c.timing.as_deref().cloned();
+        r.likely_rates = c.likely_rates.clone();
         r.repair = c.detail.clone();
         r.explain = s.explain.clone();
         r.recovered = Some(Recovered {

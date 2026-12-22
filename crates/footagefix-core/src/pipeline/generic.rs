@@ -31,6 +31,7 @@ use crate::repair::ReferenceSource;
 use crate::timing;
 
 use super::audiofit::Hold;
+use super::rate::{self, Known, LikelyRate, Measured, RateBasis};
 use super::settings::SettingsKind;
 use super::{
     Applicability, Candidate, Context, Expectation, Loss, LossKind, Outcome, PipelineEvent,
@@ -396,42 +397,97 @@ impl Strategy for GenericScan {
                  lost picture before them"
             ));
         }
-        // AAC frames of 44.1 and 48 kHz look alike: when no clip or profile said which, the
-        // rate that makes the sound as long as the picture wins.
-        if let Some(spec) = &settings.inband {
-            if let Some(rate) = spec.aac_rate() {
-                let vi = reference
-                    .tracks
-                    .iter()
-                    .position(|t| t.kind == TrackKind::Video);
-                let count = |t: Option<usize>| {
-                    scan.samples.iter().filter(|s| Some(s.track) == t).count() as f64
-                };
-                let ai = reference
-                    .tracks
-                    .iter()
-                    .position(|t| t.kind == TrackKind::CompressedAudio);
-                let (v, a) = (count(vi), count(ai));
-                if v > 0.0 && a > 0.0 {
-                    let video_s = v / spec.fps();
-                    let best = [48_000u32, 44_100, 32_000, 24_000, 22_050, 16_000]
-                        .into_iter()
-                        .min_by(|x, y| {
-                            let e = |r: u32| (a * 1024.0 / r as f64 - video_s).abs();
-                            e(*x).total_cmp(&e(*y))
+        // The camera's own habits, before this recording's rate replaces the clip's.
+        let clip_bytes = reference_byte_rate(&reference);
+        let mut likely: Vec<LikelyRate> = Vec::new();
+        let mut varies = false;
+        let timed = !fragment_durations(&src, &scan).is_empty();
+        let mut new_rate = None;
+        if !timed {
+            let vi = reference
+                .tracks
+                .iter()
+                .position(|t| t.kind == TrackKind::Video)
+                .unwrap_or(0);
+            let stated = super::settings::stated_rate(&src, start);
+            let mut sound = sound_rate(&scan, &reference, &templates, vi);
+            // AAC frames of 44.1 and 48 kHz look alike. Without a clip or profile to say which,
+            // the sound can settle one unknown: its own rate when the recording states the frame
+            // rate, else both only when a single pair of standard rates fits.
+            if let Some((spec, assumed)) = settings
+                .inband
+                .as_ref()
+                .and_then(|s| Some((s, s.aac_rate()?)))
+            {
+                let aac = match stated {
+                    Some(fps) => {
+                        let found = sound.map(|m| fps / m.fps * assumed as f64);
+                        sound = None;
+                        found.and_then(|rate| {
+                            [48_000u32, 44_100, 32_000, 24_000, 22_050, 16_000]
+                                .into_iter()
+                                .min_by(|x, y| {
+                                    let e = |r: u32| (r as f64 / rate - 1.0).abs();
+                                    e(*x).total_cmp(&e(*y))
+                                })
                         })
-                        .unwrap_or(rate);
-                    if best != rate {
-                        if let Some(r) = spec.with_rate(&d.path, best) {
-                            reference = r;
-                            templates = templates_from(&reference);
-                            notes.push(format!(
-                                "the AAC sound is {best} Hz: at that rate it is as long as the \
-                                 picture"
-                            ));
-                        }
+                    }
+                    None => {
+                        let pair = sound.and_then(|m| rate::joint(m, assumed));
+                        sound = sound.zip(pair.as_ref()).map(|(m, p)| Measured {
+                            fps: m.fps * p.0 as f64 / assumed as f64,
+                            ..m
+                        });
+                        pair.map(|p| p.0)
+                    }
+                };
+                if let Some(rate) = aac.filter(|&r| r != assumed) {
+                    if let Some(r) = spec.with_rate(&d.path, rate) {
+                        reference = r;
+                        templates = templates_from(&reference);
+                        notes.push(format!(
+                            "the AAC sound is {rate} Hz: at that rate it is as long as the \
+                             picture"
+                        ));
                     }
                 }
+            }
+            let track = &reference.tracks[vi];
+            varies = reference_varies(track);
+            let basis = match settings.source.kind {
+                SettingsKind::BuiltinProfile => Some(RateBasis::Profile),
+                // Without a stated rate these settings hold a placeholder.
+                SettingsKind::InBand => stated.map(|_| RateBasis::Recording),
+                SettingsKind::InFileHeader => Some(RateBasis::Recording),
+                _ => Some(RateBasis::Clip),
+            };
+            // A clip whose stream states the same rate was recorded in the same mode: its index
+            // knows better than the stream how it was meant to play.
+            let same_mode = stated
+                .zip(stream_rate(codec.as_ref()))
+                .is_some_and(|(a, b)| (a / b - 1.0).abs() < 5e-4);
+            let known = Known {
+                current: rate::rate_of(track)
+                    .zip(basis)
+                    .map(|(rate, basis)| LikelyRate { rate, basis }),
+                stated: stated.filter(|_| !same_mode).and_then(rate::fraction),
+                varies,
+                nearby: match &ctx.reference {
+                    ReferenceSource::Auto => {
+                        rate::nearby(&super::settings::nearby_clips(&d.path, &ctx.out_dir), track)
+                    }
+                    _ => Vec::new(),
+                },
+            };
+            let decision = rate::decide(sound, &known);
+            new_rate = decision.rate;
+            likely = decision.likely;
+            if let Some(l) = likely.first().filter(|_| new_rate.is_some()) {
+                notes.push(format!(
+                    "the frame rate is taken to be {} fps. {}",
+                    crate::layout::fps_text(l.rate.fps()),
+                    l.basis.sentence()
+                ));
             }
         }
         let mtime = settings.creation_time.unwrap_or_else(|| {
@@ -443,10 +499,8 @@ impl Strategy for GenericScan {
         });
         // The person said which frame rate it was. The recording's own record of each frame's
         // length, when it survived, is better than that.
-        let chosen = ctx
-            .frame_rate
-            .filter(|_| fragment_durations(&src, &scan).is_empty());
-        if let Some(rate) = chosen {
+        let chosen = ctx.frame_rate.filter(|_| !timed);
+        if let Some(rate) = chosen.or(new_rate) {
             for t in &mut reference.tracks {
                 if t.kind == TrackKind::Video {
                     (t.timescale, t.sample_delta) = rate.ticks();
@@ -454,6 +508,9 @@ impl Strategy for GenericScan {
                 }
             }
         }
+        let frame_s = reference
+            .video_track()
+            .map_or(frame_s, |t| t.sample_seconds());
         // ProRes frames carry their picture size. A healthy clip recorded in another mode
         // gives the wrong size: the rebuilt file takes the frames' own.
         let mut opts = MoovOptions {
@@ -512,7 +569,7 @@ impl Strategy for GenericScan {
         let covered_bytes: u64 = scan.samples.iter().map(|s| s.size as u64).sum();
         // A healthy clip of another picture size has another data rate: it says nothing about
         // how long this recording is.
-        let bitrate_seconds = reference_byte_rate(&reference)
+        let bitrate_seconds = clip_bytes
             .filter(|_| opts.picture_size.is_none())
             .map(|r| media_bytes as f64 / r);
         let mut losses = Vec::new();
@@ -805,14 +862,53 @@ impl Strategy for GenericScan {
             settings: Some(Box::new(settings.source.clone())),
             timing: Some(Box::new(match chosen {
                 Some(rate) => FrameTiming::Chosen { fps: rate.fps() },
-                None => built.frame_timing.clone(),
+                None => match built.frame_timing.clone() {
+                    FrameTiming::Constant { fps, .. } => FrameTiming::Constant {
+                        fps,
+                        clip_varies: varies,
+                    },
+                    t => t,
+                },
             })),
+            likely_rates: likely,
         }))
     }
 }
 
 /// How far behind the end of the zeros the diagnosis looks for the first frame.
 const HEAD_SEARCHED: u64 = 4 << 20;
+
+/// The frame rate measured against the first sound track that was found.
+fn sound_rate(
+    scan: &ScanOutput,
+    reference: &Reference,
+    templates: &[TrackTemplate],
+    video: usize,
+) -> Option<Measured> {
+    let step = templates[video].sample_duration.unwrap_or(1).max(1) as i64;
+    reference.tracks.iter().enumerate().find_map(|(i, t)| {
+        let pcm = t.kind == TrackKind::PcmAudio;
+        if !(pcm || t.kind == TrackKind::CompressedAudio) || t.timescale == 0 {
+            return None;
+        }
+        let one = t.sample_delta as f64 / t.timescale as f64;
+        let bytes = templates[i].pcm_frame_bytes.filter(|&b| b > 0);
+        if one <= 0.0 || (pcm && bytes.is_none()) {
+            return None;
+        }
+        rate::measure(scan, video, i, step, |size| {
+            bytes.map_or(one, |b| (size / b) as f64 * one)
+        })
+    })
+}
+
+/// The frame rate the settings' video stream states.
+fn stream_rate(codec: Option<&VideoCodec>) -> Option<f64> {
+    match codec? {
+        VideoCodec::Hevc(c) => c.sps.first()?.ext.as_ref()?.fps,
+        VideoCodec::Avc(c) => c.sps.first()?.fps,
+    }
+}
 
 /// A stretch of the scanned data that holds no frame and is too large to be padding.
 #[derive(Clone, Debug, PartialEq)]
@@ -1087,7 +1183,7 @@ pub enum FrameTiming {
 }
 
 /// A frame rate that a person chose, as a fraction: 30000/1001 is 29.97.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct FrameRate {
     pub num: u32,
     pub den: u32,

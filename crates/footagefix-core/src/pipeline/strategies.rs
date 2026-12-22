@@ -243,6 +243,7 @@ impl Strategy for Remux {
                 description: "the file's own index".into(),
             })),
             timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
+            likely_rates: Vec::new(),
         }))
     }
 }
@@ -378,6 +379,7 @@ fn trim_fragments(
             description: "the file's own index".into(),
         })),
         timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
+        likely_rates: Vec::new(),
     }))
 }
 
@@ -508,6 +510,7 @@ fn run_canon(
         notes,
         settings: None,
         timing: None,
+        likely_rates: Vec::new(),
     }))
 }
 

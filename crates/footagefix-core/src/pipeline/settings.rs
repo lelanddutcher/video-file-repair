@@ -1292,6 +1292,17 @@ fn prores_rate(code: u8) -> Option<f64> {
     })
 }
 
+/// The frame rate the recording's own video stream states: in ProRes frame headers or in H.264
+/// and HEVC parameter sets repeated in the stream.
+pub fn stated_rate(src: &FileSource, start: u64) -> Option<f64> {
+    let n = src.size().saturating_sub(start).min(INBAND_SCAN as u64) as usize;
+    let buf = src.read_vec(start, n).ok()?;
+    if let Some(at) = prores_frame(&buf) {
+        return prores_rate(buf.get(at + 21)? & 0x0f);
+    }
+    inband_video_in(&buf)?.fps
+}
+
 /// The video track built from the stream itself, with its frame rate.
 fn inband_video_trak(src: &FileSource, start: u64) -> Option<(Atom, f64, String)> {
     let buf = src.read_vec(start, INBAND_SCAN).ok()?;

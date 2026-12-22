@@ -5,12 +5,9 @@
 //! ([`question`]). Pressing one sends the action [`ACTION`]`:<num>/<den>`; the file is repaired
 //! again with `FixOptions::frame_rate`, into a new file.
 //!
-//! **The hook for better guesses:** [`likely`] returns the rates that something in the recording
-//! speaks for, most likely first, each with one sentence that says why ("The sound is as long as
-//! the picture at this rate."). It returns none today. When the engine works out rates (from the
-//! sound's length, or from clips beside the file) and puts them in its report, read them there.
-//! Nothing else has to change: the page already shows likely rates first, with the reason. Add
-//! the reasons to the translations (`app/protocol/locales`).
+//! [`likely`] gives the rates that something in the recording speaks for, most likely first, each
+//! with one sentence that says why ("The sound is as long as the picture at this rate."). The
+//! engine works them out (`footagefix_core::pipeline::rate`) and lists them in its report.
 
 use footagefix_core::pipeline::FixReport;
 use footagefix_core::pipeline::generic::{FrameRate, FrameTiming};
@@ -39,9 +36,16 @@ pub struct Likely {
     pub why: String,
 }
 
-/// The likely rates of this report, best first. See the module's text: this is the hook.
-pub fn likely(_report: &FixReport) -> Vec<Likely> {
-    Vec::new()
+/// The likely rates of this report, best first.
+pub fn likely(report: &FixReport) -> Vec<Likely> {
+    report
+        .likely_rates
+        .iter()
+        .map(|l| Likely {
+            rate: l.rate,
+            why: l.basis.sentence().into(),
+        })
+        .collect()
 }
 
 /// What to ask about a repaired file, when its frame timing is a guess or was chosen before.
