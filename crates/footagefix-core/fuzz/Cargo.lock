@@ -17,7 +17,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 [[package]]
 name = "canon-dat"
 version = "0.2.2"
-source = "git+https://github.com/lelanddutcher/dat-file-repair?rev=3b357d95d11caf0759674b09789fc7901724a652#3b357d95d11caf0759674b09789fc7901724a652"
+source = "git+https://github.com/lelanddutcher/dat-file-repair?rev=bee0faf5ca46899ea77c3d36819876d71b7f1a77#bee0faf5ca46899ea77c3d36819876d71b7f1a77"
 dependencies = [
  "libc",
  "memchr",

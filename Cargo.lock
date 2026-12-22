@@ -437,7 +437,7 @@ dependencies = [
 [[package]]
 name = "canon-dat"
 version = "0.2.2"
-source = "git+https://github.com/lelanddutcher/dat-file-repair?rev=3b357d95d11caf0759674b09789fc7901724a652#3b357d95d11caf0759674b09789fc7901724a652"
+source = "git+https://github.com/lelanddutcher/dat-file-repair?rev=bee0faf5ca46899ea77c3d36819876d71b7f1a77#bee0faf5ca46899ea77c3d36819876d71b7f1a77"
 dependencies = [
  "libc",
  "memchr",

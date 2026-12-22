@@ -271,10 +271,7 @@ pub fn templates_from_reference(reference: &Reference) -> Vec<TrackTemplate> {
             // extension (ffmpeg's `in24` says 16 bits in the base fields).
             let pcm = match (t.kind, &t.audio) {
                 (TrackKind::PcmAudio, Some(a)) => entry::pcm_frame_bytes(&entry, t.codec)
-                    .or_else(|| {
-                        let fb = a.channels * a.bits_per_sample.div_ceil(8);
-                        (fb > 0).then_some(fb)
-                    })
+                    .or_else(|| entry::frame_bytes(a.channels, a.bits_per_sample))
                     .or((t.fixed_sample_size > 0).then_some(t.fixed_sample_size)),
                 _ => None,
             };
