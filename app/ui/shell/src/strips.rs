@@ -455,7 +455,8 @@ pub fn Strips() -> impl IntoView {
 
     view! {
         <div class=move || format!("wall sv {}", zoom_class()) tabindex="0" node_ref=store.wall
-            role="listbox" aria-label=t!("Files") aria-multiselectable="true"
+            role="grid" aria-label=t!("Files") aria-multiselectable="true"
+            aria-rowcount=move || d.layout.with(|l| l.items.len()).to_string()
             aria-activedescendant=active
             on:scroll=move |ev| {
                 let el = event_target::<web_sys::HtmlElement>(&ev);
@@ -465,13 +466,13 @@ pub fn Strips() -> impl IntoView {
                 <For
                     each=move || visible.get()
                     key=|(i, top, h, item)| (*i, *top as i64, *h as i64, item.key())
-                    children=move |(_, top, h, item)| {
+                    children=move |(i, top, h, item)| {
                         let style = format!("top:{top}px;height:{h}px");
                         match item {
-                            Item::Row(id) => view! { <div class="vi" style=style><StripRow id=id/></div> }.into_any(),
-                            Item::Group(g) => view! { <div class="vi" style=style><Group head=g/></div> }.into_any(),
-                            Item::Band(id) => view! { <div class="vi bandi" style=style><band::Band id=id big=false/></div> }.into_any(),
-                            Item::Wall { ids, cols, pitch } => view! { <div class="vi" style=style><WallBlock ids=ids cols=cols pitch=pitch/></div> }.into_any(),
+                            Item::Row(id) => view! { <div class="vi" style=style><StripRow id=id at=i/></div> }.into_any(),
+                            Item::Group(g) => view! { <div class="vi" style=style><Group head=g at=i/></div> }.into_any(),
+                            Item::Band(id) => view! { <div class="vi bandi" role="row" style=style><div role="gridcell" class="bandc"><band::Band id=id big=false/></div></div> }.into_any(),
+                            Item::Wall { ids, cols, pitch } => view! { <div class="vi" role="row" style=style><WallBlock ids=ids cols=cols pitch=pitch/></div> }.into_any(),
                         }
                     }
                 />
@@ -482,7 +483,7 @@ pub fn Strips() -> impl IntoView {
 }
 
 #[component]
-fn StripRow(id: FileId) -> impl IntoView {
+fn StripRow(id: FileId, at: usize) -> impl IntoView {
     let store = expect_context::<Store>();
     let sc = expect_context::<StripCtx>();
     let Some(row) = store.row(id) else {
@@ -543,7 +544,7 @@ fn StripRow(id: FileId) -> impl IntoView {
         })
     };
     view! {
-        <div class="sr" class:sel=sel title=title id=format!("f{id}") role="option"
+        <div class="sr" class:sel=sel title=title id=format!("f{id}") role="row" aria-rowindex=(at + 1).to_string()
             aria-selected=move || sel().to_string()
             aria-label=move || row.with(model::spoken)
             style=move || format!("--oc:{}", icons::status_color(row.with(|r| r.status)))
@@ -562,14 +563,14 @@ fn StripRow(id: FileId) -> impl IntoView {
                 let sub = format!("{} · {}", message(&r.camera), model::folder_tail(&r.folder));
                 view! {
                     <span class="st">{icon(icons::status_icon(st), spin)}</span>
-                    <span class="nm"><b>{r.name.clone()}</b><span>{sub}</span></span>
-                    <span class="mt">
+                    <span class="nm" role="gridcell"><b>{r.name.clone()}</b><span>{sub}</span></span>
+                    <span class="mt" role="gridcell">
                         <span class="d">{len}</span>
                         {tag.map(|(t, cut)| view! { <span class="tg" class:cut=cut>{t}</span> })}
                     </span>
                 }
             })}
-            <canvas class="bar" node_ref=canvas></canvas>
+            <canvas class="bar" aria-hidden="true" node_ref=canvas></canvas>
         </div>
     }
     .into_any()
@@ -664,7 +665,7 @@ fn WallBlock(ids: Vec<FileId>, cols: usize, pitch: f64) -> impl IntoView {
         "{n} files as bars; use the arrow keys to move"
     );
     view! {
-        <canvas class="wallc" node_ref=canvas role="img" aria-label=label
+        <div role="gridcell"><canvas class="wallc" node_ref=canvas role="img" aria-label=label
             style=format!("height:{}px", ids.len().div_ceil(cols) as f64 * pitch)
             on:click=move |ev| {
                 if let Some(id) = at(&ev) {
@@ -679,7 +680,7 @@ fn WallBlock(ids: Vec<FileId>, cols: usize, pitch: f64) -> impl IntoView {
                 if let Some(c) = canvas.get_untracked() {
                     let _ = c.set_attribute("title", &t);
                 }
-            }></canvas>
+            }></canvas></div>
     }
 }
 

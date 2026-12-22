@@ -51,6 +51,12 @@ Tests on real recordings are skipped unless their environment variable is set. S
 the top of each file in `crates/footagefix-core/tests/`. The Canon corpus test is in the shared
 engine's repository (`crates/canon-dat/tests/corpus.rs`, `DATFIX_CORPUS`).
 
+### Accessibility
+
+Every control works from the keyboard, has a name, and shows its state without relying on colour.
+`npm run check:accessibility` checks that in `app/`; the rules and what a person must still test are in
+`docs/testing/accessibility.md`.
+
 ### Translations
 
 The app speaks English, Spanish, German and Japanese. **The Spanish, German and Japanese texts are

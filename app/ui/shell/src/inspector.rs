@@ -9,6 +9,7 @@ use job_protocol::{t, tf};
 use leptos::prelude::*;
 
 use crate::config::AppConfig;
+use crate::dialog;
 use crate::icons::{self, icon};
 use crate::model;
 use crate::store::Store;
@@ -89,8 +90,8 @@ pub fn Inspector() -> impl IntoView {
         row().map(|r| {
             let folder = r.folder.clone();
             view! {
-                <div class="ih"><div><div class="in">{r.name.clone()}</div><div class="ip">{folder}</div></div>
-                    <button class="xb" title=t!("Close (Esc)") aria-label=t!("Close the details") on:click=move |_| store.selected.set(None)>{icon(icons::X, "")}</button>
+                <div class="ih"><div><h2 class="in">{r.name.clone()}</h2><div class="ip">{folder}</div></div>
+                    <button class="xb" title=t!("Close (Esc)") aria-label=t!("Close the details") on:click=move |_| crate::close_details(store)>{icon(icons::X, "")}</button>
                 </div>
             }
         })
@@ -183,7 +184,7 @@ pub fn Inspector() -> impl IntoView {
     let tabs = move || {
         [(Tab::Overview, t!("Overview")), (Tab::Strategies, t!("Strategies")), (Tab::Log, t!("Log"))]
             .into_iter()
-            .map(|(t, l)| view! { <button class:on=move || tab.get() == t role="tab"
+            .map(|(t, l)| view! { <button class:on=move || tab.get() == t role="tab" tabindex=move || dialog::roving(tab.get() == t) aria-controls="insp-pane"
                 aria-selected=move || (tab.get() == t).to_string() on:click=move |_| tab.set(t)>{l}</button> })
             .collect_view()
     };
@@ -208,14 +209,14 @@ pub fn Inspector() -> impl IntoView {
                     _ => (icons::AUDIO, t!("Audio")),
                 };
                 let state = match t.state.as_str() {
-                    "ok" => Some((icons::FULL, "var(--c-full)")),
-                    "partly" => Some((icons::PARTLY, "var(--c-partly)")),
-                    "lost" => Some((icons::FAILED, "var(--c-failed)")),
+                    "ok" => Some((icons::FULL, "var(--c-full)", t!("Recovered"))),
+                    "partly" => Some((icons::PARTLY, "var(--c-partly)", t!("Partly recovered"))),
+                    "lost" => Some((icons::FAILED, "var(--c-failed)", t!("Lost"))),
                     _ => None,
                 };
                 view! {
                     <div class="trk">{icon(ic, "")}<span class="tn">{name}</span><span class="tv">{message(&t.text)}</span>
-                        {state.map(|(i, c)| view! { <span style=format!("color:{c};display:flex")>{icon(i, "")}</span> })}
+                        {state.map(|(i, c, word)| view! { <span role="img" aria-label=word title=word style=format!("color:{c};display:flex")>{icon(i, "")}</span> })}
                     </div>
                 }
             })
@@ -270,6 +271,13 @@ pub fn Inspector() -> impl IntoView {
                     "no" => "var(--c-failed)",
                     _ => "var(--c-queued)",
                 };
+                // The mark's shape says it too, not only its colour.
+                let mark = match p.plays.as_str() {
+                    "yes" => Some(icons::CHECK),
+                    "issues" => Some(icons::BANG),
+                    "no" => Some(icons::X),
+                    _ => None,
+                };
                 let how = if p.measured {
                     t!("Checked on this computer")
                 } else {
@@ -277,7 +285,7 @@ pub fn Inspector() -> impl IntoView {
                 };
                 view! {
                     <div class="ply" class:rule=!p.measured title=how>
-                        <span class="pm" style=format!("--pc:{color}")></span>
+                        <span class="pm" style=format!("--pc:{color}") aria-hidden="true">{mark.map(|m| icon(m, ""))}</span>
                         <span class="pt">{message(&p.text)}</span>
                     </div>
                 }
@@ -415,8 +423,8 @@ pub fn Inspector() -> impl IntoView {
     view! {
         {head}
         {card}
-        <div class="tabs" role="tablist" aria-label=t!("Details")>{tabs}</div>
-        <div class="pane">
+        <div class="tabs" role="tablist" aria-label=t!("Details") on:keydown=dialog::arrows>{tabs}</div>
+        <div class="pane" id="insp-pane" role="tabpanel" tabindex="0" aria-label=t!("Details")>
             {move || match tab.get() {
                 Tab::Overview => overview().into_any(),
                 Tab::Strategies => strategies().into_any(),

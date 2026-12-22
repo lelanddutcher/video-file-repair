@@ -110,6 +110,9 @@ Items that cannot act now are grey. For example, **Pause** works only while repa
 |---|---|
 | ↑ ↓ | Select the next or previous file (on the barcode wall, ← → too) |
 | Page Up, Page Down, Home, End | Jump |
+| Tab, ⇧Tab | Go to the next or previous control |
+| Enter | Go from the selected file to its details; Esc goes back |
+| ← → | Change the tab, when one has the focus |
 | Space | Play the selected repaired file |
 | Esc | Close the walkthrough, the settings, the picked files, then the details |
 | ⌘O | Open a folder |
@@ -135,6 +138,9 @@ Items that cannot act now are grey. For example, **Pause** works only while repa
 On Windows, use Ctrl instead of ⌘. Screen readers hear each file's name, outcome, length, loss
 and camera, and when a job starts, pauses and ends. The outcome icons differ in shape as well as
 colour, and the app follows the system's "reduce motion" setting.
+
+On a Mac, Tab goes to every button only while **Keyboard navigation** is on (System Settings →
+Keyboard). Option+Tab does the same without it.
 
 In the Strips, each bar fills the row at its own length; the length is printed beside it.
 **To scale** draws every bar on one time scale instead.

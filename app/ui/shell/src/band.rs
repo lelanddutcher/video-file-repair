@@ -219,7 +219,7 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
                     {r.note.clone().map(|n| view! { <span class="note">{message(&n)}</span> })}
                     <span class="sp"></span>
                     <span class="tc">{model::timecode(total, fps)}</span>
-                    <button class="xb" title=t!("Close (Esc)") on:click=move |ev| {
+                    <button class="xb" title=t!("Close (Esc)") aria-label=t!("Close the details") on:click=move |ev| {
                         ev.stop_propagation();
                         store.selected.set(None);
                     }>{icon(icons::X, "")}</button>

@@ -147,6 +147,9 @@ msgstr "カメラ"
 msgid "Cameras"
 msgstr "カメラ"
 
+msgid "Cameras and folders"
+msgstr "カメラとフォルダ"
+
 msgid "Cancel"
 msgstr "キャンセル"
 
@@ -1293,14 +1296,17 @@ msgstr "修復中"
 msgid "Repairing {n}%"
 msgstr "修復中 {n}%"
 
+msgid "Repairing, {n} percent, {done} of {total} files"
+msgstr "修復中、{n}パーセント、{total}件中{done}件"
+
 msgid "Repairs at once"
 msgstr "同時に修復する数"
 
 msgid "Repairs finished"
 msgstr "修復が終わりました"
 
-msgid "Repairs finished: {done} of {total} files"
-msgstr "修復が終わりました: {total}件中{done}件"
+msgid "Repairs finished: {results}"
+msgstr "修復が終わりました: {results}"
 
 msgid "Repairs paused"
 msgstr "修復は一時停止中"

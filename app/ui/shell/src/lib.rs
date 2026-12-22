@@ -20,6 +20,7 @@ mod bulk;
 mod clipslot;
 pub mod config;
 pub(crate) mod dev;
+pub(crate) mod dialog;
 mod empty;
 mod footer;
 mod header;
@@ -43,7 +44,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use job_protocol::i18n::{self, Lang, LangChoice};
 use job_protocol::{FileId, JobEvent, Phase, Status};
-use job_protocol::{t, tf};
+use job_protocol::{t, tf, tn};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -334,9 +335,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
                 } else {
                     view! {
                         <section class="hdr"><header::Header/></section>
-                        <div class="main">
+                        <main class="main">
                             <Show when=move || !store.rail_hidden.get()>
-                                <aside class="rail"><rail::Rail/></aside>
+                                <aside class="rail" aria-label=t!("Cameras and folders")><rail::Rail/></aside>
                             </Show>
                             <div class="wallwrap">
                                 <Show
@@ -351,14 +352,15 @@ fn Shell(config: AppConfig) -> impl IntoView {
                             <Show when=move || store.selected.get().is_some()>
                                 <aside class="insp" aria-label=t!("File details")><inspector::Inspector/></aside>
                             </Show>
-                        </div>
+                        </main>
                         <footer class="foot"><footer::Footer/></footer>
                     }.into_any()
                 }
             }}
             <progress::Bar/>
             {move || store.flash.get().map(|(text, ok)| view! {
-                <div class="toast" class:bad=!ok role="status">{text}</div>
+                // Spoken through the live region below: one that is there before its text.
+                <div class="toast" class:bad=!ok aria-hidden="true">{text}</div>
             })}
             <tour::Tour/>
             <Show when=move || store.settings_open.get()>
@@ -437,7 +439,15 @@ pub fn is_unknown(camera: &str) -> bool {
 /// + and − zoom, , settings.
 fn keyboard(store: Store, layout: Memo<Layout>) {
     let handle = window_event_listener(leptos::ev::keydown, move |ev| {
+        // An open window has the keyboard for itself (`dialog.rs`).
+        if dialog::open() {
+            return;
+        }
         let key = ev.key();
+        let on = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+        let on_tag = on.as_ref().map(|e| e.tag_name()).unwrap_or_default();
         let typing = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
@@ -510,11 +520,28 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             } else if store.picked.with_untracked(|p| !p.is_empty()) {
                 store.picked.set(BTreeSet::new());
             } else {
-                store.selected.set(None);
+                close_details(store);
             }
             return;
         }
-        if typing {
+        // A list or a slider uses the arrow keys itself; a button, a tab or a link uses Space and
+        // Enter, and the details scroll with the arrow keys.
+        let press = matches!(key.as_str(), " " | "Enter");
+        if typing
+            || on_tag == "SELECT"
+            || (press && matches!(on_tag.as_str(), "BUTTON" | "SUMMARY" | "A"))
+            || on
+                .as_ref()
+                .is_some_and(|e| e.closest(".insp").ok().flatten().is_some())
+        {
+            return;
+        }
+        if key == "Enter" {
+            // From the files to the selected file's details.
+            if store.selected.get_untracked().is_some() {
+                ev.prevent_default();
+                dialog::focus_soon(".insp [role=tab][aria-selected=true]");
+            }
             return;
         }
         let rows = layout.with_untracked(|l| l.rows.clone());
@@ -563,6 +590,17 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
     std::mem::forget(handle);
 }
 
+/// Closes the details; the keyboard goes back to the files.
+pub(crate) fn close_details(store: Store) {
+    let inside = web_sys::window()
+        .and_then(|w| w.document()?.active_element())
+        .is_some_and(|e| e.closest(".insp,.band").ok().flatten().is_some());
+    store.selected.set(None);
+    if inside && let Some(w) = store.wall.get_untracked() {
+        let _ = w.focus();
+    }
+}
+
 /// Tells screen readers what changed: the selected file, and the job when it starts, pauses
 /// and ends.
 fn announce(store: Store) {
@@ -580,13 +618,7 @@ fn announce(store: Store) {
             let text = match now {
                 (Phase::Repairing, true) => t!("Repairs paused").to_string(),
                 (Phase::Repairing, false) => t!("Repairing").to_string(),
-                (Phase::Done, _) => store.job.with_untracked(|j| {
-                    tf!(
-                        "Repairs finished: {done} of {total} files",
-                        done = j.repair.done,
-                        total = j.repair.total
-                    )
-                }),
+                (Phase::Done, _) => finished(store),
                 (Phase::Ready, _) => t!("Ready to repair").to_string(),
                 _ => String::new(),
             };
@@ -596,6 +628,59 @@ fn announce(store: Store) {
         }
         now
     });
+    // Progress, at each tenth: often enough to know it goes on, seldom enough to work beside it.
+    let tenth = Memo::new(move |_| {
+        store.job.with(|j| {
+            (j.phase == Phase::Repairing && !j.repair.paused)
+                .then(|| (j.repair.fraction * 10.0).floor() as u32)
+        })
+    });
+    Effect::new(move |prev: Option<Option<u32>>| {
+        let now = tenth.get();
+        if let (Some(Some(a)), Some(b)) = (prev, now)
+            && b > a
+            && b < 10
+        {
+            let (done, total) = store
+                .job
+                .with_untracked(|j| (j.repair.done, j.repair.total));
+            store.live.set(tf!(
+                "Repairing, {n} percent, {done} of {total} files",
+                n = b * 10,
+                done = done,
+                total = total
+            ));
+        }
+        now
+    });
+}
+
+/// "Repairs finished: 3 recovered, 1 partly recovered, 1 could not be repaired". A job of one file
+/// says that file's result.
+fn finished(store: Store) -> String {
+    let rows: Vec<_> = store.with_rows(|rows| rows.collect());
+    if let [one] = rows.as_slice() {
+        return model::spoken(one);
+    }
+    let count = |s: Status| rows.iter().filter(|r| r.status == s).count();
+    let mut parts = Vec::new();
+    let n = count(Status::Recovered);
+    if n > 0 {
+        parts.push(tn!(n, "{n} recovered", "{n} recovered"));
+    }
+    let n = count(Status::Partly);
+    if n > 0 {
+        parts.push(tn!(n, "{n} partly recovered", "{n} partly recovered"));
+    }
+    let n = count(Status::Failed);
+    if n > 0 {
+        parts.push(tn!(
+            n,
+            "{n} could not be repaired",
+            "{n} could not be repaired"
+        ));
+    }
+    tf!("Repairs finished: {results}", results = parts.join(", "))
 }
 
 /// Selects a row and scrolls it into view.

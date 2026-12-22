@@ -1,0 +1,152 @@
+// Accessibility of every screen, in light and dark:
+//  - axe-core: names, roles, structure, and contrast to WCAG 2.2 AA;
+//  - the keyboard: Tab reaches every control, each one shows where the focus is, nothing traps it
+//    but an open window, and an open window gives the focus back;
+//  - what screen readers hear when a repair moves on and ends.
+//
+//   cd app && npm run check:accessibility        (needs app/dist: trunk build --release)
+//
+// This finds mistakes in the page. How it sounds and feels still needs a person with VoiceOver
+// and NVDA: docs/testing/accessibility.md.
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { draw, launch, serve } from "./harness.mjs";
+import { scenarios } from "./fixtures.mjs";
+
+const axe = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+const site = await serve();
+const problems = new Set();
+let screens = 0;
+
+/** Everything a mouse can press must be a control the keyboard reaches. */
+function unreachable() {
+  const bad = [];
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.closest("[aria-hidden=true],svg,select") || el.classList.contains("scrim")) continue;
+    if (getComputedStyle(el).cursor !== "pointer" || !el.getClientRects().length) continue;
+    if (el.parentElement && getComputedStyle(el.parentElement).cursor === "pointer") continue;
+    if (el.matches("button,a[href],input,select,summary,textarea,[tabindex]") || el.closest("label,[role=row],[role=grid]")) continue;
+    bad.push(`only a mouse can press: <${el.tagName.toLowerCase()} class="${el.className}"> "${el.textContent.trim().slice(0, 40)}"`);
+  }
+  return bad;
+}
+
+/** The focused element, and whether the focus shows on it. */
+function focused() {
+  const el = document.activeElement;
+  if (!el || el === document.body) return null;
+  // The search box shows the focus around the whole box.
+  const s = getComputedStyle(el.closest(".search") || el);
+  const ring = (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2) || s.boxShadow.includes("inset");
+  const r = el.getBoundingClientRect();
+  window.__n = window.__n || 0;
+  if (!el.dataset.seen) el.dataset.seen = String(++window.__n);
+  return { key: el.dataset.seen, ring, shown: r.width > 0 && r.bottom > 0 && r.top < innerHeight, name: `<${el.tagName.toLowerCase()} class="${el.className}"> "${(el.getAttribute("aria-label") || el.textContent).trim().slice(0, 40)}"` };
+}
+
+for (const engine of (process.env.ENGINES || "chromium").split(",")) {
+  const browser = await launch(engine);
+  for (const [name, sc] of Object.entries(scenarios)) {
+    for (const theme of ["light", "dark"]) {
+      const { page, errors } = await draw(browser, site.url, sc, { theme });
+      const at = `${name} ${theme}`;
+      errors.forEach((e) => problems.add(`${at}: page error: ${e}`));
+      await page.evaluate(axe);
+      const r = await page.evaluate(() =>
+        window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"], rules: { region: { enabled: false } } }),
+      );
+      for (const v of r.violations)
+        for (const n of v.nodes.slice(0, 12)) {
+          const d = n.any[0]?.data;
+          const how = d?.contrastRatio ? ` ${d.contrastRatio} (${d.fgColor} on ${d.bgColor})` : "";
+          problems.add(`${at}: ${v.id}: ${n.target.join(" ")}${how}`);
+        }
+      (await page.evaluate(unreachable)).forEach((b) => problems.add(`${name}: ${b}`));
+      screens++;
+      if (theme === "dark" || engine !== "chromium") {
+        await page.close();
+        continue;
+      }
+      // Tab through the screen until the focus comes round.
+      const seen = new Set();
+      const controls = await page.evaluate(() => {
+        const inside = document.querySelector("[aria-modal=true]") || document;
+        return [...inside.querySelectorAll("button,input,select,summary,[tabindex='0']")].filter((e) => !e.disabled && e.tabIndex >= 0 && e.getClientRects().length && !e.closest("[aria-hidden=true]")).length;
+      });
+      for (let i = 0; i < 200; i++) {
+        await page.keyboard.press("Tab");
+        const f = await page.evaluate(focused);
+        if (!f) continue;
+        if (seen.has(f.key)) break;
+        seen.add(f.key);
+        if (!f.ring) problems.add(`${name}: no visible focus on ${f.name}`);
+        if (!f.shown) problems.add(`${name}: focus out of sight on ${f.name}`);
+      }
+      if (seen.size < controls) problems.add(`${name}: Tab reached ${seen.size} of ${controls} controls`);
+      await page.close();
+    }
+  }
+
+  // The whole flow without a mouse.
+  const expect = (ok, what) => ok || problems.add(`keyboard: ${what}`);
+  {
+    const { page } = await draw(browser, site.url, scenarios.empty);
+    await page.focus(".gear");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".sheet");
+    expect(await page.evaluate(() => !!document.activeElement.closest(".sheet")), "opening Settings moves the focus into it");
+    for (let i = 0; i < 60; i++) await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !!document.activeElement.closest(".sheet")), "Tab stays inside Settings");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    expect(await page.evaluate(() => !document.querySelector(".sheet") && document.activeElement.matches(".gear")), "Esc closes Settings and gives the focus back");
+    await page.close();
+  }
+  {
+    const { page } = await draw(browser, site.url, scenarios.strips);
+    await page.click(".seg button:nth-child(2)");
+    await page.focus(".wall");
+    await page.keyboard.press("Home");
+    const first = await page.getAttribute(".wall", "aria-activedescendant");
+    await page.keyboard.press("ArrowDown");
+    const next = await page.getAttribute(".wall", "aria-activedescendant");
+    expect(first && next && first !== next, "the arrow keys move through the files");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(80);
+    expect(await page.evaluate(() => !!document.activeElement.closest(".insp")), "Enter goes to the file's details");
+    await page.keyboard.press("ArrowRight");
+    expect(await page.evaluate(() => document.activeElement.matches("[role=tab][aria-selected=true]:nth-child(2)")), "the arrow keys move through the tabs");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    expect(await page.evaluate(() => !document.querySelector(".insp") && document.activeElement.matches(".wall")), "Esc closes the details and goes back to the files");
+    // Space on a button presses the button, also while a file is selected.
+    await page.keyboard.press("ArrowDown");
+    await page.focus(".tb .theme button:nth-child(2)");
+    await page.keyboard.press("Space");
+    expect((await page.getAttribute("html", "data-theme")) === "dark", "Space presses the focused button");
+    await page.close();
+  }
+  {
+    const { page } = await draw(browser, site.url, scenarios.repairing);
+    const heard = () => page.textContent("[aria-live=polite].sr-only");
+    await page.evaluate(() => window.__emit((s) => (s.job.repair = { ...s.job.repair, done: 5, fraction: 0.55 })));
+    await page.waitForTimeout(80);
+    expect(/50|55/.test(await heard()), `progress is spoken (heard "${await heard()}")`);
+    await page.evaluate(() =>
+      window.__emit((s) => {
+        s.job.phase = "done";
+        s.job.repair = { ...s.job.repair, done: 9, total: 9, fraction: 1 };
+        s.files[1].row.status = "recovered";
+        s.files[2].row.status = "failed";
+      }),
+    );
+    await page.waitForTimeout(80);
+    expect(/recovered.*(not be repaired|failed)/i.test(await heard()), `the result is spoken (heard "${await heard()}")`);
+    await page.close();
+  }
+  await browser.close();
+}
+site.close();
+for (const p of problems) console.log(p);
+console.log(`${screens} screens checked, ${problems.size} problems`);
+process.exit(problems.size ? 1 : 0);

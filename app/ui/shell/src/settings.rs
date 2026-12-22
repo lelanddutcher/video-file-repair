@@ -12,6 +12,7 @@ use job_protocol::{CacheInfo, OutputMode, Settings, t, tf, tn};
 use leptos::prelude::*;
 
 use crate::config::{self, AppConfig};
+use crate::dialog;
 use crate::icons::{self, icon};
 use crate::model;
 use crate::store::Store;
@@ -77,7 +78,7 @@ pub fn Sheet() -> impl IntoView {
     let at_once = move |n: u8| {
         let on = move || settings().repairs_at_once == n;
         view! {
-            <button class:on=on role="radio" aria-checked=move || on().to_string()
+            <button class:on=on role="radio" tabindex=move || dialog::roving(on()) aria-checked=move || on().to_string()
                 aria-label=tn!(n as usize, "{n} at once", "{n} at once")
                 on:click=move |_| update(&|s| s.repairs_at_once = n)>{n}</button>
         }
@@ -111,9 +112,7 @@ pub fn Sheet() -> impl IntoView {
     let check_now = move |_| tauri::fire("update_check", tauri::NoArgs {});
     let close = move || store.settings_open.set(false);
     view! {
-        <div class="scrim" on:click=move |_| close()>
-            <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title"
-                on:click=|ev| ev.stop_propagation()>
+        <dialog::Dialog title_id="settings-title" class="sheet" on_close=move |_| close()>
                 <div class="shh">
                     <h2 id="settings-title">{t!("Settings")}</h2>
                     <button class="xb" aria-label=t!("Close settings") title=t!("Close (Esc)")
@@ -138,14 +137,16 @@ pub fn Sheet() -> impl IntoView {
                 </section>
                 <section aria-labelledby="set-save">
                     <h3 id="set-save">{t!("Save repaired files")}</h3>
-                    <div role="radiogroup" aria-labelledby="set-save">
+                    <div role="radiogroup" aria-labelledby="set-save" on:keydown=dialog::arrows>
                         <button class="opt" class:on=move || is_mode(OutputMode::NextToOriginal) role="radio"
+                            tabindex=move || dialog::roving(is_mode(OutputMode::NextToOriginal))
                             aria-checked=move || is_mode(OutputMode::NextToOriginal).to_string()
                             on:click=move |_| update(&|s| s.output = OutputMode::NextToOriginal)>
                             <i></i><div>{t!("Next to each original")}
                                 <small>{t!("As name_repaired.mp4. If that folder is read-only, on a memory card, FAT32 for a file of 4 GB or more, or full, the file goes to the folder below.")}</small></div>
                         </button>
                         <button class="opt" class:on=move || is_mode(OutputMode::Folder) role="radio"
+                            tabindex=move || dialog::roving(is_mode(OutputMode::Folder))
                             aria-checked=move || is_mode(OutputMode::Folder).to_string()
                             on:click=move |_| update(&|s| s.output = OutputMode::Folder)>
                             <i></i><div>{t!("All in one folder")}<small><code>{folder}</code></small></div>
@@ -168,7 +169,7 @@ pub fn Sheet() -> impl IntoView {
                 <section aria-labelledby="set-once">
                     <h3 id="set-once">{t!("Repairs at once")}</h3>
                     <div class="row2">
-                        <div class="seg" role="radiogroup" aria-labelledby="set-once">
+                        <div class="seg" role="radiogroup" aria-labelledby="set-once" on:keydown=dialog::arrows>
                             {at_once(1)}{at_once(2)}{at_once(3)}{at_once(4)}
                         </div>
                         <small>{t!("More is faster on fast drives. While files are still being read, half as many run.")}</small>
@@ -235,7 +236,6 @@ pub fn Sheet() -> impl IntoView {
                     </div>
                     <small class="note">{t!("Frames and sound of repaired files, made for the rows on screen. The oldest go first when the cache is full.")}</small>
                 </section>
-            </div>
-        </div>
+        </dialog::Dialog>
     }
 }

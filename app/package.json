@@ -6,7 +6,8 @@
   "license": "MIT",
   "scripts": {
     "tauri": "tauri",
-    "check:languages": "node ui/e2e/languages.mjs"
+    "check:languages": "node ui/e2e/languages.mjs",
+    "check:accessibility": "node ui/e2e/accessibility.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "~2.11.5",

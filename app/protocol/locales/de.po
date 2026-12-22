@@ -147,6 +147,9 @@ msgstr "Kamera"
 msgid "Cameras"
 msgstr "Kameras"
 
+msgid "Cameras and folders"
+msgstr "Kameras und Ordner"
+
 msgid "Cancel"
 msgstr "Abbrechen"
 
@@ -1293,14 +1296,17 @@ msgstr "Reparatur"
 msgid "Repairing {n}%"
 msgstr "Reparatur {n} %"
 
+msgid "Repairing, {n} percent, {done} of {total} files"
+msgstr "Reparatur, {n} Prozent, {done} von {total} Dateien"
+
 msgid "Repairs at once"
 msgstr "Gleichzeitige Reparaturen"
 
 msgid "Repairs finished"
 msgstr "Reparaturen fertig"
 
-msgid "Repairs finished: {done} of {total} files"
-msgstr "Reparaturen fertig: {done} von {total} Dateien"
+msgid "Repairs finished: {results}"
+msgstr "Reparaturen fertig: {results}"
 
 msgid "Repairs paused"
 msgstr "Reparaturen pausiert"

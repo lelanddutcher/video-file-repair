@@ -206,7 +206,7 @@ pub fn Tour() -> impl IntoView {
         Some(view! {
             <div class="tour" role="dialog" aria-modal="false" aria-label=t!("Walkthrough")>
                 <div class="tour-ring" style=ring></div>
-                <div class="tour-note" style=note>
+                <div class="tour-note" style=note aria-live="polite">
                     <div class="tour-step">{tf!("{n} of {all}", n = i + 1, all = MARKS.len())}</div>
                     <b>{tr(m.title)}</b>
                     <p>{tr(m.note)}</p>
