@@ -62,6 +62,11 @@ impl Audit {
         let mut line = serde_json::to_vec(&e).map_err(io::Error::other)?;
         line.push(b'\n');
         g.0.write_all(&line)?;
+        // On macOS and Linux a deleted file still takes text, but nobody can read it.
+        #[cfg(unix)]
+        if std::os::unix::fs::MetadataExt::nlink(&g.0.metadata()?) == 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         g.1 += 1;
         drop(g);
         if let Some(h) = &*self.hook.lock().unwrap_or_else(|e| e.into_inner()) {
