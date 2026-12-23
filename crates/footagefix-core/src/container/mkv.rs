@@ -304,23 +304,37 @@ impl<'a> Elements<'a> {
         }))
     }
 
-    /// Whether `n` elements in a row start at `at` (fewer at the end of the file).
-    fn row(&mut self, mut at: u64, n: usize) -> io::Result<bool> {
-        for _ in 0..n {
+    /// Follows up to `n` elements in a row from `at`: how many there are, and whether the last
+    /// one reaches past the end of the file. `None` when one of them does not belong here.
+    fn row(&mut self, mut at: u64, n: usize) -> io::Result<Option<(usize, bool)>> {
+        for k in 0..n {
             if at >= self.w.size {
-                break;
+                return Ok(Some((k, at > self.w.size)));
             }
             let Some(e) = self.element(at)? else {
-                return Ok(false);
+                return Ok(None);
             };
             at = if e.open() { e.data } else { e.end() };
         }
-        Ok(true)
+        Ok(Some((n, false)))
+    }
+
+    /// Whether the file goes on at `at`. The ids of the small elements are single bytes that
+    /// also stand in any data by chance, so what comes after them must fit too.
+    fn goes_on(&mut self, at: u64) -> io::Result<bool> {
+        Ok(match self.element(at)? {
+            None => false,
+            Some(e) if e.id > 0xffff || matches!(e.id, SIMPLE_BLOCK | BLOCK_GROUP) => true,
+            Some(_) => self.row(at, 3)?.is_some_and(|r| !r.1),
+        })
     }
 
     /// The next place in `from..to` where the row goes on.
     fn search(&mut self, from: u64, to: u64) -> io::Result<Option<u64>> {
         let mut at = from;
+        // The last block of a cut-off file reaches past its end, and so does a chance hit with
+        // an absurd length. Such a row counts only when there is no better one.
+        let mut last: Option<(usize, u64)> = None;
         while at < to {
             let b = self.w.get(at, READ.min((to - at) as usize))?.to_vec();
             for (i, w) in b.iter().enumerate() {
@@ -333,13 +347,18 @@ impl<'a> Elements<'a> {
                     0xa3 | 0xa0 => b.get(i + 1).is_none_or(|&x| x >= 0x08),
                     _ => false,
                 };
-                if hit && self.row(p, 4)? {
-                    return Ok(Some(p));
+                if !hit {
+                    continue;
+                }
+                match self.row(p, 4)? {
+                    Some((_, false)) => return Ok(Some(p)),
+                    Some((n, true)) if last.is_none_or(|l| n > l.0) => last = Some((n, p)),
+                    _ => {}
                 }
             }
             at += b.len() as u64;
         }
-        Ok(None)
+        Ok(last.map(|l| l.1))
     }
 
     fn next(&mut self) -> io::Result<Option<Step>> {
@@ -376,7 +395,7 @@ impl<'a> Elements<'a> {
         }
         // Damage inside this element, or bytes missing in it: the next one is not where it
         // should be.
-        if end < size && self.element(end)?.is_none() || end > size {
+        if end < size && !self.goes_on(end)? || end > size {
             whole = false;
             if let Some(p) = self.search(e.data, end.min(size))? {
                 self.pos = p;
@@ -810,6 +829,13 @@ struct Times {
     hole: bool,
     /// Counts the clusters, as far as they can be told apart.
     part: u32,
+    /// The last block of each track in this cluster: track, relative time.
+    tracks: Vec<(u64, i16)>,
+    /// Tracks whose blocks do not come in the order of their times (B-frames).
+    reordered: Vec<u64>,
+    /// After missing bytes: the time of the cluster before them, while the blocks may still
+    /// belong to it.
+    maybe: Option<u64>,
 }
 
 impl Times {
@@ -817,20 +843,49 @@ impl Times {
         *self = Times {
             end,
             part: self.part + 1,
+            reordered: std::mem::take(&mut self.reordered),
             ..Times::default()
         };
     }
 
-    /// The time of a block in ticks. `None` when its cluster's start was lost.
-    fn of(&mut self, b: &Block) -> Option<i64> {
+    /// Whether a block can follow the ones of its track in the same cluster.
+    fn follows(&self, b: &Block) -> bool {
+        self.tracks
+            .iter()
+            .find(|t| t.0 == b.track)
+            .is_none_or(|t| b.time > t.1 || (b.time != t.1 && self.reordered.contains(&b.track)))
+    }
+
+    /// The time of a block in ticks. `None` when its cluster's start was lost, or may be:
+    /// `end_holds` tells whether another part of the file starts where the cluster should end.
+    fn of(&mut self, b: &Block, end_holds: impl Fn(u64) -> bool) -> Option<i64> {
         if std::mem::take(&mut self.hole) {
             // Was the start of another cluster in the damaged bytes?
             let outside = self.end.is_some_and(|e| b.at >= e);
             if outside || b.time < self.last.saturating_sub(300) {
                 self.cluster = None;
+                self.maybe = None;
+                self.end = None;
+                self.part += 1;
+                self.tracks.clear();
+            } else if self.cluster.is_some() && !self.end.is_some_and(end_holds) {
+                // Bytes are missing, not only overwritten. The blocks after them tell.
+                self.maybe = self.cluster.take();
                 self.end = None;
                 self.part += 1;
             }
+        }
+        if !self.follows(b) {
+            self.maybe = None;
+        }
+        match self.tracks.iter_mut().find(|t| t.0 == b.track) {
+            Some(t) => {
+                if b.time < t.1 && self.cluster.is_some() && !self.reordered.contains(&b.track) {
+                    self.reordered.push(b.track);
+                }
+                t.1 = b.time;
+            }
+            None => self.tracks.push((b.track, b.time)),
         }
         self.last = b.time;
         self.cluster.map(|c| c as i64 + b.time as i64)
@@ -926,6 +981,8 @@ struct Waiting {
     part: u32,
     /// In ticks, when its cluster said so.
     time: Option<i64>,
+    /// The time of the cluster it may belong to.
+    maybe: Option<i64>,
     /// Bytes are missing before it.
     gap: bool,
 }
@@ -1001,7 +1058,13 @@ fn read(
                         times.hole = true;
                     }
                 }
-                let time = times.of(&b);
+                let time = times.of(&b, |end| {
+                    end >= size || {
+                        let mut id = [0; 4];
+                        src.read_exact_at(&mut id, end).is_ok()
+                            && [CLUSTER, CUES].contains(&u32::from_be_bytes(id))
+                    }
+                });
                 let n = (b.end.saturating_sub(b.data)) as usize;
                 let v = e.w.get(b.data, n).map_err(io)?;
                 if time.is_none() || !waiting.is_empty() {
@@ -1018,6 +1081,7 @@ fn read(
                         data: v.to_vec(),
                         part: times.part,
                         time,
+                        maybe: times.maybe.map(|t| t as i64),
                         gap: std::mem::take(&mut gap),
                     });
                     if known || waiting.len() > 20_000 {
@@ -1109,9 +1173,17 @@ fn release(
                 .filter(|w| w.part > *part && w.block.track == n)
                 .filter_map(|w| w.time)
                 .min()?;
-            Some(next - step - last)
+            Some((next - step - last, step))
         });
-        let base = after.unwrap_or_else(|| {
+        // The cluster before the missing bytes, when no block speaks against it.
+        let same = waiting
+            .iter()
+            .filter(|w| w.part == *part && w.time.is_none())
+            .map(|w| w.maybe)
+            .reduce(|a, b| a.filter(|_| a == b))
+            .flatten()
+            .filter(|m| after.is_none_or(|(t, step)| (t - m).abs() <= 2 * step));
+        let base = same.or(after.map(|a| a.0)).unwrap_or_else(|| {
             let (first, step) = order
                 .iter()
                 .find_map(|&n| track(n))
@@ -1224,7 +1296,7 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
                             whole: true,
                             ..codecs::Stamp::default()
                         };
-                        let mut broken = super::intra::hollow(&data);
+                        let mut broken = false;
                         let _ = r.take(&data, at, &mut |p| {
                             broken |= p.broken;
                             Ok(())
@@ -1401,6 +1473,58 @@ mod tests {
         assert_eq!(sizes(2, &[1, 200, 0]), Vec::<usize>::new());
     }
 
+    /// A simple block of track 1 with `n` bytes of data, and what its length says.
+    fn simple(time: i16, n: usize, says: usize) -> Vec<u8> {
+        let len = (says as u32 + 4) | 0x1000_0000;
+        let mut b = vec![0xa3];
+        b.extend(len.to_be_bytes());
+        b.push(0x81);
+        b.extend(time.to_be_bytes());
+        b.push(0x80);
+        b.resize(b.len() + n, 0x55);
+        b
+    }
+
+    fn blocks(d: &(dyn ReadAt + Sync)) -> Vec<(i16, bool)> {
+        let mut e = Elements::new(d, vec![1]);
+        let mut out = Vec::new();
+        while let Some(s) = e.next().unwrap() {
+            if let Step::Block(b) = s {
+                out.push((b.time, b.whole));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn chance_bytes_do_not_pass_for_elements() {
+        let row = |from: i16| (from..from + 6).flat_map(|t| simple(t, 300, 300));
+        // Bytes are gone inside block 6, so it ends inside block 7, where two bytes look like
+        // a small element.
+        let mut d: Vec<u8> = row(0).collect();
+        d.extend(simple(6, 200, 300));
+        let next = d.len();
+        d.extend(simple(7, 300, 300));
+        d[next + 100..next + 102].copy_from_slice(&[0xab, 0x90]);
+        d.extend(row(8));
+        let b = blocks(&d);
+        assert_eq!(b[6], (6, false), "{b:?}");
+        assert_eq!(b.iter().filter(|x| x.1).count(), 13, "{b:?}");
+        // Inside the damage, bytes look like a block that ends far behind the end of the file.
+        let mut d: Vec<u8> = row(0).collect();
+        d.extend([0x55; 50]);
+        d.extend(simple(9999, 100, 5_000_000));
+        d.extend(row(8));
+        let b = blocks(&d);
+        assert_eq!(b.len(), 12, "{b:?}");
+        assert!(b.iter().all(|x| x.0 < 14), "{b:?}");
+        // The last block of a cut-off file is still found after damage.
+        let mut d: Vec<u8> = row(0).collect();
+        d.extend([0x55; 50]);
+        d.extend(simple(8, 100, 300));
+        assert_eq!(blocks(&d).last(), Some(&(8, false)));
+    }
+
     #[test]
     fn lost_cluster_starts_are_noticed() {
         let block = |time, at| Block {
@@ -1416,12 +1540,23 @@ mod tests {
         let mut t = Times::default();
         t.start(Some(1000));
         t.cluster = Some(5000);
-        assert_eq!(t.of(&block(40, 500)), Some(5040));
+        assert_eq!(t.of(&block(40, 500), |_| true), Some(5040));
         // A hole inside the cluster changes nothing.
         t.hole = true;
-        assert_eq!(t.of(&block(80, 800)), Some(5080));
+        assert_eq!(t.of(&block(80, 800), |_| true), Some(5080));
         // A hole over its end hides the next one's start.
         t.hole = true;
-        assert_eq!(t.of(&block(0, 1100)), None);
+        assert_eq!(t.of(&block(0, 1100), |_| true), None);
+        // Bytes are gone, so the cluster no longer ends where it says. The next block may still
+        // belong to it, but one that steps back in time does not.
+        let mut t = Times::default();
+        t.start(Some(1000));
+        t.cluster = Some(5000);
+        t.of(&block(40, 500), |_| true);
+        t.hole = true;
+        assert_eq!(t.of(&block(80, 800), |_| false), None);
+        assert_eq!(t.maybe, Some(5000));
+        assert_eq!(t.of(&block(20, 900), |_| false), None);
+        assert_eq!(t.maybe, None);
     }
 }

@@ -30,14 +30,32 @@ msgstr "29.97p o 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p o 60p"
 
+msgid "About {time} from {at} was damaged in the file and was left out."
+msgstr "Unos {time} a partir de {at} estaban dañados en el archivo y se omitieron."
+
+msgid "Blackmagic RAW pictures are not scanned yet"
+msgstr "Las imágenes Blackmagic RAW aún no se analizan"
+
+msgid "Copy the card first."
+msgstr "Copia primero la tarjeta."
+
 msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
 msgstr "Aun así, FFmpeg da errores al decodificar el principio o el final: los datos pueden estar dañados."
 
 msgid "FootageFix can write what is left into a new file."
 msgstr "FootageFix puede escribir lo que queda en un archivo nuevo."
 
+msgid "FootageFix cannot rebuild Blackmagic RAW yet."
+msgstr "FootageFix todavía no puede reconstruir Blackmagic RAW."
+
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix no puede repararlo: {reason}."
+
+msgid "FootageFix needs a healthy clip from the same camera with the same settings."
+msgstr "FootageFix necesita un clip en buen estado de la misma cámara con los mismos ajustes."
+
+msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
+msgstr "La imagen no se decodifica correctamente en {n} lugar(es): los datos están dañados ahí."
 
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "No se decodificó la imagen, porque no se encontró FFmpeg o no se pidió."
@@ -48,8 +66,23 @@ msgstr "El principio se decodifica, pero el final no lo hace sin errores: el arc
 msgid "Its start does not decode: the data is damaged."
 msgstr "El principio no se puede decodificar: los datos están dañados."
 
+msgid "Keep the file: other services can, and a sample would help FootageFix learn it."
+msgstr "Conserva el archivo: otros servicios sí pueden, y una muestra ayudaría a FootageFix a aprenderlo."
+
 msgid "Move the picture and sound into a new file"
 msgstr "Pasar la imagen y el sonido a un archivo nuevo"
+
+msgid "The camera stopped before it made a video file of it; the picture and the sound are still there."
+msgstr "La cámara se detuvo antes de crear el archivo de vídeo; la imagen y el sonido siguen ahí."
+
+msgid "The camera stopped before it wrote the index; the picture and the sound are still there."
+msgstr "La cámara se detuvo antes de escribir el índice; la imagen y el sonido siguen ahí."
+
+msgid "The camera stopped before it wrote the index; the pictures are still there."
+msgstr "La cámara se detuvo antes de escribir el índice; las imágenes siguen ahí."
+
+msgid "Then put it back into the camera: it may offer to repair the recording."
+msgstr "Después vuelve a ponerla en la cámara: puede que ofrezca reparar la grabación."
 
 msgid "a Canon recording file without its index"
 msgstr "un archivo de grabación Canon sin su índice"
@@ -2288,6 +2321,15 @@ msgstr "{name} es un vídeo MXF que FootageFix no puede comprobar."
 
 msgid "{name} is an MXF video."
 msgstr "{name} es un vídeo MXF."
+
+msgid "{name} is an unfinished Blackmagic RAW recording."
+msgstr "{name} es una grabación Blackmagic RAW sin terminar."
+
+msgid "{name} is an unfinished Panasonic recording (.MDT)."
+msgstr "{name} es una grabación de Panasonic sin terminar (.MDT)."
+
+msgid "{name} is an unfinished Sony recording (.RSV)."
+msgstr "{name} es una grabación de Sony sin terminar (.RSV)."
 
 msgid "{name} is {kind} that FootageFix could not read to its end."
 msgstr "{name} es {kind} que FootageFix no pudo leer hasta el final."

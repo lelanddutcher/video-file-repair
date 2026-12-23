@@ -59,7 +59,9 @@ every check in `AGENTS.md` moves a format to "Works".
 | MXF (OP1a and OPAtom) | `rewrap` (`container/mxf.rs`) | Lab: 96 of 96 damaged copies of 11 ffmpeg recordings, every recovered picture identical; no real broken file yet |
 | MKV and WebM | `rewrap` (`container/mkv.rs`) | Lab: 81 of 81 damaged copies of 9 ffmpeg recordings, every recovered picture identical; no real broken file yet |
 | AVI | `rewrap` (`container/avi.rs`) | Lab: 40 of 40 damaged copies of 5 ffmpeg recordings, every recovered picture identical; no real broken file yet |
-| BRAW, ProRes RAW, Sony `.RSV`, Panasonic `.MDT` | — | Not repaired yet |
+| Sony `.RSV` | `generic_scan` (`scan/rsv.rs`) | Lab: 21 of 21 files built from a published description; no real file yet |
+| Panasonic `.MDT` | `generic_scan` | Treated as an MP4 or MOV without an index; no real file yet |
+| BRAW, ProRes RAW | — | Not repaired yet; an unfinished BRAW is recognized |
 
 ## Open work
 

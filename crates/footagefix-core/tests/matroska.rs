@@ -150,6 +150,50 @@ fn run(name: &str, size: &str, rate: &str, args: &[&str], extension: &str, least
     }
 }
 
+/// Damage inside one picture leaves every packet in order, and the start and the end decode.
+#[test]
+fn damage_inside_one_picture_is_not_called_healthy() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = [
+        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-b:v", "6M", "-g", "30",
+        "-c:a", "aac",
+    ];
+    let Some(original) = make(dir.path(), "inside.mkv", "640x360", "30", &a) else {
+        return;
+    };
+    let mut bytes = std::fs::read(&original).unwrap();
+    let (at, size) = largest_picture(&original, 2.0..4.0);
+    // Never two zeros in a row: no start code by chance.
+    bytes[at + size / 2..at + size / 2 + 400].fill(0x5a);
+    let r = fix(dir.path(), "inside_damaged.mkv", &bytes);
+    let d = r.diagnosis.as_ref().unwrap();
+    assert_eq!(d.verdict.kind, VerdictKind::DamagedData, "{:?}", d.verdict);
+    let e = Expect {
+        slack: 60,
+        ..Expect::default()
+    };
+    let share = check("inside", &original, &r, e);
+    assert!(share < 1.0 && !r.lost.is_empty());
+}
+
+/// Where the largest picture in this part of the recording starts, and its size.
+fn largest_picture(path: &Path, seconds: std::ops::Range<f64>) -> (usize, usize) {
+    let o = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-of", "csv=p=0"])
+        .args(["-show_entries", "packet=pts_time,size,pos"])
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<f64> = l.split(',').filter_map(|x| x.parse().ok()).collect();
+            (f.len() == 3 && seconds.contains(&f[0])).then(|| (f[2] as usize, f[1] as usize))
+        })
+        .max_by_key(|p| p.1)
+        .unwrap()
+}
+
 /// What OBS writes with its default settings.
 #[test]
 fn obs_h264_with_aac() {

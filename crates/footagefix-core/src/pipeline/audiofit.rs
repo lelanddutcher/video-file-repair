@@ -171,12 +171,14 @@ fn drop_front(p: &mut TrackPlan, mut n: u64) {
 }
 
 /// Aligns and fits every audio plan to the video plan (see the module comment). `video_dur`
-/// is the duration of one rebuilt frame in seconds.
+/// is the duration of one rebuilt frame in seconds. `in_step`: sound and picture are known to
+/// start together ([`super::generic::ScanOutput::lost_pictures`]).
 pub fn fit_audio(
     plans: &mut [TrackPlan],
     reference: &Reference,
     video_index: usize,
     video_dur: f64,
+    in_step: bool,
 ) -> AudioFit {
     let mut fit = AudioFit::default();
     let Some(vp) = plans.iter().find(|p| p.ref_track == video_index) else {
@@ -243,6 +245,7 @@ pub fn fit_audio(
         // 1. Sound lost at the start, from the lead the camera keeps.
         let camera = ref_video
             .as_ref()
+            .filter(|_| !in_step)
             .zip(ref_runs(reference, p.ref_track))
             .and_then(|(v, a)| lead(&a, adur, v, ref_vdur));
         let seen = lead(&plan_runs(p), adur, &video_runs, video_dur);

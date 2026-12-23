@@ -819,9 +819,10 @@ impl VideoReader {
     pub fn take(
         &mut self,
         data: &[u8],
-        at: Stamp,
+        mut at: Stamp,
         each: &mut dyn FnMut(&Picture) -> Result<()>,
     ) -> Result<()> {
+        at.whole &= !super::intra::hollow(data);
         let gap = at.gap | std::mem::take(&mut self.gap);
         let mut p = Picture {
             pts: at.pts,

@@ -59,7 +59,7 @@ It tries every repair method that applies and keeps the best result:
 | `remux` | The index is there but lists data past the end of the file (cut-off copy or download). | Nothing. |
 | `canon_repi` | A Canon `.DAT` file. Canon writes a recovery index into the media stream. | A healthy clip from the same camera, or the built-in settings. |
 | `generic_scan` | No index at all (recording cut off before the camera wrote it). FootageFix finds every frame and audio packet in the data. | One healthy clip from the same camera with the same settings. |
-| `rewrap` | A damaged AVCHD or MPEG transport stream (`.MTS`, `.M2TS`, `.m2t`, `.ts`) MXF, MKV, WebM or AVI recording. FootageFix reads the pictures and the sound that are left and writes them into a new MP4 or MOV. | Nothing. |
+| `rewrap` | A damaged AVCHD or MPEG transport stream (`.MTS`, `.M2TS`, `.m2t`, `.ts`), MXF, MKV, WebM or AVI recording. FootageFix reads the pictures and the sound that are left and writes them into a new MP4 or MOV. | Nothing. |
 | `card_carve` | A raw image of a Canon camera's memory card. Finds 0-byte, deleted or missing Canon recordings. Other cameras are not supported. | The card image. |
 
 Each result is checked with ffmpeg (decode, duration, frame count, audio sync, keyframes) and
@@ -118,12 +118,12 @@ camera. Some groups are small, so read those numbers as a rough guide
 | GoPro (HERO6 and similar, H.264 or HEVC) | Needs community samples | Cut-off test, 20 cases: every frame 100 %, clean decode 95 %, with or without a healthy clip. The two real GoPro files we have were already playable. |
 | DJI drones and Osmo cameras | Partial | 1 real interrupted DJI recording repaired (score 899): every video frame, no decode errors; its audio ends 0.5 s before the video. Cut-off test, 27 cases: every frame 89 % → 89 %, clean decode 78 % → 81 %. |
 | Sony XAVC S / HS (`.MP4`) | Needs community samples | Cut-off test, 18 cases: every frame 33 % → 67 %, clean decode 33 % → 61 %. Give FootageFix a healthy clip: the built-in settings do not cover every Sony mode. |
-| Sony `.RSV` (unfinished recording) | Not supported yet; needs community samples | Not tested: we have no real `.RSV` file. |
-| Panasonic `.MDT` (unfinished recording) | Not supported yet; needs community samples | Not tested: we have no real `.MDT` file. Panasonic `.MOV`/`.MP4` in the cut-off test, 5 cases: every frame 100 %, clean decode 60 %, with or without a healthy clip. |
+| Sony `.RSV` (unfinished recording) | **Lab** (versions after 0.1.1); needs community samples | No real `.RSV` file yet. 21 of 21 files repaired that we built from a [published description](docs/format/unfinished-camera-files.md) of FX3, FX30 and A7S III files. Real ones may differ. Needs a healthy clip. |
+| Panasonic `.MDT` (unfinished recording) | Needs community samples | Not tested: we have no real `.MDT` file. By its [description](docs/format/unfinished-camera-files.md) it is an MP4 or MOV without an index, and FootageFix treats it as one, with a healthy clip. Panasonic `.MOV`/`.MP4` in the cut-off test, 5 cases: every frame 100 %, clean decode 60 %, with or without a healthy clip. |
 | Insta360 `.insv` | Partial | 2 real interrupted files repaired: a lens-00 `.insv` (score 749: 11,464 frames, 6:22, with AAC decode errors) and its `.lrv` proxy (score 872: 10,499 of about 10,629 frames, 10 AAC errors). Cut-off test, 10 cases: every frame 60 %, clean decode 40 %, with or without a healthy clip. Each lens is its own file; repair each with a healthy clip of the same lens. |
 | ProRes `.mov` without an index (renders, recorders, DJI, Apple) | **Works** | 4 real broken files pass every check: an unfinished 9.2 GB ProRes 422 HQ 5K render (1,219 frames, score 999), a cut-off ProRes proxy (504 frames, score 999; its half-written last frame is left out), and two unfinished Mac renders (score 1000). A fifth, an interrupted copy of an iPhone ProRes clip with AAC, recovers 1,275 frames with 5 audio timing errors (score 836). Lab: index-less copies of DJI and Apple ProRes clips (422 HQ, Standard, 4444) recover every frame with PCM audio in both writer orders. A healthy clip of another picture size still works: the frames' own size is used. |
 | AV1 `.mp4` without an index | Partial | 1 real unfinished AV1 encode repaired: 3,600 frames, no decode errors, score 999. A second, a transcoder's temporary file, is not: its encoder settings differ from every healthy clip we have. Lab: index-less copies of GoPro, DJI and Apple AV1 clips recover every frame. After a zeroed block, frames are found again only from the next keyframe, and the audio in between is lost. |
-| Blackmagic `.braw` | Not supported yet; needs community samples | BRAW frames are not scanned yet. |
+| Blackmagic `.braw` | Not supported yet; needs community samples | Recognized and explained, not repaired: the format is not public, and [we could not check a repair](docs/format/unfinished-camera-files.md). |
 | Nikon, Fujifilm `.MOV`/`.MP4` (H.264/HEVC) | Needs community samples | Cut-off test, 5 cases each: every frame and clean decode 100 % for Nikon, 80 % for Fujifilm, with or without a healthy clip. |
 | Android phones (Samsung, Pixel and others) | Needs community samples | Not tested, and there are no built-in settings for any Android phone. A healthy clip from the same phone is needed. |
 | Screen recorders and editors (H.264/HEVC renders that never finished) | Partial | 2 real unfinished renders: an H.264 Premiere render repaired (score 900); an HEVC proxy recovered all its frames but with decode errors (score 600). |
@@ -160,7 +160,8 @@ machine-readable output, `--keep-candidates` to keep every method's result, `--t
 every method even after one recovered everything.
 
 **AI agents.** In [agent mode](docs/user/agent.md), an AI agent repairs a folder of videos through
-MCP tools. It sees random ids and rounded numbers, never a name, a path, a picture or a sound.
+MCP tools. FootageFix sends it random ids and rounded numbers, never a name, a path, a picture or a
+sound. Start the agent as the guide says, so that it cannot open the files in another way.
 
 **App.** The desktop app (macOS and Windows): drop the broken video (or a folder of them) and
 press **Repair**. The app says what is wrong in plain words, asks for a healthy clip from the

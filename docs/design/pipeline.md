@@ -242,6 +242,11 @@ Order (least invasive first):
 | 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
 | 7 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.3): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
+Damage inside one picture leaves the packets in order, and the diagnosis decodes only the start and
+the end. So before `fix` calls such a file healthy, it decodes all of it (up to 2 GB, or with
+`--full-decode`). Errors after the first second turn the verdict into `DamagedData`, and `rewrap`
+runs. `diagnose` alone does not do this.
+
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
 
@@ -363,6 +368,11 @@ Runner rules:
   compare results; the caller deletes the files.
 - A strategy error is recorded as a failed attempt; the next strategy runs. Cancel deletes
   everything the run wrote.
+
+**Sony `.RSV`.** `generic_scan` reads these files block by block (`scan/rsv.rs`,
+[format notes](../format/unfinished-camera-files.md)) when they start with Sony's camera data. The
+layout says how many pictures each block has, so losses are counted, not estimated
+(`ScanOutput::lost_pictures`). `Diagnosis.unfinished` names the kind of an unfinished camera file.
 
 ## 5. Scorer
 

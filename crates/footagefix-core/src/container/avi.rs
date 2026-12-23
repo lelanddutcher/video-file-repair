@@ -724,7 +724,7 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
                 if let Some((_, r)) = reader.as_mut().filter(|r| r.0 == stream && whole) {
                     let v = c.w.get(chunk.data, chunk.len as usize)?;
                     if !v.is_empty() {
-                        let mut broken = super::intra::hollow(v);
+                        let mut broken = false;
                         let at = codecs::Stamp {
                             whole: true,
                             ..codecs::Stamp::default()

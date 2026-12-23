@@ -465,7 +465,8 @@ Private diagnosis does not decode the video. It does not make thumbnails and doe
 sound. It never runs ffmpeg or ffprobe, even when they are installed. It only reads the file.
 
 Before you share a report, read it. Make sure that it contains nothing you want to keep
-private.
+private. The sizes and lengths are exact. Somebody who already has the same file, for example a
+published clip, can recognize it by them.
 
 ### Hide the camera maker: `--strict`
 

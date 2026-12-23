@@ -144,7 +144,7 @@ impl Broker {
             .collect();
         let (out, roots) = settle(&config.out, roots)?;
         // First the lock: a second broker would change the first one's jobs.
-        std::fs::create_dir_all(&out)
+        crate::session::output_dir(&out)
             .map_err(|e| OpenError::Io("cannot make the output folder", e))?;
         let folder = Session::folder_in(&out);
         crate::session::private_dir(&folder)
