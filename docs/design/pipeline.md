@@ -455,6 +455,8 @@ Hard gates (fail = rejected):
 2. Every sample lies inside the file.
 3. A file over 4 GiB uses `co64` (a 32-bit `stco` there silently corrupts the file).
 4. No track has zero samples; there is a video track.
+5. At least one picture can be shown. Only a full decode that reports damage and outputs no picture
+   fails this; a sampled, missing or impossible check does not.
 
 Points (max 1000):
 
