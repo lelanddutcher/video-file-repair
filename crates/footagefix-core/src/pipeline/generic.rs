@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use crate::codec::{FrameAnalyzer, FrameInfo, VideoCodec};
+use crate::diagnose::unfinished::Unfinished;
 use crate::diagnose::{Container, Diagnosis, MoovState};
 use crate::error::{Error, Result};
 use crate::fourcc::FourCC;
@@ -98,6 +99,10 @@ pub struct ScanOutput {
     /// How long each video frame lasts, by file offset, in ticks of the video track, when it was
     /// worked out after the scan. Empty: every frame lasts as long as the others.
     pub frame_lengths: HashMap<u64, u32>,
+    /// Set when the file's layout says how many pictures belong where: `(pictures before, lost
+    /// pictures)` of each damaged place. Sound and picture then start together, and the places
+    /// of the sound in the file say nothing about lost sound.
+    pub lost_pictures: Option<Vec<(usize, usize)>>,
 }
 
 /// Scanner progress: bytes of [`ScanInput::range`] done.
@@ -242,6 +247,9 @@ impl Strategy for GenericScan {
         if d.canon.is_some() {
             return na("Canon's recovery index is used instead");
         }
+        if d.unfinished == Some(Unfinished::BlackmagicRaw) {
+            return na("Blackmagic RAW pictures are not scanned yet");
+        }
         match (&d.container, &d.mp4) {
             (Container::Headerless, _) => {}
             (Container::Mp4 | Container::Mov, Some(m)) => {
@@ -384,8 +392,11 @@ impl Strategy for GenericScan {
         let mut lead_lost = drop_before_first_keyframe(&mut scan, &reference);
         // Damage in the middle: frames that are damaged or need a lost picture are left out,
         // and the last good picture stands still until the recording can go on.
+        // (Not where the file's layout already says what is lost: `lost_pictures` counts by the
+        // pictures found.)
+        let in_blocks = scan.lost_pictures.is_some();
         let closed = match templates.iter().position(|t| t.handler.0 == *b"vide") {
-            Some(vi) => super::holes::close(
+            Some(vi) if !in_blocks => super::holes::close(
                 &src,
                 &mut scan,
                 vi,
@@ -393,7 +404,7 @@ impl Strategy for GenericScan {
                 codec.as_ref(),
                 templates[vi].sample_duration.unwrap_or(1).max(1),
             )?,
-            None => Default::default(),
+            _ => Default::default(),
         };
         lead_lost += closed.lead;
         let frame_s = vt.sample_seconds();
@@ -716,7 +727,24 @@ impl Strategy for GenericScan {
             );
             shift += s;
         }
+        for &(before, lost) in scan.lost_pictures.iter().flatten() {
+            let (from, secs) = (before as f64 * frame_s + shift, lost as f64 * frame_s);
+            losses.push(
+                Loss::new(
+                    Some(secs),
+                    format!(
+                        "About {} from {} was damaged in the file and was left out.",
+                        super::score::clock(secs),
+                        super::score::clock(from)
+                    ),
+                )
+                .kind(LossKind::Damaged)
+                .with_span(from, from + secs),
+            );
+            shift += secs;
+        }
         let gaps = match (vi, rate) {
+            _ if scan.lost_pictures.is_some() => Vec::new(),
             (Some(vi), Some(rate)) if frame_s > 0.0 => find_gaps(&src, &scan, vi)?
                 .into_iter()
                 .map(|g| {
@@ -1948,7 +1976,14 @@ pub fn build_output<R: ReadAt + ?Sized>(
             frame: video_dur,
         }
     };
-    let audio = super::audiofit::fit_audio(&mut plans, reference, video_index, &clock, &mut holds);
+    let audio = super::audiofit::fit_audio(
+        &mut plans,
+        reference,
+        video_index,
+        &clock,
+        &mut holds,
+        scan.lost_pictures.is_some(),
+    );
     if let Some(vp) = plans.iter_mut().find(|p| p.ref_track == video_index) {
         let places = held_places(&frames, &holds, timing.shift_frames > 0);
         let delta = match frame_timing {
@@ -2184,6 +2219,7 @@ mod tests {
             *b = (i % 251) as u8 | 1;
         }
         let scan = ScanOutput {
+            lost_pictures: None,
             samples: vec![
                 vs(0),
                 vs(1000),
@@ -2222,6 +2258,7 @@ mod tests {
             unassigned.push(k * (2 << 20) + 1000..(k + 1) * (2 << 20));
         }
         let scan = ScanOutput {
+            lost_pictures: None,
             samples,
             unassigned,
             ..Default::default()
@@ -2279,6 +2316,7 @@ mod tests {
             time_hint: None,
         };
         let mut scan = ScanOutput {
+            lost_pictures: None,
             samples: vec![sample(0), sample(20_000)],
             ..Default::default()
         };
@@ -2287,6 +2325,7 @@ mod tests {
         assert_eq!(scan.unassigned, vec![20_000..40_000]);
         // A whole last frame stays.
         let mut scan = ScanOutput {
+            lost_pictures: None,
             samples: vec![sample(0)],
             ..Default::default()
         };

@@ -141,6 +141,7 @@ fn the_engines_sentences_have_a_translation() {
         "pipeline/rate.rs",
         "pipeline/settings.rs",
         "diagnose/mod.rs",
+        "diagnose/unfinished.rs",
     ] {
         let s = std::fs::read_to_string(core.join(f)).unwrap();
         bad.extend(i18n::uncovered(&s, &[]));

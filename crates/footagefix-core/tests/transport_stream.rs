@@ -105,6 +105,7 @@ fn damages(ts: &Ts, least: f64) -> Vec<(&'static str, Vec<u8>, Expect)> {
         pictures: 0.999,
         sound: 0.97,
         in_place: true,
+        ..Expect::default()
     };
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut v = Vec::new();

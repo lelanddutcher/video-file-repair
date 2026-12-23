@@ -11,6 +11,7 @@ pub mod datacheck;
 pub mod device;
 pub mod private;
 pub(crate) mod probe;
+pub mod unfinished;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -430,6 +431,8 @@ pub struct Diagnosis {
     pub contents: Option<crate::container::Facts>,
     pub decode: DecodeSupport,
     pub estimate: Option<Estimate>,
+    /// A working copy that a camera left behind, when it is one of a known kind.
+    pub unfinished: Option<unfinished::Unfinished>,
     /// Zero bytes at the end of the file (never written).
     pub tail_zero_bytes: u64,
     /// Zero bytes at the start of the file (a lost header).
@@ -459,6 +462,24 @@ impl Diagnosis {
             self.verdict.kind,
             VerdictKind::Healthy | VerdictKind::HealthyButHard
         )
+    }
+
+    /// A complete decode found damage that the packets do not show.
+    pub(crate) fn damaged_inside(&mut self, places: usize) {
+        let name = self
+            .path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let what = self.container.describe();
+        self.verdict = Verdict {
+            kind: VerdictKind::DamagedData,
+            message: format!(
+                "{name} is {} {what} whose packets are in order. Its picture does not decode \
+                 cleanly in {places} place(s): the data there is damaged. FootageFix can write \
+                 what is left into a new file.",
+                article(what)
+            ),
+        };
     }
 
     /// The video track of the index, if any.
@@ -582,6 +603,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
             ..Default::default()
         },
         estimate: None,
+        unfinished: None,
         tail_zero_bytes: 0,
         head_zero_bytes: 0,
         payload_offset: None,
@@ -786,6 +808,10 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         }
     }
 
+    d.unfinished = unfinished::find(&crate::container::ByRef(src), &d);
+    if d.unfinished.is_some() && d.container == Container::Unknown {
+        d.container = Container::Headerless;
+    }
     vendor_hits(&mut d, &head, &tail);
     video_and_audio(src, &mut d, &head);
     estimate(&mut d);
@@ -1383,7 +1409,7 @@ fn decode_support(d: &mut Diagnosis) {
 /// Plays a file that looks healthy and changes the verdict when its data is damaged. Up to
 /// [`crate::ffmpeg::FULL_DECODE_LIMIT`] bytes the whole file is played, else four short parts. This takes
 /// as long as decoding does, so a plain diagnosis leaves it out.
-pub fn play_through(d: &mut Diagnosis, cancel: Option<&std::sync::atomic::AtomicBool>) {
+pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::AtomicBool) {
     use crate::ffmpeg::{DecodeCoverage, LineClass};
     let stream = match &d.decode.streams {
         Some(s) => s.video.as_ref().map(|v| v.codec.clone()),
@@ -1402,7 +1428,7 @@ pub fn play_through(d: &mut Diagnosis, cancel: Option<&std::sync::atomic::Atomic
         hides_damage: codec.is_some_and(|c| c.to_ascii_uppercase().contains("HEVC")),
         unchecked: None,
     };
-    let Some(c) = crate::ffmpeg::decode_check_until(&d.path, seconds, false, cancel) else {
+    let Some(c) = crate::ffmpeg::decode_check_until(&d.path, seconds, full, Some(cancel)) else {
         out.unchecked = Some("no FFmpeg was found".into());
         d.decode.whole_file = Some(out);
         return;
@@ -1417,7 +1443,29 @@ pub fn play_through(d: &mut Diagnosis, cancel: Option<&std::sync::atomic::Atomic
             .all(|(a, _)| *a >= (seconds - 1.5).max(seconds * 0.5))
         && d.video_track()
             .is_none_or(|t| c.frames.is_none_or(|f| f >= t.samples));
+    let packets = d.contents.as_ref().is_some_and(|f| f.repairable);
     match c.class {
+        // Damage inside one picture leaves no sign in the packets of these containers. Errors in
+        // the first second do not count: a camera may start a recording with pictures that build
+        // on ones it never wrote.
+        Some(LineClass::Damage | LineClass::Unknown) if packets && c.damage > 0 => {
+            let mut times: Vec<f64> = crate::container::check::errors(&d.path, "0:v:0", cancel)
+                .into_iter()
+                .flatten()
+                .filter(|&t| t > 1.0)
+                .collect();
+            times.sort_by(f64::total_cmp);
+            times.dedup_by(|b, a| *b - *a < 0.5);
+            if times.is_empty() {
+                // Only the sound, which these containers' check does not place.
+                out.damaged = c.spans.iter().filter(|s| s.1 > 1.5).copied().collect();
+            } else {
+                out.damaged = times.iter().map(|&t| (t, t)).collect();
+                d.damaged_inside(times.len());
+                d.playability.decision = decision_of(d);
+                d.advice = advice(d);
+            }
+        }
         Some(LineClass::Damage) if !at_end => {
             out.damaged = c.spans.clone();
             let line = c.deciding_line.or(c.first_error).unwrap_or_default();
@@ -1694,6 +1742,9 @@ fn verdict(d: &Diagnosis) -> Verdict {
             ),
         );
     }
+    if let Some(u) = d.unfinished {
+        return u.verdict(&name);
+    }
     if let Some(v) = contents_verdict(d, &name) {
         return v;
     }
@@ -1754,12 +1805,6 @@ fn verdict(d: &Diagnosis) -> Verdict {
                 },
             );
         }
-        Container::Avi => {
-            return v(
-                K::Unsupported,
-                format!("{name} is an AVI video. FootageFix cannot check or repair AVI files yet."),
-            );
-        }
         Container::MpegTs | Container::MpegPs => {
             return v(
                 K::Unsupported,
@@ -1780,13 +1825,13 @@ fn verdict(d: &Diagnosis) -> Verdict {
                 ),
             );
         }
-        Container::Matroska | Container::WebM => {
+        Container::Avi | Container::Matroska | Container::WebM => {
+            let what = d.container.describe();
             return v(
                 K::Unsupported,
                 format!(
-                    "{name} is a {}. FootageFix cannot check these yet. They play without their \
-                     index (seeking may be slow); try VLC.",
-                    d.container.describe()
+                    "{name} is {} {what} that FootageFix could not read to its end.",
+                    article(what)
                 ),
             );
         }
@@ -2232,6 +2277,30 @@ mod tests {
         v.push(0xaf);
         v.resize(size, 0x5a);
         v
+    }
+
+    #[test]
+    fn an_unfinished_blackmagic_clip_is_named_and_not_repaired() {
+        let mut b = crate::mp4::synth::plain_ftyp(true);
+        b.extend([0, 0, 0, 0]);
+        b.extend(b"mdat");
+        for k in 0..20u8 {
+            b.extend(256u32.to_be_bytes());
+            b.extend(b"bmdf");
+            b.extend([0; 248]);
+            b.extend(b"braw");
+            b.extend(5008u32.to_be_bytes());
+            b.extend((0..5000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8 ^ k));
+        }
+        for bytes in [&b[..], &b[28..]] {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("A001.braw");
+            std::fs::write(&p, bytes).unwrap();
+            let d = diagnose(&p).unwrap();
+            assert_eq!(d.unfinished, Some(unfinished::Unfinished::BlackmagicRaw));
+            assert_eq!(d.verdict.kind, VerdictKind::Unsupported, "{:?}", d.verdict);
+            assert!(!d.strategies.iter().any(|s| s.applicability.is_applicable()));
+        }
     }
 
     #[test]

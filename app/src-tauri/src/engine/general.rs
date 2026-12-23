@@ -50,9 +50,9 @@ pub const SAMPLES_ISSUE_URL: &str = concat!(
 );
 
 /// File extensions a dropped folder is searched for.
-const VIDEO_EXTENSIONS: [&str; 18] = [
+const VIDEO_EXTENSIONS: [&str; 20] = [
     "dat", "mp4", "mov", "m4v", "insv", "lrv", "lrf", "3gp", "mts", "m2ts", "mxf", "avi", "rsv",
-    "mdt", "braw", "m2t", "ts", "tod",
+    "mdt", "braw", "m2t", "ts", "tod", "mkv", "webm",
 ];
 /// How deep a dropped folder is searched (a card's `DCIM/100GOPRO` is two levels down).
 const FOLDER_DEPTH: usize = 4;

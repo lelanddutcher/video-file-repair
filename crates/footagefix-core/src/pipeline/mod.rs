@@ -502,27 +502,25 @@ pub fn fix_with(
         decode: opts.score.decode != DecodeMode::Off,
         frame_rate: opts.frame_rate,
     };
+    // The index and the first and last seconds say nothing about the pictures between them. Nobody
+    // may hear "healthy" about a file with a hole in the middle.
+    if d.is_healthy() && ctx.decode && d.container != crate::diagnose::Container::CardImage {
+        events(&PipelineEvent::Note {
+            strategy: None,
+            message: "playing the file to look for damage".into(),
+        });
+        let full = opts.score.decode == DecodeMode::Full;
+        diagnose::play_through(&mut d, full, &ctx.cancel);
+        if ctx.cancelled() {
+            return Err(Error::Cancelled);
+        }
+    }
     d.strategies = plan(&d, &ctx, strategies);
     events(&PipelineEvent::Diagnosed {
         diagnosis: Box::new(d.clone()),
     });
     if d.is_healthy() {
-        // The index and the first and last seconds say nothing about the pictures between them.
-        // Nobody may hear "healthy" about a file with a hole in the middle.
-        if ctx.decode && d.container != crate::diagnose::Container::CardImage {
-            events(&PipelineEvent::Note {
-                strategy: None,
-                message: "playing the file to look for damage".into(),
-            });
-            diagnose::play_through(&mut d, Some(&ctx.cancel));
-            if ctx.cancelled() {
-                return Err(Error::Cancelled);
-            }
-        }
-        if d.is_healthy() {
-            return Ok(FixReport::nothing_to_repair(d));
-        }
-        d.strategies = plan(&d, &ctx, strategies);
+        return Ok(FixReport::nothing_to_repair(d));
     }
     // A card image writes into a folder, not one output file.
     let expanding = d

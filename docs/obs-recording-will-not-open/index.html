@@ -40,7 +40,7 @@
 <section>
   <h2>Which file do you have?</h2>
   <ul class="steps">
-    <li><strong><code>.mkv</code>:</strong> it usually still plays up to the crash. In OBS, choose <strong>File &gt; Remux Recordings</strong> to turn it into an MP4. FootageFix does not repair MKV files.</li>
+    <li><strong><code>.mkv</code>:</strong> it usually still plays up to the crash. In OBS, choose <strong>File &gt; Remux Recordings</strong> to turn it into an MP4. If that fails, use FootageFix: versions after 0.1.1 repair MKV files, and they need no healthy clip.</li>
     <li><strong>Hybrid MP4 or Hybrid MOV:</strong> newer OBS versions offer this format. It is made to survive a crash. Try the file in VLC first.</li>
     <li><strong>Regular <code>.mp4</code> or <code>.mov</code>:</strong> if it will not open, the index was never written. Use the steps below.</li>
     <li><strong>0 bytes:</strong> there is nothing in the file to repair. See <a href="../0-byte-video-file/">0-byte video files</a>.</li>
@@ -64,7 +64,7 @@
 
 <section>
   <h2>What you can expect</h2>
-  <p>We have tested two real unfinished video exports, not OBS recordings. One H.264 file was repaired. One HEVC file came back with all its frames, but with decoding errors. Your result can differ.</p>
+  <p>We have tested two real unfinished video exports, not OBS recordings. MKV repair is tested only on copies that we damaged on purpose: all 81 were repaired. One H.264 file was repaired. One HEVC file came back with all its frames, but with decoding errors. Your result can differ.</p>
   <p>If the repair fails, <a href="https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml">offer the file as a sample</a>. The form is public, so describe the file there and do not attach it. We then agree a private way to send it.</p>
 </section>
 

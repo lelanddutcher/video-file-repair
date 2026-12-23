@@ -30,6 +30,15 @@ msgstr "29.97p oder 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p oder 60p"
 
+msgid "About {time} from {at} was damaged in the file and was left out."
+msgstr "Etwa {time} ab {at} waren in der Datei beschädigt und wurden ausgelassen."
+
+msgid "Blackmagic RAW pictures are not scanned yet"
+msgstr "Blackmagic-RAW-Bilder werden noch nicht durchsucht"
+
+msgid "Copy the card first."
+msgstr "Kopieren Sie zuerst die Karte."
+
 msgid "a fragment in the middle is gone; the ones after it are kept"
 msgstr "ein Fragment in der Mitte fehlt; die danach bleiben erhalten"
 
@@ -39,8 +48,17 @@ msgstr "FFmpeg meldet trotzdem Fehler beim Dekodieren von Anfang oder Ende: Die 
 msgid "FootageFix can write what is left into a new file."
 msgstr "FootageFix kann das Vorhandene in eine neue Datei schreiben."
 
+msgid "FootageFix cannot rebuild Blackmagic RAW yet."
+msgstr "FootageFix kann Blackmagic RAW noch nicht wiederherstellen."
+
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix kann sie nicht reparieren: {reason}."
+
+msgid "FootageFix needs a healthy clip from the same camera with the same settings."
+msgstr "FootageFix braucht einen heilen Clip derselben Kamera mit denselben Einstellungen."
+
+msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
+msgstr "Das Bild lässt sich an {n} Stelle(n) nicht sauber dekodieren: Die Daten dort sind beschädigt."
 
 msgid "in places"
 msgstr "stellenweise"
@@ -54,8 +72,23 @@ msgstr "Der Anfang lässt sich dekodieren, das Ende aber nicht fehlerfrei: Die D
 msgid "Its start does not decode: the data is damaged."
 msgstr "Der Anfang lässt sich nicht dekodieren: Die Daten sind beschädigt."
 
+msgid "Keep the file: other services can, and a sample would help FootageFix learn it."
+msgstr "Behalten Sie die Datei: Andere Dienste können es, und ein Beispiel würde FootageFix helfen, es zu lernen."
+
 msgid "Move the picture and sound into a new file"
 msgstr "Bild und Ton in eine neue Datei übernehmen"
+
+msgid "The camera stopped before it made a video file of it; the picture and the sound are still there."
+msgstr "Die Kamera hat aufgehört, bevor sie daraus eine Videodatei gemacht hat; Bild und Ton sind noch da."
+
+msgid "The camera stopped before it wrote the index; the picture and the sound are still there."
+msgstr "Die Kamera hat aufgehört, bevor sie den Index geschrieben hat; Bild und Ton sind noch da."
+
+msgid "The camera stopped before it wrote the index; the pictures are still there."
+msgstr "Die Kamera hat aufgehört, bevor sie den Index geschrieben hat; die Bilder sind noch da."
+
+msgid "Then put it back into the camera: it may offer to repair the recording."
+msgstr "Setzen Sie sie dann wieder in die Kamera ein: Vielleicht bietet sie an, die Aufnahme zu reparieren."
 
 msgid "a Canon recording file without its index"
 msgstr "eine Canon-Aufnahme ohne Index"
@@ -71,6 +104,12 @@ msgstr "Am besten ist ein Clip von kurz davor oder danach."
 
 msgid "A disk error stopped the job"
 msgstr "Ein Laufwerksfehler hat den Auftrag gestoppt"
+
+msgid "a Matroska (MKV) video"
+msgstr "ein Matroska-Video (MKV)"
+
+msgid "a WebM video"
+msgstr "ein WebM-Video"
 
 msgid "a few frames are missing"
 msgstr "einige Bilder fehlen"
@@ -134,6 +173,9 @@ msgstr "Alle in einem Ordner"
 
 msgid "also ends {time} early"
 msgstr "endet außerdem {time} zu früh"
+
+msgid "an AVI video"
+msgstr "ein AVI-Video"
 
 msgid "an MPEG transport stream"
 msgstr "ein MPEG-Transportstrom"
@@ -2375,6 +2417,18 @@ msgstr "{name} ist ein MXF-Video, das FootageFix nicht prüfen kann."
 
 msgid "{name} is an MXF video."
 msgstr "{name} ist ein MXF-Video."
+
+msgid "{name} is an unfinished Blackmagic RAW recording."
+msgstr "{name} ist eine unfertige Blackmagic-RAW-Aufnahme."
+
+msgid "{name} is an unfinished Panasonic recording (.MDT)."
+msgstr "{name} ist eine unfertige Panasonic-Aufnahme (.MDT)."
+
+msgid "{name} is an unfinished Sony recording (.RSV)."
+msgstr "{name} ist eine unfertige Sony-Aufnahme (.RSV)."
+
+msgid "{name} is {kind} that FootageFix could not read to its end."
+msgstr "{name} ist {kind}, das FootageFix nicht bis zum Ende lesen konnte."
 
 msgid "{name} is {kind} whose packets are in order."
 msgstr "{name} ist {kind}, die Pakete sind in Ordnung."

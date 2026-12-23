@@ -30,6 +30,15 @@ msgstr "29.97pまたは30p"
 msgid "59.94p or 60p"
 msgstr "59.94pまたは60p"
 
+msgid "About {time} from {at} was damaged in the file and was left out."
+msgstr "{at} から約 {time} はファイル内で破損していたため、除外しました。"
+
+msgid "Blackmagic RAW pictures are not scanned yet"
+msgstr "Blackmagic RAW の映像はまだスキャンできません"
+
+msgid "Copy the card first."
+msgstr "まずカードをコピーしてください。"
+
 msgid "a fragment in the middle is gone; the ones after it are kept"
 msgstr "途中のフラグメントが失われています。その後のフラグメントは残します"
 
@@ -39,8 +48,17 @@ msgstr "それでも先頭または末尾のデコードで FFmpeg がエラー�
 msgid "FootageFix can write what is left into a new file."
 msgstr "FootageFix は残っている内容を新しいファイルに書き出せます。"
 
+msgid "FootageFix cannot rebuild Blackmagic RAW yet."
+msgstr "FootageFix はまだ Blackmagic RAW を再構築できません。"
+
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix では修復できません: {reason}。"
+
+msgid "FootageFix needs a healthy clip from the same camera with the same settings."
+msgstr "FootageFix には、同じカメラ・同じ設定で撮影した正常なクリップが必要です。"
+
+msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
+msgstr "映像は {n} か所で正しくデコードできません。その部分のデータが破損しています。"
 
 msgid "in places"
 msgstr "ところどころ"
@@ -54,8 +72,23 @@ msgstr "先頭はデコードできますが、末尾は正しくデコードで
 msgid "Its start does not decode: the data is damaged."
 msgstr "先頭をデコードできません。データが破損しています。"
 
+msgid "Keep the file: other services can, and a sample would help FootageFix learn it."
+msgstr "ファイルは保管してください。他のサービスなら修復できる場合があり、サンプルの提供は FootageFix の対応に役立ちます。"
+
 msgid "Move the picture and sound into a new file"
 msgstr "映像と音声を新しいファイルに移す"
+
+msgid "The camera stopped before it made a video file of it; the picture and the sound are still there."
+msgstr "カメラが動画ファイルを作成する前に停止しましたが、映像と音声は残っています。"
+
+msgid "The camera stopped before it wrote the index; the picture and the sound are still there."
+msgstr "カメラがインデックスを書き込む前に停止しましたが、映像と音声は残っています。"
+
+msgid "The camera stopped before it wrote the index; the pictures are still there."
+msgstr "カメラがインデックスを書き込む前に停止しましたが、映像は残っています。"
+
+msgid "Then put it back into the camera: it may offer to repair the recording."
+msgstr "その後カメラに戻すと、録画の修復を提案されることがあります。"
 
 msgid "a Canon recording file without its index"
 msgstr "目次のないCanonの録画ファイル"
@@ -71,6 +104,12 @@ msgstr "この録画の直前か直後に撮ったクリップが最適です。
 
 msgid "A disk error stopped the job"
 msgstr "ディスクのエラーで作業が止まりました"
+
+msgid "a Matroska (MKV) video"
+msgstr "Matroska（MKV）動画"
+
+msgid "a WebM video"
+msgstr "WebM 動画"
 
 msgid "a few frames are missing"
 msgstr "一部のコマが欠けています"
@@ -134,6 +173,9 @@ msgstr "1つのフォルダにまとめる"
 
 msgid "also ends {time} early"
 msgstr "さらに終わりが{time}欠けています"
+
+msgid "an AVI video"
+msgstr "AVI 動画"
 
 msgid "an MPEG transport stream"
 msgstr "MPEG トランスポートストリーム"
@@ -2375,6 +2417,18 @@ msgstr "{name} は FootageFix では確認できない MXF 動画です。"
 
 msgid "{name} is an MXF video."
 msgstr "{name} は MXF 動画です。"
+
+msgid "{name} is an unfinished Blackmagic RAW recording."
+msgstr "{name} は未完了の Blackmagic RAW の録画です。"
+
+msgid "{name} is an unfinished Panasonic recording (.MDT)."
+msgstr "{name} は未完了の Panasonic の録画（.MDT）です。"
+
+msgid "{name} is an unfinished Sony recording (.RSV)."
+msgstr "{name} は未完了の Sony の録画（.RSV）です。"
+
+msgid "{name} is {kind} that FootageFix could not read to its end."
+msgstr "{name} は{kind}ですが、FootageFix は最後まで読み取れませんでした。"
 
 msgid "{name} is {kind} whose packets are in order."
 msgstr "{name} は{kind}で、パケットの順序は正しく保たれています。"

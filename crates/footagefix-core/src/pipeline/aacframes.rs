@@ -361,6 +361,7 @@ pub fn check<R: ReadAt + ?Sized>(
     }
     if changed {
         result.scan = Some(ScanOutput {
+            lost_pictures: scan.lost_pictures.clone(),
             samples,
             unassigned: scan.unassigned.clone(),
             notes: scan.notes.clone(),

@@ -360,24 +360,16 @@ fn drop_front(p: &mut TrackPlan, mut n: u64) {
     }
 }
 
-/// The silent AAC frame for a plan's track, and whether silence can be added to it at all.
-fn padding(reference: &Reference, p: &TrackPlan) -> (Option<&'static [u8]>, bool) {
-    let t = &reference.tracks[p.ref_track];
-    let pcm = t.kind == TrackKind::PcmAudio;
-    let aac = (!pcm && matches!(&t.codec.0, b"mp4a"))
-        .then(|| t.audio.as_ref().and_then(|a| silent_aac(a.channels)))
-        .flatten();
-    (aac, (pcm && p.fixed_size > 0) || aac.is_some())
-}
-
 /// Aligns and fits every audio plan to the picture (see the module comment). A hold that the
-/// sound shows to be too short is made longer.
+/// sound shows to be too short is made longer. `in_step`: sound and picture are known to start
+/// together ([`super::generic::ScanOutput::lost_pictures`]).
 pub fn fit_audio(
     plans: &mut [TrackPlan],
     reference: &Reference,
     video_index: usize,
     clock: &Clock,
     holds: &mut [Hold],
+    in_step: bool,
 ) -> AudioFit {
     let mut fit = AudioFit::default();
     let video_dur = clock.frame;
@@ -467,7 +459,7 @@ pub fn fit_audio(
         let adur = sample_seconds(reference, p.ref_track);
         let (aac, can_pad) = padding(reference, p);
         // 1. Sound lost at the start, from the lead the camera keeps.
-        let camera = camera(p.ref_track);
+        let camera = camera(p.ref_track).filter(|_| !in_step);
         let seen = steady(
             leads(p, adur, clock, holds)
                 .into_iter()

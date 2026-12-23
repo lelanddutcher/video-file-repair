@@ -152,6 +152,8 @@ struct PictureRec {
     order_bits: Option<video::OrderBits>,
     broken: bool,
     after_gap: bool,
+    /// Steps between this picture and the ones around it, when only display times are known.
+    apart: Option<f64>,
     source: u64,
 }
 
@@ -160,7 +162,7 @@ struct SoundRec {
     offset: u64,
     /// Bytes.
     size: u32,
-    /// PCM frames in it, or 1.
+    /// PCM frames in it, or how many times the track's usual frame length it lasts.
     frames: u32,
     pts: Option<i64>,
     after_gap: bool,
@@ -207,6 +209,10 @@ pub struct Builder {
     cut_off: bool,
     /// Written as a timecode track.
     pub timecode: Option<Timecode>,
+    /// The container has display times but no decode times (Matroska).
+    pub shown_times_only: bool,
+    /// Pictures at which another recording starts.
+    restarts: Vec<usize>,
 }
 
 impl Builder {
@@ -236,6 +242,8 @@ impl Builder {
             data_end: None,
             cut_off: false,
             timecode: None,
+            shown_times_only: false,
+            restarts: Vec::new(),
         })
     }
 
@@ -276,6 +284,7 @@ impl Builder {
             order_bits: p.order_bits,
             broken: p.broken || p.data.is_empty(),
             after_gap: p.after_gap,
+            apart: None,
             source: p.source,
         });
         Ok(())
@@ -283,11 +292,17 @@ impl Builder {
 
     /// One compressed sound frame.
     pub fn sound(&mut self, track: usize, f: &audio::Frame) -> Result<()> {
+        self.sound_lasting(track, f, 1)
+    }
+
+    /// The same for codecs whose frames differ in length: `units` times the length that the
+    /// track's [`SoundKind`] states.
+    pub fn sound_lasting(&mut self, track: usize, f: &audio::Frame, units: u32) -> Result<()> {
         let offset = self.write(&f.data)?;
         self.sounds[track].recs.push(SoundRec {
             offset,
             size: f.data.len() as u32,
-            frames: 1,
+            frames: units,
             pts: f.pts,
             after_gap: f.after_gap,
             source: f.source,
@@ -329,6 +344,11 @@ impl Builder {
     /// The input ends inside a picture or a packet.
     pub fn cut_off(&mut self, yes: bool) {
         self.cut_off |= yes;
+    }
+
+    /// Another recording, with a clock of its own, starts here.
+    pub fn restart(&mut self) {
+        self.restarts.push(self.pictures.len());
     }
 
     pub fn sound_tracks(&self) -> usize {
@@ -423,6 +443,9 @@ impl Builder {
     /// Works out the timeline and writes the index. `time`: seconds since 1904, for the
     /// file's date.
     pub fn finish(&mut self, video: &PictureTrack, time: u64) -> Result<Built> {
+        if self.shown_times_only && self.data_end.is_none() {
+            decode_times(&mut self.pictures, &self.restarts, self.clock);
+        }
         let end = *self.data_end.get_or_insert(self.pos);
         let io = |path: &Path, e| Error::io(format!("cannot write {}", path.display()), e);
         // A second run starts again behind the samples.
@@ -1022,6 +1045,54 @@ fn display_times(recs: &mut [PictureRec]) {
     }
 }
 
+/// Decode times for pictures that have only display times (Matroska): each is decoded when the
+/// next picture in display order is due, counted over one recording.
+fn decode_times(recs: &mut [PictureRec], restarts: &[usize], clock: Clock) {
+    let second = clock.per_second as i64;
+    // A clock that jumps back starts a new part. One wrong time does not.
+    let mut from = vec![0];
+    let mut newest = i64::MIN;
+    for i in 0..recs.len() {
+        let Some(p) = recs[i].pts else { continue };
+        let back = newest != i64::MIN && p < newest - MAX_BACK * second && {
+            let mut next = recs[i + 1..].iter().filter_map(|r| r.pts).take(8);
+            next.all(|n| n < newest - MAX_BACK * second)
+        };
+        if back || restarts.contains(&i) {
+            from.push(i);
+            newest = p;
+        }
+        newest = newest.max(p);
+    }
+    from.push(recs.len());
+    for w in from.windows(2) {
+        let part = &mut recs[w[0]..w[1]];
+        let mut times: Vec<i64> = part.iter().filter_map(|r| r.pts).collect();
+        times.sort_unstable();
+        let mut diffs: Vec<i64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+        diffs.retain(|&d| d > 0);
+        diffs.sort_unstable();
+        let step = diffs.get(diffs.len() / 2).copied().unwrap_or(1) as f64;
+        let mut next = times.iter();
+        for r in part.iter_mut() {
+            r.dts = r.pts.and(next.next().copied());
+        }
+        // The decode times say little about where a picture is missing: display order hides
+        // the place. So the longest step among the pictures around it counts.
+        for i in 0..part.len() {
+            let near = &part[i.saturating_sub(MAX_TRIM)..(i + MAX_TRIM).min(part.len())];
+            part[i].apart = Some(if part[i].after_gap {
+                let mut t: Vec<i64> = near.iter().filter_map(|r| r.pts).collect();
+                t.sort_unstable();
+                let most = t.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
+                most as f64 / step
+            } else {
+                1.0
+            });
+        }
+    }
+}
+
 /// How much the display position grows from one picture to the next.
 fn order_unit(recs: &[PictureRec]) -> i64 {
     recs.windows(2)
@@ -1253,10 +1324,10 @@ fn plan_pictures(
     for (i, r) in recs.iter().enumerate() {
         let moved = i > 0 && t.stretch[i] != t.stretch[i - 1];
         // Steps from the picture before.
-        let steps = if i > 0 && !moved {
-            (t.dts[i] - t.dts[i - 1]) as f64 / step
-        } else {
-            0.0
+        let steps = match r.apart {
+            _ if i == 0 || moved => 0.0,
+            Some(n) => n,
+            None => (t.dts[i] - t.dts[i - 1]) as f64 / step,
         };
         let on_time = (steps - 1.0).abs() < 0.5;
         let missing = match r.refs {
@@ -1385,17 +1456,19 @@ fn plan_pictures(
         (90_000, 1)
     };
     plan.timescale = timescale;
+    let wanted: Vec<u64> = sorted
+        .iter()
+        .map(|&(p, _)| {
+            if fixed {
+                (p.max(0) as f64 / step).round() as u64
+            } else {
+                (p.max(0) as f64 * timescale as f64 / SECOND as f64).round() as u64
+            }
+        })
+        .collect();
     let mut place = vec![0u64; sorted.len()];
-    let mut before: Option<u64> = None;
-    for &(p, k) in &sorted {
-        let x = if fixed {
-            (p as f64 / step).round() as u64
-        } else {
-            (p as f64 * timescale as f64 / SECOND as f64).round() as u64
-        };
-        let x = before.map_or(0, |b| x.max(b + 1));
+    for (x, &(_, k)) in one_each(&wanted).into_iter().zip(&sorted) {
         place[k] = x;
-        before = Some(x);
     }
     let tick = tick as u64;
     let mut order: Vec<u64> = place.clone();
@@ -1584,6 +1657,30 @@ fn plan_pictures(
     Ok(plan)
 }
 
+/// Gives every picture a place of its own, near the one it wants. The first starts at 0. When
+/// two want the same place, the ones before move back into a free place, if one is near;
+/// else the later ones move on.
+fn one_each(wanted: &[u64]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::with_capacity(wanted.len());
+    for &x in wanted {
+        let Some(&last) = out.last() else {
+            out.push(0);
+            continue;
+        };
+        if x <= last {
+            let free = (out.len().saturating_sub(MAX_TRIM).max(1)..out.len())
+                .rev()
+                .find(|&j| out[j] > out[j - 1] + 1);
+            if let Some(j) = free {
+                out[j..].iter_mut().for_each(|p| *p -= 1);
+            }
+        }
+        let last = out[out.len() - 1];
+        out.push(x.max(last + 1));
+    }
+    out
+}
+
 fn clock_text(s: f64) -> String {
     clock(s)
 }
@@ -1754,7 +1851,7 @@ fn plan_sound(track: &SoundTrack, video: &PicturePlan, index: usize, count: usiz
                         origin = Some(0);
                     } else {
                         origin = Some(at);
-                        plan.skip = to_samples(-at).min(unit - 1) as u64;
+                        plan.skip = to_samples(-at).min(samples - 1) as u64;
                     }
                 } else {
                     let quiet = if is_pcm {
@@ -1959,6 +2056,7 @@ mod tests {
             order_bits: None,
             broken: false,
             after_gap: false,
+            apart: None,
             source: dts.max(0) as u64,
         }
     }
@@ -1973,6 +2071,13 @@ mod tests {
             v.push(pic(from + (2 + 2 * k) * f, d + f, Key::No, false));
         }
         v
+    }
+
+    #[test]
+    fn two_pictures_at_one_place_do_not_move_the_rest() {
+        assert_eq!(one_each(&[0, 1, 3, 3, 4]), [0, 1, 2, 3, 4]);
+        assert_eq!(one_each(&[0, 1, 1, 2, 5]), [0, 1, 2, 3, 5]);
+        assert_eq!(one_each(&[7, 8]), [0, 8]);
     }
 
     #[test]

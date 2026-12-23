@@ -44,9 +44,9 @@
     <thead><tr><th>Camera or file</th><th>What to look for</th><th>Today</th></tr></thead>
     <tbody>
       <tr><td>Samsung, Pixel and other Android phones</td><td>A video cut off by a crash or an empty battery</td><td>Not tested</td></tr>
-      <tr><td>Sony <code>.RSV</code></td><td>The unfinished recording that stays on the card</td><td>Not supported yet</td></tr>
-      <tr><td>Panasonic <code>.MDT</code></td><td>The unfinished recording that stays on the card</td><td>Not supported yet</td></tr>
-      <tr><td>Blackmagic <code>.braw</code></td><td>A clip cut off by power loss or a pulled card</td><td>Not supported yet</td></tr>
+      <tr><td>Sony <code>.RSV</code></td><td>The unfinished recording that stays on the card, with a healthy clip of the same settings</td><td>Tested on files we built</td></tr>
+      <tr><td>Panasonic <code>.MDT</code></td><td>The unfinished recording that stays on the card, with a healthy clip of the same settings</td><td>Not tested</td></tr>
+      <tr><td>Blackmagic <code>.braw</code></td><td>A clip cut off by power loss or a pulled card, or two short healthy clips with the same settings</td><td>Not supported yet</td></tr>
       <tr><td>GoPro</td><td>An interrupted <code>.MP4</code> that the camera could not repair</td><td>Tested on copies we damaged</td></tr>
       <tr><td>DJI drones and Osmo</td><td>An interrupted <code>.MP4</code> or <code>.MOV</code></td><td>One real file repaired</td></tr>
       <tr><td>Canon <code>.DAT</code>, 25p or 50p</td><td>Any camera set to PAL</td><td>Tested on files we made</td></tr>
@@ -54,6 +54,7 @@
     </tbody>
   </table>
   </div>
+  <p>The page <a href="https://github.com/lelanddutcher/video-file-repair/blob/main/docs/format/unfinished-camera-files.md">Unfinished recordings</a> lists the exact cameras and settings we need for <code>.RSV</code>, <code>.MDT</code> and <code>.braw</code>.</p>
 </section>
 
 <section>

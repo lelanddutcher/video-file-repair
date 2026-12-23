@@ -282,8 +282,16 @@ pub fn guess(es: &[u8]) -> Option<Format> {
     None
 }
 
+/// Reads the header of the frame at the start of `b`: its size and format.
+pub fn frame(codec: Codec, b: &[u8]) -> Option<(usize, Format)> {
+    if b.len() < HEADER {
+        return None;
+    }
+    header(codec, b).map(|h| (h.size, h.format))
+}
+
 /// Frames of one stream agree in everything but their size.
-fn same(a: &Format, b: &Format) -> bool {
+pub fn same(a: &Format, b: &Format) -> bool {
     a.codec == b.codec && a.rate == b.rate && a.channels == b.channels && a.samples == b.samples
 }
 
