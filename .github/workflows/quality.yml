@@ -1,0 +1,133 @@
+# The quality gate: repairs about 340 damaged synthetic files, compares each result with the
+# undamaged original frame by frame, and fails when a case is worse than
+# scripts/quality-baseline.json. Guide: docs/testing/quality-gate.md.
+#
+# The files are made here by ffmpeg from a test pattern and deleted at the end. Artifacts hold the
+# repair program and numbers, never video.
+name: quality
+
+on:
+  pull_request:
+    paths:
+      - "crates/footagefix-core/**"
+      - "app/src-tauri/src/engine/**"
+      - "app/src-tauri/src/engine.rs"
+      - "app/src-tauri/examples/gate_fix.rs"
+      - Cargo.toml
+      - Cargo.lock
+      - "scripts/quality-*"
+      - "scripts/damage.py"
+      - ".github/workflows/quality.yml"
+      - "!crates/footagefix-core/fuzz/**"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_VERSION: 1.100.0
+  PARTS: 6 # and the matrix below
+
+jobs:
+  build:
+    name: build the repair program
+    # The same image as the parts: the program uses the system's WebKitGTK.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The parts get their packages from here, so a slow package mirror can stop one job and not
+      # seven. Fetched before the build's own packages, which would hide what the parts need.
+      - name: Download the packages and install WebKitGTK
+        run: |
+          mkdir -p debs/partial
+          fetch() { sudo timeout 180 apt-get install -y -q --no-install-recommends --download-only "$@"; }
+          for attempt in 1 2 3 4 5 6; do
+            sudo timeout 90 apt-get update -q &&
+              fetch -o Dir::Cache::archives="$PWD/debs" ffmpeg libwebkit2gtk-4.1-0 &&
+              fetch libwebkit2gtk-4.1-dev librsvg2-dev && break
+            [ "$attempt" -lt 6 ] || { echo "::error::could not download the packages"; exit 1; }
+            echo "::warning::package download failed or hung (attempt $attempt)"
+          done
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-packages
+          path: debs/*.deb
+          retention-days: 3
+          compression-level: 0
+      - run: mkdir -p app/dist && echo '<!doctype html><title>ci</title>' > app/dist/index.html
+      - run: cargo build --release --locked -p footagefix-app --example gate_fix
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-fix
+          path: target/release/examples/gate_fix
+          retention-days: 3
+
+  part:
+    name: repair and compare (${{ matrix.part }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gate-packages
+          path: debs
+      - name: Install ffmpeg and WebKitGTK
+        run: sudo apt-get install -y -q --no-install-recommends ./debs/*.deb
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gate-fix
+          path: gate
+      - run: chmod +x gate/gate_fix
+      - run: python3 -I scripts/quality-gate.py run --shard "${{ matrix.part }}/$PARTS" --jobs 4 --fixer gate/gate_fix --out results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-part-${{ matrix.part }}
+          path: results/results-*.json
+
+  gate:
+    name: quality gate
+    needs: part
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: quality-part-*
+          path: results
+          merge-multiple: true
+      # One artifact with every number, to update the baseline from.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-results
+          path: results
+      - run: python3 -I scripts/quality-gate.py check results/*.json
