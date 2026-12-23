@@ -307,7 +307,7 @@ fn read_moov(moov: &Atom, len: u64, f: &mut Mp4Facts) {
         match t {
             Ok(t) => {
                 let within = t.samples_within(len);
-                f.samples_past_end += (t.len() - within) as u64;
+                f.samples_past_end += t.samples_of(t.len()) - t.samples_of(within);
                 f.offsets_wrapped |= t.wrapped;
                 chunk_boxes.push(t.offset_box);
                 f.tracks.push(track_fact(moov, &t, within));
@@ -351,12 +351,15 @@ fn track_fact(moov: &Atom, t: &TrackTables, within: usize) -> super::TrackFact {
         track_id: t.track_id,
         handler: t.handler,
         codec: t.codec,
-        samples: t.len() as u64,
-        samples_in_file: within as u64,
+        samples: t.samples_of(t.len()),
+        samples_in_file: t.samples_of(within),
         seconds: t.seconds_of(t.len()),
         seconds_in_file: t.seconds_of(within),
         timescale: t.timescale,
-        sample_duration: most_common(&t.durations),
+        sample_duration: t
+            .grouped
+            .map(|g| g.duration)
+            .or_else(|| most_common(&t.durations)),
         offset_box: t.offset_box,
         audio: entry.as_deref().and_then(|e| audio_summary(t.codec, e)),
         channels: sound.then(|| entry_u16(entry.as_deref(), 24)).flatten(),

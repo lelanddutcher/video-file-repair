@@ -304,12 +304,12 @@ pub fn measure_source<R: ReadAt + ?Sized>(src: &R) -> Measurements {
             track_id: t.track_id,
             handler: t.handler,
             codec: t.codec,
-            samples: t.len() as u64,
+            samples: t.samples_of(t.len()),
             seconds: (t.seconds_of(t.len()) - priming).max(0.0),
             keyframes,
             first_is_keyframe: first_key,
             max_keyframe_gap: max_gap,
-            samples_outside: (t.len() - inside) as u64,
+            samples_outside: t.samples_of(t.len()) - t.samples_of(inside),
             offset_box: t.offset_box,
         });
     }

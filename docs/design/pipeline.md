@@ -48,7 +48,7 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
 | `pipeline/report.rs` | `FixReport`: the honest loss report. |
 | `lib.rs` | `HOST`, `init()` and the re-exports of the shared engine. |
-| `mp4/remux.rs` | Truncates and re-points an existing `moov`'s sample tables. |
+| `mp4/remux.rs` | Truncates and re-points an existing `moov`'s sample tables. Uncompressed sound has a sample for each point in time, 173 million in an hour at 48 kHz: from a million on, 64 of them share one entry in memory (`TrackTables::grouped`), and the index written has the true count. |
 | `scan/` | **Owned by another agent.** The generic unindexed-`mdat` scanner (implements §7). |
 
 ## 3. Diagnosis
