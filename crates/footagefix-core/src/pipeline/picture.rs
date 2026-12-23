@@ -31,8 +31,10 @@ use crate::mp4::reference::Reference;
 
 /// Time for the whole search. A recording that needs longer keeps the best profile.
 const BUDGET: Duration = Duration::from_secs(120);
-/// One decode of a few frames; a wrong setting can make the decoder crawl.
-const DECODE_LIMIT: Duration = Duration::from_secs(10);
+/// One decode of a few frames; a wrong setting can make the decoder crawl. Settings that run out of
+/// time count as wrong, so this has to be long enough for the right ones on a slow or busy
+/// computer: 32 frames of 4K 4:2:2 take 3.4 s of one fast core.
+const DECODE_LIMIT: Duration = Duration::from_secs(60);
 
 /// Picture sizes cameras and phones record, most common first.
 const SIZES: &[(u32, u32)] = &[
