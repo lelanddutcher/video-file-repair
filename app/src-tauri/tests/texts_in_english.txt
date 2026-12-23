@@ -5,6 +5,7 @@
 7 holds no recording data (7): the data isn't in this file. The card's file table points at empty space. Search the card (or an image of it) for the recording with `footagefix scan` (in the app: "Recover from a memory card"); it only reads the card. If that finds nothing, try PhotoRec (free, https://www.cgsecurity.org) and run footagefix on the .DAT or .MP4 pieces it finds.
 7 is already a complete MP4 (7); it does not need repairing. Rename it to .MP4 or open it directly.
 7 of 7 bytes could not be read (last error at byte 7: 7); stopped, because a result this incomplete would not be useful
+for the sound, and
 If you are sure one of these clips was recorded on the same camera in the same mode, use it anyway: footagefix fix --reference <clip> --use-anyway. FootageFix still checks every frame against it. Please also report this (Copy details, then a GitHub issue) so FootageFix can learn this mode.
 If you are sure this clip was recorded on the same camera in the same mode, use it anyway: footagefix fix --reference <clip> --use-anyway. FootageFix still checks every frame against the clip, and the score drops if the sound and picture lengths disagree.
 If you expected a longer clip, the rest may still be on the card. Stop using the card and let FootageFix search it ("Recover from a memory card" in the app, `footagefix scan` on the command line). If that finds nothing, try PhotoRec (free, https://www.cgsecurity.org).

@@ -374,12 +374,13 @@ fn other_aac(
         {
             // Of settings put together from two sources, only the picture's are left.
             let from = &chosen.settings.source.description;
-            c.settings.source.description = format!(
-                "{}, with {} AAC sound",
-                from.split_once(" for the sound, and ")
-                    .map_or(from.as_str(), |(_, picture)| picture),
-                if channels == 1 { "mono" } else { "stereo" }
-            );
+            let picture = from
+                .split_once(" for the sound, and ")
+                .map_or(from.as_str(), |(_, picture)| picture);
+            c.settings.source.description = match channels {
+                1 => format!("{picture}, with mono AAC sound"),
+                _ => format!("{picture}, with stereo AAC sound"),
+            };
             best = Some(c);
         }
     }

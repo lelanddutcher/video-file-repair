@@ -814,10 +814,9 @@ mod tests {
     #[test]
     fn a_hole_before_sound_does_not_bend_the_line() {
         let mut s = phone(30.0, 40.0);
-        let mut n = 0;
-        for f in s.samples.iter_mut().filter(|s| s.track == 0) {
-            f.time_hint = Some(n);
-            n += 1;
+        let frames = s.samples.iter_mut().filter(|s| s.track == 0);
+        for (n, f) in frames.enumerate() {
+            f.time_hint = Some(n as i64);
         }
         // Two seconds are gone; what follows starts with sound.
         let sound = |s: &ScannedSample| s.track == 1;
