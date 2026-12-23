@@ -302,6 +302,13 @@ up to 48. Those that also place the sound come first (sound is compared on its o
 often under 1 % of the bytes), then clip before in-band before profile, then the profile
 whose mean frame size is closest.
 
+**An H.264 encoder that no profile knows** usually numbers its pictures in another way. Every slice
+starts with those numbers (`frame_num` and the picture order count), and their lengths are in the
+SPS, so with the wrong lengths no slice can be read. When
+the best candidate explains less than 80 % of the probed data, `other_numbering` tries all 182
+combinations with up to four known PPS on the first 2 MiB. Those that explain at least 25 % more
+picture data than the best known settings become candidates, and decoding decides as for any other.
+
 **Picture settings are checked on their own** (`pipeline/picture.rs`). A profile bundles
 picture settings, sound settings and a layout, and a recording can need the picture of one and
 the sound of another, or a size no profile has. ffmpeg decodes the first keyframe and up to 39

@@ -86,6 +86,30 @@ pub struct Picture {
     pps: Vec<Vec<u8>>,
 }
 
+/// How an H.264 encoder numbers its pictures. Every slice starts with these numbers, so nothing
+/// after them can be read when their lengths are wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Numbering {
+    /// Bits of `frame_num`, 4 to 16.
+    pub frame_bits: u32,
+    /// Bits of the picture order count, 4 to 16; `None` when pictures are shown in the order
+    /// they are stored.
+    pub order_bits: Option<u32>,
+}
+
+impl Numbering {
+    /// Every way the standard allows that encoders use.
+    pub fn all() -> impl Iterator<Item = Numbering> {
+        let orders = || std::iter::once(None).chain((4..=16).map(Some));
+        (4..=16).flat_map(move |frame_bits| {
+            orders().map(move |order_bits| Numbering {
+                frame_bits,
+                order_bits,
+            })
+        })
+    }
+}
+
 /// Bytes of a visual sample entry before its boxes.
 const VISUAL_HEAD: usize = 86;
 
@@ -173,6 +197,10 @@ impl Picture {
         self.sps == o.sps && self.pps == o.pps
     }
 
+    pub fn same_pps(&self, o: &Picture) -> bool {
+        self.pps == o.pps
+    }
+
     /// The settings with `frames` as a raw stream for ffmpeg.
     fn stream(&self, frames: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(frames.len() + 1024);
@@ -223,6 +251,19 @@ impl Picture {
                 .count();
             set * 50 >= cw * 49
         }))
+    }
+
+    /// H.264: the same settings with pictures numbered in another way. `None` for HEVC, or when the
+    /// SPS cannot be read.
+    pub fn numbered(&self, way: Numbering) -> Option<Picture> {
+        if self.hevc {
+            return None;
+        }
+        let sps = Sps::read(self.sps.first()?, false)?;
+        let mut p = self.clone();
+        p.sps = vec![sps.numbered(way).write(self.size(), 16)?];
+        p.rebuild(self.size())?;
+        Some(p)
     }
 
     /// The same settings for another picture size. `grid`: the coded size is rounded up to a
@@ -349,6 +390,9 @@ struct Sps {
     frame_mbs_only: bool,
     flags: Vec<bool>,
     after: Vec<bool>,
+    /// H.264: where in `before` the SPS says how pictures are numbered (`frame_num` and picture
+    /// order count).
+    counting: (usize, usize),
 }
 
 fn skip_scaling_list(r: &mut BitReader, size: usize) -> Result<(), String> {
@@ -364,7 +408,33 @@ fn skip_scaling_list(r: &mut BitReader, size: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Appends `v` as an Exp-Golomb code.
+fn ue(b: &mut Vec<bool>, v: u32) {
+    let x = v as u64 + 1;
+    let n = 64 - x.leading_zeros();
+    b.extend(std::iter::repeat_n(false, n as usize - 1));
+    b.extend((0..n).rev().map(|i| x >> i & 1 == 1));
+}
+
 impl Sps {
+    /// H.264: the same settings with pictures numbered in another way.
+    fn numbered(&self, way: Numbering) -> Sps {
+        let (from, to) = self.counting;
+        let mut s = self.clone();
+        s.before.truncate(from);
+        ue(&mut s.before, way.frame_bits - 4);
+        match way.order_bits {
+            Some(n) => {
+                ue(&mut s.before, 0);
+                ue(&mut s.before, n - 4);
+            }
+            None => ue(&mut s.before, 2),
+        }
+        s.counting.1 = s.before.len();
+        s.before.extend(&self.before[to..]);
+        s
+    }
+
     fn read(nal: &[u8], hevc: bool) -> Option<Sps> {
         let rbsp = unescape(nal);
         // Without the stop bit and the zeros after it.
@@ -397,6 +467,7 @@ impl Sps {
             frame_mbs_only: true,
             flags: Vec::new(),
             after: Vec::new(),
+            counting: (0, 0),
         };
         let at;
         if hevc {
@@ -441,6 +512,7 @@ impl Sps {
                     }
                 }
             }
+            s.counting.0 = r.bit_pos();
             r.ue()?;
             match r.ue()? {
                 0 => {
@@ -456,6 +528,7 @@ impl Sps {
                 }
                 _ => {}
             }
+            s.counting.1 = r.bit_pos();
             r.ue()?;
             r.skip(1)?;
             at = r.bit_pos();
@@ -480,12 +553,6 @@ impl Sps {
     /// The SPS as a NAL unit for a picture of `size` pixels.
     fn write(&self, size: (u32, u32), grid: u32) -> Option<Vec<u8>> {
         let mut b = self.before.clone();
-        let ue = |b: &mut Vec<bool>, v: u32| {
-            let x = v as u64 + 1;
-            let n = 64 - x.leading_zeros();
-            b.extend(std::iter::repeat_n(false, n as usize - 1));
-            b.extend((0..n).rev().map(|i| x >> i & 1 == 1));
-        };
         let (mut sx, mut sy) = match self.chroma {
             1 => (2, 2),
             2 => (2, 1),
@@ -809,6 +876,21 @@ mod tests {
         let s = Sps::read(&AVC, false).unwrap();
         assert_eq!(s.coded, (1920, 1088));
         assert_eq!(s.write((1920, 1080), 16).unwrap(), AVC);
+    }
+
+    #[test]
+    fn an_sps_with_other_picture_numbers_keeps_everything_else() {
+        let s = Sps::read(&AVC, false).unwrap();
+        let was = crate::codec::avc::parse_sps(&unescape(&AVC[1..])).unwrap();
+        for way in Numbering::all() {
+            let nal = s.numbered(way).write((1920, 1080), 16).unwrap();
+            let p = crate::codec::avc::parse_sps(&unescape(&nal[1..])).unwrap();
+            assert_eq!(p.log2_max_frame_num, way.frame_bits);
+            assert_eq!((p.display, p.fps), (was.display, was.fps));
+            let back = Sps::read(&nal, false).unwrap();
+            assert_eq!(back.after, s.after);
+            assert_eq!(back.numbered(way).before, back.before);
+        }
     }
 
     #[test]

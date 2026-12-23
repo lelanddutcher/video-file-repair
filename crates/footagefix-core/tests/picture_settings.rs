@@ -152,3 +152,45 @@ fn picture_and_sound_settings_can_come_from_two_clips() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&log.stderr), "");
 }
+
+/// No clip here is from this encoder: it stores pictures in the order they are shown and numbers
+/// them in another way than the clip's, so no picture can be read with the clip's settings.
+#[test]
+fn pictures_numbered_in_another_way_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let clips = dir.path().join("clips");
+    std::fs::create_dir(&clips).unwrap();
+    let codec = |b_frames: &'static str| -> Vec<&'static str> {
+        let more = ["-bf", b_frames, "-x264-params", "weightp=0:weightb=0"];
+        AVC.iter().copied().chain(more).collect()
+    };
+    if make(&clips, "a.mp4", &codec("2"), "640x360", "2").is_none() {
+        return;
+    }
+    let whole = make(dir.path(), "whole.mp4", &codec("0"), "640x360", "2").unwrap();
+    let mut b = std::fs::read(&whole).unwrap();
+    let moov = b.windows(4).rposition(|w| w == b"moov").unwrap() - 4;
+    b.truncate(moov);
+    let broken = dir.path().join("broken.mp4");
+    std::fs::write(&broken, b).unwrap();
+    let out = dir.path().join("fixed.mp4");
+    let options = FixOptions {
+        output: Some(out.clone()),
+        reference: Some(ReferenceSource::Dir(clips)),
+        ..Default::default()
+    };
+    let r = pipeline::fix(&broken, &options, &mut |_| {}).unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    let frames = |p: &Path| {
+        let r = Reference::open(p).unwrap();
+        r.video_track().unwrap().sample_count
+    };
+    assert_eq!(frames(&whole), frames(&out));
+    let log = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&out)
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&log.stderr), "");
+}

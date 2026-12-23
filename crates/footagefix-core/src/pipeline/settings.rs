@@ -44,7 +44,7 @@ use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
 
 use super::generic::{self, ScanInput, ScanOutput, TrackTemplate, UnindexedScanner};
-use super::picture::{self, Frames, Picture, VideoEntry};
+use super::picture::{self, Frames, Numbering, Picture, VideoEntry};
 use super::{Context, PipelineEvent, StrategyId};
 
 /// Where the codec settings of a rebuild came from.
@@ -105,6 +105,8 @@ pub struct Settings {
 /// How many bytes of the payload each candidate is tried on, first round and final round.
 const PROBE_SMALL: u64 = 2 << 20;
 const PROBE_FULL: u64 = 8 << 20;
+/// Share of the probed data that fitting settings explain.
+const WELL_EXPLAINED: f64 = 0.8;
 /// How far the first keyframe is looked for when the probe holds none.
 const PROBE_KEYFRAME: u64 = 128 << 20;
 /// Candidates kept for the final round.
@@ -277,6 +279,9 @@ pub fn resolve(
             );
         }
     }
+    cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
+    let found = other_numbering(&src, start, probe_end(PROBE_FULL), &cands, scanner, ctx)?;
+    cands.extend(found);
     cands.retain(|c| c.frames >= 3);
     if cands.is_empty() {
         return Err(no_settings());
@@ -327,6 +332,95 @@ pub fn resolve(
         chosen.probed as f64 / 1e6
     ));
     Ok(s)
+}
+
+const PUT_TOGETHER: &str = "No known camera mode fits this recording as a whole. Its picture \
+     settings were put together from known ones and checked by decoding its first frames. A \
+     decoder cannot notice slightly wrong colours: compare them with another clip of this camera.";
+
+/// H.264 from an encoder that no profile knows. When the best settings leave much of the data
+/// unexplained, the usual reason is that this encoder numbers its pictures in another way: then
+/// no slice can be read. There are only some 180 ways. The ones that explain clearly more of the
+/// data become candidates; decoding decides about them as about any other.
+fn other_numbering(
+    src: &FileSource,
+    start: u64,
+    end: u64,
+    cands: &[Cand],
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> Result<Vec<Cand>> {
+    let Some(best) = cands.first() else {
+        return Ok(Vec::new());
+    };
+    let explained = |c: &Cand| c.covered as f64 / c.probed.max(1) as f64;
+    if explained(best) >= WELL_EXPLAINED {
+        return Ok(Vec::new());
+    }
+    // What else a slice header depends on lies in the PPS: the ones known, most likely first.
+    let mut kinds: Vec<(&Cand, Picture)> = Vec::new();
+    for c in cands {
+        let p = (c.settings.inband.is_none())
+            .then(|| Picture::from_entry(&c.settings.reference.video_entry()?))
+            .flatten();
+        if let Some(p) = p {
+            if !kinds.iter().any(|(_, k)| k.same_pps(&p)) {
+                kinds.push((c, p));
+            }
+        }
+    }
+    kinds.truncate(4);
+    let small = start..end.min(start.saturating_add(PROBE_SMALL));
+    let mut found: Vec<Cand> = Vec::new();
+    for way in Numbering::all() {
+        for (c, p) in &kinds {
+            if ctx.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let s = &c.settings;
+            let Some(reference) = p
+                .numbered(way)
+                .and_then(|q| s.reference.with_video_entry(q.entry(), q.size()))
+            else {
+                continue;
+            };
+            let mut n = Cand::new(
+                Settings {
+                    reference,
+                    source: SettingsSource {
+                        kind: s.source.kind,
+                        detail: format!("{} + {way:?}", s.source.detail),
+                        description: s.source.description.clone(),
+                    },
+                    learn_layout: false,
+                    own_recording: false,
+                    creation_time: s.creation_time,
+                    inband: None,
+                    varies: s.varies,
+                    notes: vec![PUT_TOGETHER.into()],
+                },
+                c.order,
+            );
+            n.mean_frame = c.mean_frame;
+            n.probe(src, small.clone(), scanner, ctx);
+            n.scan = None;
+            if n.frames >= 3 {
+                found.push(n);
+            }
+        }
+    }
+    found.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
+    let most = found.first().map_or(0, |c| c.video_bytes);
+    found.retain(|c| c.video_bytes as f64 >= most as f64 * 0.95);
+    found.truncate(FINAL_ROUND);
+    for c in found.iter_mut() {
+        if ctx.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        c.probe(src, start..end, scanner, ctx);
+    }
+    found.retain(|c| c.video_bytes as f64 >= best.video_bytes as f64 * 1.25);
+    Ok(found)
 }
 
 /// The candidates' picture settings, when every one is H.264 or HEVC.
@@ -388,12 +482,9 @@ fn fit_picture(
         format!("{sound} for the sound, and {picture} for the picture")
     };
     s.detail = format!("{} + picture of {} ({w}x{h})", s.detail, donor.detail);
-    c.settings.notes.push(
-        "No known camera mode fits this recording as a whole. Its picture settings were put \
-         together from known ones and checked by decoding its first frames. A decoder cannot \
-         notice slightly wrong colours: compare them with another clip of this camera."
-            .into(),
-    );
+    if !c.settings.notes.iter().any(|n| n == PUT_TOGETHER) {
+        c.settings.notes.push(PUT_TOGETHER.into());
+    }
     let end = start.saturating_add(c.probed).min(src.size());
     c.probe(src, start..end, scanner, ctx);
     Ok(Some(c))
