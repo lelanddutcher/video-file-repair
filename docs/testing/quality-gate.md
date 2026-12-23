@@ -82,6 +82,27 @@ scripts/quality-gate.py run --jobs 4            # 10 to 20 minutes; or --only h2
 scripts/quality-gate.py check target/quality-gate/results-1.json
 ```
 
+## When a number changes from run to run
+
+The same code must give the same numbers every time and on every x86 computer. When a case changes
+and nobody touched the engine, look for the cause; do not accept the number. Run the case several times:
+
+```sh
+for i in 1 2 3; do scripts/quality-gate.py run --only <case> --out target/repeat-$i; done
+scripts/quality-gate.py check --partial target/repeat-1/*.json     # and 2, and 3
+```
+
+`file` in the results is the checksum of the undamaged file. If it differs between two computers, the
+encoder made another file; if it is the same, the repair or the measurement differs. Causes met so far:
+
+- **Encoders** choose instructions by processor, and make a slightly different file. Each one is held to
+  a common set (`X264`, `X265`, `AV1` and `CPU` in the script).
+- **The number of CPUs** changes what ffmpeg reports about a damaged frame, and so the diagnosis. Each
+  repair runs on one CPU.
+- **ffmpeg's log** is not data. Messages of the decoder broke into the lines of `showinfo`, and a
+  frame was lost now and then (17 or 18 broken frames for one identical file). Read `framemd5` output.
+- **Weak checksums**: `showinfo` gave a damaged ProRes frame the checksum of the original. MD5 does not.
+
 ## The private gate
 
 It needs the general corpus (`manifest.json`, healthy originals, damaged copies). Make the list once and

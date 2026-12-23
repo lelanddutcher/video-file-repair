@@ -57,8 +57,14 @@ recording is used, and nothing from the corpus goes into git.
 ## When it finds something
 
 1. Download the artifact `fuzz-failures` from the run, or look in `fuzz/artifacts/<target>/`.
-2. Repeat it: `cd crates/footagefix-core && cargo +nightly fuzz run <target> <file>`.
-3. Fix the parser, and add a unit test that builds the same bytes in code.
+2. Repeat it: `cd crates/footagefix-core && cargo +nightly fuzz run --sanitizer none <target> <file>`.
+   This uses all built-in profiles, as the app does. `scripts/fuzz.sh` uses four, for speed; to repeat a
+   failure exactly, set `FOOTAGEFIX_PROFILE_BANK=$PWD/fuzz/corpus/small-bank.json`. A file that is slow
+   only with all profiles is a finding too.
+3. Fix the parser, and add a unit test that builds the same bytes in code. When the limit is in canon-dat,
+   also test here that FootageFix uses it (`tests/fuzz_findings.rs`). Take the fix out once and see
+   the test fail.
+4. The files in `fuzz/artifacts/` are not in git and are not needed after that.
 
 ## Found so far
 
@@ -76,3 +82,4 @@ recording is used, and nothing from the corpus goes into git.
 | 2026-12-22 | A sound track with an absurd channel count overflowed its frame size | `scan/mod.rs` |
 | 2026-12-22 | A chunk at the end of the 64-bit range overflowed the layout check | `scan/layout.rs` |
 | 2026-12-22 | MPEG-2 data that ends right after a start code stopped the program | `container/video.rs` |
+| 2026-12-22 | Each built-in profile tried on a 4 KB file filled 8 MB of memory first: 0.3 s in the app, 15 s in the fuzz build. Fixed later than the others, because `scripts/fuzz.sh` uses four profiles and hid it | `scan/window.rs` |

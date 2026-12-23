@@ -78,11 +78,12 @@ impl<'a> Window<'a> {
     }
 
     fn fill(&mut self, pos: u64) -> io::Result<()> {
-        if self.buf.len() < self.cap {
-            self.buf.resize(self.cap, 0);
-        }
         let start = pos.saturating_sub(BACK_MARGIN);
         let want = (self.cap as u64).min(self.size - start) as usize;
+        // Never more than the source needs: the settings search opens hundreds of windows.
+        if self.buf.len() < want {
+            self.buf.resize(want, 0);
+        }
         let mut got = 0;
         while got < want {
             match self
@@ -107,6 +108,17 @@ impl<'a> Window<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by fuzzing (`fuzz/fuzz_targets/fix.rs`): each of the hundreds of settings tried on a
+    /// 4 KB file filled a buffer of 8 MB first, and the repair took too long.
+    #[test]
+    fn a_small_source_gets_a_small_buffer() {
+        let data = vec![7u8; 3_795];
+        let mut w = Window::new(&data, DEFAULT_CAPACITY);
+        assert_eq!(w.get(3_790, 100).unwrap(), &[7; 5]);
+        assert_eq!(w.get(0, 4_000).unwrap().len(), 3_795);
+        assert_eq!(w.buf.len(), 3_795);
+    }
 
     #[test]
     fn reads_across_refills_and_stops_at_end() {
