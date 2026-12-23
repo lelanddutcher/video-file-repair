@@ -156,33 +156,57 @@ def possible(path, keep, bad):
 # ------------------------------------------------------------------------------------------------
 
 
+def packets(text):
+    """Reads ffmpeg's framemd5 table: ([(time, length in seconds, bytes, md5)], sample rate)."""
+    base, rate, out = 1.0, 48000, []
+    for line in text.splitlines():
+        if line.startswith("#tb 0:"):
+            base = eval_rate(line.split(":")[1].strip())
+        elif line.startswith("#sample_rate 0:"):
+            rate = int(line.split(":")[1])
+        elif line and line[0] != "#":
+            _, _, pts, length, size, md5 = [x.strip() for x in line.split(",")]
+            out.append((int(pts) * base, int(length) * base, int(size), md5))
+    return out, rate
+
+
 class Decoded:
     """Every decoded picture (a checksum and its time) and the first sound track as samples."""
 
     def __init__(self, path):
-        self.frames = []
-        # One thread: how a decoder hides damage then does not depend on the machine.
-        r = run([FFMPEG, "-v", "info", "-nostats"] + CPU + ["-threads", "1", "-i", path, "-map", "0:v:0", "-fps_mode",
-                 "passthrough", "-vf", "showinfo", "-f", "null", "-"], timeout=7200)
-        for line in r.stderr.decode(errors="replace").splitlines():
-            m = re.search(r" pts_time:\s*(\S+).* s:(\S+) .*plane_checksum:\[([^\]]*)\]", line)
-            if m and m[1] != "NOPTS":
-                self.frames.append((float(m[1]), m[2] + m[3]))
+        # Read from ffmpeg's data output, never from its log: messages about damage break into the
+        # log lines at random. One thread: how a decoder hides damage then does not depend on the
+        # machine.
+        r = run([FFMPEG, "-v", "error"] + CPU + ["-threads", "1", "-i", path, "-map", "0:v:0", "-fps_mode",
+                 "passthrough", "-enc_time_base:v", "demux", "-f", "framemd5", "-"], timeout=7200)
+        self.frames = [(t, "%s %s" % (size, md5)) for t, _, size, md5 in packets(r.stdout.decode())[0]]
         # `cons_noisegen` makes the AC-3 decoder's noise depend on the frame only.
         self.pcm, self.width, self.starts, self.times, self.rate = b"", 4, [], [], 48000
         kind = run([FFPROBE, "-v", "error", "-select_streams", "a:0", "-show_entries",
                     "stream=codec_name", "-of", "csv=p=0", path]).stdout.decode().strip()
+        if not kind:
+            return
         noise = ["-cons_noisegen", "1"] if kind.startswith(("ac3", "eac3")) else []
-        r = run([FFMPEG, "-v", "info", "-nostats"] + CPU + noise + ["-i", path, "-map", "0:a:0", "-af",
-                 "ashowinfo,aformat=sample_fmts=s16", "-f", "s16le", "-"], timeout=7200)
+        with tempfile.TemporaryDirectory(prefix="quality-sound-") as d:
+            table = os.path.join(d, "packets")
+            as16 = ["-map", "0:a:0", "-c:a", "pcm_s16le"]
+            r = run([FFMPEG, "-v", "error"] + CPU + noise + ["-i", path] + as16 + ["-f", "s16le", "-"]
+                    + as16 + ["-f", "framemd5", table], timeout=7200)
+            if not os.path.exists(table):
+                return
+            with open(table) as f:
+                rows, self.rate = packets(f.read())
         at = 0
-        for line in r.stderr.decode(errors="replace").splitlines():
-            m = re.search(r"pts_time:(\S+) .*channels:(\d+) .*rate:(\d+) nb_samples:(\d+)", line)
-            if m and m[1] != "NOPTS":
-                self.starts.append(at)
-                self.times.append(float(m[1]))
-                self.width, self.rate = 2 * int(m[2]), int(m[3])
-                at += int(m[4])
+        for t, _, size, _ in rows:
+            self.starts.append(at)
+            self.times.append(t)
+            at += size
+        # Bytes to samples: the length of a packet is known in both.
+        lengths = [(size, n) for _, n, size, _ in rows if n > 0]
+        if not lengths:
+            return
+        self.width = round(sum(x for x, _ in lengths) / sum(n * self.rate for _, n in lengths))
+        self.starts = [x // self.width for x in self.starts]
         self.pcm = r.stdout
 
     def sound_time(self, sample):
