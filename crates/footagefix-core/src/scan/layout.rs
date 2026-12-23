@@ -83,8 +83,10 @@ impl LayoutModel {
         v
     }
 
-    /// How the writer takes turns between `tracks`, when it always does so in the same way.
+    /// How the writer takes turns between `tracks`, when it does so in the same way nearly every time.
     pub fn turns(&self, tracks: &[usize]) -> Option<Turns> {
+        /// Share of the turns that follow the order. ffmpeg now and then swaps a pair at the start.
+        const STEADY: f64 = 0.9;
         if tracks.len() < 2 {
             return None;
         }
@@ -106,7 +108,7 @@ impl LayoutModel {
                 .max_by_key(|&&t| count(&|f| f == last, t))?;
             order.push(*next);
         }
-        // Nearly every step inside a stretch must go to the next one in that order.
+        // Most steps inside a stretch must go to the next one in that order.
         let (mut in_order, mut steps, mut wraps) = (0, 0, 0);
         for (i, &from) in order.iter().enumerate() {
             for &to in &order {
@@ -120,7 +122,7 @@ impl LayoutModel {
                 }
             }
         }
-        if steps == 0 || (in_order as f64) < steps as f64 * 0.98 {
+        if steps == 0 || (in_order as f64) < steps as f64 * STEADY {
             return None;
         }
         // Frames per turn, when it never changes.
@@ -129,13 +131,13 @@ impl LayoutModel {
             .flat_map(|&t| self.tracks[t].run_samples.iter().map(|r| r.0));
         let one = sizes.next()?;
         let each = sizes.all(|s| s == one).then_some(one as usize);
-        if each.is_none() && wraps as f64 > steps as f64 * 0.02 {
+        if each.is_none() && wraps as f64 > steps as f64 * (1.0 - STEADY) {
             return None;
         }
         Some(Turns {
             order,
             each,
-            starts_first: count(&outside, first) as f64 >= entries as f64 * 0.98,
+            starts_first: count(&outside, first) as f64 >= entries as f64 * STEADY,
         })
     }
 
