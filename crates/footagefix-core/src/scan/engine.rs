@@ -71,6 +71,15 @@ struct Proposal {
     then_video: Option<u64>,
 }
 
+/// What the header of a Canon group says about the samples behind it.
+struct CanonGroup {
+    kind: [u8; 4],
+    /// Size of each sample, or 0 when they differ.
+    fixed: u32,
+    data: u64,
+    end: u64,
+}
+
 enum Step {
     Video(u64),
     Chunk(Proposal),
@@ -125,6 +134,11 @@ pub struct Engine<'a, 'p> {
     /// Per track: a PCM chunk with sound (not all zero bytes) was found. From then on, zero
     /// blocks are damage or unwritten space, not silence.
     pcm_heard: Vec<bool>,
+    /// The last group of uncompressed sound of a Canon recording: where it ends, and which of
+    /// the sound tracks it belongs to (counted among the uncompressed ones).
+    canon_sound: Option<(u64, usize)>,
+    /// The recording holds such groups: every sound chunk has a header.
+    canon_groups: bool,
     /// Look-ahead results by (end, track): `(true, d)` = confirmed with depth `d`,
     /// `(false, d)` = nothing found with depth `d`. The same position is asked about again
     /// and again while chunk ends are searched.
@@ -179,6 +193,8 @@ impl<'a, 'p> Engine<'a, 'p> {
             opaque: vec![(0, 0); n],
             zero_run: None,
             pcm_heard: vec![false; n],
+            canon_sound: None,
+            canon_groups: false,
             verify_memo: std::collections::HashMap::new(),
         }
     }
@@ -380,6 +396,7 @@ impl<'a, 'p> Engine<'a, 'p> {
     pub fn run(mut self) -> Result<ScanOutput> {
         let mut pos = self.start;
         let mut prev: Option<usize> = None;
+        self.canon_groups = self.has_canon_sound().map_err(io_err)?;
         while pos < self.limit {
             if self.cancelled() {
                 return Err(Error::Cancelled);
@@ -416,6 +433,18 @@ impl<'a, 'p> Engine<'a, 'p> {
                         continue;
                     }
                 }
+            }
+            if self.between_canon_groups(pos).map_err(io_err)? {
+                let y = self.resync(pos + 1)?;
+                self.unassigned(pos, y);
+                if self.group_at(y).map_err(io_err)?.is_none() {
+                    if let Some((_, v)) = self.video.as_mut() {
+                        v.forget_continuity();
+                    }
+                }
+                pos = y;
+                prev = None;
+                continue;
             }
             match self.explain_step(pos, prev).map_err(io_err)? {
                 Some(Step::Video(s)) => {
@@ -553,6 +582,9 @@ impl<'a, 'p> Engine<'a, 'p> {
     }
 
     fn explain_step(&mut self, p: u64, prev: Option<usize>) -> io::Result<Option<Step>> {
+        if let Some(step) = self.canon_group(p)? {
+            return Ok(Some(step));
+        }
         // Without a layout nothing predicts what follows a header: skip it first. With one,
         // the layout's gaps already count it.
         if self.layout.is_none() {
@@ -623,6 +655,166 @@ impl<'a, 'p> Engine<'a, 'p> {
             return Ok(Some(Step::Header((p + n as u64).min(self.limit))));
         }
         Ok(None)
+    }
+
+    /// A Canon recording with uncompressed sound says where each group of samples ends and what it
+    /// holds. Sound has no other mark: the chunks of four mono tracks lie side by side and look
+    /// alike. Pictures and AAC sound explain themselves and are left to the scan. A layout learned
+    /// from another recording is no better: its groups can be of another length.
+    fn canon_group(&mut self, p: u64) -> io::Result<Option<Step>> {
+        let pcm: Vec<(usize, u64)> = self
+            .kinds
+            .iter()
+            .enumerate()
+            .filter_map(|(i, k)| match k {
+                ScanKind::Pcm { frame_bytes } => Some((i, *frame_bytes as u64)),
+                _ => None,
+            })
+            .collect();
+        if pcm.is_empty() {
+            return Ok(None);
+        }
+        let Some(g) = self.group_at(p)? else {
+            return Ok(None);
+        };
+        match &g.kind {
+            b"vide" | b"aac " | b"mp4a" => return Ok(None),
+            b"lpcm" => {}
+            _ => {
+                if !self.group_ends(g.end)? {
+                    return Ok(None);
+                }
+                for t in 0..self.kinds.len() {
+                    if self.kinds[t].is_video() || matches!(self.kinds[t], ScanKind::Pcm { .. }) {
+                        continue;
+                    }
+                    let whole = |c: &Proposal| c.start == g.data && c.end == g.end;
+                    if let Some(c) = self.propose(t, g.data)?.into_iter().find(whole) {
+                        return Ok(Some(Step::Chunk(c)));
+                    }
+                }
+                return Ok(Some(Step::Skip(g.end)));
+            }
+        }
+        let cut = g.end > self.limit;
+        if !cut && !self.group_ends(g.end)? {
+            return Ok(None);
+        }
+        let nth = match self.canon_sound {
+            Some((end, n)) if end == p => n + 1,
+            _ => {
+                // The first of a row, or the first one left of it behind a damaged place: the
+                // last of a row is always the last track.
+                let mut row = 1;
+                let mut at = g.end;
+                while row < pcm.len() {
+                    match self.group_at(at)? {
+                        Some(next) if next.kind == *b"lpcm" => at = next.end,
+                        _ => break,
+                    }
+                    row += 1;
+                }
+                if at >= self.limit { 0 } else { pcm.len() - row }
+            }
+        };
+        let end = g.end.min(self.limit);
+        self.canon_sound = Some((end, nth));
+        let Some(&(track, frame)) = pcm.get(nth) else {
+            return Ok(Some(Step::Skip(end)));
+        };
+        // Sound of another kind than the settings say: no track for it.
+        if g.fixed as u64 % frame != 0 || (g.fixed < 64 && g.fixed as u64 != frame) {
+            return Ok(None);
+        }
+        let len = (end - g.data) / frame * frame;
+        if len == 0 {
+            return Ok(Some(Step::Skip(end)));
+        }
+        Ok(Some(Step::Chunk(Proposal {
+            track,
+            start: g.data,
+            end: g.data + len,
+            samples: vec![(g.data, len as u32)],
+            verified: true,
+            aac_last: None,
+            tmcd_last: None,
+            then_video: None,
+        })))
+    }
+
+    /// True between the groups of a Canon recording with uncompressed sound. Nothing there is
+    /// sound, however much it looks like it: the next frame or the next group is what counts.
+    fn between_canon_groups(&mut self, p: u64) -> io::Result<bool> {
+        Ok(self.canon_groups && self.group_at(p)?.is_none())
+    }
+
+    /// Looks for the first group of uncompressed sound. A long interval of pictures can come
+    /// before it.
+    fn has_canon_sound(&mut self) -> io::Result<bool> {
+        const FAR: u64 = 64 << 20;
+        const PART: u64 = 1 << 20;
+        let pcm = |k: &ScanKind| matches!(k, ScanKind::Pcm { .. });
+        if !self.kinds.iter().any(pcm) || self.kinds.iter().any(|k| matches!(k, ScanKind::Aac(_))) {
+            return Ok(false);
+        }
+        let end = self.limit.min(self.start.saturating_add(FAR));
+        let mut at = self.start;
+        while at < end {
+            let b = self.w.get(at, (PART + 20) as usize)?;
+            let here = b.windows(20).any(|h| {
+                h[0] == b'r' && meta::repi_group(h).is_some_and(|g| g.0 == *b"lpcm" && g.2 > 0)
+            });
+            if here {
+                return Ok(true);
+            }
+            at += PART;
+        }
+        Ok(false)
+    }
+
+    /// The Canon group whose header is at `p`.
+    fn group_at(&mut self, p: u64) -> io::Result<Option<CanonGroup>> {
+        let Some((kind, header, fixed, n)) = meta::repi_group(self.w.get(p, 20)?) else {
+            return Ok(None);
+        };
+        let data = p + header as u64;
+        let len = if fixed > 0 {
+            fixed as u64 * n as u64
+        } else {
+            let sizes = self.w.get(p, header)?;
+            if sizes.len() < header {
+                return Ok(None);
+            }
+            sizes[20..]
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64)
+                .sum()
+        };
+        if data >= self.limit || len > u32::MAX as u64 {
+            return Ok(None);
+        }
+        Ok(Some(CanonGroup {
+            kind,
+            fixed,
+            data,
+            end: data + len,
+        }))
+    }
+
+    /// True when a Canon group can end at `e`: the next one, a frame or the end follows.
+    fn group_ends(&mut self, e: u64) -> io::Result<bool> {
+        Ok(e == self.limit
+            || (e < self.limit && (self.next_group(e)?.is_some() || self.video_ok(e, true)?)))
+    }
+
+    /// The next Canon group header, at `p` or a little after it.
+    fn next_group(&mut self, p: u64) -> io::Result<Option<u64>> {
+        const NEAR: u64 = 4096;
+        let n = self.limit.saturating_sub(p).min(NEAR) as usize;
+        let b = self.w.get(p, n)?;
+        Ok((0..b.len())
+            .find(|&i| b[i..].starts_with(b"repi") && meta::repi_header(&b[i..]).is_some())
+            .map(|i| p + i as u64))
     }
 
     /// Length of a Pixel phone's metadata at `p` ([`meta::phone_records`]).

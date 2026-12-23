@@ -60,11 +60,13 @@ use crate::mp4::atom::Atom;
 use crate::mp4::reference::{Reference, TrackKind};
 use crate::read_at::ReadAt;
 
+pub(crate) use entry::pcm_frame_bytes;
 pub use entry::{ScanKind, VideoKind};
 pub use layout::{
     LayoutModel, TrackLayout, Transition, layout_from_samples, lead_bytes, learn_layout,
     learn_layout_from,
 };
+pub(crate) use meta::{pcm_like, repi_header};
 
 /// The reference parser's result, under the name the pipeline uses.
 pub type ParsedReference = Reference;

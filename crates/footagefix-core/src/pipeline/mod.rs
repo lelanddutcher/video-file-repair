@@ -15,6 +15,8 @@ pub mod aacframes;
 pub mod audiofit;
 pub mod generic;
 mod holes;
+mod pcm_order;
+mod pcm_rows;
 pub mod picture;
 pub mod rate;
 pub mod report;

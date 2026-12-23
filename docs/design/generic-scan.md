@@ -435,6 +435,25 @@ one Sony file run for over an hour; with it the whole file takes 81 s, with the 
 Without a layout, a recording with several PCM tracks cannot be split (chunks of two mono
 tracks look the same), so no PCM is claimed rather than claiming it wrongly.
 
+A Canon recording with `repi` headers says where each chunk ends and what it holds. There the headers
+decide (`Engine::canon_group`): the first `lpcm` group of a row belongs to the first sound track, and
+what lies between the groups is never sound. The amount of sound per picture in these groups also
+gives the frame rate, even for a clip of one second.
+
+When the settings do not come from a clip, three steps follow the scan:
+
+1. **Whole rows** (`pipeline/pcm_rows.rs`). What lies between two pictures and sounds like one piece is
+   one piece, whatever chunk length the profile names. Several mono tracks get equal shares of a row
+   when the scan gave them unequal ones. When nothing is known about the camera's chunks, padding of
+   up to 512 bytes and the timecode between two paddings are cut off at both ends.
+   A first row over four times as long as the others keeps only its end: what lies before is a table
+   of the camera.
+2. **Byte order** (`pipeline/pcm_order.rs`). Read the right way, neighbouring samples are close to each
+   other. When the other order is four times as smooth, the sample entry is changed.
+3. **Another kind of sound** (`settings::other_pcm`). The best picture settings can come with AAC while
+   the recording holds none. When the bytes left over are clearly 16- or 24-bit stereo, they become the
+   sound track. Stereo at 48 kHz is an assumption.
+
 ### 5.3 Metadata tracks
 
 | Track | Recognized by |

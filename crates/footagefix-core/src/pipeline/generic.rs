@@ -390,6 +390,28 @@ impl Strategy for GenericScan {
             &ctx.cancel,
         )?;
         let mut scan = scan;
+        // No clip says how long the chunks of uncompressed sound are and which way round the camera
+        // stores it: the sound does.
+        if matches!(
+            settings.source.kind,
+            SettingsKind::BuiltinProfile | SettingsKind::InBand
+        ) {
+            if let Some((tracks, width, frame)) = super::pcm_order::tracks(&reference) {
+                super::pcm_rows::mend(
+                    &src,
+                    &mut scan,
+                    &tracks,
+                    width,
+                    frame,
+                    !settings.learn_layout,
+                )
+                .map_err(|e| Error::io(format!("cannot read {}", d.path.display()), e))?;
+            }
+            if let Some(r) = super::pcm_order::corrected(&src, &scan, &reference) {
+                reference = r;
+                templates = templates_from(&reference);
+            }
+        }
         if codec.is_none() && vt.codec.0 != *b"av01" {
             drop_unfinished_prores_frame(&src, &mut scan);
         }

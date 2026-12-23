@@ -292,7 +292,8 @@ fn line(
         .into_iter()
         .max_by(|a, b| span(a).total_cmp(&span(b)))?;
     // Many writers put more sound at the start than later.
-    let run = run.get(1..)?;
+    let whole = run;
+    let run = whole.get(1..)?;
     let length = span(run);
     let sample = scan
         .samples
@@ -301,7 +302,14 @@ fn line(
         .map_or(0.0, |s| seconds(s.size));
     if run.len() < MIN_PIECES || length < MIN_SPAN {
         // Bytes that no track explains may be sound; so few pieces cannot show it.
-        return few(run, sample).filter(|_| unknown <= sound);
+        // The start counts here: when it is out of line, the other stretches outvote it.
+        let begins = scan.samples.first().is_some_and(|s| s.track == audio)
+            && whole.first().is_some_and(|p| p.0 > 0.0);
+        let mut all = if begins { vec![(0.0, 0.0)] } else { Vec::new() };
+        all.extend(&whole);
+        return few(run, sample)
+            .or_else(|| few(&all, sample))
+            .filter(|_| unknown <= sound);
     }
     // The line through the pieces: its slope is the frame rate.
     let n = run.len() as f64;
@@ -800,6 +808,28 @@ mod tests {
 
     /// A Canon clip of 2 s: half a second of sound before each 12 frames, and silence that is no
     /// sound at the start.
+    /// A camera that no profile knows writes a second of uncompressed sound before each second of
+    /// picture. Four are enough, and the start is one of them.
+    #[test]
+    fn four_seconds_of_sound_and_picture_in_turn_give_the_rate() {
+        for (frames, sound, fps) in [(24, 1.001, 24.0 / 1.001), (25, 1.0, 25.0)] {
+            let mut scan = ScanOutput::default();
+            let mut offset = 0;
+            for _ in 0..4 {
+                let size = (sound * 48_000.0) as u32 * 4;
+                scan.samples.push(sample(1, offset, size));
+                offset += size as u64;
+                for _ in 0..frames {
+                    scan.samples.push(sample(0, offset, 1000));
+                    offset += 1000;
+                }
+            }
+            let m = measure(&scan, 0, 1, 1, |n| n as f64 / 192_000.0).unwrap();
+            assert!((m.fps / fps - 1.0).abs() < 1e-3, "{m:?}");
+            assert!((fits(m)[0].fps() / fps - 1.0).abs() < 1e-4, "{:?}", fits(m));
+        }
+    }
+
     #[test]
     fn three_even_pieces_tell_24_from_60() {
         let mut out = ScanOutput::default();

@@ -2547,6 +2547,9 @@ msgstr "{picture}, con sonido AAC mono"
 msgid "{picture}, with stereo AAC sound"
 msgstr "{picture}, con sonido AAC estéreo"
 
+msgid "{picture}, with uncompressed stereo sound"
+msgstr "{picture}, con sonido estéreo sin comprimir"
+
 msgid "{sound} for the sound, and {picture} for the picture"
 msgstr "{sound} para el sonido y {picture} para la imagen"
 

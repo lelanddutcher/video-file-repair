@@ -2547,6 +2547,9 @@ msgstr "{picture}、音声はモノラルのAAC"
 msgid "{picture}, with stereo AAC sound"
 msgstr "{picture}、音声はステレオのAAC"
 
+msgid "{picture}, with uncompressed stereo sound"
+msgstr "{picture}、音声は非圧縮のステレオ"
+
 msgid "{sound} for the sound, and {picture} for the picture"
 msgstr "音声は{sound}、映像は{picture}"
 
