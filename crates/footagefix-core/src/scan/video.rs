@@ -334,6 +334,8 @@ fn sei_ok(rbsp: &[u8]) -> bool {
 ///
 /// - Up to 7 zero bytes after the stop bit: Canon pads with up to 3, and `trailing_zero_8bits`
 ///   is legal.
+/// - Up to 15 zero bytes when the unit, prefix included, fills a whole number of 16-byte blocks:
+///   the encoder of many Android phones (Samsung, Motorola) pads every frame like that.
 /// - Up to 31 zero bytes when the unit, prefix included, fills a whole number of 32-byte
 ///   blocks: Ambarella encoders (Insta360) pad every frame to a multiple of 32 bytes inside the
 ///   last NAL unit's length.
@@ -344,7 +346,7 @@ pub fn trailing_zeros_ok(tail: &[u8], unit: u64) -> bool {
     if z == tail.len() {
         return false;
     }
-    z <= 7 || (z < 32 && unit % 32 == 0)
+    z <= 7 || (z < 16 && unit % 16 == 0) || (z < 32 && unit % 32 == 0)
 }
 
 impl VideoScanner {
@@ -1183,6 +1185,10 @@ mod tests {
         // Up to 7 zero bytes anywhere.
         assert!(trailing_zeros_ok(&tail(7), 1001));
         assert!(!trailing_zeros_ok(&tail(8), 1001));
+        // Android phones: up to 15 zero bytes that fill the unit to a multiple of 16.
+        assert!(trailing_zeros_ok(&tail(15), 1008));
+        assert!(!trailing_zeros_ok(&tail(16), 1008));
+        assert!(!trailing_zeros_ok(&tail(8), 1009));
         // Ambarella (Insta360): up to 31 zero bytes that fill the unit to a multiple of 32.
         assert!(trailing_zeros_ok(&tail(31), 4 + 1020));
         assert!(!trailing_zeros_ok(&tail(31), 4 + 1021));

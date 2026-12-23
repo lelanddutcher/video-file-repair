@@ -83,10 +83,11 @@ A unit is accepted only when all of these hold:
   partitions (types 2–4) only in the Extended profile. HEVC type 62 (Dolby Vision RPU, starting
   `0x19`) only when the entry has `dvcC`/`dvvC`/`dvwC`.
 - The unit ends with a non-zero byte, or with at most 7 zero bytes after one (Canon pads its
-  units with up to 3). Up to 31 zero bytes are allowed when the unit, its length prefix
-  included, fills a whole number of 32-byte blocks: Ambarella encoders (Insta360) pad every
-  frame to a multiple of 32 bytes inside the last unit's length. 32 or more zero bytes always
-  mean a wrong length that ran into padding or empty space.
+  units with up to 3). More are allowed when the unit, its length prefix included, fills whole
+  blocks: up to 15 zero bytes for blocks of 16 (the encoder of many Android phones, 17 of 98
+  public clips; without this rule only one frame in ten was found), up to 31 for blocks of 32
+  (Ambarella encoders in Insta360 cameras). 32 or more zero bytes always mean a wrong length that
+  ran into padding or empty space.
 - The body fits the type:
   - **Slices**: the *complete* slice header parses against the known parameter sets. HEVC:
     `check_slice` up to the byte-alignment bit, with slice address, entry points and slice
