@@ -153,6 +153,7 @@ impl Strategy for Rewrap {
             notes,
             settings: None,
             timing: None,
+            likely_rates: Vec::new(),
         }))
     }
 }

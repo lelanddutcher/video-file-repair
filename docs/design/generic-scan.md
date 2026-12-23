@@ -174,8 +174,38 @@ it, and says so in the report (`FixReport::frame_timing`):
    10th percentile) are within 0.75 to 1.5 times the clip's frame length. Otherwise the
    headers are in another timescale or another rate. The output keeps the clip's timescale,
    and `stts` lists each frame's length (`TrackPlan::ticks`).
-3. **Otherwise** every frame gets the clip's mean frame length (`exact_rate`). The report
-   says the timing is estimated (`FrameTiming::Constant`), and so does the app's inspector. It
+3. **Otherwise** every frame gets the same length. `pipeline/rate.rs` picks the rate, in this
+   order of trust:
+   - *The sound.* Cameras write sound and picture side by side. The number of frames before each
+     piece of sound, against the length of the sound before it, is a line; its slope is the frame
+     rate. It needs 8 pieces over 3 s, and its error must be under 2 %. A clip's or profile's
+     rate that lies within the error stays. One that is more than 1 % outside it is replaced by
+     the standard rate that fits; so is 30 by 29.97 when the error is under 0.04 % (about two
+     minutes of sound). When the camera varies its frame length and no standard rate fits, the
+     measured mean is used: it keeps picture and sound together.
+   - *What the recording says itself*: the rate in ProRes frame headers or in parameter sets
+     repeated in the stream. When the clip's own stream states the same rate, the clip's index
+     decides (it knows how slow motion was meant to play).
+   - *Healthy clips* beside the recording with the same codec and picture size, then the
+     built-in profile.
+
+   Two guesses never rest on each other. When neither the frame rate nor the sample rate of AAC
+   sound is known, the sound counts only if one pair of standard rates fits (24, 25, 30, 50 or 60
+   frames with 48 or 44.1 kHz do not collide). `FixReport::likely_rates` lists each rate that
+   something speaks for, with the reason, and the app asks with them.
+
+   *Uneven frames.* When the camera varies its frame length, a steady rate can drift from the
+   sound inside the clip. `rate::knots` compares the two along the whole file. If they stay
+   within 0.1 s, the steady rate is good enough. If they do not, and the writer mixes sound and
+   picture finely (0.1 s or less between two pieces of sound, as ffmpeg and screen recorders do),
+   the sound beside each frame gives its time (`FrameTiming::Sound`). Phones write a second of
+   sound at a time; on 136 public phone recordings their sound places a frame only to within
+   half a second, and a steady rate was closer. There the timing stays open.
+
+   *What stays open is a loss.* When the timing is neither measured nor known, the report lists a
+   loss of kind `Timing`, and the app does not say "Fully recovered".
+
+   The report still says the timing is estimated (`FrameTiming::Constant`), and so does the app's inspector. It
    adds that the clip itself varies its frame length when it does (`reference_varies`).
 
 Measured on an iPhone 14 Pro Max copy with no index (7 min 48 s, 14,063 frames): all 14,063
@@ -251,7 +281,23 @@ it.
 ### 5.1 AAC
 
 MP4 stores AAC as bare `raw_data_block()`s: no ADTS header, nothing marks the boundaries.
-The scanner recognizes them by:
+
+**AAC LC with 1024-sample frames** (every camera and phone in the corpus, and the core of
+HE-AAC): `scan/aac_frame.rs` reads the frame's whole syntax, from the first element to
+`ID_END`: sections, scale factors, pulses, noise shaping and every spectral code word. It
+decodes no sound; it counts bits. The end of a frame is then known, not searched. On 196,962
+frames of 76 healthy tracks (nine makes, mono and stereo) it reads every frame to exactly the size its
+index states. A chunk is a chain of such frames; it ends before a frame that cannot be read
+to its end (damaged, or cut by the end of the data). The code tables are the standard's; a test
+checks that each is a complete code.
+
+Before this, the end of a frame was searched by its last bits and by what followed. Both occur by
+chance inside a frame. With a healthy clip its exact frame sizes hid most of the wrong cuts;
+without one, a few frames per file were cut wrong and the decoder reported errors. That was the
+whole difference between the two on the iPhone cases whose picture settings were right.
+
+**Other AAC** (Main profile, 960-sample frames, channels defined by a program config element)
+still uses the search. The rules below describe it. The scanner recognizes such frames by:
 
 - **Start**: the first syntax element must be the one the channel configuration demands (SCE
   for mono, CPE for stereo, SCE first for 3–8 channels) with instance tag 0; then a valid
@@ -317,9 +363,6 @@ Frame sizes from the reference:
   from 5 to 2. The 2 left split one frame into two ordinary-sized ones (169 + 138 bytes for
   307); only full parsing can tell those apart.
 
-Full AAC parsing (Huffman decoding of scale factors and spectra) would make the end exact on
-its own; it is not needed on the test data and would require the standard's code tables.
-
 **One frame per sample, checked by the decoder.** The rules above still leave a sample with
 two or more frames now and then. ffmpeg's AAC decoder decodes the first frame of a packet,
 then decodes the bytes left over as a packet without a time of its own. Each extra frame is
@@ -345,7 +388,8 @@ changes. Code: `pipeline/aacframes.rs`; test `aac_merged_frames`.
 ### 5.2 PCM
 
 PCM has no syntax. With a layout, chunk sizes come from the reference (Canon: 96 096 bytes;
-R5 Mark II: four mono chunks of 72 072 bytes in a row). Without one:
+R5 Mark II: four mono chunks of 72 072 bytes in a row). A chunk of such a size with a frame right
+after it goes before any end found by looking at every byte. Without one:
 
 - the chunk must start with audio-like bytes (section 5.4), searched a few kilobytes ahead
   past vendor headers and timecode counters;
@@ -355,6 +399,13 @@ R5 Mark II: four mono chunks of 72 072 bytes in a row). Without one:
 - inside blocks that still look like audio, a frame start that passes the blind test (score 4),
   eight timecode counters, or a run of at least 64 bytes of `mebx` items also ends the chunk
   (small screen-recording frames and Canon timecode hide in audio-like blocks).
+
+Sixteen-bit sound holds four bytes and a slice header that read as a frame start now and then, with
+a length of a megabyte or more that ends at something valid by chance. One such match took 55 of 200
+frames. A start whose frame would be more than twice as long as the longest one seen is therefore
+the last choice. If one gets through all the same, `drop_impossible_frames` takes a frame that needs
+others and is over four times as large as every other one out again, so the report says that the
+stretch is lost. Test: `honest_results`.
 
 The scan asks for a chunk end from many nearby starts while it looks ahead, and every walk
 crosses the same blocks. The answer for one block (audio-like or not, and where the chunk ends
@@ -438,6 +489,13 @@ layout, Opus and APAC chunks are not claimed.
   sizes and sample counts, the GCD of run sizes, sample size range and mean;
 - per pair of tracks: how often one follows the other and the gaps between them (most common
   values and the range). Canon's `repi` headers and per-frame records appear here as fixed gaps.
+
+Two AAC tracks with the same settings (voice and game sound of a screen recorder) look the same in
+the data, and the walk gives all their frames to one track. `LayoutModel::turns` reads from the
+transitions how the writer alternates: one frame each, a fixed number each, or one turn of each per
+stretch of sound. `share_among_twins` then deals the frames out in that order. When a turn is one
+frame longer than the other and the stretch does not say which, one frame can land in the wrong
+track. A writer without a steady order, or no layout, leaves them together. Test: `honest_results`.
 
 `learn_layout_from` also reads a few media bytes of the reference: whether HEVC CRA pictures
 are marked as sync samples, whether AAC frames start with data stream elements, and where the
@@ -549,8 +607,8 @@ Canon misassignments come from MP4 bodies with `repi` groups and from the 1D X I
   scanner skips `moof` boxes it meets in the data. The rebuild reads them only for frame
   lengths (section 4.6).
 - Frame lengths survive only in headers inside the media data (iPhone). Other phones, screen
-  recorders and Macs keep none in the data, so their rebuilds use a constant rate and are
-  marked as estimated.
+  recorders and Macs keep none in the data, so their rebuilds use a constant rate (the mean the
+  sound shows) and are marked as estimated. Inside the clip the sound can still drift a little.
 - Audio codecs with no known structure (ALAC, MP3 in MP4, ...) are not scanned; their bytes
   can end up next to AAC chunks.
 - Canon family B without a layout: stale buffer copies of a frame start, a few KiB before the

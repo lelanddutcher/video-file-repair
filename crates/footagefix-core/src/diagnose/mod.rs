@@ -192,8 +192,11 @@ pub struct Mp4Facts {
     pub skipped_tracks: Vec<String>,
     /// Encoder or writer string (`©too`).
     pub writer: Option<String>,
-    /// What the data the index points to looks like (complete, unfragmented index only).
+    /// What the data the index points to looks like (complete index only).
     pub data_check: Option<datacheck::DataCheck>,
+    /// Stretches of video, `[from, to]` in seconds, whose fragment header is gone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lost_fragments: Vec<[f64; 2]>,
 }
 
 /// What the Canon recovery index shows (sampled, not walked to the end).
@@ -302,6 +305,56 @@ pub struct DecodeSupport {
     pub hardware_note: Option<String>,
     /// This computer has no hardware decoder for this video at its size and rate.
     pub hardware_unlikely: bool,
+    /// What playing the file from start to end showed ([`play_through`]). `None`: not done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whole_file: Option<WholeFile>,
+}
+
+/// A decode of a file that looked healthy, to find damage between its first and last seconds.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WholeFile {
+    pub coverage: crate::ffmpeg::DecodeCoverage,
+    /// Places where the decoder reported damage, `[from, to]` in seconds.
+    pub damaged: Vec<(f64, f64)>,
+    /// Decoders of this codec show some damaged pictures without a message.
+    pub hides_damage: bool,
+    /// Why the check could not tell.
+    pub unchecked: Option<String>,
+}
+
+impl WholeFile {
+    /// True when the check rules out damage as far as a decoder can.
+    pub fn proves_healthy(&self) -> bool {
+        self.damaged.is_empty()
+            && self.unchecked.is_none()
+            && !self.hides_damage
+            && self.coverage == crate::ffmpeg::DecodeCoverage::Full
+    }
+
+    /// What the check leaves open, for the report. `None` when it leaves nothing open.
+    pub fn sentence(&self) -> Option<String> {
+        if self.unchecked.is_some() {
+            Some(
+                "FootageFix could not play the file from start to end here, so damage in the \
+                 middle would not show. Watch it before you delete another copy."
+                    .into(),
+            )
+        } else if self.coverage != crate::ffmpeg::DecodeCoverage::Full {
+            Some(
+                "The file is large, so only parts of it were played. Watch it before you delete \
+                 another copy."
+                    .into(),
+            )
+        } else if self.hides_damage {
+            Some(
+                "It played from start to end without an error, but decoders do not report every \
+                 broken picture in HEVC video. Watch it before you delete another copy."
+                    .into(),
+            )
+        } else {
+            None
+        }
+    }
 }
 
 /// How long the recording should be when fully recovered.
@@ -610,8 +663,22 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
             Container::Mp4
         };
         let mut facts = facts;
-        if opts.data_check && facts.moov == MoovState::Present && !facts.fragmented {
-            if let Some(m) = &moov {
+        if opts.data_check && facts.moov == MoovState::Present {
+            // The samples of a fragmented file are listed in its fragments.
+            let whole = moov.as_ref().filter(|_| facts.fragmented).and_then(|m| {
+                use crate::mp4::flatten;
+                let boxes = flatten::all_boxes(src).ok()?;
+                flatten::flatten(src, m, &boxes).ok()
+            });
+            facts.lost_fragments = whole
+                .as_ref()
+                .map_or_else(Vec::new, |w| w.lost.iter().map(|&(a, b)| [a, b]).collect());
+            let index = if facts.fragmented {
+                whole.as_ref().map(|w| &w.moov)
+            } else {
+                moov.as_ref()
+            };
+            if let Some(m) = index {
                 let tracks: Vec<_> = crate::mp4::remux::read_tracks(m, len)
                     .into_iter()
                     .filter_map(|t| t.ok())
@@ -1339,6 +1406,100 @@ fn decode_support(d: &mut Diagnosis) {
     }
 }
 
+/// Plays a file that looks healthy and changes the verdict when its data is damaged. Up to
+/// [`crate::ffmpeg::FULL_DECODE_LIMIT`] bytes the whole file is played, else four short parts. This takes
+/// as long as decoding does, so a plain diagnosis leaves it out.
+pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::AtomicBool) {
+    use crate::ffmpeg::{DecodeCoverage, LineClass};
+    let stream = match &d.decode.streams {
+        Some(s) => s.video.as_ref().map(|v| v.codec.clone()),
+        None => None,
+    };
+    let codec = d.video.as_ref().map(|v| v.codec.clone()).or(stream);
+    let seconds = d
+        .video_track()
+        .map(|t| t.seconds)
+        .filter(|&s| s > 0.0)
+        .or_else(|| d.decode.streams.as_ref().and_then(|s| s.duration))
+        .unwrap_or(0.0);
+    let mut out = WholeFile {
+        coverage: DecodeCoverage::FirstFrame,
+        damaged: Vec::new(),
+        hides_damage: codec.is_some_and(|c| c.to_ascii_uppercase().contains("HEVC")),
+        unchecked: None,
+    };
+    let Some(c) = crate::ffmpeg::decode_check_until(&d.path, seconds, full, Some(cancel)) else {
+        out.unchecked = Some("no FFmpeg was found".into());
+        d.decode.whole_file = Some(out);
+        return;
+    };
+    out.coverage = c.coverage;
+    // Only a message that means damage calls a file damaged. The last packets of many healthy
+    // recordings are incomplete; every picture still plays.
+    let at_end = seconds > 0.0
+        && !c.spans.is_empty()
+        && c.spans
+            .iter()
+            .all(|(a, _)| *a >= (seconds - 1.5).max(seconds * 0.5))
+        && d.video_track()
+            .is_none_or(|t| c.frames.is_none_or(|f| f >= t.samples));
+    let packets = d.contents.as_ref().is_some_and(|f| f.repairable);
+    match c.class {
+        // Damage inside one picture leaves no sign in the packets of these containers. Errors in
+        // the first second do not count: a camera may start a recording with pictures that build
+        // on ones it never wrote.
+        Some(LineClass::Damage | LineClass::Unknown) if packets && c.damage > 0 => {
+            let mut times: Vec<f64> = crate::container::check::errors(&d.path, "0:v:0", cancel)
+                .into_iter()
+                .flatten()
+                .filter(|&t| t > 1.0)
+                .collect();
+            times.sort_by(f64::total_cmp);
+            times.dedup_by(|b, a| *b - *a < 0.5);
+            if times.is_empty() {
+                // Only the sound, which these containers' check does not place.
+                out.damaged = c.spans.iter().filter(|s| s.1 > 1.5).copied().collect();
+            } else {
+                out.damaged = times.iter().map(|&t| (t, t)).collect();
+                d.damaged_inside(times.len());
+                d.playability.decision = decision_of(d);
+                d.advice = advice(d);
+            }
+        }
+        Some(LineClass::Damage) if !at_end => {
+            out.damaged = c.spans.clone();
+            let line = c.deciding_line.or(c.first_error).unwrap_or_default();
+            let place = match out.damaged.first() {
+                Some((a, _)) if out.damaged.len() == 1 => {
+                    format!("at about {}", secs(*a))
+                }
+                Some((a, _)) => format!(
+                    "in {} places, the first at about {}",
+                    out.damaged.len(),
+                    secs(*a)
+                ),
+                None => "in places".into(),
+            };
+            d.verdict = Verdict {
+                kind: VerdictKind::DamagedData,
+                message: format!(
+                    "This {} looks complete, but its pictures or sound are damaged {place} \
+                     ({line}). Players show broken pictures there, freeze or stop.",
+                    what_it_is(d)
+                ),
+            };
+            d.playability.decision = decision_of(d);
+            d.advice = advice(d);
+        }
+        Some(LineClass::CannotCheck | LineClass::Unknown) => {
+            out.unchecked = Some(c.deciding_line.or(c.first_error).unwrap_or_default());
+        }
+        _ if c.open_failed => out.unchecked = Some("ffmpeg stopped without saying why".into()),
+        _ => {}
+    }
+    d.decode.whole_file = Some(out);
+}
+
 /// Containers the "VLC-class" check reads. A Canon `.DAT`, a file without a header and a card
 /// image have nothing a player can open; photos and empty files are not video.
 fn vlc_checks(c: Container) -> bool {
@@ -1798,6 +1959,18 @@ fn verdict(d: &Diagnosis) -> Verdict {
             }
             if let Some(c) = m.data_check.as_ref().filter(|c| c.is_damaged()) {
                 return v(K::DamagedData, damaged_data_message(&what, c));
+            }
+            if let Some(first) = m.lost_fragments.first() {
+                let seconds: f64 = m.lost_fragments.iter().map(|l| l[1] - l[0]).sum();
+                return v(
+                    K::DamagedData,
+                    format!(
+                        "This {what} has a hole at {}: about {} of video is damaged. Players stop \
+                         there. FootageFix can write a copy that goes on after it.",
+                        secs(first[0]),
+                        secs(seconds)
+                    ),
+                );
             }
             if d.decode.first_frame_decodes == Some(false) {
                 let e = d.decode.decode_error.clone().unwrap_or_default();

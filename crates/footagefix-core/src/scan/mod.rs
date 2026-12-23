@@ -35,6 +35,7 @@
 //! ```
 
 pub mod aac;
+pub mod aac_frame;
 pub mod audio;
 pub mod avc_check;
 mod engine;
@@ -360,7 +361,7 @@ impl crate::pipeline::UnindexedScanner for Scanner {
                 .collect(),
             unassigned: out.unassigned,
             notes: out.notes,
-            lost_pictures: None,
+            ..Default::default()
         })
     }
 }

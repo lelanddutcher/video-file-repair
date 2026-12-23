@@ -25,11 +25,12 @@
 //! at least 256 KiB apart, so it stays fast on large files. It stops after [`TIME_BUDGET`].
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::codec::VideoCodec;
 use crate::fourcc::FourCC;
 use crate::mp4::atom::Atom;
 use crate::mp4::remux::TrackTables;
@@ -345,6 +346,83 @@ fn check_sample<R: ReadAt + ?Sized>(
     }
 }
 
+/// Up to 2 GiB of samples: probes at least every 64 KiB, small units every 4 KiB. Larger
+/// files: at least 256 KiB apart and at most [`MAX_PROBES`] in all, so the check stays a few
+/// seconds on any size.
+fn stride_for(bytes: u64) -> u64 {
+    if bytes <= DENSE_LIMIT {
+        MIN_STRIDE
+    } else {
+        (bytes / MAX_PROBES).max(LARGE_STRIDE)
+    }
+}
+
+/// Checks samples `0..n`, each at the `(offset, size)` that `at` gives. Returns the damaged ones
+/// in order, each with its reason, and how many were checked before [`TIME_BUDGET`] ran out.
+///
+/// Reads are latency-bound (a cold 4.9 GB file took 29 s with one reader): the samples are
+/// split into blocks checked by several readers at once.
+fn check_all<R: ReadAt + Sync + ?Sized>(
+    src: &R,
+    kind: Kind,
+    n: usize,
+    stride: u64,
+    started: Instant,
+    at: impl Fn(usize) -> (u64, u32) + Sync,
+) -> (Vec<(u32, String)>, usize) {
+    let next = AtomicUsize::new(0);
+    let found: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+    let checked = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..READERS.min(n.div_ceil(PER_TASK)) {
+            scope.spawn(|| {
+                let mut cache = Cache::new(src);
+                loop {
+                    let start = next.fetch_add(PER_TASK, Ordering::Relaxed);
+                    if start >= n || started.elapsed() > TIME_BUDGET {
+                        break;
+                    }
+                    let end = (start + PER_TASK).min(n);
+                    for i in start..end {
+                        let (offset, size) = at(i);
+                        if let Some(why) = check_sample(&mut cache, kind, offset, size, stride) {
+                            found.lock().unwrap().push((i as u32, why));
+                        }
+                    }
+                    checked.fetch_add(end - start, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    let mut reasons = found.into_inner().unwrap();
+    reasons.sort_by_key(|r| r.0);
+    (reasons, checked.into_inner())
+}
+
+/// The numbers of the damaged ones among the video frames at `at` (offset, size), found
+/// without an index. `codec` is `None` for a codec without NAL units.
+pub(crate) fn damaged_frames<R: ReadAt + Sync + ?Sized>(
+    src: &R,
+    fourcc: FourCC,
+    codec: Option<&VideoCodec>,
+    at: &[(u64, u32)],
+) -> Vec<usize> {
+    let kind = match codec {
+        Some(c) => Kind::Nal {
+            hevc: matches!(c, VideoCodec::Hevc(_)),
+            length_size: c.length_size(),
+        },
+        None if fourcc.0.starts_with(b"ap") => Kind::ProRes,
+        None => return Vec::new(),
+    };
+    let stride = stride_for(at.iter().map(|a| a.1 as u64).sum());
+    check_all(src, kind, at.len(), stride, Instant::now(), |i| at[i])
+        .0
+        .into_iter()
+        .map(|(i, _)| i as usize)
+        .collect()
+}
+
 /// Checks every sample the index lists inside the file (`limit`: the file size).
 pub fn check<R: ReadAt + Sync + ?Sized>(
     src: &R,
@@ -363,62 +441,24 @@ pub fn check<R: ReadAt + Sync + ?Sized>(
         .filter(|(_, k)| k.is_some())
         .map(|(t, _)| t.sizes.iter().map(|&s| s as u64).sum::<u64>())
         .sum();
-    // Up to 2 GiB of samples: probes at least every 64 KiB, small units every 4 KiB. Larger
-    // files: at least 256 KiB apart and at most [`MAX_PROBES`] in all, so the check stays a
-    // few seconds on any size.
-    let stride = if bytes <= DENSE_LIMIT {
-        MIN_STRIDE
-    } else {
-        (bytes / MAX_PROBES).max(LARGE_STRIDE)
-    };
+    let stride = stride_for(bytes);
     let mut out = DataCheck {
         complete: true,
         ..Default::default()
     };
-    // Reads are latency-bound (a cold 4.9 GB file took 29 s with one reader): each track's
-    // samples are split into blocks checked by several readers at once.
-    let timed_out = AtomicBool::new(false);
     for (t, kind) in tracks.iter().zip(&kinds) {
         let Some(kind) = *kind else { continue };
         let n = t.samples_within(limit);
-        let next = AtomicUsize::new(0);
-        let found: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
-        let checked = AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            for _ in 0..READERS {
-                scope.spawn(|| {
-                    let mut cache = Cache::new(src);
-                    loop {
-                        let start = next.fetch_add(PER_TASK, Ordering::Relaxed);
-                        if start >= n {
-                            break;
-                        }
-                        if started.elapsed() > TIME_BUDGET {
-                            timed_out.store(true, Ordering::Relaxed);
-                            break;
-                        }
-                        let end = (start + PER_TASK).min(n);
-                        for i in start..end {
-                            if let Some(why) =
-                                check_sample(&mut cache, kind, t.offsets[i], t.sizes[i], stride)
-                            {
-                                found.lock().unwrap().push((i as u32, why));
-                            }
-                        }
-                        checked.fetch_add(end - start, Ordering::Relaxed);
-                    }
-                });
-            }
+        let (reasons, checked) = check_all(src, kind, n, stride, started, |i| {
+            (t.offsets[i], t.sizes[i])
         });
-        out.samples_checked += checked.into_inner() as u64;
-        let mut reasons = found.into_inner().unwrap();
-        reasons.sort_by_key(|r| r.0);
+        out.samples_checked += checked as u64;
         if !reasons.is_empty() {
             out.damaged
                 .push((t.track_id, reasons.iter().map(|r| r.0).collect()));
         }
         spans_of(&mut out, t, &reasons);
-        if timed_out.load(Ordering::Relaxed) {
+        if checked < n {
             out.complete = false;
             break;
         }

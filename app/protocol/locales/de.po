@@ -39,6 +39,9 @@ msgstr "Blackmagic-RAW-Bilder werden noch nicht durchsucht"
 msgid "Copy the card first."
 msgstr "Kopieren Sie zuerst die Karte."
 
+msgid "a fragment in the middle is gone; the ones after it are kept"
+msgstr "ein Fragment in der Mitte fehlt; die danach bleiben erhalten"
+
 msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
 msgstr "FFmpeg meldet trotzdem Fehler beim Dekodieren von Anfang oder Ende: Die Daten können beschädigt sein."
 
@@ -56,6 +59,9 @@ msgstr "FootageFix braucht einen heilen Clip derselben Kamera mit denselben Eins
 
 msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
 msgstr "Das Bild lässt sich an {n} Stelle(n) nicht sauber dekodieren: Die Daten dort sind beschädigt."
+
+msgid "in places"
+msgstr "stellenweise"
 
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "Das Bild wurde nicht dekodiert, weil kein FFmpeg gefunden wurde oder es nicht verlangt war."
@@ -123,14 +129,23 @@ msgstr "einem intakten Clip in der Nähe"
 msgid "a healthy clip found nearby ({name})"
 msgstr "einem intakten Clip in der Nähe ({name})"
 
+msgid "A healthy clip from the same camera has this rate."
+msgstr "Ein intakter Clip derselben Kamera hat diese Bildrate."
+
 msgid "A healthy clip from the same camera, recorded with the same settings, may let FootageFix recover more."
 msgstr "Mit einem intakten Clip derselben Kamera und denselben Einstellungen lässt sich vielleicht mehr retten."
 
 msgid "a little is missing at the end"
 msgstr "am Ende fehlt ein wenig"
 
+msgid "a player shows broken pictures or stops"
+msgstr "ein Player zeigt kaputte Bilder oder bricht ab"
+
 msgid "About {app}"
 msgstr "Über {app}"
+
+msgid "About {time} from {time2} was damaged in the file. The picture stands still there and goes on at the next one that can be shown."
+msgstr "Etwa {time} ab {time2} waren in der Datei beschädigt. Das Bild steht dort still und läuft beim nächsten darstellbaren weiter."
 
 msgid "about {time} of {total}"
 msgstr "etwa {time} von {total}"
@@ -191,6 +206,9 @@ msgstr "Apple-Gerät"
 
 msgid "As name_repaired.mp4. If that folder is read-only, on a memory card, FAT32 for a file of 4 GB or more, or full, the file goes to the folder below."
 msgstr "Als Name_repaired.mp4. Wenn der Ordner schreibgeschützt, auf einer Speicherkarte oder voll ist, oder bei FAT32 und Dateien ab 4 GB, kommt die Datei in den Ordner unten."
+
+msgid "at about {time}"
+msgstr "bei etwa {time}"
 
 msgid "Atomos recorders and some cameras"
 msgstr "Atomos-Rekorder und einige Kameras"
@@ -666,6 +684,9 @@ msgstr "FootageFix hat {n} Clip(s) in {folder} geprüft und alle abgelehnt."
 msgid "FootageFix closed before this job finished."
 msgstr "FootageFix wurde vor dem Ende dieses Auftrags geschlossen."
 
+msgid "FootageFix could not play the file from start to end here, so damage in the middle would not show. Watch it before you delete another copy."
+msgstr "FootageFix konnte die Datei hier nicht von Anfang bis Ende abspielen, daher fiele ein Schaden in der Mitte nicht auf. Sehen Sie sie an, bevor Sie eine andere Kopie löschen."
+
 msgid "FootageFix could not repair this file"
 msgstr "FootageFix konnte diese Datei nicht reparieren"
 
@@ -777,6 +798,9 @@ msgstr "{app} ausblenden"
 msgid "How it works"
 msgstr "So funktioniert es"
 
+msgid "How long each frame lasts was saved only in the lost index, and this camera does not give every frame the same length. The sound can be out of step with the picture in places."
+msgstr "Wie lange jedes Bild dauert, stand nur im verlorenen Index, und diese Kamera gibt nicht jedem Bild dieselbe Länge. Der Ton kann stellenweise vom Bild abweichen."
+
 msgid "If a file shows 0 bytes"
 msgstr "Wenn eine Datei 0 Byte hat"
 
@@ -806,6 +830,9 @@ msgstr "Wenn Sie einen intakten Clip derselben Kamera mit denselben Einstellunge
 
 msgid "If you know the clip was recorded on the same camera in the same mode, press Use this clip anyway. FootageFix still checks every frame against it. Please also report this, so FootageFix can learn this mode."
 msgstr "Wenn der Clip sicher mit derselben Kamera im selben Modus aufgenommen wurde, klicken Sie auf „Diesen Clip trotzdem verwenden“. FootageFix prüft weiterhin jedes Bild. Bitte melden Sie das auch, damit FootageFix diesen Modus lernt."
+
+msgid "in {n} places, the first at about {time}"
+msgstr "an {n} Stellen, zuerst bei etwa {time}"
 
 msgid "Incomplete copy"
 msgstr "Unvollständige Kopie"
@@ -848,6 +875,9 @@ msgstr "Er ist vielleicht beschädigt oder wird noch kopiert."
 
 msgid "It needs one clip that plays normally, so it can copy the settings from it."
 msgstr "Es braucht einen normal spielenden Clip, um dessen Einstellungen zu übernehmen."
+
+msgid "It played from start to end without an error, but decoders do not report every broken picture in HEVC video. Watch it before you delete another copy."
+msgstr "Sie lief von Anfang bis Ende ohne Fehler, aber Decoder melden bei HEVC nicht jedes kaputte Bild. Sehen Sie sie an, bevor Sie eine andere Kopie löschen."
 
 msgid "It plays as it is in the players checked. A repair is optional: it rebuilds the index so it ends where the data ends."
 msgstr "Sie spielt in den geprüften Playern, wie sie ist. Eine Reparatur ist optional: Sie passt nur den Index an das Ende der Daten an."
@@ -957,6 +987,12 @@ msgstr "Erstellen Sie eine Kopie mit einem Namen auf .MP4 und öffnen Sie sie in
 msgid "Make a report without names, places or dates"
 msgstr "Einen Bericht ohne Namen, Orte und Daten erstellen"
 
+msgid "many pictures are broken"
+msgstr "viele Bilder sind kaputt"
+
+msgid "Many pictures in the repaired file are broken. Either the picture settings do not fit this recording, and a healthy clip from the same camera helps, or its data is damaged."
+msgstr "Viele Bilder in der reparierten Datei sind kaputt. Entweder passen die Bildeinstellungen nicht zu dieser Aufnahme, dann hilft ein intakter Clip derselben Kamera, oder ihre Daten sind beschädigt."
+
 msgid "may not play smoothly"
 msgstr "spielt vielleicht nicht flüssig"
 
@@ -1041,6 +1077,9 @@ msgstr "Keine eingebauten Einstellungen passen zu dieser Aufnahme"
 msgid "no Canon recovery index (repi) in the file"
 msgstr "kein Canon-Wiederherstellungsindex (repi) in der Datei"
 
+msgid "no damage found, but not every kind can be ruled out"
+msgstr "kein Schaden gefunden, aber nicht jede Art lässt sich ausschließen"
+
 msgid "no decoder for {codec}"
 msgstr "kein Decoder für {codec}"
 
@@ -1058,6 +1097,9 @@ msgstr "kein Index"
 
 msgid "No information about {player}."
 msgstr "Keine Angaben zu {player}."
+
+msgid "No known camera mode fits this recording as a whole. Its picture settings were put together from known ones and checked by decoding its first frames. A decoder cannot notice slightly wrong colours: compare them with another clip of this camera."
+msgstr "Kein bekannter Kameramodus passt vollständig zu dieser Aufnahme. Die Bildeinstellungen wurden aus bekannten zusammengesetzt und durch Dekodieren der ersten Bilder geprüft. Leicht falsche Farben kann ein Decoder nicht bemerken: Vergleichen Sie sie mit einem anderen Clip dieser Kamera."
 
 msgid "No matching clip found"
 msgstr "Kein passender Clip gefunden"
@@ -1155,6 +1197,9 @@ msgstr "Nicht verwendet: {why}"
 msgid "Nothing has been repaired yet."
 msgstr "Es wurde noch nichts repariert."
 
+msgid "Nothing in the file says how many frames a second it has. The picture may play at the wrong speed."
+msgstr "Nichts in der Datei sagt, wie viele Bilder pro Sekunde sie hat. Das Bild läuft vielleicht mit falscher Geschwindigkeit."
+
 msgid "Nothing missing"
 msgstr "Nichts fehlt"
 
@@ -1178,6 +1223,9 @@ msgstr "In der Auswahl gibt es nichts erneut zu reparieren"
 
 msgid "Nothing to repair: the file is healthy"
 msgstr "Nichts zu reparieren: Die Datei ist intakt"
+
+msgid "Nothing to repair: {why}"
+msgstr "Nichts zu reparieren: {why}"
 
 msgid "Nothing uploaded"
 msgstr "Kein Upload"
@@ -1445,6 +1493,9 @@ msgstr "Gerettet (endet {time} zu früh: nicht in dieser Datei)"
 
 msgid "Recovered {time}"
 msgstr "Gerettet: {time}"
+
+msgid "Recovered {time} ({n} frames); how long each frame lasts is not known."
+msgstr "{time} gerettet ({n} Bilder); wie lange jedes Bild dauert, ist nicht bekannt."
 
 msgid "RED cameras"
 msgstr "RED-Kameras"
@@ -1737,6 +1788,9 @@ msgstr "Das würde das Original überschreiben"
 msgid "the built-in profile for {camera}"
 msgstr "dem eingebauten Profil für {camera}"
 
+msgid "The built-in profile of this camera has this rate."
+msgstr "Das eingebaute Profil dieser Kamera hat diese Bildrate."
+
 msgid "The camera created the file, but the video was never saved into it, so there is nothing to rebuild here."
 msgstr "Die Kamera hat die Datei angelegt, aber das Video nie hineingespeichert. Hier gibt es nichts neu aufzubauen."
 
@@ -1803,6 +1857,9 @@ msgstr "die Datei enthält keine Mediendaten"
 msgid "The file is empty, so there is nothing in it to repair. The video may still exist:"
 msgstr "Die Datei ist leer, darin gibt es nichts zu reparieren. Das Video kann trotzdem noch da sein:"
 
+msgid "The file is large, so only parts of it were played. Watch it before you delete another copy."
+msgstr "Die Datei ist groß, daher wurden nur Teile abgespielt. Sehen Sie sie an, bevor Sie eine andere Kopie löschen."
+
 msgid "the file is not there"
 msgstr "die Datei ist nicht vorhanden"
 
@@ -1833,14 +1890,17 @@ msgstr "Der Ordner {folder} existiert nicht."
 msgid "The folder {folder} is on a read-only drive (a locked card or a read-only share)."
 msgstr "Der Ordner {folder} liegt auf einem schreibgeschützten Laufwerk (gesperrte Karte oder Freigabe)."
 
+msgid "the fragments point to {n} damaged sample(s); they can be left out"
+msgstr "Die Fragmente verweisen auf {n} beschädigte Stück(e); sie lassen sich auslassen"
+
+msgid "the frame rate is taken to be {fps} fps. {reason}"
+msgstr "als Bildrate werden {fps} fps angenommen. {reason}"
+
 msgid "the healthy clip"
 msgstr "dem intakten Clip"
 
 msgid "The healthy clip can't be read"
 msgstr "Der intakte Clip ist nicht lesbar"
-
-msgid "The healthy clip varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
-msgstr "Der intakte Clip hat wechselnde Bildlängen, diese Aufnahme also wohl auch: Prüfen Sie, ob der Ton zum Bild passt."
 
 msgid "the index is complete and points inside the file"
 msgstr "der Index ist vollständig und korrekt"
@@ -1848,8 +1908,14 @@ msgstr "der Index ist vollständig und korrekt"
 msgid "the index is cut at the end; its readable tracks and tables are used"
 msgstr "der Index ist am Ende abgeschnitten; der lesbare Teil wird verwendet"
 
+msgid "The index is cut off. About {size} MB of the recording is still in the file, but the part of the index that lists it is gone."
+msgstr "Der Index ist abgeschnitten. Etwa {size} MB der Aufnahme sind noch in der Datei, aber der Teil des Index, der sie auflistet, fehlt."
+
 msgid "the index is damaged"
 msgstr "der Index ist beschädigt"
+
+msgid "The index is damaged: it places {n} pieces of picture or sound outside the file. They were left out."
+msgstr "Der Index ist beschädigt: Er verweist bei {n} Bild- oder Tonstücken auf Stellen außerhalb der Datei. Sie wurden ausgelassen."
 
 msgid "the index lists {n} sample(s) past the end of the file"
 msgstr "der Index nennt {n} Sample(s) hinter dem Dateiende"
@@ -1862,6 +1928,12 @@ msgstr "das ist ein Karten- oder Festplattenabbild"
 
 msgid "The label says Partly because recorded data inside the file is lost."
 msgstr "Der Status lautet „Teilweise“, weil aufgezeichnete Daten in der Datei verloren sind."
+
+msgid "The last {time} ({n} frames) could not be shown: they are damaged or build on a picture that is lost."
+msgstr "Die letzten {time} ({n} Bilder) konnten nicht gezeigt werden: Sie sind beschädigt oder bauen auf einem verlorenen Bild auf."
+
+msgid "The length of each frame is worked out from the sound beside it, because the record of it is gone. It is right to within a few hundredths of a second."
+msgstr "Die Länge jedes Bildes ist aus dem Ton daneben berechnet, weil die Angaben dazu fehlen. Sie stimmt auf wenige Hundertstelsekunden."
 
 msgid "The List shows the same files as a table. Sort by any column. Switch with ⌘1 and ⌘2 (Ctrl on Windows)."
 msgstr "Die Liste zeigt dieselben Dateien als Tabelle. Sortieren Sie nach jeder Spalte. Wechseln Sie mit ⌘1 und ⌘2 (Strg unter Windows)."
@@ -1887,11 +1959,17 @@ msgstr "der Ordner des Originals schreibgeschützt ist"
 msgid "The part of this file that tells players where the video is has been damaged."
 msgstr "Der Teil dieser Datei, der Playern sagt, wo das Video liegt, ist beschädigt."
 
+msgid "the picture may be out of step with the sound"
+msgstr "das Bild läuft vielleicht nicht im Takt mit dem Ton"
+
 msgid "The preview needs ffmpeg, which is missing from this install."
 msgstr "Die Vorschau braucht ffmpeg, das in dieser Installation fehlt."
 
 msgid "The recording is not in this file, so there is nothing to rebuild."
 msgstr "Die Aufnahme ist nicht in dieser Datei, es gibt also nichts neu aufzubauen."
+
+msgid "The recording itself names this rate."
+msgstr "Die Aufnahme selbst nennt diese Bildrate."
 
 msgid "The recording may still be on the memory card. Stop using the card and don't format it; FootageFix can search it."
 msgstr "Die Aufnahme kann noch auf der Speicherkarte sein. Benutzen Sie die Karte nicht weiter und formatieren Sie sie nicht; FootageFix kann sie durchsuchen."
@@ -1934,6 +2012,12 @@ msgstr "Die Einstellungen passen ({file}), aber die Kamera hat das Video auf ein
 
 msgid "the sound and the picture end at different times"
 msgstr "Ton und Bild enden zu verschiedenen Zeiten"
+
+msgid "The sound found lasts {n} s longer than the pictures found. Pictures are missing, or some of their data was taken for sound."
+msgstr "Der gefundene Ton ist {n} s länger als die gefundenen Bilder. Es fehlen Bilder, oder ein Teil ihrer Daten wurde für Ton gehalten."
+
+msgid "The sound is as long as the picture at this rate."
+msgstr "Bei dieser Bildrate ist der Ton so lang wie das Bild."
 
 msgid "the start of the file is missing"
 msgstr "der Anfang der Datei fehlt"
@@ -1985,6 +2069,9 @@ msgstr "Es gibt nichts abzuspielen."
 
 msgid "These files are on a memory card. Copy it first, and don't record on it or format it."
 msgstr "Diese Dateien liegen auf einer Speicherkarte. Kopieren Sie sie zuerst, nehmen Sie nichts darauf auf und formatieren Sie sie nicht."
+
+msgid "This camera varies its frame length, so this recording probably did too: check that the sound stays in step with the picture."
+msgstr "Diese Kamera hat wechselnde Bildlängen, diese Aufnahme also wohl auch: Prüfen Sie, ob der Ton zum Bild passt."
 
 msgid "This camera's .DAT can't be repaired yet"
 msgstr "Die .DAT-Datei dieser Kamera lässt sich noch nicht reparieren"
@@ -2078,6 +2165,12 @@ msgstr "{file} lässt sich noch nicht reparieren"
 
 msgid "This {file} is empty"
 msgstr "{file}: Die Datei ist leer"
+
+msgid "This {what} has a hole at {time}: about {time2} of video is damaged. Players stop there. FootageFix can write a copy that goes on after it."
+msgstr "Diese Datei ({what}) hat bei {time} ein Loch: Etwa {time2} Video sind beschädigt. Player bleiben dort stehen. FootageFix kann eine Kopie schreiben, die danach weitergeht."
+
+msgid "This {what} looks complete, but its pictures or sound are damaged {place} ({detail}). Players show broken pictures there, freeze or stop."
+msgstr "Diese Datei ({what}) sieht vollständig aus, aber Bild oder Ton sind {place} beschädigt ({detail}). Player zeigen dort kaputte Bilder, bleiben stehen oder brechen ab."
 
 msgid "Time that was never saved is not counted as damage."
 msgstr "Zeit, die nie gespeichert wurde, zählt nicht als Schaden."
@@ -2280,6 +2373,9 @@ msgstr "{how}: keine Schäden"
 msgid "{h} h {m} min"
 msgstr "{h} Std. {m} Min."
 
+msgid "{length} of video from {time} to {time2} was damaged and was left out; the picture holds still there."
+msgstr "{length} Video von {time} bis {time2} waren beschädigt und wurden ausgelassen; das Bild steht dort still."
+
 msgid "{maker} camera"
 msgstr "{maker}-Kamera"
 
@@ -2391,6 +2487,9 @@ msgstr "{n} Ordner ließen sich nicht öffnen (keine Berechtigung, oder das Lauf
 msgid "{n} found"
 msgstr "{n} gefunden"
 
+msgid "{n} frame(s) at {time} are damaged or build on a lost picture and were left out"
+msgstr "{n} Bild(er) bei {time} sind beschädigt oder bauen auf einem verlorenen Bild auf und wurden weggelassen"
+
 msgid "{n} had started; their partial files were deleted."
 msgstr "{n} hatten schon begonnen; die unfertigen Dateien wurden gelöscht."
 
@@ -2415,6 +2514,9 @@ msgstr "{n} Prozent"
 msgid "{n} recovered"
 msgstr "{n} gerettet"
 
+msgid "{n} s of sound at {time} are lost; silence takes their place"
+msgstr "{n} s Ton bei {time} sind verloren; dort ist Stille"
+
 msgid "{n} selected"
 msgstr "{n} ausgewählt"
 
@@ -2438,6 +2540,12 @@ msgstr "{size} in {n} Datei"
 
 msgid "{size} in {n} files"
 msgstr "{size} in {n} Dateien"
+
+msgid "{sound} for the sound, and {picture} for the picture"
+msgstr "{sound} für den Ton und {picture} für das Bild"
+
+msgid "{sound} for the sound, and {picture} for the picture, set to {width}x{height}"
+msgstr "{sound} für den Ton und {picture} für das Bild, auf {width}x{height} gesetzt"
 
 msgid "{status}, {n} file"
 msgstr "{status}, {n} Datei"

@@ -269,7 +269,7 @@ fn fix_cut_in_table(kind: &[u8; 4], entry: usize, header: usize, entries: usize)
 }
 
 #[test]
-fn a_cut_inside_the_video_chunk_offsets_keeps_the_complete_chunks() {
+fn a_cut_inside_the_video_chunk_offsets_does_not_lose_the_chunks_behind_it() {
     // stco: version/flags and count (8 bytes), then 4 bytes per chunk. Cut after 3 chunks.
     let dir = tempfile::tempdir().unwrap();
     let Some(good) = make_mp4(dir.path(), "good.mp4", false) else {
@@ -296,12 +296,13 @@ fn a_cut_inside_the_video_chunk_offsets_keeps_the_complete_chunks() {
     )
     .unwrap();
     assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
-    assert_eq!(r.winner, Some(StrategyId::Remux));
+    // The chunks whose place is lost are still in the file, and the healthy clip beside it lets the
+    // scan find them.
+    assert_eq!(r.winner, Some(StrategyId::GenericScan));
     let frames = r.recovered.as_ref().unwrap().video_frames;
-    assert_eq!(
-        frames, v.samples,
-        "exactly the samples of the complete chunks"
-    );
+    let whole = diagnose::diagnose(&good).unwrap();
+    assert_eq!(frames, whole.video_track().unwrap().samples);
+    assert!(frames > v.samples);
     let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
     assert_eq!(decoded, frames);
     assert!(errors.trim().is_empty(), "{errors}");
@@ -389,6 +390,7 @@ impl UnindexedScanner for Oracle {
             samples: self.0.clone(),
             unassigned: Vec::new(),
             notes: vec!["oracle scan".into()],
+            ..Default::default()
         })
     }
 }

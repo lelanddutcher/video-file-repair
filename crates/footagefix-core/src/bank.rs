@@ -45,6 +45,10 @@ pub struct GeneralProfile {
     pub moov: String,
     /// How many healthy clips gave exactly these bytes.
     pub sources: u32,
+    /// The camera varies its frame length (most Android phones): `fps` is the rate it aims at,
+    /// and a recording's own mean rate is usually a little lower.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub varies: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -259,17 +263,42 @@ fn layout_tables(r: &Reference) -> Vec<Option<Vec<Atom>>> {
         .collect()
 }
 
+/// The frame length of the standard rate closest to a clip's most common frame length, within 5 %.
+fn nominal_delta(timescale: u32, sample_delta: u32) -> Option<f64> {
+    let fps = timescale as f64 / sample_delta.max(1) as f64;
+    [24.0, 25.0, 30.0, 50.0, 60.0, 120.0, 240.0]
+        .into_iter()
+        .min_by(|a, b| (a / fps - 1.0).abs().total_cmp(&(b / fps - 1.0).abs()))
+        .filter(|r| (r / fps - 1.0).abs() <= 0.05)
+        .map(|r| timescale as f64 / r)
+}
+
 /// Builds a profile from one healthy camera original. `make` and `model` are labels for
 /// listings (product names, never owner data).
 pub fn harvest(path: &Path, make: &str, model: &str) -> Result<GeneralProfile, String> {
     let r = Reference::open(path).map_err(|e| e.to_string())?;
     let v = r.video_track().ok_or("no video track")?.clone();
     let (mut moov, _) = crate::profile::strip_moov(&r.moov)?;
+    // Frames of varying length: this clip's mean says nothing about the next recording. Keep the
+    // rate the camera aims at.
+    let varies = crate::pipeline::generic::reference_varies(&v);
+    let aim = nominal_delta(v.timescale, v.sample_delta).filter(|_| varies);
+    let delta = aim.unwrap_or(v.mean_delta);
     let means: Vec<(usize, f64)> = r
         .tracks
         .iter()
         .enumerate()
-        .map(|(i, t)| (i, t.mean_delta))
+        .map(|(i, t)| {
+            let video = t.kind == TrackKind::Video;
+            (
+                i,
+                if video {
+                    aim.unwrap_or(t.mean_delta)
+                } else {
+                    t.mean_delta
+                },
+            )
+        })
         .collect();
     let layouts = layout_tables(&r);
     finish_strip(&mut moov, &means, &layouts)?;
@@ -288,7 +317,7 @@ pub fn harvest(path: &Path, make: &str, model: &str) -> Result<GeneralProfile, S
         })
         .collect::<Vec<_>>()
         .join(" + ");
-    let fps = v.timescale as f64 / v.mean_delta.max(1e-9);
+    let fps = v.timescale as f64 / delta.max(1e-9);
     let (w, h) = v
         .video
         .as_ref()
@@ -333,6 +362,7 @@ pub fn harvest(path: &Path, make: &str, model: &str) -> Result<GeneralProfile, S
         ftyp: to_hex(&r.ftyp),
         moov: to_hex(&moov.to_bytes()),
         sources: 1,
+        varies: varies && aim.is_some(),
     })
 }
 
@@ -377,6 +407,18 @@ mod tests {
             let p: GeneralProfile = serde_json::from_value(p.clone()).unwrap();
             assert!(!p.plain().is_empty());
         }
+    }
+
+    #[test]
+    fn a_varying_phone_keeps_the_rate_it_aims_at() {
+        assert_eq!(nominal_delta(90_000, 2998), Some(3000.0));
+        assert_eq!(nominal_delta(90_000, 3003), Some(3000.0));
+        assert_eq!(nominal_delta(90_000, 1502), Some(1500.0));
+        assert_eq!(
+            nominal_delta(90_000, 2400),
+            None,
+            "37.5 is no standard rate"
+        );
     }
 
     #[test]

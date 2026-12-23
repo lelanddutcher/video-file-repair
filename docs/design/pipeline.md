@@ -40,6 +40,9 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
 | `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
+| `pipeline/holes.rs` | Damage inside a scanned recording: which frames can still be shown and how much time is missing (§4.3). |
+| `pipeline/picture.rs` | Finds H.264/HEVC picture settings that decode the frames (§4.1). |
+| `pipeline/rate.rs` | Works out the frame rate from the sound, the recording and healthy clips (`generic-scan.md` §4.6). |
 | `pipeline/rewrap.rs` | The `Rewrap` strategy, and the extension of the new file (MP4 or MOV). |
 | `container/` | Containers other than MP4 and MOV: reading what is left of a damaged one and writing its streams into a new file. `ts.rs` reads AVCHD and transport streams ([format notes](../format/transport-streams.md)), `mxf.rs` MXF ([format notes](../format/mxf.md)), `mkv.rs` and `avi.rs` MKV, WebM and AVI ([format notes](../format/matroska-avi.md)). |
 | `pipeline/score.rs` | `measure()` (reads a candidate with our own parser) and `score()` (pure). |
@@ -240,12 +243,13 @@ Order (least invasive first):
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
 | 5 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
 | 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
-| 7 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.3): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
+| 7 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.4): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
-Damage inside one picture leaves the packets in order, and the diagnosis decodes only the start and
-the end. So before `fix` calls such a file healthy, it decodes all of it (up to 2 GB, or with
-`--full-decode`). Errors after the first second turn the verdict into `DamagedData`, and `rewrap`
-runs. `diagnose` alone does not do this.
+Damage inside one picture leaves the packets or the index in order, and the diagnosis decodes only
+the start and the end. So before `fix` calls any file healthy, it plays all of it (up to 2 GB, or
+with `--full-decode`; samples otherwise). Errors turn the verdict into `DamagedData`, and `rewrap`
+runs for its containers; there, errors in the first second do not count. `diagnose` alone does not
+do this.
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
@@ -271,12 +275,15 @@ settings itself, in this order:
    clips, one per distinct set of sample entries. Never the input, hidden files, or a
    FootageFix output (`_repaired` in the name, or inside a work folder).
 4. **The stream's own settings.** In-band VPS/SPS/PPS (renders, some drones) become an
-   `hev1`/`avc3` entry; the SPS's VUI gives the frame rate (29.97 fps when it is missing) and
+   `hev1`/`avc3` entry; the SPS's VUI gives the frame rate and
    its cropping the picture size. A ProRes frame header gives the size, chroma format and
    frame rate. Audio is guessed from a short list (AAC 48/44.1 kHz mono/stereo, 16-bit and
-   24-bit PCM); after the scan the AAC rate that makes the sound as long as the picture wins.
-5. **The built-in profile bank** (`profiles/general.json`, 133 modes of iPhone, iPad, Mac,
-   GoPro, DJI, Sony, Insta360, Panasonic, Canon, Nikon, Fujifilm and Blackmagic). A profile is
+   24-bit PCM). Two rates can be missing then, the frame rate and the AAC sample rate; how they
+   are settled is in `generic-scan.md` §4.6.
+5. **The built-in profile bank** (`profiles/general.json`, 238 modes of iPhone, iPad, Mac,
+   GoPro, DJI, Sony, Insta360, Panasonic, Canon, Nikon, Fujifilm, Blackmagic and Android phones
+   from Samsung, Google, Xiaomi and Motorola). The Android modes come from openly licensed
+   (CC BY, CC0) originals in research archives. A profile is
    a healthy original's `ftyp` and its `moov` stripped to one template per track: the sample
    entry, timescale, mean frame duration, and the first 120 video samples' table (offsets,
    sizes, chunks, keyframes: the camera's layout, no media). `udta`, `meta`, `uuid`, Apple
@@ -284,15 +291,40 @@ settings itself, in this order:
    harvest-general <list.json> -o general.json`; `FOOTAGEFIX_PROFILE_BANK` names another bank
    file.
 
+   Android phones do not keep a steady frame length. Their profiles say so (`varies`): the
+   nominal rate (30, 60) is written, and the lengths the camera really used are gone with the
+   index. The sound's length then sets the video's total time (`generic-scan.md` §4.6).
+
 Candidates of steps 3–5 are ranked together. Each is scanned over the first 2 MiB (when there
 are more than 12) and the best are scanned over 8 MiB (at least four frames' worth for large
-ProRes frames). The rank is the video bytes the candidate's settings place in a track, then
-all bytes placed: a wrong PCM template can claim video bytes as sound, but only the right
-video settings find frames. Settings that differ only in picture size read the same, so every
-candidate within 1 % of the best is kept (up to 48). These are decoded one by one, most likely
-first (clip, then in-band, then profile; then the profile whose mean frame size is closest),
-from a small file of their first six frames (`ffmpeg::quick_errors`, 2 s, 10 s limit). The
-first that decodes without an error wins; without ffmpeg, the most likely one.
+ProRes frames). Every candidate that places as many video bytes as the best (within 1 %) stays,
+up to 48. Those that also place the sound come first (sound is compared on its own: it is
+often under 1 % of the bytes), then clip before in-band before profile, then the profile
+whose mean frame size is closest.
+
+**Picture settings are checked on their own** (`pipeline/picture.rs`). A profile bundles
+picture settings, sound settings and a layout, and a recording can need the picture of one and
+the sound of another, or a size no profile has. ffmpeg decodes the first keyframe and up to 39
+frames after it as a raw stream (from memory, no temporary file):
+
+1. every distinct set of candidate settings at its own size, in the order above;
+2. then every distinct encoder (settings that differ only in size are one) with the size in the
+   SPS replaced. For H.264 a wrong width always gives errors, and decoding into a picture that
+   is too tall gives the number of missing blocks, so the height follows. For HEVC, known sizes
+   are tried: widths from the most to the least common, and the tallest picture of a width first.
+
+An HEVC decoder says nothing when a frame ends before the picture does, so a wrong size can
+decode without an error. The keyframe must therefore fill the picture down to its last row: where
+no block was written, both colour planes are still zero, which no camera writes. This needs the
+`rawvideo` encoder in ffmpeg; without it, HEVC sizes are not replaced.
+
+The first set without an error wins; when the run itself is damaged, the one with the fewest.
+Six frames decide first and the longer run confirms: a wrong HEVC size passes six frames now and
+then. If the winner is not the first candidate, the first candidate keeps its sound, layout and
+timing and takes the winner's sample entry. The report names both sources and warns that a decoder
+cannot notice slightly wrong colours (a chroma offset or colour description of another model).
+Without ffmpeg, the first candidate is used as it is. ProRes and AV1 carry their own picture
+settings: there the candidate with the fewest errors in a small rebuilt file wins.
 
 The winner's source is the candidate's `settings` and the report's `settings_source`
 (`kind`: `own_index`, `user_clip`, `auto_clip`, `in_file_header`, `in_band`,
@@ -325,7 +357,38 @@ payload, or a silent AAC-LC frame for one or two channels; a loss in the report)
 Frames before the first keyframe need a picture that is gone (a damaged start): they are left
 out (`generic::drop_before_first_keyframe`) instead of decoding with errors.
 
-### 4.3 Other containers (`container/`)
+### 4.3 Damage inside a recording
+
+A zeroed or overwritten block takes some frames away. The frames after it are intact, but many are
+drawn from a picture that is gone. `pipeline/holes.rs` runs after the scan and:
+
+1. **leaves out damaged frames**: a run of zeros inside a NAL unit or a ProRes picture (the check
+   that also reads indexed files, `diagnose/datacheck.rs`);
+2. **leaves out frames that need a lost picture, and no others.** An HEVC frame lists the pictures
+   it needs (the short-term reference picture set of its first slice). H.264 reference frames are
+   numbered (`frame_num`), so a missing one shows as a jump; then everything up to the next IDR
+   picture, or the next I picture with a recovery point, is left out. ProRes frames stand alone.
+   Without a trace of damage (zeros in a frame, or unclaimed bytes between two frames) nothing is
+   left out. When the references do not add up away from any damage (2 % of the frames or more),
+   the settings do not describe them well enough; then only the simple rule holds: after 64 KiB of
+   zeros or more, go on at the next keyframe;
+3. **works out the lost time.** The unclaimed bytes at the file's own rate give a rough number of
+   frames. Where every undamaged group of pictures has the same length, the frames between the
+   two keyframes around the hole must fill whole groups, which makes the number exact.
+
+The last good picture then stands still over that time, so everything after the hole keeps its place.
+Pictures are not shown in decode order: the places the lost ones leave empty are found with the
+pictures' own count (`generic::held_places`).
+
+**The sound** loses another length than the picture. `audiofit::missing_sound` measures how far the
+sound runs ahead of the picture on both sides of the hole (up to 16 chunks each). Less lead after it
+means sound is gone: silence takes its place at the point where the data stops. More lead means the
+hold is too short: it is made longer. Sound found inside the hole is kept.
+
+The report has one loss per hole with `held` set and its span. Tests: `tests/damage_inside.rs`
+(every picture is compared with the whole clip by checksum and time).
+
+### 4.4 Other containers (`container/`)
 
 An MP4 without its index has to be searched for frames. The containers here were made to be
 written while the recording goes on: every packet says which stream it belongs to and, mostly,
@@ -609,7 +672,8 @@ that holds it exactly (30000 and 1001 for 29.97); the writer writes that timesca
 `mdhd`. Other rates keep the reference's timing.
 
 That rate is a guess when nothing in the file says how long each frame lasted
-(`FrameTiming::Constant`). A person who knows the rate can give it (`FixOptions::frame_rate`);
+(`FrameTiming::Constant`). `pipeline/rate.rs` makes the best of it (`generic-scan.md` §4.6) and
+lists every rate that something speaks for in `FixReport::likely_rates`. A person who knows the rate can give it (`FixOptions::frame_rate`);
 the rebuild then uses it and reports `FrameTiming::Chosen`. When the recording's own fragment
 headers survived, they win over the given rate.
 

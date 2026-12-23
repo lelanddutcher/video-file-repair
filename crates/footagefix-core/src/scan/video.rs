@@ -399,6 +399,11 @@ impl VideoScanner {
         limit
     }
 
+    /// Whether a frame of `len` bytes is like the ones seen so far: none was half as large.
+    pub fn usual(&self, len: u64) -> bool {
+        self.seen < 8 || len <= (self.largest * 2).max(64 << 10)
+    }
+
     /// True once parameter sets are known (from the template or the stream).
     pub fn has_params(&self) -> bool {
         self.params.known(self.kind)

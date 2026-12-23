@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::{Error, Result};
 
 use super::aac::{self, AacConfig, FrameStart};
+use super::aac_frame;
 use super::audio::{self, Ac3Config, OpusConfig};
 use super::entry::{MebxKeys, ScanKind};
 use super::framed::VideoWalker;
@@ -285,8 +286,11 @@ impl<'a, 'p> Engine<'a, 'p> {
         for (t, k) in self.kinds.iter().enumerate() {
             let ok = match k {
                 // The last frame seen may be far back; only the element type must agree.
-                ScanKind::Aac(cfg) => aac::check_start(&head, cfg)
-                    .is_some_and(|i| self.aac_prev[t].is_none_or(|p| p.element == i.element)),
+                ScanKind::Aac(cfg) => {
+                    aac::check_start(&head, cfg)
+                        .is_some_and(|i| self.aac_prev[t].is_none_or(|p| p.element == i.element))
+                        && aac_frame::frame_len(&head, cfg) != Err(aac_frame::Stop::Invalid)
+                }
                 ScanKind::Pcm { frame_bytes } => {
                     head.len() == 4096 && meta::pcm_like(&head, *frame_bytes)
                 }
@@ -829,6 +833,9 @@ impl<'a, 'p> Engine<'a, 'p> {
     // ----- AAC ---------------------------------------------------------------------------
 
     fn propose_aac(&mut self, t: usize, s: u64, cfg: &AacConfig) -> io::Result<Vec<Proposal>> {
+        if aac_frame::supported(cfg) {
+            return self.propose_aac_exact(t, s, cfg);
+        }
         // Frames found so far: (start, end, start info, where the end search resumes when
         // this frame's end has to be re-chosen).
         let mut frames: Vec<(u64, u64, FrameStart)> = Vec::new();
@@ -932,6 +939,60 @@ impl<'a, 'p> Engine<'a, 'p> {
             // A chain of frames that confirm each other is evidence on its own even when what
             // follows it cannot be recognized.
             verified: matches!(ending, Ending::Video | Ending::Limit) || frames.len() >= 2,
+            aac_last: last,
+            tmcd_last: None,
+            then_video: None,
+        }])
+    }
+
+    /// A chunk of AAC LC frames, each read to its last bit ([`aac_frame`]): no frame end is
+    /// searched or guessed. A frame that cannot be read to its end (damaged, or cut by the end
+    /// of the data) ends the chunk before it.
+    fn propose_aac_exact(
+        &mut self,
+        t: usize,
+        s: u64,
+        cfg: &AacConfig,
+    ) -> io::Result<Vec<Proposal>> {
+        let max = cfg.max_frame_bytes() as u64;
+        let mut samples: Vec<(u64, u32)> = Vec::new();
+        let mut last: Option<FrameStart> = None;
+        let mut confirmed = false;
+        let mut p = s;
+        while p < self.limit && !self.cancelled() {
+            let n = max.min(self.limit - p) as usize;
+            let buf = self.w.get(p, n)?;
+            let Some(info) = aac::check_start(buf, cfg)
+                .filter(|i| last.is_none_or(|pr| aac::continuity(&pr, i) > -10))
+            else {
+                break;
+            };
+            let Ok(len) = aac_frame::frame_len(buf, cfg) else {
+                break;
+            };
+            samples.push((p, len as u32));
+            last = Some(info);
+            p += len as u64;
+            // Another track or a box: the chunk ends, whatever the bytes also look like.
+            confirmed = p == self.limit || self.video_ok_inside(p)? || self.video_cut(p)?;
+            if confirmed {
+                break;
+            }
+            let head = self.w.get(p, 96)?.to_vec();
+            if self.other_start(t, &head) || zero_padding(&head) {
+                break;
+            }
+        }
+        if samples.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Proposal {
+            track: t,
+            start: s,
+            end: p,
+            // Two frames in a row, each complete, are evidence on their own.
+            verified: confirmed || samples.len() >= 2,
+            samples,
             aac_last: last,
             tmcd_last: None,
             then_video: None,
@@ -1456,7 +1517,23 @@ impl<'a, 'p> Engine<'a, 'p> {
                     .count()
                     == 1;
                 let p = mk(start, end, verified, then);
-                if verified && single {
+                // A chunk of a length the reference knows, with a frame right after it, is no
+                // accident. The start found by looking at every byte can be one.
+                let mut known = None;
+                if ending == Ending::Video && single {
+                    for (i, q) in out.iter().enumerate() {
+                        if self.video_ok(q.end, true)? {
+                            known = Some(i);
+                            break;
+                        }
+                    }
+                }
+                if let Some(i) = known {
+                    let mut q = out.remove(i);
+                    q.verified = true;
+                    out.insert(0, q);
+                    out.push(p);
+                } else if verified && single {
                     out.insert(0, p);
                 } else {
                     out.push(p);
@@ -1676,11 +1753,15 @@ impl<'a, 'p> Engine<'a, 'p> {
         // nothing better follows in the window (a chance match inside the audio
         // must not end the chunk early).
         let mut weak: Option<u64> = None;
+        // Sixteen-bit sound holds the start of a frame by chance now and then, with a length far
+        // beyond any frame of this recording: that one is taken last of all.
+        let mut huge: Option<u64> = None;
         while e <= to {
             if e == self.limit {
+                let start = weak.or(huge);
                 return Ok(Some((
-                    weak.unwrap_or(e),
-                    weak.map_or(Ending::Limit, |_| Ending::Video),
+                    start.unwrap_or(e),
+                    start.map_or(Ending::Limit, |_| Ending::Video),
                 )));
             }
             let head = self.w.get(e, 16)?.to_vec();
@@ -1688,10 +1769,13 @@ impl<'a, 'p> Engine<'a, 'p> {
             if let Some((_, v)) = &self.video {
                 if v.prefilter(&head) {
                     if let Some(p) = v.probe_here(&mut self.w, e, self.limit)? {
-                        if p.score >= 4 {
+                        if !v.usual(p.vcl_end - e) {
+                            if huge.is_none() && p.score >= 4 {
+                                huge = Some(e);
+                            }
+                        } else if p.score >= 4 {
                             return Ok(Some((e, Ending::Video)));
-                        }
-                        if weak.is_none() && self.video_ok(e, true)? {
+                        } else if weak.is_none() && self.video_ok(e, true)? {
                             weak = Some(e);
                         }
                     }
@@ -1708,10 +1792,7 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             e += 1;
         }
-        if let Some(w) = weak {
-            return Ok(Some((w, Ending::Video)));
-        }
-        Ok(None)
+        Ok(weak.or(huge).map(|e| (e, Ending::Video)))
     }
 
     // ----- AC-3, Opus, APAC --------------------------------------------------------------
@@ -2344,6 +2425,58 @@ impl<'a, 'p> Engine<'a, 'p> {
         Ok(props.first().is_some_and(|p| p.samples.len() >= 3))
     }
 
+    /// Frames of two sound tracks with the same settings look the same, and the walk gives them
+    /// all to one track. How the reference's writer takes turns tells them apart.
+    fn share_among_twins(&mut self) {
+        let Some(layout) = self.layout else { return };
+        let settings = |t: usize| match &self.kinds[t] {
+            ScanKind::Aac(c) if layout.tracks.get(t).is_some_and(|l| l.runs > 0) => Some((
+                c.object_type,
+                c.sf_index,
+                c.channel_config,
+                c.frame_length,
+                c.sbr,
+            )),
+            _ => None,
+        };
+        let mut plans = Vec::new();
+        for t in 0..self.kinds.len() {
+            let Some(of_t) = settings(t) else { continue };
+            if (0..t).any(|u| settings(u) == Some(of_t)) {
+                continue;
+            }
+            let twins: Vec<usize> = (t..self.kinds.len())
+                .filter(|&u| settings(u) == Some(of_t))
+                .collect();
+            plans.extend(layout.turns(&twins));
+        }
+        for turns in plans {
+            let mut i = 0;
+            let mut next = 0;
+            while i < self.out.samples.len() {
+                // A stretch of these tracks without a byte between two frames.
+                let mut n = 0;
+                while let Some(s) = self.out.samples.get(i + n) {
+                    let joined = n == 0 || {
+                        let p = &self.out.samples[i + n - 1];
+                        p.offset + p.size as u64 == s.offset
+                    };
+                    if !turns.order.contains(&s.track) || !joined {
+                        break;
+                    }
+                    n += 1;
+                }
+                for k in 0..n {
+                    self.out.samples[i + k].track = turns.track(k, n, next);
+                }
+                if n > 0 {
+                    next = turns.after(n, next);
+                }
+                i += n.max(1);
+            }
+        }
+    }
+
     fn finish(mut self) -> Result<ScanOutput> {
         if std::env::var_os("FOOTAGEFIX_SCAN_DEBUG").is_some() {
             eprintln!(
@@ -2354,6 +2487,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                 self.started.elapsed().as_secs_f64()
             );
         }
+        self.share_among_twins();
         // Display order for video: rank of each frame's (sequence, POC).
         if let Some((vi, v)) = &self.video {
             let idx: Vec<usize> = self

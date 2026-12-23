@@ -57,6 +57,19 @@ impl Strategy for Remux {
         if m.moov != MoovState::Present || d.moov.is_none() {
             return not_applicable("the file has no readable index to rewrite");
         }
+        if let Some(c) = m
+            .data_check
+            .as_ref()
+            .filter(|c| m.fragmented && c.is_damaged())
+        {
+            return applicable(format!(
+                "the fragments point to {} damaged sample(s); they can be left out",
+                c.damaged_samples
+            ));
+        }
+        if m.fragmented && !m.lost_fragments.is_empty() {
+            return applicable("a fragment in the middle is gone; the ones after it are kept");
+        }
         if m.fragmented {
             if !m.last_fragment_complete {
                 return applicable(
@@ -98,9 +111,25 @@ impl Strategy for Remux {
             .moov
             .as_ref()
             .ok_or(Error::Unsupported("no index".into()))?;
-        if d.mp4.as_ref().is_some_and(|m| m.fragmented) {
-            return trim_fragments(d, ctx, &src, moov, out, events);
-        }
+        let fragmented = d.mp4.as_ref().is_some_and(|m| m.fragmented);
+        let hurt = |m: &crate::diagnose::Mp4Facts| {
+            m.data_check.as_ref().is_some_and(|c| c.is_damaged()) || !m.lost_fragments.is_empty()
+        };
+        // One index for the whole file can leave out the damaged samples.
+        let whole;
+        let moov = if fragmented {
+            if !d.mp4.as_ref().is_some_and(hurt) {
+                return trim_fragments(d, ctx, &src, moov, out, events);
+            }
+            let boxes = crate::mp4::flatten::all_boxes(&src)
+                .map_err(|e| Error::io(format!("cannot read {}", d.path.display()), e))?;
+            whole = crate::mp4::flatten::flatten(&src, moov, &boxes).map_err(|e| {
+                Error::Unsupported(format!("the fragments cannot be put in one index: {e}"))
+            })?;
+            &whole.moov
+        } else {
+            moov
+        };
         events(&PipelineEvent::Phase {
             strategy: self.id(),
             message: "rewriting the index".into(),
@@ -185,6 +214,29 @@ impl Strategy for Remux {
                 .with_span(g.start_seconds, g.end_seconds),
             );
         }
+        let lost = d.mp4.as_ref().map_or(&[][..], |m| &m.lost_fragments);
+        for &[from, to] in lost {
+            // Frames before it that were left out as damaged end at the same place.
+            let known = losses
+                .iter()
+                .filter_map(|l| l.span)
+                .any(|s| s[0] <= from && s[1] >= to - 1e-3);
+            if !known {
+                losses.push(
+                    Loss::held(
+                        to - from,
+                        format!(
+                            "{} of video from {} to {} was damaged and was left out; the picture \
+                             holds still there.",
+                            clock(to - from),
+                            clock(from),
+                            clock(to)
+                        ),
+                    )
+                    .with_span(from, to),
+                );
+            }
+        }
         let audio_left_out: usize = plan
             .kept
             .iter()
@@ -201,6 +253,45 @@ impl Strategy for Remux {
                 ),
             )
             .kind(LossKind::Damaged));
+        }
+        // An index that ends early says nothing about the tables that were behind the cut.
+        let mut short = false;
+        let mut media = (None, None);
+        if let Some(m) = d.mp4.as_ref().filter(|m| m.moov == MoovState::Truncated) {
+            let held = m.mdat.as_ref().map_or(0, |x| x.payload_in_file);
+            let listed: u64 = crate::mp4::remux::read_tracks(moov, src.size())
+                .iter()
+                .flatten()
+                .flat_map(|t| &t.sizes)
+                .map(|&s| s as u64)
+                .sum();
+            let missing = held.saturating_sub(listed);
+            if missing > (held / 1000).max(4096) {
+                short = true;
+                media = (Some(held), Some(listed.min(held)));
+                losses.push(Loss::new(
+                    None,
+                    format!(
+                        "The index is cut off. About {:.1} MB of the recording is still in the \
+                         file, but the part of the index that lists it is gone.",
+                        missing as f64 / 1e6
+                    ),
+                ));
+            }
+        }
+        if plan.misplaced > 0 {
+            short = true;
+            losses.push(
+                Loss::new(
+                    None,
+                    format!(
+                        "The index is damaged: it places {} pieces of picture or sound outside \
+                         the file. They were left out.",
+                        plan.misplaced
+                    ),
+                )
+                .kind(LossKind::Damaged),
+            );
         }
         let mut notes = Vec::new();
         if plan.unwrapped {
@@ -224,8 +315,12 @@ impl Strategy for Remux {
             strategy: self.id(),
             path: out.to_path_buf(),
             expected: Expectation {
-                frames: Some(plan.video_frames_kept as u64),
-                seconds: Some(plan.video_seconds_kept),
+                // The frames an incomplete index lists are not what the file holds.
+                frames: media.0.is_none().then_some(plan.video_frames_kept as u64),
+                seconds: media.0.is_none().then_some(plan.video_seconds_kept),
+                media_bytes: media.0,
+                covered_bytes: media.1,
+                short,
                 basis: if plan.dropped_gaps.is_empty() {
                     "frames of the file's index that are inside the file".into()
                 } else {
@@ -243,6 +338,7 @@ impl Strategy for Remux {
                 description: "the file's own index".into(),
             })),
             timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
+            likely_rates: Vec::new(),
         }))
     }
 }
@@ -378,6 +474,7 @@ fn trim_fragments(
             description: "the file's own index".into(),
         })),
         timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
+        likely_rates: Vec::new(),
     }))
 }
 
@@ -508,6 +605,7 @@ fn run_canon(
         notes,
         settings: None,
         timing: None,
+        likely_rates: Vec::new(),
     }))
 }
 

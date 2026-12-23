@@ -282,7 +282,7 @@ def compare(original, path):
     }
 
 
-RANK = {"crashed": 0, "too slow": 0, "failed": 1, "healthy": 2, "partly": 3, "mostly": 4,
+RANK = {"crashed": 0, "too slow": 0, "failed": 1, "unproven": 2, "healthy": 2, "partly": 3, "mostly": 4,
         "ends_early": 5, "full": 6}
 
 
@@ -311,9 +311,11 @@ def repair(fixer, broken, out, source):
         a = json.loads(r.stdout.decode().strip().splitlines()[-1])
     except (ValueError, IndexError):
         return {"level": "crashed", "seconds": round(time.time() - t0, 1)}, None
-    a["level"] = {"healthy": "healthy", "failed": "failed"}.get(a["result"]) or a.get("level") or "partly"
+    if a["result"] == "failed":
+        a["level"] = "failed"
+    a["level"] = a.get("level") or ("healthy" if a["result"] == "healthy" else "partly")
     a["seconds"] = round(time.time() - t0, 1)
-    if a["level"] == "healthy":
+    if a["result"] == "healthy":
         return a, broken
     return a, out if os.path.exists(out) else None
 

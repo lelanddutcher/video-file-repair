@@ -14,6 +14,9 @@
 pub mod aacframes;
 pub mod audiofit;
 pub mod generic;
+mod holes;
+pub mod picture;
+pub mod rate;
 pub mod report;
 pub mod rewrap;
 pub mod score;
@@ -142,6 +145,8 @@ pub struct Expectation {
     /// Sound against picture length before the sound was fitted to the picture. After
     /// fitting they agree by construction, so only these show a wrong frame rate.
     pub raw_lengths: Option<crate::repair::RawLengths>,
+    /// The strategy knows that the file holds more than it recovered: another one may get it.
+    pub short: bool,
 }
 
 impl Expectation {
@@ -172,6 +177,8 @@ pub struct Candidate {
     /// Where each frame's length came from; `None` when the strategy does not say (Canon
     /// recordings, whose frames all last the same).
     pub timing: Option<Box<generic::FrameTiming>>,
+    /// Frame rates that something speaks for, when the timing is an estimate.
+    pub likely_rates: Vec<rate::LikelyRate>,
 }
 
 /// One input a strategy found inside another (a recording on a card image).
@@ -331,34 +338,6 @@ pub fn default_strategies() -> Vec<Box<dyn Strategy>> {
         Box::new(strategies::Salvage),
         Box::new(rewrap::Rewrap),
     ]
-}
-
-/// The places where the picture does not decode, in a file of [`crate::container`] that looks
-/// healthy. Damage inside one picture leaves no sign in the packets, and the diagnosis decodes
-/// only the start and the end. Errors in the first second do not count: a camera may start a
-/// recording with pictures that build on ones it never wrote.
-fn damage_inside(d: &Diagnosis, opts: &FixOptions, cancel: &AtomicBool) -> usize {
-    let checkable = d.is_healthy()
-        && d.contents.as_ref().is_some_and(|f| f.repairable)
-        && match opts.score.decode {
-            DecodeMode::Off => false,
-            DecodeMode::Full => true,
-            DecodeMode::Auto => d.file_size <= crate::ffmpeg::FULL_DECODE_LIMIT,
-        };
-    let quick = |c: crate::ffmpeg::DecodeCheck| c.damage > 0;
-    if !checkable
-        || !crate::ffmpeg::decode_check_until(&d.path, 0.0, true, Some(cancel)).is_some_and(quick)
-    {
-        return 0;
-    }
-    let mut times: Vec<f64> = crate::container::check::errors(&d.path, "0:v:0", cancel)
-        .into_iter()
-        .flatten()
-        .filter(|&t| t > 1.0)
-        .collect();
-    times.sort_by(f64::total_cmp);
-    times.dedup_by(|b, a| *b - *a < 0.5);
-    times.len()
 }
 
 /// Which strategies apply to a diagnosed file.
@@ -523,12 +502,18 @@ pub fn fix_with(
         decode: opts.score.decode != DecodeMode::Off,
         frame_rate: opts.frame_rate,
     };
-    let places = damage_inside(&d, opts, &ctx.cancel);
-    if ctx.cancel.load(Ordering::Relaxed) {
-        return Err(Error::Cancelled);
-    }
-    if places > 0 {
-        d.damaged_inside(places);
+    // The index and the first and last seconds say nothing about the pictures between them. Nobody
+    // may hear "healthy" about a file with a hole in the middle.
+    if d.is_healthy() && ctx.decode && d.container != crate::diagnose::Container::CardImage {
+        events(&PipelineEvent::Note {
+            strategy: None,
+            message: "playing the file to look for damage".into(),
+        });
+        let full = opts.score.decode == DecodeMode::Full;
+        diagnose::play_through(&mut d, full, &ctx.cancel);
+        if ctx.cancelled() {
+            return Err(Error::Cancelled);
+        }
     }
     d.strategies = plan(&d, &ctx, strategies);
     events(&PipelineEvent::Diagnosed {

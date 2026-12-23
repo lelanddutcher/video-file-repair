@@ -83,9 +83,109 @@ impl LayoutModel {
         v
     }
 
+    /// How the writer takes turns between `tracks`, when it does so in the same way nearly every time.
+    pub fn turns(&self, tracks: &[usize]) -> Option<Turns> {
+        /// Share of the turns that follow the order. ffmpeg now and then swaps a pair at the start.
+        const STEADY: f64 = 0.9;
+        if tracks.len() < 2 {
+            return None;
+        }
+        let count = |from: &dyn Fn(usize) -> bool, to: usize| -> u32 {
+            (self.transitions.iter())
+                .filter(|t| t.to == to && from(t.from))
+                .map(|t| t.count)
+                .sum()
+        };
+        // The track that comes first after another kind of data, then the one that follows it.
+        let outside = |f: usize| !tracks.contains(&f);
+        let first = *tracks.iter().max_by_key(|&&t| count(&outside, t))?;
+        let entries: u32 = tracks.iter().map(|&t| count(&outside, t)).sum();
+        let mut order = vec![first];
+        while order.len() < tracks.len() {
+            let last = *order.last()?;
+            let next = (tracks.iter())
+                .filter(|t| !order.contains(t))
+                .max_by_key(|&&t| count(&|f| f == last, t))?;
+            order.push(*next);
+        }
+        // Most steps inside a stretch must go to the next one in that order.
+        let (mut in_order, mut steps, mut wraps) = (0, 0, 0);
+        for (i, &from) in order.iter().enumerate() {
+            for &to in &order {
+                let n = count(&|f| f == from, to);
+                steps += n;
+                if order[(i + 1) % order.len()] == to {
+                    in_order += n;
+                    if i + 1 == order.len() {
+                        wraps += n;
+                    }
+                }
+            }
+        }
+        if steps == 0 || (in_order as f64) < steps as f64 * STEADY {
+            return None;
+        }
+        // Frames per turn, when it never changes.
+        let mut sizes = tracks
+            .iter()
+            .flat_map(|&t| self.tracks[t].run_samples.iter().map(|r| r.0));
+        let one = sizes.next()?;
+        let each = sizes.all(|s| s == one).then_some(one as usize);
+        if each.is_none() && wraps as f64 > steps as f64 * (1.0 - STEADY) {
+            return None;
+        }
+        Some(Turns {
+            order,
+            each,
+            starts_first: count(&outside, first) as f64 >= entries as f64 * STEADY,
+        })
+    }
+
     /// True when the model has nothing in it (a synthesized reference).
     pub fn is_empty(&self) -> bool {
         self.tracks.iter().all(|t| t.runs == 0)
+    }
+}
+
+/// How a writer takes turns between tracks whose samples look the same.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turns {
+    pub order: Vec<usize>,
+    /// Samples per turn, when always the same; otherwise each stretch holds one turn of each
+    /// track, equally long.
+    pub each: Option<usize>,
+    /// Every stretch starts with the first track of `order`.
+    pub starts_first: bool,
+}
+
+impl Turns {
+    /// The track of sample `k` in a stretch of `n`. `next` is what [`Turns::after`] gave for the
+    /// stretch before it.
+    pub fn track(&self, k: usize, n: usize, next: usize) -> usize {
+        let tracks = self.order.len();
+        let turn = match self.each {
+            Some(each) if self.starts_first => k / each,
+            Some(each) => (k + next) / each,
+            // The first turns are the longer ones when the stretch does not divide.
+            None => {
+                let (short, longer) = (n / tracks, n % tracks);
+                let head = longer * (short + 1);
+                if k < head {
+                    k / (short + 1)
+                } else {
+                    longer + (k - head) / short.max(1)
+                }
+            }
+        };
+        self.order[turn % tracks]
+    }
+
+    /// Where in the round the next stretch starts, in samples.
+    pub fn after(&self, n: usize, next: usize) -> usize {
+        match self.each {
+            Some(each) if !self.starts_first => (next + n) % (each * self.order.len()).max(1),
+            _ => 0,
+        }
     }
 }
 

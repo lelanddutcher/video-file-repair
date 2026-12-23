@@ -1,3 +1,4 @@
+7 + picture of 7 (7x7)
 7 already exists. Choose another output name, or pass --force to replace it.
 7 cannot be the reference clip: it is 7
 7 holds no complete video frame: 7
@@ -51,6 +52,7 @@ Won't open in 7 (7)
 7 lost from 7 to 7: 7. The picture holds and the sound is silent there.
 7 lost in 7 place(s): 7. The picture holds and the sound is silent there.
 7 of video from 7 to 7 (7 frames) was damaged and was left out; the picture holds still there while the sound plays on.
+7 stretch(es) of data looked like one frame far larger than all others and were left out
 7 was left out (it could not be shortened correctly)
 7 was left out: none of its samples are in the file
 The last 7 (7 frames) listed in the file's index are not in the file: the file was cut short.
@@ -258,3 +260,4 @@ unknown error
 unknown file
 unreadable data
 video frames start at byte 7
+the fragments cannot be put in one index: 7

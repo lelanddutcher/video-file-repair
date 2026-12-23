@@ -2868,7 +2868,11 @@ fn apply_outcome(f: &mut FileRec, o: &FixOutcome, detail: &mut FileDetail) {
         }
         "healthy" => {
             f.row.status = Status::Healthy;
-            f.row.line = "Nothing to repair: the file is healthy".into();
+            f.row.line = match &o.quality {
+                // The check leaves something open.
+                Some(q) => format!("Nothing to repair: {}", q.label),
+                None => "Nothing to repair: the file is healthy".into(),
+            };
             f.output = None;
         }
         _ => {
@@ -3124,7 +3128,7 @@ fn protocol_kind(k: LossKind) -> job_protocol::LossKind {
         LossKind::Cutoff => job_protocol::LossKind::Cutoff,
         LossKind::Damaged => job_protocol::LossKind::Damaged,
         LossKind::Track => job_protocol::LossKind::Track,
-        LossKind::Other => job_protocol::LossKind::Other,
+        LossKind::Timing | LossKind::Other => job_protocol::LossKind::Other,
     }
 }
 

@@ -40,7 +40,7 @@ every picture and every quarter second of sound in the original.
 | `sound` | Seconds of sound that are exactly the original's |
 | `sync` | The largest distance between sound and picture, in milliseconds |
 | `drift` | How far the speed of the picture is off at the worst point, in milliseconds |
-| `level` | The label the app shows: `full` (Fully recovered), `ends_early`, `mostly`, `partly`; or `healthy` (nothing to repair), `failed`, `crashed`, `too slow` |
+| `level` | The label the app shows: `full` (Fully recovered), `ends_early`, `mostly`, `partly`; or `healthy` (nothing to repair), `unproven` (no damage found, and the app says that some kinds do not show), `failed`, `crashed`, `too slow` |
 | `honest` | False when the label promises more than the file holds |
 
 A case is **worse** when any of these is worse, when the label drops, or when it stops being honest. A

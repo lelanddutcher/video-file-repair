@@ -22,6 +22,9 @@ pub enum LossKind {
     Damaged,
     /// A whole track (a sound track, a second angle) was left out.
     Track,
+    /// Nothing says how long the frames last: the picture may play at the wrong speed or drift
+    /// from the sound.
+    Timing,
     /// Anything else: data no track claimed, a shortfall no other loss explains.
     #[default]
     Other,
@@ -88,6 +91,14 @@ impl Loss {
         }
     }
 }
+
+/// This many damage messages for each picture mean that the picture is broken all over, not in a
+/// few places.
+const MANY_BROKEN: f64 = 0.2;
+/// The report's sentence for it.
+pub const MANY_BROKEN_MESSAGE: &str = "Many pictures in the repaired file are broken. Either the \
+     picture settings do not fit this recording, and a healthy clip from the same camera helps, or \
+     its data is damaged.";
 
 /// What happened to one strategy.
 #[derive(Clone, Debug, Serialize)]
@@ -167,6 +178,10 @@ pub struct FixReport {
     pub settings_source: Option<super::settings::SettingsSource>,
     /// Where the winner's frame lengths came from ([`super::generic::FrameTiming`]).
     pub frame_timing: Option<super::generic::FrameTiming>,
+    /// Frame rates that something in the recording or a healthy clip speaks for, most likely
+    /// first, when the timing is an estimate. The app asks the person with them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub likely_rates: Vec<super::rate::LikelyRate>,
     pub attempts: Vec<Attempt>,
     pub recovered: Option<Recovered>,
     pub lost: Vec<Loss>,
@@ -219,6 +234,7 @@ impl FixReport {
             winner: None,
             settings_source: None,
             frame_timing: None,
+            likely_rates: Vec::new(),
             attempts: Vec::new(),
             recovered: None,
             lost: Vec::new(),
@@ -242,6 +258,9 @@ impl FixReport {
             if let Some(n) = &d.decode.hardware_note {
                 r.summary.push(n.clone());
             }
+        }
+        if let Some(n) = d.decode.whole_file.as_ref().and_then(|w| w.sentence()) {
+            r.summary.push(n);
         }
         r.diagnosis = Some(Box::new(d));
         r
@@ -358,6 +377,7 @@ impl FixReport {
         r.dropped_bytes = c.dropped_bytes;
         r.settings_source = c.settings.as_deref().cloned();
         r.frame_timing = c.timing.as_deref().cloned();
+        r.likely_rates = c.likely_rates.clone();
         r.repair = c.detail.clone();
         r.explain = s.explain.clone();
         r.recovered = Some(Recovered {
@@ -385,6 +405,11 @@ impl FixReport {
                 ));
             }
         }
+        let damage = s.decode.as_ref().map_or(0, |d| d.damage);
+        if damage as f64 >= (s.video_frames as f64 * MANY_BROKEN).max(3.0) {
+            r.lost
+                .push(Loss::new(None, MANY_BROKEN_MESSAGE).kind(LossKind::Damaged));
+        }
         let lost_s: f64 = r
             .lost
             .iter()
@@ -404,6 +429,12 @@ impl FixReport {
                 "Recovered {} of about {} ({} frames).",
                 clock(s.video_seconds),
                 clock(total),
+                s.video_frames
+            )
+        } else if !r.lost.is_empty() && r.lost.iter().all(|l| l.kind == LossKind::Timing) {
+            format!(
+                "Recovered {} ({} frames); how long each frame lasts is not known.",
+                clock(s.video_seconds),
                 s.video_frames
             )
         } else if !r.lost.is_empty() {
