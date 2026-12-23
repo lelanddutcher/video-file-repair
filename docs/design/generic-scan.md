@@ -188,10 +188,16 @@ it, and says so in the report (`FixReport::frame_timing`):
      Android phones write a second of each track in turn, in whole frames: 31 frames (1.033 s) and
      47 AAC frames (1.003 s). The picture runs ahead by 3 % until the writer adds one more stretch of
      sound, so a recording of 20 s looks like 30.9 frames per second, on a perfectly straight line.
-     Unless the line hits a standard rate, its error therefore includes one stretch of sound over the
-     whole length (5 % for 20 s). With more than 10 % it only speaks against a rate that is 1.5 times
-     off, such as 30 for 60. On 94 public phone clips this leaves every right rate in place and
-     finds most wrong ones; a rate chosen with more than 2 % error is reported as open.
+     Unless the line hits a standard rate, its error therefore includes the smaller of two bounds:
+     one stretch of sound over the whole length, or one frame and one AAC frame in each stretch. An
+     added stretch bends the line; then the usual slope of a single stretch counts, when three in
+     four stretches agree with it.
+
+     A recording of a few seconds has too few pieces for a line. There the number of frames is
+     divided by the length of the sound, over the longest part without lost frames; the error is
+     one stretch of either. An error above 10 % speaks only against a rate that is 1.5 times off,
+     such as 30 for 60, and the rate that is half or double the known one is tried first. A rate
+     chosen with more than 2 % error is reported as open.
    - *What the recording says itself*: the rate in ProRes frame headers or in parameter sets
      repeated in the stream. When the clip's own stream states the same rate, the clip's index
      decides (it knows how slow motion was meant to play).
