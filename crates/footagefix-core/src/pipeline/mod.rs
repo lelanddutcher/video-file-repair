@@ -474,12 +474,13 @@ pub fn fix_with(
         .clone()
         .or_else(|| opts.output.as_ref().map(|o| crate::volume::parent_dir(o)))
         .unwrap_or_else(|| PathBuf::from("."));
-    let mut d = diagnose::diagnose_with(
+    let mut d = diagnose::diagnose_within(
         input,
         &diagnose::DiagnoseOptions {
             decode_check: opts.score.decode != DecodeMode::Off,
             ..Default::default()
         },
+        None,
     )?;
     let output = opts
         .output

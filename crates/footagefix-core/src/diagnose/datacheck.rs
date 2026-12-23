@@ -358,7 +358,7 @@ fn stride_for(bytes: u64) -> u64 {
 }
 
 /// Checks samples `0..n`, each at the `(offset, size)` that `at` gives. Returns the damaged ones
-/// in order, each with its reason, and how many were checked before [`TIME_BUDGET`] ran out.
+/// in order, each with its reason, and how many were checked before `limit` ran out.
 ///
 /// Reads are latency-bound (a cold 4.9 GB file took 29 s with one reader): the samples are
 /// split into blocks checked by several readers at once.
@@ -368,6 +368,7 @@ fn check_all<R: ReadAt + Sync + ?Sized>(
     n: usize,
     stride: u64,
     started: Instant,
+    limit: Option<Duration>,
     at: impl Fn(usize) -> (u64, u32) + Sync,
 ) -> (Vec<(u32, String)>, usize) {
     let next = AtomicUsize::new(0);
@@ -379,7 +380,7 @@ fn check_all<R: ReadAt + Sync + ?Sized>(
                 let mut cache = Cache::new(src);
                 loop {
                     let start = next.fetch_add(PER_TASK, Ordering::Relaxed);
-                    if start >= n || started.elapsed() > TIME_BUDGET {
+                    if start >= n || limit.is_some_and(|l| started.elapsed() > l) {
                         break;
                     }
                     let end = (start + PER_TASK).min(n);
@@ -400,7 +401,7 @@ fn check_all<R: ReadAt + Sync + ?Sized>(
 }
 
 /// The numbers of the damaged ones among the video frames at `at` (offset, size), found
-/// without an index. `codec` is `None` for a codec without NAL units.
+/// without an index. Checks all of them, however long it takes. `codec` is `None` for a codec without NAL units.
 pub(crate) fn damaged_frames<R: ReadAt + Sync + ?Sized>(
     src: &R,
     fourcc: FourCC,
@@ -416,19 +417,30 @@ pub(crate) fn damaged_frames<R: ReadAt + Sync + ?Sized>(
         None => return Vec::new(),
     };
     let stride = stride_for(at.iter().map(|a| a.1 as u64).sum());
-    check_all(src, kind, at.len(), stride, Instant::now(), |i| at[i])
+    check_all(src, kind, at.len(), stride, Instant::now(), None, |i| at[i])
         .0
         .into_iter()
         .map(|(i, _)| i as usize)
         .collect()
 }
 
-/// Checks every sample the index lists inside the file (`limit`: the file size).
+/// [`check_for`], for [`TIME_BUDGET`] at most.
 pub fn check<R: ReadAt + Sync + ?Sized>(
     src: &R,
     moov: &Atom,
     tracks: &[TrackTables],
     limit: u64,
+) -> DataCheck {
+    check_for(src, moov, tracks, limit, Some(TIME_BUDGET))
+}
+
+/// Checks every sample the index lists inside the file (`limit`: the file size), for `time` at most.
+pub fn check_for<R: ReadAt + Sync + ?Sized>(
+    src: &R,
+    moov: &Atom,
+    tracks: &[TrackTables],
+    limit: u64,
+    time: Option<Duration>,
 ) -> DataCheck {
     let started = Instant::now();
     let kinds: Vec<Option<Kind>> = tracks
@@ -449,7 +461,7 @@ pub fn check<R: ReadAt + Sync + ?Sized>(
     for (t, kind) in tracks.iter().zip(&kinds) {
         let Some(kind) = *kind else { continue };
         let n = t.samples_within(limit);
-        let (reasons, checked) = check_all(src, kind, n, stride, started, |i| {
+        let (reasons, checked) = check_all(src, kind, n, stride, started, time, |i| {
             (t.offsets[i], t.sizes[i])
         });
         out.samples_checked += checked as u64;

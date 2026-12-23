@@ -47,6 +47,12 @@ fn read(src: &(dyn ReadAt + Sync), at: u64, n: usize) -> Vec<u8> {
     src.read_vec(at, n).unwrap_or_default()
 }
 
+/// Whether nothing but zeros follows at `at`: cameras reserve space ahead of the recording.
+fn empty(src: &(dyn ReadAt + Sync), at: u64, end: u64) -> bool {
+    let b = read(src, at, (end.saturating_sub(at)).min(READ as u64) as usize);
+    b.iter().all(|&b| b == 0)
+}
+
 fn packet_size(src: &(dyn ReadAt + Sync), from: u64) -> Option<u64> {
     let b = read(src, from, MAX_PACKET + 12);
     if !starts(&b) {
@@ -242,7 +248,8 @@ pub fn scan(
             continue;
         }
         let block_start = pos;
-        // The camera data.
+        // The camera data: one packet for each picture.
+        let mut packets = 0;
         while pos + size <= end && starts(&read(src, pos, 12)) {
             match t.data {
                 Some(track) => out.samples.push(ScannedSample {
@@ -254,6 +261,7 @@ pub fn scan(
                 }),
                 None => skipped += size,
             }
+            packets += 1;
             pos += size;
         }
         if end - pos < size && starts(&read(src, pos, 12)) {
@@ -262,10 +270,11 @@ pub fn scan(
             break;
         }
         // The pictures.
-        let mut f = frames(src, pos, end, t.codec, prefix);
         let next = next_packet(src, pos, end);
         let block_end = next.unwrap_or(end);
-        f.retain(|f| f.end <= block_end);
+        // Quiet sound can read as one more unit that is longer than the block: it is not part of
+        // the last picture.
+        let mut f = frames(src, pos, block_end, t.codec, prefix);
         let whole = |n: usize| (n as f64 * t.per_frame).round() as u64 * one;
         // The sound fills the rest of the block. Its length follows from the number of
         // pictures; one sample more or less is allowed for uneven frame rates.
@@ -285,8 +294,10 @@ pub fn scan(
                 // The last block may lack some or all of its sound.
                 None => {
                     let from = f.last()?.data_end;
-                    let full = usual > 0 && f.len() >= usual;
-                    (full && end - from <= whole(f.len()) + 2 * one + BEHIND).then_some(from)
+                    let full = f.len() == packets || (usual > 0 && f.len() >= usual);
+                    let most = whole(f.len()) + 2 * one;
+                    let ends = end - from <= most + BEHIND || empty(src, from + most, end);
+                    (full && ends).then_some(from)
                 }
             })
             .flatten();
@@ -309,6 +320,7 @@ pub fn scan(
             pictures: f.len(),
             bytes: block_end - block_start,
             damaged: next.is_some() && one > 0 && sound.is_none(),
+            whole: f.len() == packets && (one == 0 || sound.is_some()),
         });
         for f in &f {
             out.samples.push(ScannedSample {
@@ -369,7 +381,15 @@ pub fn scan(
         }
         pos = block_end;
     }
-    if !out.samples.iter().any(|s| s.track == t.video) {
+    // A single block is no pattern, unless it is whole.
+    let alone = blocks < 2
+        && found
+            .iter()
+            .any(|b| b.damaged || b.pictures == 0 || !b.whole);
+    // Sound that fits no block belongs to another frame rate than the settings have: the general
+    // scan does not need to know it.
+    let strange = one > 0 && blocks > 1 && !found.iter().any(|b| b.whole);
+    if alone || strange || !out.samples.iter().any(|s| s.track == t.video) {
         return None;
     }
     out.lost_pictures = Some(lost_pictures(&found, size));
@@ -398,6 +418,8 @@ struct Block {
     /// All of it, up to the next block's camera data.
     bytes: u64,
     damaged: bool,
+    /// As many pictures as packets of camera data, and sound behind them.
+    whole: bool,
 }
 
 /// `(pictures before, lost pictures)` of the damaged blocks. Every block has as many pictures
@@ -507,6 +529,40 @@ mod tests {
         assert_eq!(video(&found(&b).unwrap()), all);
     }
 
+    /// A camera reserves space ahead: zeros follow the last sound. The packets of camera data say how
+    /// many pictures there are, also in a file of a single block.
+    #[test]
+    fn reserved_space_behind_the_last_sound_costs_no_picture() {
+        for blocks in [1, 3] {
+            let mut b = file(blocks);
+            // The tone goes on to the end of the sound.
+            let n = b.len();
+            b[n - 4 * 1920 * 4..].fill(7);
+            b.resize(n + 200_000, 0);
+            let out = found(&b).unwrap();
+            let of = |t| out.samples.iter().filter(move |s| s.track == t);
+            assert_eq!(of(0).count(), 4 * blocks);
+            let sound: u32 = of(1).map(|s| s.size).sum();
+            assert_eq!(sound as usize, blocks * 4 * 1920 * 4);
+        }
+    }
+
+    /// Quiet sound that reads as one more unit, longer than the rest of its block.
+    #[test]
+    fn sound_like_a_long_unit_costs_no_picture() {
+        let mut b = file(4);
+        let whole = found(&b).unwrap();
+        let sound = whole
+            .samples
+            .iter()
+            .filter(|s| s.track == 1)
+            .nth(1)
+            .unwrap();
+        let at = sound.offset as usize;
+        b[at..at + 5].copy_from_slice(&[0, 0, 0x90, 0, 1]);
+        assert_eq!(found(&b).unwrap().samples, whole.samples);
+    }
+
     #[test]
     fn random_damage_never_stops_the_scan() {
         let whole = file(5);
@@ -547,6 +603,7 @@ mod tests {
             pictures,
             bytes,
             damaged,
+            whole: !damaged,
         };
         let blocks = [
             block(0, 12, 1000, false),

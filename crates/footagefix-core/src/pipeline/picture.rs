@@ -169,7 +169,7 @@ impl Picture {
         (at(32), at(34))
     }
 
-    fn same_settings(&self, o: &Picture) -> bool {
+    pub fn same_settings(&self, o: &Picture) -> bool {
         self.sps == o.sps && self.pps == o.pps
     }
 
@@ -186,6 +186,53 @@ impl Picture {
 
     fn check(&self, frames: &[u8], cancel: &AtomicBool) -> Option<PictureCheck> {
         ffmpeg::picture_check(self.hevc, self.stream(frames), DECODE_LIMIT, cancel)
+    }
+
+    /// H.264: the frames without those that name a set of picture settings (PPS) which these
+    /// settings do not have, and how many slices went. Sony cameras choose among several sets, and
+    /// another recording's list can lack one of them: that says nothing against the others.
+    fn readable(&self, frames: &[u8]) -> (Vec<u8>, usize) {
+        let numbers = |nal: &[u8], n: usize| -> Option<u32> {
+            let b = nal.get(1..nal.len().min(24))?;
+            let mut at = 0;
+            let mut bit = || -> Option<u32> {
+                let v = b.get(at / 8)? >> (7 - at % 8) & 1;
+                at += 1;
+                Some(v as u32)
+            };
+            let mut last = 0;
+            for _ in 0..n {
+                let mut zeros = 0;
+                while bit()? == 0 {
+                    zeros += 1;
+                    if zeros > 24 {
+                        return None;
+                    }
+                }
+                last = 1;
+                for _ in 0..zeros {
+                    last = last << 1 | bit()?;
+                }
+                last -= 1;
+            }
+            Some(last)
+        };
+        let known: Vec<u32> = self.pps.iter().filter_map(|p| numbers(p, 1)).collect();
+        let starts: Vec<usize> = memchr::memmem::find_iter(frames, &[0, 0, 0, 1]).collect();
+        let mut out = Vec::with_capacity(frames.len());
+        let mut left_out = 0;
+        for (k, &from) in starts.iter().enumerate() {
+            let to = starts.get(k + 1).copied().unwrap_or(frames.len());
+            let nal = &frames[from + 4..to];
+            let slice = nal.first().is_some_and(|h| matches!(h & 31, 1 | 5));
+            // First block, kind of slice, picture settings.
+            if slice && numbers(nal, 3).is_some_and(|id| !known.contains(&id)) {
+                left_out += 1;
+            } else {
+                out.extend_from_slice(&frames[from..to]);
+            }
+        }
+        (out, left_out)
     }
 
     /// True when ffmpeg decodes the frames without a word.
@@ -648,14 +695,30 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
                 _ => return None,
             }
         }
-        if !q.decodes(few, cancel) {
+        if q.hevc {
+            if !q.decodes(few, cancel) {
+                return None;
+            }
+            if frames.few == frames.stream.len() {
+                return Some(0);
+            }
+            let c = q.check(&frames.stream, cancel)?;
+            return Some(c.errors + (c.missing_blocks > 0) as u32);
+        }
+        // The keyframe has to be readable, and most of the others.
+        if q.readable(key).1 > 0 {
+            return None;
+        }
+        let (some, left_out) = q.readable(few);
+        if some.len() * 2 < few.len() || !q.decodes(&some, cancel) {
             return None;
         }
         if frames.few == frames.stream.len() {
-            return Some(0);
+            return Some(left_out as u32);
         }
-        let c = q.check(&frames.stream, cancel)?;
-        Some(c.errors + (c.missing_blocks > 0) as u32)
+        let (all, left_out) = q.readable(&frames.stream);
+        let c = q.check(&all, cancel)?;
+        Some(c.errors + (c.missing_blocks > 0) as u32 + left_out as u32)
     };
     let debug = std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some();
     if let Some((k, picture)) = fewest(&own, cancel, None, |(i, p)| {
@@ -815,6 +878,29 @@ mod tests {
         let s = Sps::read(&AVC, false).unwrap();
         assert_eq!(s.coded, (1920, 1088));
         assert_eq!(s.write((1920, 1080), 16).unwrap(), AVC);
+    }
+
+    /// Settings that lack one of the camera's sets of picture settings still read the other frames.
+    #[test]
+    fn frames_with_unknown_picture_settings_are_left_out() {
+        // First block 0, P slice, picture settings 0, 1 and 4: 1 011 1.., 1 011 010, 1 011 00101.
+        let p = Picture {
+            entry: Vec::new(),
+            hevc: false,
+            length_size: 4,
+            vps: Vec::new(),
+            sps: vec![AVC.to_vec()],
+            pps: vec![vec![0x68, 0b1110_1110], vec![0x68, 0b0101_1011]],
+        };
+        let nal = |b: &[u8]| [&[0, 0, 0, 1], b].concat();
+        let a = nal(&[0x65, 0b1011_1000, 0x80]);
+        let b = nal(&[0x41, 0b1011_0100, 0x80]);
+        let c = nal(&[0x01, 0b1011_0010, 0b1000_0000, 0x80]);
+        let delimiter = nal(&[0x09, 0x30]);
+        let all = [&a[..], &delimiter, &b, &delimiter, &c].concat();
+        let (left, gone) = p.readable(&all);
+        assert_eq!(gone, 1);
+        assert_eq!(left, all[..all.len() - c.len()]);
     }
 
     #[test]

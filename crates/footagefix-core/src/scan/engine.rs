@@ -1668,6 +1668,10 @@ impl<'a, 'p> Engine<'a, 'p> {
     // ----- PCM ---------------------------------------------------------------------------
 
     fn propose_pcm(&mut self, t: usize, s: u64, fb: u64) -> io::Result<Vec<Proposal>> {
+        // Sony's camera data is no sound, however smooth it is.
+        if super::rsv::starts(self.w.get(s, 12)?) {
+            return Ok(Vec::new());
+        }
         let mut out: Vec<Proposal> = Vec::new();
         let mk = |start: u64, end: u64, verified: bool, then_video: Option<u64>| Proposal {
             track: t,
