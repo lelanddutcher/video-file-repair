@@ -132,7 +132,15 @@ pub fn measure(
     step: i64,
     seconds: impl Fn(u32) -> f64,
 ) -> Option<Measured> {
-    line(scan, video, audio, step, &seconds).or_else(|| coarse(scan, video, audio, step, &seconds))
+    let line = line(scan, video, audio, step, &seconds);
+    if line.is_some_and(|m| m.error <= ROUGH) {
+        return line;
+    }
+    let coarse = coarse(scan, video, audio, step, &seconds);
+    match (line, coarse) {
+        (Some(l), Some(c)) if c.error < l.error => Some(c),
+        (l, c) => l.or(c),
+    }
 }
 
 /// Compares the length of the sound with the number of frames in the longest part of the file
@@ -163,19 +171,29 @@ fn coarse(
     let mut parts = vec![Part::default()];
     let (mut stretch_frames, mut stretch_time) = (0u64, 0.0);
     let (mut end, mut gap, mut last_hint) = (None::<u64>, 0u64, None);
+    // Sound behind missing bytes belongs to the part of the next frame.
+    let mut held = (0.0, 0u64);
     for s in &scan.samples {
-        let before = end.map_or(0, |e| s.offset.saturating_sub(e));
-        gap += before;
+        gap += end.map_or(0, |e| s.offset.saturating_sub(e));
         end = Some(s.offset + s.size as u64);
         let mut part = parts.last_mut()?;
         if s.track == video {
-            let lost = std::mem::take(&mut gap);
+            let mut lost = std::mem::take(&mut gap);
             if let (Some(a), Some(b)) = (last_hint, s.time_hint) {
                 if b - a > step && lost > 0 {
                     parts.push(Part::default());
                     part = parts.last_mut()?;
                     stretch_frames = 0;
+                    lost = 0;
                 }
+            }
+            part.unknown += lost;
+            if held.0 > 0.0 {
+                part.time += held.0;
+                part.most_time = part.most_time.max(held.0);
+                part.sound_bytes += held.1;
+                part.first.get_or_insert(false);
+                held = (0.0, 0);
             }
             last_hint = s.time_hint;
             stretch_frames += 1;
@@ -189,6 +207,10 @@ fn coarse(
             let t = seconds(s.size);
             stretch_time += t;
             stretch_frames = 0;
+            if gap > 0 {
+                held = (held.0 + t, held.1 + s.size as u64);
+                continue;
+            }
             part.time += t;
             part.most_time = part.most_time.max(stretch_time);
             part.sound_bytes += s.size as u64;
@@ -196,7 +218,6 @@ fn coarse(
             part.last = false;
             part.last_time = stretch_time;
         }
-        part.unknown += before;
     }
     let mut p = parts.into_iter().max_by(|a, b| a.time.total_cmp(&b.time))?;
     // As many stretches of picture as of sound: the one that is over has no partner.
@@ -231,6 +252,8 @@ fn line(
     // Without a byte between the samples nothing is lost there: a jump of the picture count then
     // comes from picture settings that do not fit.
     let (mut end, mut missing) = (None, false);
+    // Sound behind missing bytes: the next frame tells whether frames are gone there.
+    let mut held = None;
     for s in &scan.samples {
         missing |= end.is_some_and(|e| e != s.offset);
         end = Some(s.offset + s.size as u64);
@@ -241,12 +264,18 @@ fn line(
                     runs.push(Vec::new());
                 }
             }
+            runs.last_mut()?.extend(held.take());
             last_hint = s.time_hint;
             frames += 1;
             after_video = true;
         } else if s.track == audio {
             if after_video {
-                runs.last_mut()?.push((time, frames as f64));
+                let point = (time, frames as f64);
+                if missing {
+                    held = Some(point);
+                } else {
+                    runs.last_mut()?.push(point);
+                }
                 after_video = false;
             }
             time += seconds(s.size);
@@ -717,6 +746,35 @@ mod tests {
                 assert!((got / fps - 1.0).abs() < 0.04, "{fps}: {got} {m:?}");
             }
         }
+    }
+
+    /// A hole ends a stretch of sound; the sound behind it says nothing about the frames before.
+    #[test]
+    fn a_hole_before_sound_does_not_bend_the_line() {
+        let mut s = phone(30.0, 40.0);
+        let mut n = 0;
+        for f in s.samples.iter_mut().filter(|s| s.track == 0) {
+            f.time_hint = Some(n);
+            n += 1;
+        }
+        // Two seconds are gone; what follows starts with sound.
+        let sound = |s: &ScannedSample| s.track == 1;
+        let from = s.samples.len() / 2;
+        let to = from + 160;
+        let to = to
+            + s.samples[to..]
+                .windows(2)
+                .position(|w| !sound(&w[0]) && sound(&w[1]))
+                .unwrap()
+            + 1;
+        s.samples.drain(from..to);
+        let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+        assert!(
+            (m.fps / 30.0 - 1.0).abs() < 0.04 && m.error < ROUGH,
+            "{m:?}"
+        );
+        let d = decide(Some(m), &known(24000.0 / 1001.0, RateBasis::Profile));
+        assert!((d.rate.unwrap().fps() / 30.0 - 1.0).abs() < 0.002);
     }
 
     /// A few seconds hold too few pieces for a line, but 30 and 60 are still far apart.
