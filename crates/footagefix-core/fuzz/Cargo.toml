@@ -74,3 +74,10 @@ path = "fuzz_targets/saved_files.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "containers"
+path = "fuzz_targets/containers.rs"
+test = false
+doc = false
+bench = false
