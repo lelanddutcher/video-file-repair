@@ -329,7 +329,7 @@ fn with_samples(trak: &Atom, t: &Samples, timescale: u32, movie_ts: u32) -> Resu
     let counts: Vec<u32> = t.chunks.iter().map(|c| c.1).collect();
     let offsets: Vec<u64> = t.chunks.iter().map(|c| c.0).collect();
     boxes.push(tables::build_stsc(&counts));
-    boxes.push(tables::build_stsz(&t.sizes));
+    boxes.push(super::remux::sample_sizes(&t.sizes));
     boxes.push(tables::build_co64(&offsets));
     *stbl.children_mut() = boxes;
     Ok(trak)
