@@ -657,6 +657,15 @@ fn run(
             attempts.push(Attempt::new(s.id(), AttemptState::Skipped { reason }));
             continue;
         }
+        if s.id() == StrategyId::GenericScan && d.canon.is_some() && !scored.is_empty() {
+            let reason = "Canon's recovery index is used instead".to_string();
+            events(&PipelineEvent::StrategySkipped {
+                strategy: s.id(),
+                reason: reason.clone(),
+            });
+            attempts.push(Attempt::new(s.id(), AttemptState::Skipped { reason }));
+            continue;
+        }
         events(&PipelineEvent::StrategyStarted {
             strategy: s.id(),
             message: format!("Trying: {}", s.id().describe()),

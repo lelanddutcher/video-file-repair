@@ -531,6 +531,11 @@ first chunk sits relative to the `mdat` payload start.
 - I/O errors are returned, not hidden. Failing cards are handled by wrapping the source in
   `read_at::Tolerant` (bad blocks read as zeros), as the Canon path does.
 
+- After a blanked start the first readable frame is searched in the 32 MB behind the zeros. When
+  there is none but Canon's `repi` groups are, the file is treated as a Canon recording.
+- A Canon MP4 without its index goes to the Canon engine first, because `repi` is exact. The scan
+  runs only when that engine has no settings for the camera mode and the person chose no clip.
+
 ## 8. Results
 
 ### Synthetic ffmpeg fixtures (`tests/generic_scan_fixtures.rs`)

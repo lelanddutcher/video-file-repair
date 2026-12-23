@@ -29,6 +29,8 @@ use crate::repi;
 
 /// Bytes read from the start of the file.
 const HEAD: u64 = 4 << 20;
+/// How far behind a blanked start the first readable frame is searched.
+const FURTHER: u64 = 32 << 20;
 /// Bytes read from the end of the file.
 const TAIL: u64 = 1 << 20;
 /// `repi` groups sampled for the Canon estimate.
@@ -743,10 +745,17 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
         // A frame's length prefix starts with zeros; probe from the sector before.
         let at = (d.head_zero_bytes & !0xfff).max(after_boxes);
         if d.head_zero_bytes < len {
-            let buf = src
+            let mut buf = src
                 .read_vec(at, (len - at).min(HEAD) as usize)
                 .unwrap_or_default();
-            let p = probe::probe_payload(&buf);
+            let mut p = probe::probe_payload(&buf);
+            // Behind a blanked start the first readable frame can be further on: the blank
+            // took the start of a long frame, or a camera's preview picture comes first.
+            if p.frames_at.is_none() && d.head_zero_bytes > 0 {
+                if let Some((b, q)) = frames_further_on(src, at, len) {
+                    (buf, p) = (b, q);
+                }
+            }
             if let Some(f) = p.frames_at {
                 d.container = Container::Headerless;
                 d.mp4 = None;
@@ -782,6 +791,15 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
                     fps: None,
                 });
                 d.payload = Some(p);
+            } else if d.container == Container::Unknown
+                && d.head_zero_bytes > 0
+                && has_repi(src, len)
+            {
+                // No frame to start from, but Canon's own index survived.
+                d.canon = canon_facts(src, &d, path);
+                if d.canon.is_some() {
+                    d.container = Container::CanonDat;
+                }
             } else if d.head_zero_bytes >= 1 << 20 {
                 d.notes.push(format!(
                     "the first {:.1} MB are zeros; FootageFix does not recognize the data after them",
@@ -873,6 +891,30 @@ fn looks_like_card(head: &[u8]) -> bool {
         });
     }
     false
+}
+
+/// Looks for the first frame behind the first [`HEAD`] bytes of the data, up to
+/// [`FURTHER`]. Returns the bytes from `at` on and the probe, with the frame's place in them.
+fn frames_further_on<R: ReadAt + ?Sized>(
+    src: &R,
+    at: u64,
+    len: u64,
+) -> Option<(Vec<u8>, probe::PayloadProbe)> {
+    // Half a window further each time: a run of frames across an edge is whole in the next.
+    let mut from = HEAD / 2;
+    while from < FURTHER && at + from < len {
+        let part = src
+            .read_vec(at + from, (len - at - from).min(HEAD) as usize)
+            .ok()?;
+        let mut p = probe::probe_payload(&part);
+        if let Some(f) = p.frames_at {
+            p.frames_at = Some(from + f);
+            let buf = src.read_vec(at, (from + part.len() as u64) as usize).ok()?;
+            return Some((buf, p));
+        }
+        from += HEAD / 2;
+    }
+    None
 }
 
 fn has_repi<R: ReadAt + ?Sized>(src: &R, len: u64) -> bool {
@@ -2230,6 +2272,52 @@ mod tests {
             v.extend(vec![0x88u8; 39]);
         }
         v
+    }
+
+    /// Bytes that look like nothing in particular.
+    fn noise(n: usize) -> Vec<u8> {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 32) as u8 | 1
+            })
+            .collect()
+    }
+
+    #[test]
+    fn frames_far_behind_a_zeroed_head_are_found() {
+        let mut f = vec![0u8; 64 << 10];
+        f.extend(noise(9 << 20));
+        let at = f.len() as u64;
+        f.extend(h264_frames(50));
+        let d = diag(&f, "lost_header.mov");
+        assert_eq!(d.container, Container::Headerless, "{:?}", d.notes);
+        assert_eq!(d.payload_offset, Some(at));
+        assert_eq!(d.verdict.kind, VerdictKind::MissingIndex);
+
+        // Without the zeros nothing says that this was ever a video.
+        let d = diag(&f[64 << 10..], "noise.bin");
+        assert_eq!(d.container, Container::Unknown);
+    }
+
+    #[test]
+    fn canon_index_behind_a_zeroed_head_is_found() {
+        let mut f = vec![0u8; 64 << 10];
+        f.extend(noise(5 << 20));
+        for _ in 0..3 {
+            f.extend_from_slice(b"repi");
+            f.extend_from_slice(&[20, 0, 0, 0x83]);
+            f.extend_from_slice(b"vide");
+            f.extend_from_slice(&500u32.to_le_bytes());
+            f.extend_from_slice(&4u32.to_le_bytes());
+            f.extend(noise(2000));
+        }
+        let d = diag(&f, "lost_header.mp4");
+        assert_eq!(d.container, Container::CanonDat, "{:?}", d.notes);
+        assert!(d.canon.is_some());
     }
 
     #[test]

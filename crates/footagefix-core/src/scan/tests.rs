@@ -1233,3 +1233,44 @@ fn sound_far_behind_unknown_bytes_is_found() {
     let out = run(&d, 16, &ScanOptions::default());
     assert_eq!(found(&out), truth, "{:?}", out.notes);
 }
+
+/// GoPro writes a record with the size of each sample before it. A profile made from a short clip
+/// has no telemetry track: the telemetry is stepped over, and the sound beside it is kept.
+#[test]
+fn an_announced_sample_of_no_track_is_stepped_over() {
+    let mut rng = Rng(0x6070_0000_0000_0005);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut put = |d: &mut Vec<u8>, track: Option<usize>, sample: Vec<u8>| {
+        let mut record = b"GP\x04\0".to_vec();
+        record.extend((sample.len() as u32).to_be_bytes());
+        record.extend([0; 8]);
+        truth.push((2, d.len() as u64, 16));
+        d.extend(record);
+        if let Some(t) = track {
+            truth.push((t, d.len() as u64, sample.len() as u32));
+        }
+        d.extend(sample);
+    };
+    for n in 0..48u32 {
+        if n > 0 && n % 12 == 0 {
+            // Telemetry, right between two frames of sound.
+            let a = aac_frame(&mut rng, 100, 400);
+            put(&mut d, Some(1), a);
+            let mut t = b"DEVC\0\x01\x0f\x44DVID".to_vec();
+            t.extend(rng.bytes(3900));
+            put(&mut d, None, t);
+            let a = aac_frame(&mut rng, 100, 400);
+            put(&mut d, Some(1), a);
+        }
+        let size = 300 + rng.below(3000);
+        let f = frame(&mut rng, n % 24 == 0, n % 24, (n % 24) * 2, size);
+        put(&mut d, Some(0), f);
+        let a = aac_frame(&mut rng, 100, 400);
+        put(&mut d, Some(1), a);
+    }
+    let mut t = templates();
+    t.push(meta_template(b"fdsc"));
+    let out = scan_tracks(&d, &t, None);
+    assert_eq!(found(&out), truth, "{:?}", out.notes);
+}

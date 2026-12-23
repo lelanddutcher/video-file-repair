@@ -27,6 +27,8 @@ const TAG: [u8; 4] = [0xf0, 0x01, 0x00, 0x10];
 /// Packets of 11 to 30 KB are known.
 const MAX_PACKET: usize = 256 << 10;
 const READ: usize = 1 << 20;
+/// A finished recording that lost its index can have a small box behind its last sound.
+const BEHIND: u64 = 1024;
 /// Largest unit of a picture.
 const MAX_UNIT: u64 = 64 << 20;
 
@@ -284,7 +286,7 @@ pub fn scan(
                 None => {
                     let from = f.last()?.data_end;
                     let full = usual > 0 && f.len() >= usual;
-                    (full && end - from <= whole(f.len()) + 2 * one).then_some(from)
+                    (full && end - from <= whole(f.len()) + 2 * one + BEHIND).then_some(from)
                 }
             })
             .flatten();
@@ -489,6 +491,20 @@ mod tests {
         assert_eq!(of(0).filter(|s| s.keyframe).count(), 5);
         assert_eq!(of(1).map(|s| s.size).sum::<u32>(), 5 * 4 * 1920 * 4);
         assert_eq!(out.lost_pictures, Some(Vec::new()));
+    }
+
+    /// A finished recording that lost its index: the last sound is a sample short, and a small
+    /// box follows it.
+    #[test]
+    fn a_small_box_behind_the_last_sound_costs_no_picture() {
+        let whole = file(3);
+        let video = |o: &ScanOutput| o.samples.iter().filter(|s| s.track == 0).count();
+        let all = video(&found(&whole).unwrap());
+        let mut b = whole[..whole.len() - 4].to_vec();
+        b.extend([0, 0, 0, 200]);
+        b.extend(b"uuid");
+        b.extend([0x11; 192]);
+        assert_eq!(video(&found(&b).unwrap()), all);
     }
 
     #[test]

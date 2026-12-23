@@ -633,6 +633,12 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
     }
     let key = &frames.stream[..frames.key.min(frames.few)];
     let judge = |q: &Picture, resized: bool| -> Option<u32> {
+        // A decoder stops where its picture is full and says nothing about the rest of the data.
+        // No camera spends a byte on each pixel, not even at the highest rates.
+        let (w, h) = q.size();
+        if q.hevc && key.len() as u64 > w as u64 * h as u64 {
+            return None;
+        }
         if q.hevc {
             // A size of our own making needs this proof; a clip's own settings only must not
             // fail it.

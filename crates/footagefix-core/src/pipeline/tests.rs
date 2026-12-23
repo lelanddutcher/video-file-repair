@@ -423,3 +423,69 @@ fn tiny_mp4_measures_cleanly() {
     );
     assert!(s.complete, "{:?}", s.explain);
 }
+
+/// The same input as [`broken_input`], with one group of Canon's recovery index in it.
+fn canon_input(dir: &Path) -> PathBuf {
+    let mut f = Atom::leaf(b"ftyp", b"isom\0\0\x02\0isom".to_vec()).to_bytes();
+    f.extend_from_slice(&[0, 0, 0, 0]);
+    f.extend_from_slice(b"mdat");
+    f.extend_from_slice(b"repi");
+    f.extend_from_slice(&[20, 0, 0, 0x83]);
+    f.extend_from_slice(b"vide");
+    f.extend_from_slice(&500u32.to_le_bytes());
+    f.extend_from_slice(&100u32.to_le_bytes());
+    f.extend(vec![0x42u8; 50_000]);
+    let p = dir.join("canon.mp4");
+    std::fs::write(&p, f).unwrap();
+    p
+}
+
+#[test]
+fn the_scan_helps_when_canons_index_has_no_settings() {
+    let mut s = setup();
+    s.input = canon_input(s._tmp.path());
+    // The Canon engine knows no settings for this camera: the scan runs and wins.
+    let st = boxed(vec![
+        fake(&s, StrategyId::BuiltinProfile, true, None, 100),
+        fake(&s, StrategyId::GenericScan, true, Some(100), 100),
+    ]);
+    let r = fix_with(&s.input, &opts(&s), &st, &mut |_| {}).unwrap();
+    assert!(r.diagnosis.as_ref().unwrap().canon.is_some());
+    assert_eq!(r.winner, Some(StrategyId::GenericScan));
+
+    // It gave a result, if not a whole one: its index is exact, so the scan has nothing to add.
+    let mut s = setup();
+    s.input = canon_input(s._tmp.path());
+    let st = boxed(vec![
+        fake(&s, StrategyId::BuiltinProfile, true, Some(60), 100),
+        fake(&s, StrategyId::GenericScan, true, Some(100), 100),
+    ]);
+    let r = fix_with(&s.input, &opts(&s), &st, &mut |_| {}).unwrap();
+    assert_eq!(r.winner, Some(StrategyId::BuiltinProfile));
+    assert_eq!(*s.runs.lock().unwrap(), vec![StrategyId::BuiltinProfile]);
+}
+
+#[test]
+fn the_scan_does_not_overrule_the_canon_engine_on_a_chosen_clip() {
+    let s = setup();
+    let input = canon_input(s._tmp.path());
+    let planned = |reference: ReferenceSource| {
+        let o = FixOptions {
+            reference: Some(reference),
+            ..opts(&s)
+        };
+        let r = fix_with(&input, &o, &default_strategies(), &mut |_| {});
+        let d = match r {
+            Ok(r) => r.diagnosis.unwrap(),
+            Err(e) => panic!("{e}"),
+        };
+        let p = d
+            .strategies
+            .iter()
+            .find(|p| p.strategy == StrategyId::GenericScan)
+            .unwrap();
+        p.applicability.is_applicable()
+    };
+    assert!(planned(ReferenceSource::Builtin));
+    assert!(!planned(ReferenceSource::File(input.clone())));
+}

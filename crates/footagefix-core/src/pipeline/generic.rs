@@ -244,7 +244,18 @@ impl Strategy for GenericScan {
 
     fn applies(&self, d: &Diagnosis, ctx: &Context) -> Applicability {
         let na = |why: &str| Applicability::NotApplicable { why: why.into() };
-        if d.canon.is_some() {
+        // Canon's own index is exact. The scan is only for a file whose settings are unknown:
+        // the parameter sets inside the frames may still give them. A clip the person chose has
+        // been judged by the Canon engine.
+        let canon = d.canon.is_some();
+        if canon
+            && !(matches!(d.container, Container::Mp4 | Container::Mov)
+                && matches!(
+                    ctx.reference,
+                    ReferenceSource::Auto | ReferenceSource::Builtin
+                )
+                && super::settings::clipless_possible(d))
+        {
             return na("Canon's recovery index is used instead");
         }
         if d.unfinished == Some(Unfinished::BlackmagicRaw) {

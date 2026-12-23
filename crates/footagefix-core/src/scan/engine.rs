@@ -610,6 +610,14 @@ impl<'a, 'p> Engine<'a, 'p> {
                 return Ok(Some(Step::Skip((p + e as u64).min(self.limit))));
             }
         }
+        // A GoPro record announced a sample that no track takes (telemetry the clip did not have):
+        // step over it.
+        if let Some((at, size)) = self.size_hint {
+            let e = p + size as u64;
+            if at == p && self.fdsc_at(e)? {
+                return Ok(Some(Step::Skip(e)));
+            }
+        }
         // A Canon `repi` group header no candidate explains: skip it, its samples follow.
         if let Some(n) = meta::container_header(self.w.get(p, 20)?) {
             return Ok(Some(Step::Header((p + n as u64).min(self.limit))));
@@ -2151,17 +2159,25 @@ impl<'a, 'p> Engine<'a, 'p> {
     }
 
     /// GoPro `fdsc` records: one 16-byte record per chunk, recognized by its signature.
+    /// True when a GoPro `fdsc` record starts at `p`.
+    fn fdsc_at(&mut self, p: u64) -> io::Result<bool> {
+        Ok(p + 16 <= self.limit && meta::fdsc_record(self.w.get(p, 16)?).is_some())
+    }
+
     fn propose_fdsc(&mut self, t: usize, s: u64) -> io::Result<Vec<Proposal>> {
         let head = self.w.get(s, 16)?.to_vec();
-        if meta::fdsc_record(&head).is_none() || s + 16 > self.limit {
-            return Ok(Vec::new());
-        }
+        let size = match meta::fdsc_record(&head) {
+            Some(n) if s + 16 <= self.limit => n as u64,
+            _ => return Ok(Vec::new()),
+        };
+        // The next record lies right behind the sample this one announces.
+        let verified = self.fdsc_at(s + 16 + size)?;
         Ok(vec![Proposal {
             track: t,
             start: s,
             end: s + 16,
             samples: vec![(s, 16)],
-            verified: false,
+            verified,
             aac_last: None,
             tmcd_last: None,
             then_video: None,
