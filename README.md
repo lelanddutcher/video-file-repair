@@ -9,10 +9,10 @@
 .DAT, GoPro, DJI, iPhone. Nothing uploaded.**
 
 When a recording is cut off (the battery dies, the card is pulled, the camera stops with an
-error), FootageFix rebuilds the file on your own computer and shows exactly what was lost. On a
-sample of 193 cut-off recordings, usable results went from 12 % to 61 % without a healthy clip
-from the same camera, and to 74 % with one
-([test results](docs/testing/cutoff-results.md)).
+error), FootageFix rebuilds the file on your own computer and shows exactly what was lost. On 315
+damaged recordings, without a healthy clip from the same camera, 86 % now decode without an
+error (version 0.1.1: 49 %). 40 % also have every undamaged frame, the right frame rate and sound
+of the right length (0.1.1: 20 %) ([test results](docs/testing/cutoff-results.md)).
 
 ## Download
 
@@ -101,31 +101,33 @@ copy is not proof. If you have one,
 [send a sample](https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml):
 the broken file plus one healthy clip from the same camera.
 
-The **cut-off test** numbers below come from 193 cases run on 2 December 2026: 173 healthy camera
-clips that we damaged in five ways (cut at 37 % or 91 %, index removed, only the media data left,
-first bytes zeroed) and 20 real broken files. **Every frame** is the share of damaged copies that
-came back with all their video frames. **Clean decode** is the share that ffmpeg then read
-without an error. "33 % → 67 %" means 33 % without a healthy clip and 67 % with one from the same
-camera. Some groups are small, so read those numbers as a rough guide
+The **damage test** numbers below come from 315 cases run in December 2026: 293 copies of healthy camera
+clips that we damaged (cut off, index lost, first bytes or a block in the middle zeroed) and 22 real broken
+files. No case had a healthy clip, or built-in settings made from its own recording. **Clean
+decode** counts the results that ffmpeg reads without an error. **Every frame** counts the results with at least as many
+frames as have undamaged bytes; after a hole that is often impossible, because later frames
+build on lost ones. "8 → 14" means 8 with version 0.1.1 and 14 with the next version. Some
+groups are small, so read those numbers as a rough guide
 ([full results](docs/testing/cutoff-results.md)).
 
 | Format | Status | Evidence |
 |---|---|---|
 | Canon `.DAT`: EOS R5 Mark II, EOS R5, EOS R3 | **Works** | 36 real `.DAT` files, 273 GB, 72 of 72 repairs passed ([results](docs/testing/corpus-results.md), [cameras and modes](#canon-dat-cameras)). |
 | Canon `.DAT`: R6, R6 Mark II, C70, C80 | Needs community samples | Same recovery index as the verified bodies; no real broken file yet. |
-| MP4/MOV cut short (index at the start, end of the file missing) | **Works** | 1 real file (a copy of a Canon MP4 cut off at 679 MB) repaired with a perfect score. Cut-off test, 73 copies from all cameras cut at 37 % or 91 %: every frame 79 % → 84 %. |
-| iPhone and iPad (Camera app, H.264 or HEVC, AAC) | Needs community samples | Cut-off test, 37 Apple cases: every frame 84 % → 86 %, clean decode 49 % → 84 %. A healthy clip makes a large difference here. |
-| GoPro (HERO6 and similar, H.264 or HEVC) | Needs community samples | Cut-off test, 20 cases: every frame 100 %, clean decode 95 %, with or without a healthy clip. The two real GoPro files we have were already playable. |
-| DJI drones and Osmo cameras | Partial | 1 real interrupted DJI recording repaired (score 899): every video frame, no decode errors; its audio ends 0.5 s before the video. Cut-off test, 27 cases: every frame 89 % → 89 %, clean decode 78 % → 81 %. |
-| Sony XAVC S / HS (`.MP4`) | Needs community samples | Cut-off test, 18 cases: every frame 33 % → 67 %, clean decode 33 % → 61 %. Give FootageFix a healthy clip: the built-in settings do not cover every Sony mode. |
+| Canon `.MP4` | **Works** (one file); needs community samples | One real cut-off MP4 is repaired (next row). Damage test without a clip, 56 cases: clean decode 34 → 50, every frame 29 → 37. |
+| MP4/MOV cut short (index at the start, end of the file missing) | **Works** | 1 real file (a copy of a Canon MP4 cut off at 679 MB) repaired with a perfect score. Damage test without a clip, 91 copies cut at 37 % or 91 %: clean decode 56 → 85, every frame 73 → 84. |
+| iPhone and iPad (Camera app, H.264 or HEVC, AAC) | Needs community samples | Damage test without a clip, 56 cases: clean decode 22 → 49, every frame 35 → 33. The frame rate is often a little off without a healthy clip. |
+| GoPro (HERO6 and similar, H.264 or HEVC) | Needs community samples | Damage test without a clip, 21 cases: clean decode 7 → 18, every frame 14 → 13. The two real GoPro files we have were already playable. |
+| DJI drones and Osmo cameras | Partial | 1 real interrupted DJI recording repaired (score 899): every video frame, no decode errors; its audio ends 0.5 s before the video. Damage test without a clip, 21 cases: clean decode 12 → 17, every frame 12 → 12. |
+| Sony XAVC S / HS (`.MP4`) | Needs community samples | Damage test without a clip, 49 cases: clean decode 20 → 46, every frame 22 → 36. A healthy clip still helps: the built-in settings do not cover every Sony mode. |
 | Sony `.RSV` (unfinished recording) | **Lab** (versions after 0.1.1); needs community samples | No real `.RSV` file yet. 21 of 21 files repaired that we built from a [published description](docs/format/unfinished-camera-files.md) of FX3, FX30 and A7S III files. Real ones may differ. Needs a healthy clip. |
-| Panasonic `.MDT` (unfinished recording) | Needs community samples | Not tested: we have no real `.MDT` file. By its [description](docs/format/unfinished-camera-files.md) it is an MP4 or MOV without an index, and FootageFix treats it as one, with a healthy clip. Panasonic `.MOV`/`.MP4` in the cut-off test, 5 cases: every frame 100 %, clean decode 60 %, with or without a healthy clip. |
-| Insta360 `.insv` | Partial | 2 real interrupted files repaired: a lens-00 `.insv` (score 749: 11,464 frames, 6:22, with AAC decode errors) and its `.lrv` proxy (score 872: 10,499 of about 10,629 frames, 10 AAC errors). Cut-off test, 10 cases: every frame 60 %, clean decode 40 %, with or without a healthy clip. Each lens is its own file; repair each with a healthy clip of the same lens. |
+| Panasonic `.MDT` (unfinished recording) | Needs community samples | Not tested: we have no real `.MDT` file. By its [description](docs/format/unfinished-camera-files.md) it is an MP4 or MOV without an index, and FootageFix treats it as one, with a healthy clip. Panasonic `.MOV`/`.MP4`: damage test without a clip, 11 cases: clean decode 6 → 11, every frame 8 → 8. |
+| Insta360 `.insv` | Partial | 2 real interrupted files repaired: a lens-00 `.insv` (score 749: 11,464 frames, 6:22, with AAC decode errors) and its `.lrv` proxy (score 872: 10,499 of about 10,629 frames, 10 AAC errors). Damage test without a clip, 21 cases: clean decode 13 → 20, every frame 13 → 12. Each lens is its own file; repair each with a healthy clip of the same lens. |
 | ProRes `.mov` without an index (renders, recorders, DJI, Apple) | **Works** | 4 real broken files pass every check: an unfinished 9.2 GB ProRes 422 HQ 5K render (1,219 frames, score 999), a cut-off ProRes proxy (504 frames, score 999; its half-written last frame is left out), and two unfinished Mac renders (score 1000). A fifth, an interrupted copy of an iPhone ProRes clip with AAC, recovers 1,275 frames with 5 audio timing errors (score 836). Lab: index-less copies of DJI and Apple ProRes clips (422 HQ, Standard, 4444) recover every frame with PCM audio in both writer orders. A healthy clip of another picture size still works: the frames' own size is used. |
 | AV1 `.mp4` without an index | Partial | 1 real unfinished AV1 encode repaired: 3,600 frames, no decode errors, score 999. A second, a transcoder's temporary file, is not: its encoder settings differ from every healthy clip we have. Lab: index-less copies of GoPro, DJI and Apple AV1 clips recover every frame. After a zeroed block, frames are found again only from the next keyframe, and the audio in between is lost. |
 | Blackmagic `.braw` | Not supported yet; needs community samples | Recognized and explained, not repaired: the format is not public, and [we could not check a repair](docs/format/unfinished-camera-files.md). |
-| Nikon, Fujifilm `.MOV`/`.MP4` (H.264/HEVC) | Needs community samples | Cut-off test, 5 cases each: every frame and clean decode 100 % for Nikon, 80 % for Fujifilm, with or without a healthy clip. |
-| Android phones (Samsung, Pixel and others) | Needs community samples | Not tested, and there are no built-in settings for any Android phone. A healthy clip from the same phone is needed. |
+| Nikon, Fujifilm `.MOV`/`.MP4` (H.264/HEVC) | Needs community samples | Nikon: damage test without a clip, 9 cases: clean decode 5 → 6, every frame 5 → 5. Fujifilm: damage test without a clip, 7 cases: clean decode 3 → 7, every frame 2 → 5. |
+| Android phones (Samsung, Pixel, Xiaomi, Motorola) | **Lab** (versions after 0.1.1); needs community samples | 147 damaged copies of 49 public phone clips, without a clip: clean decode 0 → 123, every frame 14 → 119. Built-in settings for Galaxy S21 Ultra to S25, A06, A14, A35 and A54, Pixel 7 to 10, Redmi Note 10 to 13 and five Motorola phones. Other models: use a healthy clip from the same phone ([details](docs/testing/cutoff-results.md#android-phones)). |
 | Screen recorders and editors (H.264/HEVC renders that never finished) | Partial | 2 real unfinished renders: an H.264 Premiere render repaired (score 900); an HEVC proxy recovered all its frames but with decode errors (score 600). |
 | AVCHD `.MTS`/`.M2TS` (camcorders), HDV `.m2t`, MPEG `.ts` | **Lab** (versions after 0.1.1) | 50 of 50 damaged copies repaired: five recordings made with FFmpeg (H.264, HEVC and MPEG-2 with AC-3, LPCM, AAC and MPEG sound), each damaged in ten ways (cut off, zeroed, overwritten, packets lost, packet sizes mixed, tables missing, clock jumps). Every recovered picture is identical to the original and in its place. No healthy clip is needed ([details](docs/format/transport-streams.md)). |
 | MXF (Sony XDCAM and XAVC, Canon XF, Panasonic P2, Avid, ProRes recorders) | **Lab** (versions after 0.1.1) | 96 of 96 damaged copies repaired: 11 recordings made with FFmpeg (MPEG-2 4:2:2, H.264 4:2:2, AVC-Intra, DNxHD, DNxHR and ProRes; OP1a and OPAtom), each damaged in eight or nine ways (never finished, cut off, zeroed, overwritten, header or index lost, data lost). Every recovered picture is identical to the original and in its place. The result is a MOV with the start timecode. No healthy clip is needed ([details](docs/format/mxf.md)). |
