@@ -284,7 +284,7 @@ fn clip_frame_seconds(reference: &Reference, i: usize) -> f64 {
             },
             |t| {
                 let sum: u64 = t.durations.iter().map(|&d| d as u64).sum();
-                sum as f64 / t.durations.len() as f64 / t.timescale as f64
+                sum as f64 / t.samples_of(t.len()) as f64 / t.timescale as f64
             },
         )
 }

@@ -45,10 +45,28 @@ pub struct TrackTables {
     pub offset_box: FourCC,
     /// True when 32-bit offsets wrapped around 4 GiB and were unwrapped.
     pub wrapped: bool,
+    /// For hours of uncompressed sound, each entry above stands for up to [`GROUP`] samples of
+    /// one size and duration that lie side by side.
+    pub grouped: Option<Grouped>,
 }
 
+/// What the samples of a [`TrackTables::grouped`] track have in common.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grouped {
+    /// Bytes of one sample.
+    pub size: u32,
+    /// Duration of one sample, in ticks.
+    pub duration: u32,
+}
+
+/// Samples in one entry of a grouped track, at most: 1.3 ms of 48 kHz sound.
+const GROUP: u32 = 64;
+/// Uncompressed sound has one sample for each point in time, 173 million in an hour. From this
+/// many on they are grouped.
+const GROUP_FROM: u32 = 1 << 20;
+
 impl TrackTables {
-    /// Number of samples.
+    /// Number of entries: samples, or groups of them in a [`TrackTables::grouped`] track.
     pub fn len(&self) -> usize {
         self.sizes.len()
     }
@@ -56,6 +74,19 @@ impl TrackTables {
     /// True for a track without samples.
     pub fn is_empty(&self) -> bool {
         self.sizes.is_empty()
+    }
+
+    /// Samples in entry `i`: 1, except in a grouped track.
+    pub fn samples_in(&self, i: usize) -> u32 {
+        self.grouped.map_or(1, |g| self.sizes[i] / g.size)
+    }
+
+    /// Samples in the first `n` entries.
+    pub fn samples_of(&self, n: usize) -> u64 {
+        match self.grouped {
+            Some(_) => (0..n).map(|i| self.samples_in(i) as u64).sum(),
+            None => n as u64,
+        }
     }
 
     /// Duration of the first `n` samples in ticks.
@@ -169,21 +200,40 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
     let codec = FourCC::from_slice(stsd.get(12..16).unwrap_or(b"????"));
 
     let (fixed, count, mut sizes) = tables::parse_stsz(payload(stbl, b"stsz")?)?;
-    if count as u64 > MAX_EXPANDED_SAMPLES {
+    let stts = tables::parse_stts(payload(stbl, b"stts")?)?;
+    let grouped = (count >= GROUP_FROM
+        && fixed > 0
+        && fixed <= u32::MAX / GROUP
+        && handler.0 == *b"soun"
+        && codec.0 != *b"mp4a"
+        && stbl.child(b"ctts").is_none())
+    .then(|| {
+        let duration = stts.first()?.1;
+        let one = duration <= u32::MAX / GROUP && stts.iter().all(|s| s.1 == duration);
+        one.then_some(Grouped {
+            size: fixed,
+            duration,
+        })
+    })
+    .flatten();
+    let entries = count as u64 / grouped.map_or(1, |_| GROUP as u64);
+    if entries > MAX_EXPANDED_SAMPLES {
         return Err("stsz describes implausibly many samples".into());
     }
     if file_size > 0 {
         tables::check_fixed_count(fixed, count, file_size)?;
     }
-    if fixed > 0 {
+    if grouped.is_some() {
+        // Filled in with the chunks: a group does not cross their borders.
+    } else if fixed > 0 {
         sizes = vec![fixed; count as usize];
     } else if sizes.len() < count as usize {
         return Err("stsz lists fewer sizes than samples".into());
     }
     let n = count as usize;
 
-    let mut durations = Vec::with_capacity(n);
-    for (c, d) in tables::parse_stts(payload(stbl, b"stts")?)? {
+    let mut durations = Vec::new();
+    for (c, d) in stts.into_iter().filter(|_| grouped.is_none()) {
         let take = (c as usize).min(n - durations.len());
         durations.extend(std::iter::repeat_n(d, take));
         if durations.len() == n {
@@ -192,7 +242,9 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
     }
     // A short stts: repeat the last duration (players do the same).
     let last = durations.last().copied().unwrap_or(0);
-    durations.resize(n, last);
+    if grouped.is_none() {
+        durations.resize(n, last);
+    }
 
     let co = stbl
         .child(b"co64")
@@ -211,8 +263,8 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
         None => Vec::new(),
     };
 
-    let mut offsets = Vec::with_capacity(n);
-    let mut chunk_of = Vec::with_capacity(n);
+    let mut offsets = Vec::with_capacity(sizes.len());
+    let mut chunk_of = Vec::with_capacity(sizes.len());
     let mut chunks = Vec::with_capacity(chunk_offsets.len());
     let mut sample = 0usize;
     let mut entries = tables::ChunkEntries::new(&stsc);
@@ -223,7 +275,21 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
             .ok_or("stsc does not cover the first chunk")?;
         chunks.push((chunk_off, entry.2));
         let mut off = chunk_off;
-        for _ in 0..entry.1 {
+        if let Some(g) = grouped {
+            let mut left = (entry.1 as usize).min(n - sample);
+            sample += left;
+            while left > 0 {
+                let k = left.min(GROUP as usize) as u32;
+                offsets.push(off);
+                chunk_of.push(ci as u32);
+                sizes.push(g.size * k);
+                durations.push(g.duration * k);
+                off = off.saturating_add((g.size * k) as u64);
+                left -= k as usize;
+            }
+        }
+        let single = if grouped.is_some() { 0 } else { entry.1 };
+        for _ in 0..single {
             if sample == n {
                 break;
             }
@@ -256,6 +322,7 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
         composition,
         offset_box,
         wrapped,
+        grouped,
     })
 }
 
@@ -473,8 +540,11 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
                 (
                     t.track_id,
                     t.handler,
-                    m.iter().filter(|&&k| k).count(),
-                    t.len(),
+                    (0..m.len())
+                        .filter(|&i| m[i])
+                        .map(|i| t.samples_in(i) as usize)
+                        .sum(),
+                    t.samples_of(t.len()) as usize,
                 )
             })
             .collect(),
@@ -686,8 +756,19 @@ fn cut_trak(
     for a in stbl.children() {
         match &a.kind.0 {
             b"stsd" => out.push(a.clone()),
-            b"stts" => out.push(cut_stts(&durations)),
+            b"stts" => out.push(match t.grouped {
+                Some(g) => grouped_stts(t, g, &kept, &durations),
+                None => cut_stts(&durations),
+            }),
             b"ctts" => out.push(cut_runs(a, mask)?),
+            // These name single samples, which a grouped track does not have.
+            b"stss" | b"stps" | b"sdtp" | b"sbgp" if t.grouped.is_some() => {
+                dropped_boxes.push(format!(
+                    "{} (track {})",
+                    String::from_utf8_lossy(&a.kind.0),
+                    t.track_id
+                ))
+            }
             b"stss" | b"stps" => out.push(cut_sync(a, mask)?),
             b"sdtp" => out.push(cut_sdtp(a, mask)),
             b"sbgp" => match cut_sbgp(a, mask) {
@@ -711,16 +792,27 @@ fn cut_trak(
     for &i in &kept {
         let same = prev.is_some_and(|p| p + 1 == i && t.chunk_of[p] == t.chunk_of[i]);
         if same {
-            *per_chunk.last_mut().unwrap() += 1;
+            *per_chunk.last_mut().unwrap() += t.samples_in(i);
         } else {
-            per_chunk.push(1);
+            per_chunk.push(t.samples_in(i));
             chunks.push((t.offsets[i], t.chunks[t.chunk_of[i] as usize].1));
         }
         prev = Some(i);
     }
     out.push(build_stsc_with_index(&per_chunk, &chunks));
-    let sizes: Vec<u32> = kept.iter().map(|&i| t.sizes[i]).collect();
-    out.push(tables::build_stsz(&sizes));
+    out.push(match t.grouped {
+        Some(g) => {
+            let mut p = Vec::new();
+            p.put_u32(0);
+            p.put_u32(g.size);
+            p.put_u32(per_chunk.iter().sum());
+            Atom::leaf(b"stsz", p)
+        }
+        None => {
+            let sizes: Vec<u32> = kept.iter().map(|&i| t.sizes[i]).collect();
+            tables::build_stsz(&sizes)
+        }
+    });
     let offsets = chunks
         .iter()
         .map(|&(o, _)| {
@@ -781,11 +873,25 @@ pub(super) fn single_edit(p: &[u8]) -> Option<(u64, i64)> {
 }
 
 fn cut_stts(durations: &[u32]) -> Atom {
+    stts_of(durations.iter().map(|&d| (1, d)))
+}
+
+/// The durations of a grouped track. The last sample of a group holds over what was left out
+/// behind it.
+fn grouped_stts(t: &TrackTables, g: Grouped, kept: &[usize], durations: &[u32]) -> Atom {
+    stts_of(kept.iter().zip(durations).flat_map(|(&i, &all)| {
+        let n = t.samples_in(i);
+        let last = all.saturating_sub(g.duration * (n - 1));
+        [(n - 1, g.duration), (1, last)]
+    }))
+}
+
+fn stts_of(entries: impl Iterator<Item = (u32, u32)>) -> Atom {
     let mut runs: Vec<(u32, u32)> = Vec::new();
-    for &d in durations {
+    for (n, d) in entries.filter(|e| e.0 > 0) {
         match runs.last_mut() {
-            Some((c, last)) if *last == d && *c < u32::MAX => *c += 1,
-            _ => runs.push((1, d)),
+            Some((c, last)) if *last == d && *c < u32::MAX - n => *c += n,
+            _ => runs.push((n, d)),
         }
     }
     tables::build_stts(&runs)
@@ -963,6 +1069,7 @@ mod tests {
             composition,
             offset_box: FourCC::new(b"co64"),
             wrapped: false,
+            grouped: None,
         }
     }
 
@@ -1013,6 +1120,86 @@ mod tests {
             vec![1, 2]
         );
         assert_eq!(renumber(&mask), vec![1, 0, 0, 2, 3]);
+    }
+
+    /// A file of some size; nothing in it is read.
+    struct Sized(u64);
+
+    impl ReadAt for Sized {
+        fn size(&self) -> u64 {
+            self.0
+        }
+
+        fn read_at(&self, _: &mut [u8], _: u64) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    /// Two hours of 48 kHz sound are 346 million samples. The index of such a file is read, cut
+    /// and written again without a table entry for each.
+    #[test]
+    fn hours_of_uncompressed_sound_are_cut_with_the_picture() {
+        use crate::mp4::synth;
+        const SECONDS: u32 = 7200;
+        const RATE: u32 = 48_000;
+        let mut video = synth::video_trak(1, vec![0; 16], 25, 25, (64, 36));
+        let mut sound = synth::pcm_trak(2, synth::PcmKind::Twos);
+        // Each second: one frame of 1,000 bytes, then a second of sound.
+        let second = 1000 + RATE as u64 * 4;
+        let at = |s: u32| 100 + s as u64 * second;
+        let set = |trak: &mut Atom, count: u32, sizes: Atom, per_chunk: u32, first: u64| {
+            let stbl = trak.find_mut(&[b"mdia", b"minf", b"stbl"]).unwrap();
+            let offsets: Vec<u64> = (0..SECONDS).map(|s| at(s) + first).collect();
+            let delta = count.div_ceil(SECONDS).min(1) * if first == 0 { 25 } else { 1 };
+            let new = [
+                tables::build_stts(&[(count, delta)]),
+                tables::build_stsc(&vec![per_chunk; SECONDS as usize]),
+                sizes,
+                tables::build_co64(&offsets),
+            ];
+            let kinds: Vec<_> = new.iter().map(|a| a.kind).collect();
+            stbl.children_mut()
+                .retain(|a| a.kind.0 == *b"stsd" && !kinds.contains(&a.kind));
+            stbl.children_mut().extend(new);
+        };
+        let one_size = |size: u32, count: u32| {
+            let mut p = Vec::new();
+            p.put_u32(0);
+            p.put_u32(size);
+            p.put_u32(count);
+            Atom::leaf(b"stsz", p)
+        };
+        set(&mut video, SECONDS, one_size(1000, SECONDS), 1, 0);
+        set(
+            &mut sound,
+            SECONDS * RATE,
+            one_size(4, SECONDS * RATE),
+            RATE,
+            1000,
+        );
+        let moov = synth::movie(vec![video, sound]).unwrap();
+
+        // Cut in the middle of the sound of second 5,000.
+        let size = at(5000) + 1000 + 4 * 30_000;
+        let t = read_track(2, &moov.children()[2], size).unwrap();
+        assert_eq!(t.samples_of(t.len()), (SECONDS * RATE) as u64);
+        assert_eq!(t.seconds_of(t.len()), SECONDS as f64);
+        let within = t.samples_of(t.samples_within(size));
+        assert!((5000 * RATE as u64 + 29_936..=5000 * RATE as u64 + 30_000).contains(&within));
+
+        let plan = plan_remux(&Sized(size), None, &moov, size).unwrap();
+        assert_eq!(plan.video_frames_kept, 5001);
+        let out = atom_of(&plan.moov);
+        let t = read_track(2, &out.children()[2], 0).unwrap();
+        assert_eq!(t.samples_of(t.len()), within);
+        assert_eq!(plan.kept[1].2 as u64, within);
+        let delta = t.offsets[0] - (at(0) + 1000);
+        assert_eq!(t.chunks.len(), 5001);
+        assert_eq!(t.chunks[4000].0, at(4000) + 1000 + delta);
+    }
+
+    fn atom_of(bytes: &[u8]) -> Atom {
+        crate::mp4::atom::parse_atoms(bytes).unwrap().remove(0)
     }
 
     #[test]
