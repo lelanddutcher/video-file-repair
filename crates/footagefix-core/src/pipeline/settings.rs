@@ -246,10 +246,8 @@ pub fn resolve(
     }
     let end = src.size();
     // Big frames (ProRes at 4K and above) need a longer probe to hold a few of them.
-    let frame = src
-        .read_vec(start, 4 << 20)
-        .ok()
-        .and_then(|b| prores_frame(&b).map(|at| be32(&b[at..]) as u64));
+    let frame =
+        start_of(&src, start).and_then(|b| prores_frame(&b).map(|at| be32(&b[at..]) as u64));
     let floor = frame.map_or(0, |f| (f * 4).min(128 << 20));
     let probe_end = |n: u64| start.saturating_add(n.max(floor)).min(end);
     // First round on a short prefix when there are many candidates. Every candidate that
@@ -859,9 +857,15 @@ fn family_of(codec: crate::FourCC) -> &'static str {
     }
 }
 
+/// The first [`INBAND_SCAN`] bytes of the payload, fewer when the file is shorter.
+fn start_of(src: &FileSource, start: u64) -> Option<Vec<u8>> {
+    let n = src.size().saturating_sub(start).min(INBAND_SCAN as u64) as usize;
+    src.read_vec(start, n).ok()
+}
+
 /// The codec family of the payload's first frames, when the diagnosis walk recognizes it.
 fn payload_family(src: &FileSource, start: u64) -> Option<&'static str> {
-    let buf = src.read_vec(start, 4 << 20).ok()?;
+    let buf = start_of(src, start)?;
     if prores_frame(&buf).is_some() && crate::diagnose::find_frames(&buf).is_none() {
         return Some("ProRes");
     }
@@ -869,7 +873,7 @@ fn payload_family(src: &FileSource, start: u64) -> Option<&'static str> {
     Some(match name {
         "HEVC" => "HEVC",
         "H.264" => "H.264",
-        "ProRes" => "ProRes",
+        "Apple ProRes" => "ProRes",
         _ => return None,
     })
 }
@@ -1255,7 +1259,7 @@ pub const INBAND_SCAN: usize = 4 << 20;
 
 /// Looks for a run of length-prefixed parameter sets (VPS, SPS, PPS) in the first 4 MiB.
 pub fn inband_video(src: &FileSource, start: u64) -> Option<InBandVideo> {
-    let buf = src.read_vec(start, INBAND_SCAN).ok()?;
+    let buf = start_of(src, start)?;
     inband_video_in(&buf)
 }
 
@@ -1576,8 +1580,7 @@ fn canon_rate(src: &FileSource, start: u64, head: &[u8]) -> Option<f64> {
 /// The frame rate the recording states: in Canon's index, or in its own video stream, in ProRes frame headers or in H.264
 /// and HEVC parameter sets repeated in the stream.
 pub fn stated_rate(src: &FileSource, start: u64) -> Option<f64> {
-    let n = src.size().saturating_sub(start).min(INBAND_SCAN as u64) as usize;
-    let buf = src.read_vec(start, n).ok()?;
+    let buf = start_of(src, start)?;
     if let Some(fps) = canon_rate(src, start, &buf) {
         return Some(fps);
     }
@@ -1589,7 +1592,7 @@ pub fn stated_rate(src: &FileSource, start: u64) -> Option<f64> {
 
 /// The video track built from the stream itself, with its frame rate.
 fn inband_video_trak(src: &FileSource, start: u64) -> Option<(Atom, f64, String)> {
-    let buf = src.read_vec(start, INBAND_SCAN).ok()?;
+    let buf = start_of(src, start)?;
     // ProRes: every frame says its size, chroma format and rate.
     let prores = match crate::diagnose::find_frames(&buf) {
         Some((at, "ProRes")) => Some(at),
@@ -1707,6 +1710,24 @@ mod tests {
     fn nal(len_prefixed: &mut Vec<u8>, n: &[u8]) {
         len_prefixed.extend_from_slice(&(n.len() as u32).to_be_bytes());
         len_prefixed.extend_from_slice(n);
+    }
+
+    /// The profiles of the other codecs find nothing in ProRes, slowly.
+    #[test]
+    fn prores_frames_name_their_codec() {
+        let mut d = Vec::new();
+        for _ in 0..3 {
+            d.extend(2000u32.to_be_bytes());
+            d.extend(b"icpf");
+            d.resize(d.len() + 1992, 0x5a);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("frames");
+        std::fs::write(&p, &d).unwrap();
+        assert_eq!(
+            payload_family(&FileSource::open(&p).unwrap(), 0),
+            Some("ProRes")
+        );
     }
 
     /// Most H.264 profiles find the frames of an H.264 recording equally well. Whatever their

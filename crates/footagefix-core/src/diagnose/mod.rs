@@ -523,18 +523,28 @@ pub fn diagnose(path: &Path) -> Result<Diagnosis> {
 
 /// [`diagnose`] with options.
 pub fn diagnose_with(path: &Path, opts: &DiagnoseOptions) -> Result<Diagnosis> {
+    diagnose_within(path, opts, Some(datacheck::TIME_BUDGET))
+}
+
+/// Like [`diagnose_with`], with the time the check of the media data may take. A repair needs all of
+/// it (`None`): damage that a slow or busy computer does not reach in time would be kept.
+pub(crate) fn diagnose_within(
+    path: &Path,
+    opts: &DiagnoseOptions,
+    data_limit: Option<std::time::Duration>,
+) -> Result<Diagnosis> {
     crate::init();
     let open_err = |e| Error::io(format!("cannot open {}", path.display()), e);
     if crate::carve::source::is_device_path(path) {
         let src = crate::carve::ImageSource::open(path).map_err(open_err)?;
-        let mut d = diagnose_source(path, &src, opts)?;
+        let mut d = diagnose_source_within(path, &src, opts, data_limit)?;
         d.container = Container::CardImage;
         d.verdict = card_verdict(path);
         return Ok(d);
     }
     let src = FileSource::open(path).map_err(open_err)?;
     src.sequential_hint(false);
-    diagnose_source(path, &src, opts)
+    diagnose_source_within(path, &src, opts, data_limit)
 }
 
 fn card_verdict(path: &Path) -> Verdict {
@@ -556,6 +566,15 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
     path: &Path,
     src: &R,
     opts: &DiagnoseOptions,
+) -> Result<Diagnosis> {
+    diagnose_source_within(path, src, opts, Some(datacheck::TIME_BUDGET))
+}
+
+fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
+    path: &Path,
+    src: &R,
+    opts: &DiagnoseOptions,
+    data_limit: Option<std::time::Duration>,
 ) -> Result<Diagnosis> {
     crate::init();
     let started = Instant::now();
@@ -686,7 +705,7 @@ pub fn diagnose_source<R: ReadAt + Sync + ?Sized>(
                     .filter_map(|t| t.ok())
                     .collect();
                 if tracks.iter().any(|t| t.handler.0 == *b"vide") {
-                    facts.data_check = Some(datacheck::check(src, m, &tracks, len));
+                    facts.data_check = Some(datacheck::check_for(src, m, &tracks, len, data_limit));
                 }
             }
         }
