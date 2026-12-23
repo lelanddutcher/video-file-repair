@@ -810,7 +810,7 @@ fn cut_trak(
         }
         None => {
             let sizes: Vec<u32> = kept.iter().map(|&i| t.sizes[i]).collect();
-            tables::build_stsz(&sizes)
+            sample_sizes(&sizes)
         }
     });
     let offsets = chunks
@@ -823,6 +823,16 @@ fn cut_trak(
     out.push(tables::build_co64(&offsets));
     *stbl = Atom::container(b"stbl", out);
     Ok((trak, track_duration))
+}
+
+/// `stsz`: one size when all samples share it, else a list.
+pub(super) fn sample_sizes(sizes: &[u32]) -> Atom {
+    match sizes.split_first() {
+        Some((&size, rest)) if size > 0 && rest.iter().all(|&s| s == size) => {
+            tables::build_stsz_fixed(size, sizes.len() as u32)
+        }
+        _ => tables::build_stsz(sizes),
+    }
 }
 
 fn trak_header(trak: &Atom) -> Result<TimedHeader, String> {
@@ -1137,6 +1147,18 @@ mod tests {
 
     /// Two hours of 48 kHz sound are 346 million samples. The index of such a file is read, cut
     /// and written again without a table entry for each.
+    /// ffmpeg and VLC take the size of a sample of `ipcm` sound from the table's one size for all.
+    /// With a list of equal sizes they read nothing, and the sound is silent.
+    #[test]
+    fn equal_sizes_are_written_once() {
+        let of = |sizes: &[u32]| sample_sizes(sizes).payload().unwrap().to_vec();
+        assert_eq!(of(&[3; 1000]), [0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 3, 0xe8]);
+        assert_eq!(of(&[3, 4]).len(), 20);
+        assert_eq!(of(&[]), [0; 12]);
+        // Empty samples have no size to share: 0 would announce a list.
+        assert_eq!(of(&[0, 0]).len(), 20);
+    }
+
     #[test]
     fn hours_of_uncompressed_sound_are_cut_with_the_picture() {
         use crate::mp4::synth;
