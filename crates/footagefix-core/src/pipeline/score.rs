@@ -413,6 +413,19 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
     }
     let video_seconds = video.map_or(0.0, |v| v.seconds);
     let video_frames = video.map_or(0, |v| v.samples);
+    // A whole decode that shows no picture and reports damage: the codec settings are not this
+    // recording's. Such a file helps nobody, and it would pass for a partial recovery.
+    let no_picture = |d: &ffmpeg::DecodeCheck| {
+        d.coverage == ffmpeg::DecodeCoverage::Full
+            && d.frames == Some(0)
+            && d.damage > 0
+            && d.class != Some(ffmpeg::LineClass::CannotCheck)
+    };
+    if video_frames > 0 && m.decode.as_ref().is_some_and(no_picture) {
+        gates.push(format!(
+            "none of the {video_frames} pictures found can be shown with the codec settings used"
+        ));
+    }
     if !gates.is_empty() {
         return Score {
             total: 0,
@@ -883,6 +896,28 @@ mod tests {
         let mut m = clean(300);
         m.tracks[0].samples_outside = 1;
         assert!(!score(&m, &exp(300), None).passed_gates);
+    }
+
+    /// Settings of another camera: ffmpeg opens the file, reports damage and shows nothing.
+    #[test]
+    fn a_file_without_one_showable_picture_is_rejected() {
+        let with = |f: &dyn Fn(&mut DecodeCheck)| {
+            let mut m = clean(300);
+            let d = m.decode.as_mut().unwrap();
+            d.frames = Some(0);
+            d.errors = 6;
+            d.damage = 6;
+            d.class = Some(ffmpeg::LineClass::Damage);
+            f(d);
+            score(&m, &exp(300), None).passed_gates
+        };
+        assert!(!with(&|_| ()));
+        assert!(with(&|d| d.frames = Some(1)));
+        // Nothing is known about the pictures: not a reason to reject.
+        assert!(with(&|d| d.frames = None));
+        assert!(with(&|d| d.damage = 0));
+        assert!(with(&|d| d.coverage = ffmpeg::DecodeCoverage::Sampled));
+        assert!(with(&|d| d.class = Some(ffmpeg::LineClass::CannotCheck)));
     }
 
     #[test]

@@ -1143,6 +1143,9 @@ msgstr "Keiner Ihrer Clips hat die Prüfung bestanden"
 msgid "none of {n} clips nearby fits · drop one here"
 msgstr "keiner von {n} Clips in der Nähe passt · hier einen ablegen"
 
+msgid "none of the {n} pictures found can be shown with the codec settings used"
+msgstr "keines der {n} gefundenen Bilder lässt sich mit den verwendeten Codec-Einstellungen anzeigen"
+
 msgid "not a card or disk image"
 msgstr "kein Karten- oder Festplattenabbild"
 

@@ -1143,6 +1143,9 @@ msgstr "Ninguno de tus clips superó la comprobación de FootageFix"
 msgid "none of {n} clips nearby fits · drop one here"
 msgstr "ninguno de los {n} clips cercanos sirve · suelta uno aquí"
 
+msgid "none of the {n} pictures found can be shown with the codec settings used"
+msgstr "ninguna de las {n} imágenes encontradas se puede mostrar con los ajustes de códec usados"
+
 msgid "not a card or disk image"
 msgstr "no es una imagen de tarjeta o disco"
 
