@@ -2541,6 +2541,12 @@ msgstr "{size} in {n} Datei"
 msgid "{size} in {n} files"
 msgstr "{size} in {n} Dateien"
 
+msgid "{picture}, with mono AAC sound"
+msgstr "{picture}, mit AAC-Ton in Mono"
+
+msgid "{picture}, with stereo AAC sound"
+msgstr "{picture}, mit AAC-Ton in Stereo"
+
 msgid "{sound} for the sound, and {picture} for the picture"
 msgstr "{sound} für den Ton und {picture} für das Bild"
 

@@ -2541,6 +2541,12 @@ msgstr "{n}ファイル、{size}"
 msgid "{size} in {n} files"
 msgstr "{n}ファイル、{size}"
 
+msgid "{picture}, with mono AAC sound"
+msgstr "{picture}、音声はモノラルのAAC"
+
+msgid "{picture}, with stereo AAC sound"
+msgstr "{picture}、音声はステレオのAAC"
+
 msgid "{sound} for the sound, and {picture} for the picture"
 msgstr "音声は{sound}、映像は{picture}"
 
