@@ -129,8 +129,8 @@ fn heard<R: ReadAt + ?Sized>(
     }
 }
 
-/// Bytes per sample (2 or 3) of the uncompressed stereo sound in `ranges`, when much of them clearly
-/// is such sound: read the right way it is smooth or quiet, any other way it is noise.
+/// Bytes per sample (2 or 3) of the uncompressed stereo sound in `ranges`, when some of them clearly
+/// are such sound (damaged pictures lie beside it): read the right way it is smooth or quiet, any other way it is noise.
 pub fn stereo_width<R: ReadAt + ?Sized>(src: &R, ranges: &[Range<u64>]) -> Option<usize> {
     const PIECE: u64 = 12 << 10;
     const VOTES: usize = 4;
@@ -163,7 +163,7 @@ pub fn stereo_width<R: ReadAt + ?Sized>(src: &R, ranges: &[Range<u64>]) -> Optio
         }
     }
     let width = if votes[2] > votes[3] { 2 } else { 3 };
-    (votes[width] >= VOTES && votes[width] * 2 > pieces.len()).then_some(width)
+    (votes[width] >= VOTES && votes[width] * 10 > pieces.len()).then_some(width)
 }
 
 fn is_pcm(t: &RefTrack) -> bool {
