@@ -327,9 +327,34 @@ fn line(
             .iter()
             .find(|s| s.track == audio)
             .map_or(0.0, |s| seconds(s.size));
-        error += (step / length).min((1.0 / fps + sample) / step);
+        let each = (1.0 / fps + sample) / step;
+        error += (step / length).min(each);
+        // That one more stretch of sound is a step in the line. Nearly every single stretch still
+        // has the rate, but for the frame and the sample that end it.
+        if error > each {
+            if let Some(fps) = usual_slope(run, each) {
+                return Some(Measured { fps, error: each });
+            }
+        }
     }
     (error <= MAX_ERROR && (1.0..=1000.0).contains(&fps)).then_some(Measured { fps, error })
+}
+
+/// Frames per second of the usual stretch, when at least three in four stretches agree with it
+/// within the share `error`.
+fn usual_slope(run: &[(f64, f64)], error: f64) -> Option<f64> {
+    let mut slopes: Vec<f64> = run
+        .windows(2)
+        .filter(|w| w[1].0 > w[0].0)
+        .map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0))
+        .collect();
+    slopes.sort_by(f64::total_cmp);
+    let usual = *slopes.get(slopes.len() / 2)?;
+    let agree = slopes
+        .iter()
+        .filter(|&s| (s / usual - 1.0).abs() <= error)
+        .count();
+    (slopes.len() >= 6 && agree * 4 >= slopes.len() * 3 && error <= ROUGH).then_some(usual)
 }
 
 /// Where sound and picture meet in the file: `(frames before, seconds of sound before)` at the
@@ -746,6 +771,43 @@ mod tests {
                 assert!((got / fps - 1.0).abs() < 0.04, "{fps}: {got} {m:?}");
             }
         }
+    }
+
+    /// Frames before and seconds of sound before each stretch of sound, from a real phone: it
+    /// wrote two stretches of sound in a row once, to catch up.
+    #[test]
+    fn a_writer_that_catches_up_once_keeps_its_rate() {
+        let mut out = ScanOutput::default();
+        let mut offset = 0;
+        for (v, a) in [
+            (33, 96),
+            (61, 47),
+            (30, 47),
+            (31, 94),
+            (60, 94),
+            (60, 94),
+            (60, 47),
+            (30, 47),
+            (31, 94),
+            (31, 47),
+            (31, 47),
+            (31, 47),
+        ] {
+            for (track, n, size) in [(0, v, 9000), (1, a, 340)] {
+                for _ in 0..n {
+                    out.samples.push(sample(track, offset, size));
+                    offset += size as u64;
+                }
+            }
+        }
+        let m = measure(&out, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+        assert!(
+            (m.fps / 30.0 - 1.0).abs() <= m.error && m.error < 0.06,
+            "{m:?}"
+        );
+        let d = decide(Some(m), &known(24000.0 / 1001.0, RateBasis::Profile));
+        assert!((d.rate.unwrap().fps() / 30.0 - 1.0).abs() < 0.002, "{d:?}");
+        assert!(!d.sure);
     }
 
     /// A hole ends a stretch of sound; the sound behind it says nothing about the frames before.
