@@ -353,6 +353,39 @@ pub fn dji_record_ends(data: &[u8], max: usize) -> Vec<usize> {
     ends
 }
 
+/// Length of the camera metadata a Pixel phone writes for a frame, at the start of `data`.
+///
+/// The format is not published; seen in recordings of the Pixel 7 to 10 (sample entry `mett`,
+/// `application/meta`). A sample is two or three records with rising numbers, the first 1 or 2:
+/// the number, the length of the rest (1 byte), the length of the message (that less 1), and
+/// the message, in protobuf form.
+pub fn phone_records(data: &[u8]) -> Option<usize> {
+    let mut pos = 0;
+    let mut records = 0;
+    let mut number = *data.first()?;
+    if !matches!(number, 1 | 2) {
+        return None;
+    }
+    while records < 8 {
+        let Some(&[n, rest, len, key]) = data.get(pos..pos + 4) else {
+            break;
+        };
+        // The first field of a message has a low number and one of four forms.
+        let field = (1..16).contains(&(key >> 3)) && matches!(key & 7, 0 | 1 | 2 | 5);
+        if n != number || !(8..127).contains(&len) || rest != len + 1 || !field {
+            break;
+        }
+        let end = pos + 3 + len as usize;
+        if end > data.len() {
+            return None;
+        }
+        pos = end;
+        records += 1;
+        number += 1;
+    }
+    (records >= 2).then_some(pos)
+}
+
 /// True when DJI protobuf metadata records start at the start of `data`, strictly: a
 /// complete first record (its content parses exactly), then another record (which may be cut
 /// by the end of `data`) or the end of `data`. DJI writes `djmd` (~50 bytes) and then `dbgi`
@@ -416,9 +449,36 @@ fn proto_prefix(d: &[u8], depth: u32) -> Option<u32> {
     Some(n)
 }
 
+/// A made-up sample of a Pixel phone's metadata.
+#[cfg(test)]
+pub(super) fn phone_sample(seed: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (number, len) in [(1u8, 90u8), (2, 40), (3, 45)] {
+        out.extend([number, len + 1, len, 0x08]);
+        out.extend((1..len).map(|i| i.wrapping_mul(37) ^ seed));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_metadata_gives_its_own_length() {
+        let sample = phone_sample(7);
+        let n = sample.len();
+        assert_eq!(phone_records(&sample), Some(n));
+        // Whatever follows: a frame, AAC, the next sample.
+        for next in [&[0, 1, 0x1b, 0x8e, 2, 1][..], &[0x21, 0x1a, 0x93], &sample] {
+            let mut d = sample.clone();
+            d.extend_from_slice(next);
+            assert_eq!(phone_records(&d), Some(n));
+        }
+        // One record alone, or one that is cut, is no evidence.
+        assert_eq!(phone_records(&sample[..60]), None);
+        assert_eq!(phone_records(&sample[..n - 1]), None);
+    }
 
     /// Found by fuzzing (`fuzz/fuzz_targets/codec_units.rs`): a field that claims almost 2^64
     /// bytes overflowed the end position.

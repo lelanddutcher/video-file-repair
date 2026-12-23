@@ -65,6 +65,8 @@ pub enum ScanKind {
     /// DJI protobuf metadata (`djmd` telemetry, `dbgi` debug records): length-delimited
     /// protobuf fields, written next to each video frame.
     DjiMeta,
+    /// Camera metadata of Pixel phones, one sample for each frame ([`super::meta::phone_records`]).
+    PhoneMeta,
     /// Anything else: placed only by the reference layout.
     Other,
 }
@@ -284,6 +286,7 @@ pub fn classify(t: &TrackTemplate) -> ScanKind {
         (_, b"mebx") => ScanKind::Mebx { keys: mebx_keys(e) },
         (_, b"fdsc") => ScanKind::Fdsc,
         (_, b"djmd" | b"dbgi") => ScanKind::DjiMeta,
+        (_, b"mett") if e.windows(17).any(|w| w == b"application/meta\0") => ScanKind::PhoneMeta,
         _ => ScanKind::Other,
     }
 }
