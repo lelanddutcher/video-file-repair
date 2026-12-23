@@ -112,9 +112,12 @@ const PROBE_SMALL: u64 = 2 << 20;
 const PROBE_FULL: u64 = 8 << 20;
 /// How far the first keyframe is looked for when the probe holds none.
 const PROBE_KEYFRAME: u64 = 128 << 20;
+/// Frames in the first round that tell the candidates apart.
+const SEVERAL: usize = 8;
 /// Candidates kept for the final round.
 const FINAL_ROUND: usize = 12;
-/// Most candidates kept when they tie (decoded one by one until one decodes cleanly).
+/// Most candidates kept when they tie, apart from those with picture settings of their own: a
+/// decode tells which of them are right, so none may be missing ([`limit_tied`]).
 const MAX_TIED: usize = 48;
 /// Video frames in the small file a candidate is decoded from.
 const DECODE_FRAMES: usize = 6;
@@ -263,18 +266,18 @@ pub fn resolve(
             }
             cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
             // A first frame larger than the prefix shows nothing: the right settings then look
-            // no better than any other.
-            if cands[0].video_bytes >= cands[0].probed / 4 {
+            // no better than any other. Few frames can be missed at the end of the prefix.
+            if cands[0].video_bytes >= cands[0].probed / 4 && cands[0].frames >= SEVERAL {
                 break;
             }
         }
-        let best_video = cands[0].video_bytes;
-        let keep = cands
-            .iter()
-            .take_while(|c| c.video_bytes as f64 >= best_video as f64 * 0.99)
-            .count()
-            .clamp(FINAL_ROUND, MAX_TIED);
-        cands.truncate(keep);
+        let most = cands[0].found();
+        let mut n = 0;
+        cands.retain(|c| {
+            n += 1;
+            n <= FINAL_ROUND || c.as_many(most)
+        });
+        limit_tied(&mut cands, MAX_TIED);
     }
     for c in cands.iter_mut() {
         if ctx.cancelled() {
@@ -297,16 +300,18 @@ pub fn resolve(
     cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
     // Every candidate that finds the frames; its picture settings may be the right ones even
     // when its sound is another.
-    let best_video = cands[0].video_bytes;
-    cands.retain(|c| c.video_bytes as f64 >= best_video as f64 * 0.99);
-    cands.truncate(MAX_TIED);
+    let most = cands[0].found();
+    cands.retain(|c| c.as_many(most));
     // Of those, the ones that also place the sound come first.
     // (Sound is a small share of the bytes: it is compared on its own.)
     let best = cands.iter().map(|c| c.covered).max().unwrap_or(0);
     let sound = cands.iter().map(|c| c.sound_bytes).max().unwrap_or(0);
     cands.sort_by(|a, b| {
         let rest = |c: &Cand| {
-            (c.covered as f64) < best as f64 * 0.99 || (c.sound_bytes as f64) < sound as f64 * 0.95
+            // A frame or two at the end of the probe is no advantage.
+            let less = most.1.saturating_sub(c.video_bytes);
+            ((c.covered + less) as f64) < best as f64 * 0.99
+                || (c.sound_bytes as f64) < sound as f64 * 0.95
         };
         rest(a)
             .cmp(&rest(b))
@@ -474,6 +479,25 @@ fn pictures(cands: &[Cand]) -> Option<Vec<Picture>> {
         .collect()
 }
 
+/// Leaves `most` candidates, and besides them the first one of each kind of picture settings. The
+/// built-in profiles that find the frames equally well are many, and the right one can be the last.
+fn limit_tied(cands: &mut Vec<Cand>, most: usize) {
+    let mut kinds: Vec<Picture> = Vec::new();
+    let mut n = 0;
+    cands.retain(|c| {
+        n += 1;
+        let entry = c.settings.reference.video_entry();
+        let Some(p) = entry.and_then(|e| Picture::from_entry(&e)) else {
+            return n <= most;
+        };
+        let new = !kinds.iter().any(|k| k.same_settings(&p));
+        if new {
+            kinds.push(p);
+        }
+        new || n <= most
+    });
+}
+
 /// The first candidate whose own picture settings decode the first frames. When none does,
 /// the first candidate with picture settings that do ([`picture::search`]): another
 /// candidate's, or one's with another picture size. `None` when nothing decodes.
@@ -485,7 +509,14 @@ fn fit_picture(
     scanner: &Arc<dyn UnindexedScanner>,
     ctx: &Context,
 ) -> Result<Option<Cand>> {
-    let mut frames = cands[0].first_frames(src, pictures[0].length_size);
+    // From the settings that find the most: a frame that is not there is an error for all others.
+    let (mut fullest, mut most) = (0, 0);
+    for (i, c) in cands.iter().enumerate() {
+        if c.frames > most {
+            (fullest, most) = (i, c.frames);
+        }
+    }
+    let mut frames = cands[fullest].first_frames(src, pictures[fullest].length_size);
     if frames.is_none() {
         // The start of the recording is gone and the next keyframe is further on.
         let end = start.saturating_add(PROBE_KEYFRAME).min(src.size());
@@ -499,7 +530,8 @@ fn fit_picture(
         return Ok(None);
     };
     let as_good = |c: &Cand| {
-        c.covered as f64 >= cands[0].covered as f64 * 0.99
+        let less = cands[0].video_bytes.saturating_sub(c.video_bytes);
+        (c.covered + less) as f64 >= cands[0].covered as f64 * 0.99
             && c.sound_bytes as f64 >= cands[0].sound_bytes as f64 * 0.95
     };
     if !found.resized && as_good(&cands[found.from]) {
@@ -618,6 +650,19 @@ impl Cand {
             mean_frame: None,
             scan: None,
         }
+    }
+
+    /// Frames found, and their bytes.
+    fn found(&self) -> (usize, u64) {
+        (self.frames, self.video_bytes)
+    }
+
+    /// Whether these settings find the frames as well as the best ones do. Near the end of the
+    /// probe, settings with sound of their own can miss a frame or two that settings without any
+    /// find; a keyframe is long.
+    fn as_many(&self, best: (usize, u64)) -> bool {
+        let share = |s: f64| self.video_bytes as f64 >= best.1 as f64 * s;
+        share(0.99) || (self.frames + 2 >= best.0 && best.0 >= SEVERAL && share(0.75))
     }
 
     /// Video first: a wrong audio template can claim video bytes as sound (PCM has no
@@ -1662,6 +1707,51 @@ mod tests {
     fn nal(len_prefixed: &mut Vec<u8>, n: &[u8]) {
         len_prefixed.extend_from_slice(&(n.len() as u32).to_be_bytes());
         len_prefixed.extend_from_slice(n);
+    }
+
+    /// Most H.264 profiles find the frames of an H.264 recording equally well. Whatever their
+    /// number, the picture settings of each one get their decode.
+    #[test]
+    fn no_picture_settings_are_left_out_of_a_tie() {
+        let all: Vec<Cand> = crate::bank::bank()
+            .iter()
+            .filter(|p| p.codec == "avc1")
+            .filter_map(|p| {
+                let s = clip_settings(
+                    p.to_reference().ok()?,
+                    Path::new("profile"),
+                    SettingsKind::AutoClip,
+                );
+                Some(Cand::new(s, 2))
+            })
+            .collect();
+        let picture = |c: &Cand| Picture::from_entry(&c.settings.reference.video_entry()?);
+        let kinds: Vec<Picture> = all.iter().filter_map(picture).collect();
+        assert!(kinds.len() > MAX_TIED);
+        let mut left = all;
+        limit_tied(&mut left, 5);
+        for k in &kinds {
+            let kept = |c: &Cand| picture(c).is_some_and(|p| p.same_settings(k));
+            assert!(left.iter().any(kept));
+        }
+        assert!(left.len() < kinds.len());
+    }
+
+    /// The end of the probe can cut off a frame that settings without sound still find.
+    #[test]
+    fn a_frame_or_two_do_not_decide() {
+        let r = crate::bank::bank()[0].to_reference().unwrap();
+        let s = clip_settings(r, Path::new("profile"), SettingsKind::AutoClip);
+        let cand = |frames, video_bytes| Cand {
+            frames,
+            video_bytes,
+            ..Cand::new(s.clone(), 2)
+        };
+        assert!(cand(12, 6_357_830).as_many((13, 7_590_060)));
+        assert!(!cand(10, 6_357_830).as_many((13, 7_590_060)));
+        // With one frame in the probe, nothing is close.
+        assert!(!cand(0, 0).as_many((1, 1_656_363)));
+        assert!(cand(130, 9_950_000).as_many((134, 10_000_000)));
     }
 
     #[test]
