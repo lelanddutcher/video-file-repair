@@ -25,6 +25,7 @@ use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+use crate::layout::FrameRate;
 use crate::mp4::atom::{Atom, Body};
 use crate::mp4::bytes::PutBe;
 use crate::mp4::synth;
@@ -116,6 +117,16 @@ impl SoundKind {
     }
 }
 
+/// The timecode of the first picture in the input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timecode {
+    /// Frames since midnight, as the timecode counts them.
+    pub start: u32,
+    /// Frames in one second of timecode.
+    pub base: u32,
+    pub drop: bool,
+}
+
 /// The picture track, known in full only after the last picture.
 #[derive(Clone, Debug)]
 pub struct PictureTrack {
@@ -194,6 +205,8 @@ pub struct Builder {
     data_end: Option<u64>,
     /// The input stops before the recording does.
     cut_off: bool,
+    /// Written as a timecode track.
+    pub timecode: Option<Timecode>,
 }
 
 impl Builder {
@@ -222,6 +235,7 @@ impl Builder {
             sounds: Vec::new(),
             data_end: None,
             cut_off: false,
+            timecode: None,
         })
     }
 
@@ -601,6 +615,31 @@ impl Builder {
             traks.push(trak);
         }
 
+        if let Some(t) = self.timecode {
+            let step = SECOND as f64 / plan.fps;
+            let first = plan.starts.iter().flatten().next();
+            let late = first.map_or(0.0, |s| (s.0 - s.1) as f64 / step).round();
+            let at = self.write(&(t.start.wrapping_add(late.max(0.0) as u32)).to_be_bytes())?;
+            let mut code = timecode_track(t, plan.fps);
+            let length = (total as f64 / MOVIE as f64 * code.1 as f64).round() as u64;
+            let tables_ = vec![
+                tables::build_stts(&[(1, length.min(u32::MAX as u64) as u32)]),
+                tables::build_stsc(&[1]),
+                tables::build_stsz(&[4]),
+                tables::build_co64(&[at]),
+            ];
+            complete(&mut code.0, tables_, total, length, 0, time)?;
+            let id = traks.len() as u32 + 1;
+            traks[0].children_mut().insert(
+                1,
+                Atom::container(
+                    b"tref",
+                    vec![Atom::leaf(b"tmcd", id.to_be_bytes().to_vec())],
+                ),
+            );
+            traks.push(code.0);
+        }
+
         // The index, behind the media data.
         let mut children = vec![synth::mvhd(MOVIE, traks.len() as u32 + 1)];
         if let Body::Leaf(p) = &mut children[0].body {
@@ -628,6 +667,37 @@ impl Builder {
             .map_err(|e| io(&self.path, e))?;
         Ok(built)
     }
+}
+
+/// A QuickTime timecode track, and its ticks per second.
+fn timecode_track(t: Timecode, fps: f64) -> (Atom, u32) {
+    let (timescale, frame_duration) = synth::rate_for(fps);
+    let rate = FrameRate {
+        timescale,
+        frame_duration,
+    };
+    let mut trak = synth::tmcd_trak(1, rate, t.drop, 1);
+    // QuickTime and editors look for the general media header that belongs to this track type.
+    let mut gmin = vec![0; 4];
+    for x in [0x0040, 0x8000, 0x8000, 0x8000, 0, 0] {
+        gmin.put_u16(x);
+    }
+    let mut tcmi = vec![0; 4];
+    for x in [0, 0, 12, 0, 0, 0, 0, 0xffff, 0xffff, 0xffff] {
+        tcmi.put_u16(x);
+    }
+    tcmi.push(0);
+    let head = Atom::container(
+        b"gmhd",
+        vec![
+            Atom::leaf(b"gmin", gmin),
+            Atom::container(b"tmcd", vec![Atom::leaf(b"tcmi", tcmi)]),
+        ],
+    );
+    if let Some(minf) = trak.find_mut(&[b"mdia", b"minf"]) {
+        minf.children_mut()[0] = head;
+    }
+    (trak, timescale)
 }
 
 /// Puts tables, durations and the edit list into a track.
@@ -906,7 +976,72 @@ struct Times {
     stretches: Vec<Stretch>,
 }
 
+/// Display times for pictures that have only a place in decode order (MXF): each group of
+/// pictures is shown from the time its first picture is decoded, in the order the stream gives.
+fn display_times(recs: &mut [PictureRec]) {
+    let mut steps: Vec<i64> = recs
+        .windows(2)
+        .filter_map(|w| Some(w[1].dts? - w[0].dts?))
+        .filter(|&d| d > 0)
+        .collect();
+    if steps.is_empty() {
+        return;
+    }
+    let mid = steps.len() / 2;
+    let step = *steps.select_nth_unstable(mid).1;
+    let unit = order_unit(recs);
+    let mut from = 0;
+    while from < recs.len() {
+        // A group lasts while positions count on. After a gap the count may be off: the next
+        // picture where decoding can start begins a new group.
+        let mut gap = false;
+        let to = (from + 1..recs.len())
+            .find(|&i| {
+                gap |= recs[i].after_gap;
+                let on = matches!(
+                    (recs[i - 1].order, recs[i].order),
+                    (Some(x), Some(y)) if x.0 == y.0
+                );
+                !on || gap && recs[i].key != Key::No
+            })
+            .unwrap_or(recs.len());
+        let start = (from..to).find(|&i| recs[i].key != Key::No).unwrap_or(from);
+        if let (Some((_, first)), Some(at)) = (recs[start].order, recs[start].dts) {
+            // Pictures coded after the first one but shown before it.
+            let lowest = recs[start + 1..to]
+                .iter()
+                .take_while(|r| !r.reference || r.order.is_some_and(|o| o.1 < first))
+                .filter_map(|r| r.order)
+                .map(|o| o.1)
+                .fold(first, i64::min);
+            for r in &mut recs[from..to] {
+                r.pts = r.order.map(|o| at + (o.1 - lowest) * step / unit);
+            }
+        }
+        from = to;
+    }
+}
+
+/// How much the display position grows from one picture to the next.
+fn order_unit(recs: &[PictureRec]) -> i64 {
+    recs.windows(2)
+        .filter_map(|w| Some((w[0].order?, w[1].order?)))
+        .filter(|(a, b)| a.0 == b.0 && a.1 != b.1)
+        .map(|(a, b)| (a.1 - b.1).abs())
+        .min()
+        .map_or(1, |u| u.clamp(1, 1 << 20))
+}
+
 fn picture_times(recs: &[PictureRec], clock: Clock, stated: Option<f64>) -> Option<Times> {
+    let own;
+    let recs = if recs.iter().all(|r| r.pts.is_none()) && recs.iter().any(|r| r.dts.is_some()) {
+        let mut v = recs.to_vec();
+        display_times(&mut v);
+        own = v;
+        &own[..]
+    } else {
+        recs
+    };
     let raw: Vec<_> = recs
         .iter()
         .map(|r| (r.dts, r.after_gap || r.broken, r.source))
