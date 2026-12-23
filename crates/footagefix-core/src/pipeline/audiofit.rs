@@ -360,6 +360,16 @@ fn drop_front(p: &mut TrackPlan, mut n: u64) {
     }
 }
 
+/// The silent AAC frame for a plan's track, and whether silence can be added to it at all.
+fn padding(reference: &Reference, p: &TrackPlan) -> (Option<&'static [u8]>, bool) {
+    let t = &reference.tracks[p.ref_track];
+    let pcm = t.kind == TrackKind::PcmAudio;
+    let aac = (!pcm && matches!(&t.codec.0, b"mp4a"))
+        .then(|| t.audio.as_ref().and_then(|a| silent_aac(a.channels)))
+        .flatten();
+    (aac, (pcm && p.fixed_size > 0) || aac.is_some())
+}
+
 /// Aligns and fits every audio plan to the picture (see the module comment). A hold that the
 /// sound shows to be too short is made longer. `in_step`: sound and picture are known to start
 /// together ([`super::generic::ScanOutput::lost_pictures`]).
