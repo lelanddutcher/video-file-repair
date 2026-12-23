@@ -1143,6 +1143,9 @@ msgstr "確認に合格したクリップはありませんでした"
 msgid "none of {n} clips nearby fits · drop one here"
 msgstr "近くの{n}件のクリップはどれも合いません · ここにドロップ"
 
+msgid "none of the {n} pictures found can be shown with the codec settings used"
+msgstr "見つかった{n}枚の画像は、使用したコーデック設定ではどれも表示できません"
+
 msgid "not a card or disk image"
 msgstr "カードやディスクのイメージではありません"
 
