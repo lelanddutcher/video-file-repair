@@ -143,7 +143,9 @@ fn payload<'a>(stbl: &'a Atom, kind: &[u8; 4]) -> Result<&'a [u8], String> {
         .ok_or_else(|| format!("no {}", String::from_utf8_lossy(kind)))
 }
 
-/// Reads a track's tables. `file_size` decides whether `stco` offsets may have wrapped.
+/// Reads a track's tables. `file_size` decides whether `stco` offsets may have wrapped and how
+/// many samples of one size are believable. 0 means the size is not known: the offsets are taken
+/// as written and only the general limit on samples counts.
 pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<TrackTables, String> {
     let tkhd = trak
         .child(b"tkhd")
@@ -170,7 +172,9 @@ pub fn read_track(moov_index: usize, trak: &Atom, file_size: u64) -> Result<Trac
     if count as u64 > MAX_EXPANDED_SAMPLES {
         return Err("stsz describes implausibly many samples".into());
     }
-    tables::check_fixed_count(fixed, count, file_size)?;
+    if file_size > 0 {
+        tables::check_fixed_count(fixed, count, file_size)?;
+    }
     if fixed > 0 {
         sizes = vec![fixed; count as usize];
     } else if sizes.len() < count as usize {

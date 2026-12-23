@@ -621,3 +621,40 @@ fn a_provisional_header_near_the_end_of_the_file_is_used() {
     let kind = serde_json::to_value(r.settings_source.unwrap()).unwrap()["kind"].clone();
     assert_eq!(kind, "in_file_header");
 }
+
+/// Uncompressed sound has one table entry per sample point: 30 s are 1.4 million samples of one
+/// size. The check of the finished file must not take that for a damaged count.
+#[test]
+fn a_repair_with_a_long_uncompressed_sound_track_is_accepted() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let whole = dir.path().join("whole.mov");
+    let made = Command::new(ff)
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=320x180:rate=25,noise=alls=12:allf=t")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+        .args(["-t", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .args(["-g", "25", "-c:a", "pcm_s16le"])
+        .arg(&whole)
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        return;
+    }
+    let bytes = std::fs::read(&whole).unwrap();
+    let moov = box_in_moov(&bytes, b"moov");
+    let cut = dir.path().join("cut.mov");
+    std::fs::write(&cut, &bytes[..moov]).unwrap();
+    let r = pipeline::fix(
+        &cut,
+        &FixOptions {
+            out_dir: Some(dir.path().join("out")),
+            reference: Some(ReferenceSource::File(whole)),
+            score: no_decode(),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
+    assert_eq!(r.recovered.as_ref().unwrap().video_frames, 750);
+}
