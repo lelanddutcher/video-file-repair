@@ -199,3 +199,71 @@ fn mxf() {
         ],
     );
 }
+
+#[test]
+fn matroska() {
+    let x264 = ["-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p"];
+    let with = |more: &[&'static str]| [&x264[..], more].concat();
+    run("a.mkv", Container::Matroska, &with(&["-c:a", "aac"]));
+    run("b.mkv", Container::Matroska, &with(&["-c:a", "flac"]));
+    run(
+        "c.mkv",
+        Container::Matroska,
+        &[
+            "-c:v",
+            "mpeg4",
+            "-g",
+            "10",
+            "-bf",
+            "2",
+            "-c:a",
+            "libmp3lame",
+        ],
+    );
+    let realtime = ["-deadline", "realtime", "-cpu-used", "8", "-g", "10"];
+    run(
+        "d.webm",
+        Container::WebM,
+        &[&["-c:v", "libvpx-vp9"][..], &realtime, &["-c:a", "libopus"]].concat(),
+    );
+    run(
+        "e.webm",
+        Container::WebM,
+        &[&["-c:v", "libvpx"][..], &realtime, &["-c:a", "libvorbis"]].concat(),
+    );
+    run(
+        "f.mkv",
+        Container::Matroska,
+        &[
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "10",
+            "-g",
+            "10",
+            "-c:a",
+            "ac3",
+        ],
+    );
+}
+
+#[test]
+fn avi() {
+    run(
+        "a.avi",
+        Container::Avi,
+        &["-c:v", "mjpeg", "-c:a", "pcm_s16le"],
+    );
+    run(
+        "b.avi",
+        Container::Avi,
+        &["-c:v", "libxvid", "-g", "10", "-bf", "2", "-c:a", "mp3"],
+    );
+    run(
+        "c.avi",
+        Container::Avi,
+        &[
+            "-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", "-c:a", "ac3",
+        ],
+    );
+}
