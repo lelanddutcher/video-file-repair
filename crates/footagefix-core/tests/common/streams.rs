@@ -128,7 +128,7 @@ pub fn pictures(path: &Path) -> Vec<(f64, String)> {
 
 /// The left channel at 48 kHz, from the time of the first picture.
 pub fn sound(path: &Path) -> Vec<i16> {
-    let lead = start(path, "a:0") - start(path, "v:0");
+    let lead = first_sound(path) - start(path, "v:0");
     let o = ffmpeg()
         .arg("-i")
         .arg(path)
@@ -157,6 +157,23 @@ pub fn sound(path: &Path) -> Vec<i16> {
         v.drain(..((-n) as usize).min(v.len()));
     }
     v
+}
+
+/// The time of the first sound a decoder gives: it may leave out some at the start.
+fn first_sound(path: &Path) -> f64 {
+    let o = ffmpeg()
+        .args(["-copyts", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-frames:a", "1", "-f", "framemd5", "-"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&o.stdout);
+    let first = text.lines().find(|l| l.starts_with('0'));
+    let rate = text.lines().find_map(|l| l.strip_prefix("#tb 0: 1/"));
+    match (first.and_then(|l| l.split(',').nth(2)), rate) {
+        (Some(t), Some(r)) => t.trim().parse::<f64>().unwrap() / r.trim().parse::<f64>().unwrap(),
+        _ => 0.0,
+    }
 }
 
 fn probe(path: &Path, stream: &str, entry: &str, extra: &[&str]) -> Option<f64> {
@@ -208,6 +225,11 @@ pub struct Expect {
     /// Pictures and sound keep their places in time: false for files whose clock starts again
     /// at a place where data is missing.
     pub in_place: bool,
+    /// How many samples the sound may be off its place: containers that count in milliseconds
+    /// are no more exact than that.
+    pub slack: usize,
+    /// Pictures at the very end that ffmpeg does not show of the original (packed MPEG-4).
+    pub extra: usize,
 }
 
 impl Default for Expect {
@@ -216,6 +238,8 @@ impl Default for Expect {
             pictures: 0.75,
             sound: 0.75,
             in_place: true,
+            slack: 0,
+            extra: 0,
         }
     }
 }
@@ -255,17 +279,28 @@ pub fn check(what: &str, original: &Path, r: &FixReport, e: Expect) -> f64 {
     // Every picture is one of the original's, and all are equally far from their old place.
     let old = pictures(original);
     let at: HashMap<&str, f64> = old.iter().map(|(t, h)| (h.as_str(), *t)).collect();
+    let mut unknown = 0;
     let moved: Vec<f64> = new
         .iter()
-        .map(|(t, h)| {
-            at.get(h.as_str())
-                .unwrap_or_else(|| panic!("{}: the picture at {t} is not an original", context()))
-                - t
+        .enumerate()
+        .filter_map(|(i, (t, h))| match at.get(h.as_str()) {
+            Some(old) => Some(old - t),
+            None => {
+                unknown += 1;
+                assert!(
+                    unknown <= e.extra && i + 3 >= new.len(),
+                    "{}: the picture at {t} is not an original",
+                    context()
+                );
+                None
+            }
         })
         .collect();
     let lead = moved[0];
     if e.in_place {
-        for (m, p) in moved.iter().zip(&new) {
+        // Where ffmpeg leaves out one of the last pictures it also misplaces the next.
+        let sure = moved.len() - 3 * e.extra.min(1);
+        for (m, p) in moved[..sure].iter().zip(&new) {
             assert!((m - lead).abs() < 0.012, "{}: {m} at {}", context(), p.0);
         }
     }
@@ -277,9 +312,22 @@ pub fn check(what: &str, original: &Path, r: &FixReport, e: Expect) -> f64 {
         let (a, b) = (sound(original), sound(out));
         let skip = (lead * 48_000.0).round().max(0.0) as usize;
         let n = a.len().saturating_sub(skip).min(b.len());
-        let same = (0..n)
-            .filter(|&i| (a[i + skip] as i32 - b[i] as i32).abs() < 200)
-            .count();
+        let same_at = |i: usize, lag: usize| {
+            (i + skip + lag)
+                .checked_sub(e.slack)
+                .and_then(|j| a.get(j))
+                .is_some_and(|&x| (x as i32 - b[i] as i32).abs() < 200)
+        };
+        let same: usize = (0..n)
+            .step_by(4800)
+            .map(|from| {
+                let to = (from + 4800).min(n);
+                (0..=2 * e.slack)
+                    .map(|lag| (from..to).filter(|&i| same_at(i, lag)).count())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .sum();
         let got = same as f64 / n.max(1) as f64;
         assert!(got >= e.sound, "{}: sound {got:.3}", context());
     }

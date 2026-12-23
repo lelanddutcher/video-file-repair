@@ -197,8 +197,8 @@ Rules:
 - A rule alone never gives "needs repair".
 - "Needs repair" names the players that fail.
 - **Repair ability** is a separate field in the app (`FileDetail.repair`): not needed,
-  available, needs a clip, or not yet for this format. A healthy MKV is healthy; a damaged MKV
-  needs repair, and FootageFix says it cannot repair MKV yet.
+  available, needs a clip, or not yet for this format. A healthy WMV is healthy; a damaged WMV
+  needs repair, and FootageFix says it cannot repair WMV yet.
 
 The app shows the decision's line in the file list. The inspector's **Players** section lists
 each family with a mark: solid when measured on this computer, an outline when expected from a
