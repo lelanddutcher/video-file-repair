@@ -1084,3 +1084,30 @@ fn an_absurd_channel_count_is_no_frame_size() {
     assert_eq!(entry::frame_bytes(u32::MAX, u32::MAX), None);
     assert_eq!(entry::frame_bytes(0, 16), None);
 }
+
+/// Found by fuzzing (`fuzz/fuzz_targets/saved_files.rs`): a chunk at the very end of the 64-bit
+/// range overflowed when the next chunk was compared with it.
+#[test]
+fn a_chunk_at_the_end_of_the_64_bit_range_is_an_error() {
+    use crate::mp4::{atom::Atom, tables};
+    let mut r = crate::bank::bank()[0].to_reference().unwrap();
+    let track = r.video_track().unwrap().clone();
+    let trak = &mut r.moov.children_mut()[track.moov_index];
+    let stbl = trak.find_mut(&[b"mdia", b"minf", b"stbl"]).unwrap();
+    let list = |stbl: &mut Atom, chunks: &[u64]| {
+        stbl.children_mut()
+            .retain(|a| !matches!(&a.kind.0, b"stsc" | b"stsz" | b"stco" | b"co64"));
+        stbl.children_mut().extend([
+            tables::build_stsc(&[1, 1]),
+            tables::build_stsz_fixed(8, 2),
+            tables::build_co64(chunks),
+        ]);
+    };
+    list(stbl, &[100, 200]);
+    assert_eq!(layout::track_runs(&r, &track).unwrap().len(), 2);
+    let trak = &mut r.moov.children_mut()[track.moov_index];
+    let stbl = trak.find_mut(&[b"mdia", b"minf", b"stbl"]).unwrap();
+    list(stbl, &[u64::MAX - 3, 4]);
+    assert!(layout::track_runs(&r, &track).is_err());
+    let _ = learn_layout(&r);
+}

@@ -73,3 +73,5 @@ recording is used, and nothing from the corpus goes into git.
 | 2026-12-22 | A damaged job file overflowed the byte totals | `app/src-tauri/src/job/mod.rs` |
 | 2026-12-22 | Eight bytes of a `ctts` table that claim millions of offsets took their memory, 512 MB | `mp4/tables.rs` in canon-dat |
 | 2026-12-22 | A sound track with an absurd channel count overflowed its frame size | `scan/mod.rs` |
+| 2026-12-22 | A chunk at the end of the 64-bit range overflowed the layout check | `scan/layout.rs` |
+| 2026-12-22 | MPEG-2 data that ends right after a start code stopped the program | `container/video.rs` |
