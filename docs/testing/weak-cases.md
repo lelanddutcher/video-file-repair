@@ -45,11 +45,11 @@ None of the 337 cases since #110 (50 on the first run).
 - A transport stream, MKV or AVI file cut at 60 % says "Recovered (ends 0.0 s early: not in this file)". Nothing in the file tells how long the
   recording was, so the label cannot know the 3 s that are missing, but "0.0 s" reads as if it did.
 
+- #117: a cut QuickTime file with more than 23 minutes of 48 kHz PCM sound is repaired from its own index. It failed
+  in release 0.1.1. The gate's clips are 8 s long, so the matrix cannot see such faults: #115 fixed another one, the
+  refusal of every repaired file with more than 22 s of PCM sound (never released).
+
 ## Found beside the matrix
 
-8. **A cut QuickTime file with more than 23 minutes of 48 kHz PCM sound cannot be repaired from its own index.** The engine refuses
-    more than 67 million samples for one track (`MAX_EXPANDED_SAMPLES` in canon-dat), and PCM lists each frame of sound as
-    a sample. To repeat: 1,600 s of `testsrc2` with `pcm_s16le` and `+faststart`, cut at 80 %. The message is "stsz describes
-    implausibly many samples".
-9. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
+8. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
     room for padding" (`plan_trim`). A run that lists only sizes gets 4 bytes shorter, and a padding box needs 8.
