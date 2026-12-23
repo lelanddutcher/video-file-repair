@@ -1316,7 +1316,7 @@ fn canons_group_headers_tell_four_mono_tracks_apart() {
             let len = if interval == 5 { 1500 } else { 6000 };
             let sound: Vec<u8> = (0..len)
                 .flat_map(|i| {
-                    let v = ((i as f64 / 40.0).sin() * 90_000.0) as i32 + t as i32;
+                    let v = ((i as f64 / 40.0).sin() * 90_000.0) as i32 + t;
                     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
                 })
                 .collect();

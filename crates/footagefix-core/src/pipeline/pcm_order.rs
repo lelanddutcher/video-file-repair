@@ -362,11 +362,12 @@ mod tests {
                 (x >> 24) as u8
             })
             .collect();
-        assert_eq!(stereo_width(&noise.as_slice(), &[0..90_000]), None);
+        let all = 0..90_000;
         assert_eq!(
-            stereo_width(&vec![0u8; 90_000].as_slice(), &[0..90_000]),
+            stereo_width(&noise.as_slice(), std::slice::from_ref(&all)),
             None
         );
+        assert_eq!(stereo_width(&vec![0u8; 90_000].as_slice(), &[all]), None);
     }
 
     #[test]

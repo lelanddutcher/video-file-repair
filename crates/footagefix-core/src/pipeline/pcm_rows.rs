@@ -64,7 +64,7 @@ pub fn mend<R: ReadAt + ?Sized>(
                 if s.offset - sounds_until(src, from, s.offset, f)? < 16 * f {
                     added += s.offset - from;
                     rows.push(Row {
-                        parts: vec![from..s.offset],
+                        parts: std::iter::once(from..s.offset).collect(),
                         before: Some(s.offset),
                     });
                 }
@@ -84,7 +84,7 @@ pub fn mend<R: ReadAt + ?Sized>(
                     s.offset
                 };
             rows.push(Row {
-                parts: vec![from..to],
+                parts: std::iter::once(from..to).collect(),
                 before: None,
             });
             open = true;
