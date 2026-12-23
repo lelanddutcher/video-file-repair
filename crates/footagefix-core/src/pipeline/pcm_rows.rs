@@ -129,11 +129,6 @@ pub fn mend<R: ReadAt + ?Sized>(
             trimmed |= trim(src, &mut r.parts[0], width, frame)?;
         }
     }
-    if added < PART && !uneven && !trimmed {
-        return Ok(false);
-    }
-
-    let n = tracks.len() as u64;
     let whole = |r: &Row| r.parts.iter().map(|p| p.end - p.start).sum::<u64>();
     let mut lengths: Vec<u64> = rows
         .iter()
@@ -142,6 +137,24 @@ pub fn mend<R: ReadAt + ?Sized>(
         .collect();
     lengths.sort_unstable();
     let usual = lengths.get(lengths.len() / 2).copied();
+    if let (true, 3.., Some(usual)) = (loose, rows.len(), usual) {
+        // Megabytes before the first picture are not all sound: a camera's own tables lie there.
+        let first = &mut rows[0];
+        if let [part] = &mut first.parts[..] {
+            if part.end - part.start > 4 * usual {
+                // Where a sample starts was judged by those tables: judge it again.
+                *part = part.end - usual - 2 * f..first.before.unwrap_or(part.end);
+                trim(src, part, width, frame)?;
+                part.start = part.start.max(part.end.saturating_sub(usual));
+                trimmed = true;
+            }
+        }
+    }
+    if added < PART && !uneven && !trimmed {
+        return Ok(false);
+    }
+
+    let n = tracks.len() as u64;
     let mut found: Vec<ScannedSample> = Vec::new();
     let mut put = |track: usize, r: Range<u64>| {
         let mut at = r.start;
@@ -503,6 +516,20 @@ mod tests {
         d.extend(picture(30_000, 99));
         assert!(mend(&d.as_slice(), &mut scan, &[1], 3, 3, true).unwrap());
         assert_eq!(sound(&scan), truth);
+
+        // The scan starts far before the first chunk, in tables that look like sound.
+        let far = 400_000;
+        let mut moved = tone(far / 3 + 1, 0.0);
+        moved.truncate(far);
+        moved.extend(&d[30_000 + 1..]);
+        let back = far as i64 - 30_001;
+        for s in &mut scan.samples {
+            s.offset = (s.offset as i64 + back).max(0) as u64;
+        }
+        scan.samples.remove(0);
+        scan.samples[0] = sample(1, 0, 300_000);
+        assert!(mend(&moved.as_slice(), &mut scan, &[1], 3, 3, true).unwrap());
+        assert_eq!(sound(&scan)[0], (1, far as u64, 48_000));
     }
 
     /// Damaged pictures and blanked places next to sound stay out of it.

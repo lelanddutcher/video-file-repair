@@ -446,6 +446,8 @@ When the settings do not come from a clip, three steps follow the scan:
    one piece, whatever chunk length the profile names. Several mono tracks get equal shares of a row
    when the scan gave them unequal ones. When nothing is known about the camera's chunks, padding of
    up to 512 bytes and the timecode between two paddings are cut off at both ends.
+   A first row over four times as long as the others keeps only its end: what lies before is a table
+   of the camera.
 2. **Byte order** (`pipeline/pcm_order.rs`). Read the right way, neighbouring samples are close to each
    other. When the other order is four times as smooth, the sample entry is changed.
 3. **Another kind of sound** (`settings::other_pcm`). The best picture settings can come with AAC while

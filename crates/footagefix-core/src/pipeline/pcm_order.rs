@@ -163,7 +163,7 @@ pub fn stereo_width<R: ReadAt + ?Sized>(src: &R, ranges: &[Range<u64>]) -> Optio
         }
     }
     let width = if votes[2] > votes[3] { 2 } else { 3 };
-    (votes[width] >= VOTES && votes[width] * 10 > pieces.len()).then_some(width)
+    (votes[width] >= VOTES).then_some(width)
 }
 
 fn is_pcm(t: &RefTrack) -> bool {
