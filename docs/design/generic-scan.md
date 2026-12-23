@@ -54,7 +54,10 @@ At each position it asks, in order:
    when its end is confirmed: a frame start follows it, the data ends there, or the chunks
    after it can be explained too (up to 8 chunks ahead).
 3. **Otherwise, resynchronize**: search forward byte by byte for the next frame start that
-   passes the strict threshold (section 4.3). The bytes skipped are reported as unassigned.
+   passes the strict threshold (section 4.3). Between here and there, a chunk of sound that
+   confirms itself is still looked for: two AAC frames in a row within 4 KB, or eight in a row
+   within 512 KB, each read to its last bit. Pixel phones, for one, put 14 KB of their own
+   metadata before each second of sound. The other bytes are reported as unassigned.
 
 Cancellation is checked at every step and inside long searches. Progress is reported at least
 every 4 MiB. Nothing is ever written to the source.
@@ -188,10 +191,16 @@ it, and says so in the report (`FixReport::frame_timing`):
      Android phones write a second of each track in turn, in whole frames: 31 frames (1.033 s) and
      47 AAC frames (1.003 s). The picture runs ahead by 3 % until the writer adds one more stretch of
      sound, so a recording of 20 s looks like 30.9 frames per second, on a perfectly straight line.
-     Unless the line hits a standard rate, its error therefore includes one stretch of sound over the
-     whole length (5 % for 20 s). With more than 10 % it only speaks against a rate that is 1.5 times
-     off, such as 30 for 60. On 94 public phone clips this leaves every right rate in place and
-     finds most wrong ones; a rate chosen with more than 2 % error is reported as open.
+     Unless the line hits a standard rate, its error therefore includes the smaller of two bounds:
+     one stretch of sound over the whole length, or one frame and one AAC frame in each stretch. An
+     added stretch bends the line; then the usual slope of a single stretch counts, when three in
+     four stretches agree with it.
+
+     A recording of a few seconds has too few pieces for a line. There the number of frames is
+     divided by the length of the sound, over the longest part without lost frames; the error is
+     one stretch of either. An error above 10 % speaks only against a rate that is 1.5 times off,
+     such as 30 for 60, and the rate that is half or double the known one is tried first. A rate
+     chosen with more than 2 % error is reported as open.
    - *What the recording says itself*: the rate in ProRes frame headers or in parameter sets
      repeated in the stream. When the clip's own stream states the same rate, the clip's index
      decides (it knows how slow motion was meant to play).
@@ -435,6 +444,7 @@ tracks look the same), so no PCM is claimed rather than claiming it wrongly.
 | GoPro `fdsc` | 16-byte records: `GP`, a type, a zero byte, the size of the next sample. That size is used as an exact hint for the next sample |
 | Sony `rtmd` | every sample starts `00 1c 01 00`; size from the layout |
 | Apple `mebx` | items (`size`, local key id, value) whose key ids the entry's `keys` box declares; a well-known data type fixes the value size. A sample ends where a key repeats. Key ids restart at 1 in every `mebx` track, so a sample that another `mebx` track reads as at least as long is not claimed (with a layout, unless the tracks' size ranges tell them apart); it is left unassigned rather than given to audio |
+| Pixel phones, `mett` (`application/meta`) | two or three records with rising numbers from 1 or 2: the number, the length of the rest, the length of the message, the message. About 200 bytes before each frame. They give their own length, so they are stepped over also when the settings name no such track (`meta::phone_records`; 3,582 of 3,670 samples of five phones end exactly there, and the others have no second record) |
 | DJI `djmd`, `dbgi` | protobuf records: a run of length-delimited top-level fields (key byte with wire type 2, field 1–15) whose content parses exactly as protobuf fields. A video length prefix (`00`) or an AAC frame (`00`–`01` mono, `20`–`21` stereo) can never start one. Where a record run ends an AAC frame or stops an AAC search, the check is strict: a complete record, then another record or the end of the bytes read (`meta::dji_records_at`); a record's inner fields look like records too, and a lone match inside AAC bytes is a chance. Both tracks' records are written back to back, so the run is split at a field end whose size fits the layout's range for the track. Without a layout, a lone protobuf track takes the whole run; with two, the run is skipped (left unassigned), never given to audio |
 | anything else (Canon `cndm`, ...) | fixed or typical sizes from the layout |
 

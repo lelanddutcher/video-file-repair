@@ -100,6 +100,9 @@ pub struct Settings {
     pub inband: Option<InBandSpec>,
     /// The camera varies its frame length, as its built-in profile says.
     pub varies: bool,
+    /// The sound is plain AAC that no clip or profile describes ([`other_aac`]): its sample rate
+    /// is assumed.
+    pub assumed_aac: bool,
     pub notes: Vec<String>,
 }
 
@@ -227,6 +230,7 @@ pub fn resolve(
                 creation_time: None,
                 inband: None,
                 varies: p.varies,
+                assumed_aac: false,
                 notes: Vec::new(),
             },
             2,
@@ -347,10 +351,8 @@ fn other_aac(
     scanner: &Arc<dyn UnindexedScanner>,
     ctx: &Context,
 ) -> Option<Cand> {
-    let kind = chosen.settings.source.kind;
-    if chosen.aac.0 >= AAC_SEEN
-        || !matches!(kind, SettingsKind::BuiltinProfile | SettingsKind::AutoClip)
-    {
+    // In-band settings were tried with every kind of sound already.
+    if chosen.aac.0 >= AAC_SEEN || chosen.settings.source.kind == SettingsKind::InBand {
         return None;
     }
     let mut best: Option<Cand> = None;
@@ -359,6 +361,7 @@ fn other_aac(
         settings.reference = with_aac(&settings.reference, 48_000, channels)?;
         // The clip's layout is that of its own sound.
         settings.learn_layout = false;
+        settings.assumed_aac = true;
         let mut c = Cand::new(settings, chosen.order);
         let end = start.saturating_add(chosen.probed).min(src.size());
         c.probe(src, start..end, scanner, ctx);
@@ -522,6 +525,7 @@ fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Setti
         creation_time: None,
         inband: None,
         varies: false,
+        assumed_aac: false,
         notes: Vec::new(),
     }
 }
@@ -915,6 +919,7 @@ fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Optio
         creation_time,
         inband: None,
         varies: false,
+        assumed_aac: false,
         notes: vec![format!(
             "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
              and date are used"
@@ -1574,6 +1579,7 @@ fn inband_candidates(
                 creation_time: None,
                 inband: matches!(audio, Some(InBandAudio::Aac { .. })).then(|| spec.clone()),
                 varies: false,
+                assumed_aac: false,
                 notes: Vec::new(),
             },
             1,
