@@ -72,6 +72,7 @@ can lose it again and the gate will not see it. Use the numbers from GitHub, not
 computer: another ffmpeg makes slightly different files.
 
 A new container or codec needs a line in `SOURCES`. The gate fails until its cases are accepted.
+`accept` stops when the results lack a case of the baseline: `--partial` keeps those cases, `--drop` removes them.
 
 ## The gate on one machine
 

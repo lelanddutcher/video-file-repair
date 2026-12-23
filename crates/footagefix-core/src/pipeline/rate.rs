@@ -542,10 +542,9 @@ mod tests {
     #[test]
     fn a_jump_in_the_picture_count_is_a_loss_only_where_bytes_are_missing() {
         let mut s = scan(25.0, 20, 0.0);
-        let mut n = 0;
-        for f in s.samples.iter_mut().filter(|s| s.track == 0) {
-            f.time_hint = Some(n * 7 % 90);
-            n += 1;
+        let frames = s.samples.iter_mut().filter(|s| s.track == 0);
+        for (n, f) in frames.enumerate() {
+            f.time_hint = Some(n as i64 * 7 % 90);
         }
         let seconds = |_| 1024.0 / 48000.0;
         let m = measure(&s, 0, 1, 1, seconds).unwrap();
