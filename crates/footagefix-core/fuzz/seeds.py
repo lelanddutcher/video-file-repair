@@ -34,6 +34,11 @@ CLIPS = {
     "h264-ac3.m2ts": ("libx264 -preset veryfast -crf 34", "ac3", ""),
     "hevc-aac.ts": ("libx265 -preset ultrafast -x265-params log-level=error -crf 36", "aac", ""),
     "h264-aac.mkv": ("libx264 -preset veryfast -crf 34", "aac", ""),
+    "vp9-opus.webm": ("libvpx-vp9 -deadline realtime -cpu-used 8 -crf 50 -b:v 0", "libopus", ""),
+    "hevc-ac3.mkv": ("libx265 -preset ultrafast -x265-params log-level=error -crf 36", "ac3", ""),
+    "h264-mp3.avi": ("libx264 -preset veryfast -bf 0 -crf 34", "libmp3lame", ""),
+    "mpeg2-mp2.ts": ("mpeg2video -q:v 20 -r 25", "mp2", ""),
+    "prores-pcm16.mxf": ("prores_ks -profile:v 0 -pix_fmt yuv422p10le -frames:v 3", "pcm_s16le", ""),
     "mpeg2-pcm16.mxf": ("mpeg2video -q:v 20 -r 25", "pcm_s16le", ""),
     "mjpeg-pcm16.avi": ("mjpeg -q:v 20 -pix_fmt yuvj420p", "pcm_s16le", ""),
 }
@@ -88,6 +93,12 @@ def main():
                     put("mp4_index", "%s-%s" % (name, kind), bad)
                 if iso and kind in ("cut", "no-index", "no-header"):
                     put("fix", "%s-%s-clip" % (name, kind), clip_and(data, bad))
+            kind = {".ts": 0, ".m2ts": 0, ".mxf": 1, ".mkv": 2, ".webm": 3, ".avi": 4}
+            ext = os.path.splitext(name)[1]
+            if ext in kind:
+                for d in kinds:
+                    bad = data if d == "whole" else damage.damage(data, d, name)[0]
+                    put("containers", "%s-%s" % (name, d), bytes([kind[ext]]) + bad)
             if iso:
                 md = [b for b in damage.boxes(data) if b[0] == "mdat"]
                 media = b"".join(data[b[1] + b[2]:b[3]] for b in md)
