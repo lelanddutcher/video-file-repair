@@ -254,7 +254,7 @@ pub fn classify_line(line: &str) -> LineClass {
         "error opening input: invalid data found when processing input",
         "no such filter",
     ];
-    const DAMAGE: [&str; 23] = [
+    const DAMAGE: [&str; 25] = [
         "invalid nal unit size",
         "error while decoding",
         "partial file",
@@ -277,6 +277,9 @@ pub fn classify_line(line: &str) -> LineClass {
         "truncated",
         "damaged",
         "mvs not available",
+        // Matroska: a hole where an element should start, or one that runs past its parent.
+        "invalid as first byte of an ebml number",
+        "exceeds containing master element",
         // Windows Media and other MPEG-4 family decoders: "Error at MB: 313".
         "error at mb",
     ];

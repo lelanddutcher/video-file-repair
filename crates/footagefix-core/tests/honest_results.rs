@@ -293,7 +293,13 @@ fn two_sound_tracks_with_the_same_settings_stay_apart() {
         for stream in ["v:0", "a:0", "a:1"] {
             let sizes = |p: &Path| places(p, stream).iter().map(|x| x.1).collect::<Vec<_>>();
             let (was, now) = (sizes(&clip), sizes(&out));
-            assert_eq!(was.len(), now.len(), "{more:?} {stream}");
+            // The last frame of sound can lie behind the last picture.
+            assert!(
+                was.len() - now.len() <= 1,
+                "{more:?} {stream}: {} of {}",
+                now.len(),
+                was.len()
+            );
             // A turn that is one frame longer than the other cannot be told: one frame each.
             let same = was.iter().zip(&now).filter(|(a, b)| a == b).count();
             assert!(same * 10 >= was.len() * 9, "{more:?} {stream}: {same}");

@@ -128,10 +128,16 @@ pub fn measure(
     let mut runs: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
     let (mut frames, mut time) = (0u64, 0.0);
     let (mut after_video, mut last_hint) = (false, None);
+    // Without a byte between the samples nothing is lost there: a jump of the picture count then
+    // comes from picture settings that do not fit.
+    let (mut end, mut missing) = (None, false);
     for s in &scan.samples {
+        missing |= end.is_some_and(|e| e != s.offset);
+        end = Some(s.offset + s.size as u64);
         if s.track == video {
+            let bytes_missing = std::mem::take(&mut missing);
             if let (Some(a), Some(b)) = (last_hint, s.time_hint) {
-                if b - a > step {
+                if b - a > step && bytes_missing {
                     runs.push(Vec::new());
                 }
             }
@@ -531,6 +537,23 @@ mod tests {
         let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
         let d = decide(Some(m), &known(30.0, RateBasis::Profile));
         assert_eq!(d.rate, FrameRate::new(30000, 1001));
+    }
+
+    #[test]
+    fn a_jump_in_the_picture_count_is_a_loss_only_where_bytes_are_missing() {
+        let mut s = scan(25.0, 20, 0.0);
+        let mut n = 0;
+        for f in s.samples.iter_mut().filter(|s| s.track == 0) {
+            f.time_hint = Some(n * 7 % 90);
+            n += 1;
+        }
+        let seconds = |_| 1024.0 / 48000.0;
+        let m = measure(&s, 0, 1, 1, seconds).unwrap();
+        assert!((m.fps - 25.0).abs() < 0.2, "{m:?}");
+        for (i, f) in s.samples.iter_mut().enumerate() {
+            f.offset += i as u64 * 8;
+        }
+        assert_eq!(measure(&s, 0, 1, 1, seconds), None);
     }
 
     #[test]
