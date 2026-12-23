@@ -81,10 +81,19 @@ const STANDARD: [(u32, u32); 13] = [
 ];
 
 /// Pieces of sound needed for a measurement, and seconds between the first and the last.
-const MIN_PIECES: usize = 8;
+const MIN_PIECES: usize = 4;
 const MIN_SPAN: f64 = 3.0;
 /// A measurement with a larger error says nothing.
-const MAX_ERROR: f64 = 0.02;
+const MAX_ERROR: f64 = 0.3;
+/// Up to this error it can give the rate of frames that vary, and be relied on.
+const GOOD: f64 = 0.02;
+/// A recording of a few seconds, or one whose pieces do not lie on a line, still tells 30 from 60:
+/// the length of its sound is that of its picture but for one stretch of either.
+const MAX_COARSE: f64 = 0.6;
+const MIN_COARSE_SECONDS: f64 = 1.5;
+/// Above this error it only speaks against a rate that is 1.5 times off (30 or 60).
+const ROUGH: f64 = 0.1;
+const FAR: f64 = 1.5;
 /// Sound and picture may disagree this much with a known rate before the sound is believed.
 const DOUBT: f64 = 0.01;
 /// A measurement this exact tells 29.97 from 30.
@@ -115,13 +124,125 @@ pub fn rate_of(t: &RefTrack) -> Option<FrameRate> {
 
 /// Measures the frame rate against the sound of track `audio`, where `seconds` gives the length
 /// of one found sample. `step` is one frame in units of the scan's time hints. `None` when there
-/// is too little sound or its pieces do not lie evenly among the frames.
+/// is too little sound or it is not mixed with the picture.
 pub fn measure(
     scan: &ScanOutput,
     video: usize,
     audio: usize,
     step: i64,
     seconds: impl Fn(u32) -> f64,
+) -> Option<Measured> {
+    let line = line(scan, video, audio, step, &seconds);
+    if line.is_some_and(|m| m.error <= ROUGH) {
+        return line;
+    }
+    let coarse = coarse(scan, video, audio, step, &seconds);
+    match (line, coarse) {
+        (Some(l), Some(c)) if c.error < l.error => Some(c),
+        (l, c) => l.or(c),
+    }
+}
+
+/// Compares the length of the sound with the number of frames in the longest part of the file
+/// without lost frames.
+fn coarse(
+    scan: &ScanOutput,
+    video: usize,
+    audio: usize,
+    step: i64,
+    seconds: &impl Fn(u32) -> f64,
+) -> Option<Measured> {
+    #[derive(Clone, Default)]
+    struct Part {
+        frames: u64,
+        time: f64,
+        /// The longest stretch of either without the other.
+        most_frames: u64,
+        most_time: f64,
+        sound_bytes: u64,
+        /// Bytes in no track: they may be sound that was not recognized.
+        unknown: u64,
+        /// Whether it starts and ends with picture, and the length of its last stretch.
+        first: Option<bool>,
+        last: bool,
+        last_frames: u64,
+        last_time: f64,
+    }
+    let mut parts = vec![Part::default()];
+    let (mut stretch_frames, mut stretch_time) = (0u64, 0.0);
+    let (mut end, mut gap, mut last_hint) = (None::<u64>, 0u64, None);
+    // Sound behind missing bytes belongs to the part of the next frame.
+    let mut held = (0.0, 0u64);
+    for s in &scan.samples {
+        gap += end.map_or(0, |e| s.offset.saturating_sub(e));
+        end = Some(s.offset + s.size as u64);
+        let mut part = parts.last_mut()?;
+        if s.track == video {
+            let mut lost = std::mem::take(&mut gap);
+            if let (Some(a), Some(b)) = (last_hint, s.time_hint) {
+                if b - a > step && lost > 0 {
+                    parts.push(Part::default());
+                    part = parts.last_mut()?;
+                    stretch_frames = 0;
+                    lost = 0;
+                }
+            }
+            part.unknown += lost;
+            if held.0 > 0.0 {
+                part.time += held.0;
+                part.most_time = part.most_time.max(held.0);
+                part.sound_bytes += held.1;
+                part.first.get_or_insert(false);
+                held = (0.0, 0);
+            }
+            last_hint = s.time_hint;
+            stretch_frames += 1;
+            stretch_time = 0.0;
+            part.frames += 1;
+            part.most_frames = part.most_frames.max(stretch_frames);
+            part.first.get_or_insert(true);
+            part.last = true;
+            part.last_frames = stretch_frames;
+        } else if s.track == audio {
+            let t = seconds(s.size);
+            stretch_time += t;
+            stretch_frames = 0;
+            if gap > 0 {
+                held = (held.0 + t, held.1 + s.size as u64);
+                continue;
+            }
+            part.time += t;
+            part.most_time = part.most_time.max(stretch_time);
+            part.sound_bytes += s.size as u64;
+            part.first.get_or_insert(false);
+            part.last = false;
+            part.last_time = stretch_time;
+        }
+    }
+    let mut p = parts.into_iter().max_by(|a, b| a.time.total_cmp(&b.time))?;
+    // As many stretches of picture as of sound: the one that is over has no partner.
+    match (p.first?, p.last) {
+        (true, true) => p.frames -= p.last_frames,
+        (false, false) => p.time -= p.last_time,
+        _ => {}
+    }
+    if p.time < MIN_COARSE_SECONDS || p.frames == 0 || p.unknown > p.sound_bytes {
+        return None;
+    }
+    let error = (p.most_time / p.time).max(p.most_frames as f64 / p.frames as f64);
+    let fps = p.frames as f64 / p.time;
+    // Never better than a line that was refused.
+    let error = error.max(ROUGH * 1.01);
+    (error <= MAX_COARSE && (1.0..=1000.0).contains(&fps)).then_some(Measured { fps, error })
+}
+
+/// The rate as the slope of the frame count over the time of the sound.
+fn line(
+    scan: &ScanOutput,
+    video: usize,
+    audio: usize,
+    step: i64,
+    seconds: &impl Fn(u32) -> f64,
 ) -> Option<Measured> {
     // Each piece of sound: when it starts, and how many frames lie before it in the file. A
     // place with lost frames ends a run: how many are gone there is itself an estimate.
@@ -131,6 +252,8 @@ pub fn measure(
     // Without a byte between the samples nothing is lost there: a jump of the picture count then
     // comes from picture settings that do not fit.
     let (mut end, mut missing) = (None, false);
+    // Sound behind missing bytes: the next frame tells whether frames are gone there.
+    let mut held = None;
     for s in &scan.samples {
         missing |= end.is_some_and(|e| e != s.offset);
         end = Some(s.offset + s.size as u64);
@@ -141,12 +264,18 @@ pub fn measure(
                     runs.push(Vec::new());
                 }
             }
+            runs.last_mut()?.extend(held.take());
             last_hint = s.time_hint;
             frames += 1;
             after_video = true;
         } else if s.track == audio {
             if after_video {
-                runs.last_mut()?.push((time, frames as f64));
+                let point = (time, frames as f64);
+                if missing {
+                    held = Some(point);
+                } else {
+                    runs.last_mut()?.push(point);
+                }
                 after_video = false;
             }
             time += seconds(s.size);
@@ -183,8 +312,49 @@ pub fn measure(
         .sum();
     let slope_error = (rest / (n - 2.0) / sxx).sqrt();
     // Three standard errors, and half a frame at each end: the pieces have whole frames.
-    let error = 3.0 * slope_error / fps + 1.0 / (fps * length);
+    let mut error = 3.0 * slope_error / fps + 1.0 / (fps * length);
+    // Phones write a second of picture and a second of sound in turn, in whole frames: 31 frames
+    // and 47 AAC frames, 1.033 s and 1.003 s. The picture runs ahead by 3 % in the file until the
+    // writer puts in one more stretch of sound. So the line can be off by one stretch over its
+    // whole length, however straight it is; and by no more than a frame and a sample of sound in
+    // each stretch. A line that hits a usual rate is no such accident.
+    if fits(Measured { fps, error }).is_empty() {
+        let mut steps: Vec<f64> = run.windows(2).map(|w| w[1].0 - w[0].0).collect();
+        steps.sort_by(f64::total_cmp);
+        let step = steps[steps.len() / 2];
+        let sample = scan
+            .samples
+            .iter()
+            .find(|s| s.track == audio)
+            .map_or(0.0, |s| seconds(s.size));
+        let each = (1.0 / fps + sample) / step;
+        error += (step / length).min(each);
+        // That one more stretch of sound is a step in the line. Nearly every single stretch still
+        // has the rate, but for the frame and the sample that end it.
+        if error > each {
+            if let Some(fps) = usual_slope(run, each) {
+                return Some(Measured { fps, error: each });
+            }
+        }
+    }
     (error <= MAX_ERROR && (1.0..=1000.0).contains(&fps)).then_some(Measured { fps, error })
+}
+
+/// Frames per second of the usual stretch, when at least three in four stretches agree with it
+/// within the share `error`.
+fn usual_slope(run: &[(f64, f64)], error: f64) -> Option<f64> {
+    let mut slopes: Vec<f64> = run
+        .windows(2)
+        .filter(|w| w[1].0 > w[0].0)
+        .map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0))
+        .collect();
+    slopes.sort_by(f64::total_cmp);
+    let usual = *slopes.get(slopes.len() / 2)?;
+    let agree = slopes
+        .iter()
+        .filter(|&s| (s / usual - 1.0).abs() <= error)
+        .count();
+    (slopes.len() >= 6 && agree * 4 >= slopes.len() * 3 && error <= ROUGH).then_some(usual)
 }
 
 /// Where sound and picture meet in the file: `(frames before, seconds of sound before)` at the
@@ -358,6 +528,13 @@ pub struct Decision {
     pub sure: bool,
 }
 
+/// Whether the sound rules out `r`.
+fn against(m: Measured, r: FrameRate) -> bool {
+    let ratio = r.fps() / m.fps;
+    let off = (ratio - 1.0).abs();
+    off > m.error + DOUBT && (m.error <= ROUGH || ratio.max(1.0 / ratio) >= FAR)
+}
+
 /// Picks the rate from the sound first, then what the recording says, then healthy clips.
 pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
     let same = |a: FrameRate, b: FrameRate| (a.fps() - b.fps()).abs() < 0.005;
@@ -404,11 +581,20 @@ pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
         let agrees = order.iter().find(|o| off(o.rate) <= m.error).copied();
         if let Some(a) = agrees {
             first.push(a);
-        } else if m.error <= EXACT || order.iter().all(|o| off(o.rate) > m.error + DOUBT) {
-            if fit.is_empty() && (known.varies || order.is_empty()) {
+        } else if m.error <= EXACT || order.iter().all(|o| against(m, o.rate)) {
+            if fit.is_empty() && m.error <= GOOD && (known.varies || order.is_empty()) {
                 // Frames of varying length: their mean keeps the sound in step.
                 fit.extend(fraction(m.fps));
                 odd = !known.varies;
+            }
+            // A rough measurement allows many rates. Cameras offer a rate together with its half
+            // and its double: those go first.
+            if let Some(known) = order.first().filter(|_| m.error > ROUGH) {
+                let octave = |r: &FrameRate| {
+                    let steps = (r.fps() / known.rate.fps()).log2();
+                    (steps - steps.round()).abs()
+                };
+                fit.sort_by(|a, b| octave(a).total_cmp(&octave(b)));
             }
         } else {
             fit.clear();
@@ -426,7 +612,10 @@ pub fn decide(measured: Option<Measured>, known: &Known) -> Decision {
     let sure = likely.first().is_some_and(|l| match measured {
         // An odd rate that only the sound speaks for can also mean that the sound was misread.
         Some(_) if odd && l.basis == RateBasis::Sound => false,
-        Some(m) => (l.rate.fps() / m.fps - 1.0).abs() <= m.error,
+        Some(m) => {
+            let named = matches!(l.basis, RateBasis::Recording | RateBasis::Clip);
+            (l.rate.fps() / m.fps - 1.0).abs() <= m.error && (named || m.error <= GOOD)
+        }
         None => match l.basis {
             RateBasis::Recording => true,
             // Clips of several rates beside the recording leave it open.
@@ -537,6 +726,144 @@ mod tests {
         let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
         let d = decide(Some(m), &known(30.0, RateBasis::Profile));
         assert_eq!(d.rate, FrameRate::new(30000, 1001));
+    }
+
+    /// Android's writer: stretches of a second that end with a whole frame of either kind, the
+    /// track that is behind goes next.
+    fn phone(fps: f64, seconds: f64) -> ScanOutput {
+        let mut out = ScanOutput::default();
+        let (mut v, mut a, mut offset) = (0u64, 0u64, 0u64);
+        let aac = 1024.0 / 48000.0;
+        while (v as f64 / fps) < seconds {
+            let picture = v as f64 / fps <= a as f64 * aac;
+            let (track, one, size) = if picture {
+                (0, 1.0 / fps, 9000)
+            } else {
+                (1, aac, 300)
+            };
+            for _ in 0..(1.0 / one).floor() as u64 + 1 {
+                out.samples.push(sample(track, offset, size));
+                offset += size as u64;
+                *(if picture { &mut v } else { &mut a }) += 1;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_phone_that_writes_a_second_at_a_time_keeps_its_rate() {
+        for seconds in [7.0, 20.0, 60.0] {
+            for (fps, other) in [(30.0, 60.0), (60.0, 30.0)] {
+                let s = phone(fps, seconds);
+                let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0);
+                // The profile is right: it stays, also when the line says 30.9.
+                let d = decide(m, &known(fps, RateBasis::Profile));
+                assert_eq!(d.rate, None, "{fps} for {seconds} s: {m:?}");
+                // A profile of a cinema camera is no longer close enough.
+                if seconds > 10.0 {
+                    let d = decide(m, &known(24000.0 / 1001.0, RateBasis::Profile));
+                    let got = d.rate.map_or(0.0, |r| r.fps());
+                    assert!((got / fps - 1.0).abs() < 0.04, "{fps}: {got} {m:?}");
+                }
+                // The profile has half or twice the rate.
+                let d = decide(m, &known(other, RateBasis::Profile));
+                let got = d.rate.expect("the sound speaks against it").fps();
+                assert!((got / fps - 1.0).abs() < 0.04, "{fps}: {got} {m:?}");
+            }
+        }
+    }
+
+    /// Frames before and seconds of sound before each stretch of sound, from a real phone: it
+    /// wrote two stretches of sound in a row once, to catch up.
+    #[test]
+    fn a_writer_that_catches_up_once_keeps_its_rate() {
+        let mut out = ScanOutput::default();
+        let mut offset = 0;
+        for (v, a) in [
+            (33, 96),
+            (61, 47),
+            (30, 47),
+            (31, 94),
+            (60, 94),
+            (60, 94),
+            (60, 47),
+            (30, 47),
+            (31, 94),
+            (31, 47),
+            (31, 47),
+            (31, 47),
+        ] {
+            for (track, n, size) in [(0, v, 9000), (1, a, 340)] {
+                for _ in 0..n {
+                    out.samples.push(sample(track, offset, size));
+                    offset += size as u64;
+                }
+            }
+        }
+        let m = measure(&out, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+        assert!(
+            (m.fps / 30.0 - 1.0).abs() <= m.error && m.error < 0.06,
+            "{m:?}"
+        );
+        let d = decide(Some(m), &known(24000.0 / 1001.0, RateBasis::Profile));
+        assert!((d.rate.unwrap().fps() / 30.0 - 1.0).abs() < 0.002, "{d:?}");
+        assert!(!d.sure);
+    }
+
+    /// A hole ends a stretch of sound; the sound behind it says nothing about the frames before.
+    #[test]
+    fn a_hole_before_sound_does_not_bend_the_line() {
+        let mut s = phone(30.0, 40.0);
+        let frames = s.samples.iter_mut().filter(|s| s.track == 0);
+        for (n, f) in frames.enumerate() {
+            f.time_hint = Some(n as i64);
+        }
+        // Two seconds are gone; what follows starts with sound.
+        let sound = |s: &ScannedSample| s.track == 1;
+        let from = s.samples.len() / 2;
+        let to = from + 160;
+        let to = to
+            + s.samples[to..]
+                .windows(2)
+                .position(|w| !sound(&w[0]) && sound(&w[1]))
+                .unwrap()
+            + 1;
+        s.samples.drain(from..to);
+        let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0).unwrap();
+        assert!(
+            (m.fps / 30.0 - 1.0).abs() < 0.04 && m.error < ROUGH,
+            "{m:?}"
+        );
+        let d = decide(Some(m), &known(24000.0 / 1001.0, RateBasis::Profile));
+        assert!((d.rate.unwrap().fps() / 30.0 - 1.0).abs() < 0.002);
+    }
+
+    /// A few seconds hold too few pieces for a line, but 30 and 60 are still far apart.
+    #[test]
+    fn a_few_seconds_tell_30_from_60() {
+        let mut decided = 0;
+        for seconds in [3.2, 3.7, 4.4, 5.0, 5.7, 6.5] {
+            for (fps, other) in [(30.0, 60.0), (60.0, 30.0), (30.0, 59.4), (60.0, 28.3)] {
+                let s = phone(fps, seconds);
+                let m = measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0);
+                let d = decide(m, &known(fps, RateBasis::Profile));
+                assert_eq!(d.rate, None, "{fps} for {seconds} s: {m:?}");
+                // Never a third rate, and never called sure.
+                let d = decide(m, &known(other, RateBasis::Profile));
+                assert!(!d.sure);
+                if let Some(got) = d.rate {
+                    assert!((got.fps() / fps - 1.0).abs() < 0.04, "{fps}: {got:?} {m:?}");
+                    decided += 1;
+                }
+            }
+        }
+        assert!(decided >= 18, "{decided} of 24");
+        // Bytes that no track explains may be sound: nothing is concluded then.
+        let mut s = phone(30.0, 5.0);
+        for (i, f) in s.samples.iter_mut().enumerate() {
+            f.offset += i as u64 * 400;
+        }
+        assert_eq!(measure(&s, 0, 1, 1, |_| 1024.0 / 48000.0), None);
     }
 
     #[test]

@@ -179,11 +179,25 @@ it, and says so in the report (`FixReport::frame_timing`):
    order of trust:
    - *The sound.* Cameras write sound and picture side by side. The number of frames before each
      piece of sound, against the length of the sound before it, is a line; its slope is the frame
-     rate. It needs 8 pieces over 3 s, and its error must be under 2 %. A clip's or profile's
+     rate. It needs 4 pieces over 3 s. A clip's or profile's
      rate that lies within the error stays. One that is more than 1 % outside it is replaced by
      the standard rate that fits; so is 30 by 29.97 when the error is under 0.04 % (about two
-     minutes of sound). When the camera varies its frame length and no standard rate fits, the
-     measured mean is used: it keeps picture and sound together.
+     minutes of sound). When the camera varies its frame length, no standard rate fits and the
+     error is under 2 %, the measured mean is used: it keeps picture and sound together.
+
+     Android phones write a second of each track in turn, in whole frames: 31 frames (1.033 s) and
+     47 AAC frames (1.003 s). The picture runs ahead by 3 % until the writer adds one more stretch of
+     sound, so a recording of 20 s looks like 30.9 frames per second, on a perfectly straight line.
+     Unless the line hits a standard rate, its error therefore includes the smaller of two bounds:
+     one stretch of sound over the whole length, or one frame and one AAC frame in each stretch. An
+     added stretch bends the line; then the usual slope of a single stretch counts, when three in
+     four stretches agree with it.
+
+     A recording of a few seconds has too few pieces for a line. There the number of frames is
+     divided by the length of the sound, over the longest part without lost frames; the error is
+     one stretch of either. An error above 10 % speaks only against a rate that is 1.5 times off,
+     such as 30 for 60, and the rate that is half or double the known one is tried first. A rate
+     chosen with more than 2 % error is reported as open.
    - *What the recording says itself*: the rate in ProRes frame headers or in parameter sets
      repeated in the stream. When the clip's own stream states the same rate, the clip's index
      decides (it knows how slow motion was meant to play).
