@@ -630,7 +630,7 @@ impl<'a, 'p> Engine<'a, 'p> {
         // Phones put a second of their own metadata before each second of sound. Far from the
         // start, only several whole AAC frames in a row count.
         const NEAR: u64 = 4096;
-        const FAR: u64 = 64 << 10;
+        const FAR: u64 = 512 << 10;
         const ROW: usize = 8;
         let aac: Vec<(usize, AacConfig)> = self
             .kinds
