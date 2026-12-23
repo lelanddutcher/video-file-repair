@@ -252,14 +252,21 @@ pub fn resolve(
     // ties with the best on video stays in: settings that differ only in picture size read
     // the same, and only a decode tells them apart.
     if cands.len() > FINAL_ROUND {
-        for c in cands.iter_mut() {
-            if ctx.cancelled() {
-                return Err(Error::Cancelled);
+        for size in [PROBE_SMALL, PROBE_FULL] {
+            for c in cands.iter_mut() {
+                if ctx.cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                c.probe(&src, start..probe_end(size), scanner, ctx);
+                c.scan = None;
             }
-            c.probe(&src, start..probe_end(PROBE_SMALL), scanner, ctx);
-            c.scan = None;
+            cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
+            // A first frame larger than the prefix shows nothing: the right settings then look
+            // no better than any other.
+            if cands[0].video_bytes >= cands[0].probed / 4 {
+                break;
+            }
         }
-        cands.sort_by_key(|c| std::cmp::Reverse(c.rank_key()));
         let best_video = cands[0].video_bytes;
         let keep = cands
             .iter()

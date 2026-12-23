@@ -61,6 +61,8 @@ const ZEROS: u64 = 4096;
 const BLIND_ZEROS: u64 = 64 << 10;
 /// More such places than this are a habit of the camera (padding), not damage.
 const MANY: usize = 12;
+/// Gaps of one size that are a habit of the camera.
+const OFTEN: usize = 3;
 /// Reading a stretch of unclaimed data for zeros stops after this many bytes.
 const ZERO_BUDGET: u64 = 8 << 20;
 /// Share of frames away from any damage whose references may fail to add up.
@@ -129,7 +131,9 @@ pub fn close<R: ReadAt + Sync + ?Sized>(
     if empty.iter().filter(|&&e| e).count() > MANY {
         empty.fill(false);
     }
-    if !damaged.contains(&true) && !gaps.iter().any(|g| g.bytes >= TRACE) {
+    let habitual = habitual(&gaps);
+    let odd = |i: usize| gaps[i].bytes >= TRACE && !habitual[i];
+    if !damaged.contains(&true) && !(0..at.len()).any(odd) {
         return Ok(Closed::default());
     }
     let interval = key_interval(&keys, &gaps, &damaged);
@@ -138,7 +142,7 @@ pub fn close<R: ReadAt + Sync + ?Sized>(
         None => Vec::new(),
     };
     let trace: Vec<bool> = (0..at.len())
-        .map(|i| gaps[i].bytes >= TRACE || damaged[i] || (i > 0 && damaged[i - 1]))
+        .map(|i| odd(i) || damaged[i] || (i > 0 && damaged[i - 1]))
         .collect();
     // Frames the bytes of each gap would hold, beyond what the camera always puts there (a
     // track the scan does not know).
@@ -273,6 +277,23 @@ fn gaps<R: ReadAt + ?Sized>(src: &R, scan: &ScanOutput, at: &[(u64, u32)]) -> Re
     Ok(out)
 }
 
+/// Gaps of one size that come back (within 5 %, at least [`OFTEN`] times): a record of the camera
+/// that the scan does not know, such as the telemetry a GoPro writes once a second. Damage does
+/// not take the same number of bytes again and again.
+fn habitual(gaps: &[Gap]) -> Vec<bool> {
+    let small = |g: &Gap| g.bytes >= TRACE && g.zeros < ZEROS;
+    let mut sizes: Vec<u64> = gaps.iter().filter(|g| small(g)).map(|g| g.bytes).collect();
+    sizes.sort_unstable();
+    gaps.iter()
+        .map(|g| {
+            let near = g.bytes / 20;
+            let from = sizes.partition_point(|&s| s < g.bytes - near);
+            let to = sizes.partition_point(|&s| s <= g.bytes + near);
+            small(g) && to - from >= OFTEN
+        })
+        .collect()
+}
+
 /// Unclaimed bytes that sit between frames all through the recording: the middle value, when
 /// there are more such places than damage would leave.
 fn usual_gap(gaps: &[Gap]) -> u64 {
@@ -357,6 +378,8 @@ fn fit_interval(lost: &mut [u32], keys: &[bool], interval: usize, first: usize) 
 /// Reads what every frame says about the pictures it needs.
 fn facts<R: ReadAt + ?Sized>(src: &R, codec: &VideoCodec, at: &[(u64, u32)]) -> Vec<Facts> {
     let mut an = FrameAnalyzer::new(codec.clone());
+    // The last count of pictures that began with an IDR or BLA picture.
+    let mut restarted = None;
     at.iter()
         .map(|&(o, s)| {
             let Some((nal, recovery)) = first_slice(src, codec, o, s) else {
@@ -374,7 +397,15 @@ fn facts<R: ReadAt + ?Sized>(src: &R, codec: &VideoCodec, at: &[(u64, u32)]) -> 
                 ..Facts::default()
             };
             match codec {
-                VideoCodec::Hevc(cfg) => f.needs = needed_pictures(&nal, cfg),
+                VideoCodec::Hevc(cfg) => {
+                    if f.restarts {
+                        restarted = Some(f.order.0);
+                    }
+                    f.needs = needed_pictures(&nal, cfg);
+                    if restarted == Some(f.order.0) {
+                        drop_impossible(&mut f);
+                    }
+                }
                 VideoCodec::Avc(cfg) => {
                     if let Ok(s) = avc::parse_slice(&nal, cfg) {
                         f.reference = s.is_reference;
@@ -386,6 +417,16 @@ fn facts<R: ReadAt + ?Sized>(src: &R, codec: &VideoCodec, at: &[(u64, u32)]) -> 
             f
         })
         .collect()
+}
+
+/// Some encoders (GoPro HERO6) list the same distances in every frame, also where they reach back
+/// over a keyframe that starts a new count. No picture shown after such a keyframe can use one
+/// from before it, so none is lost there.
+fn drop_impossible(f: &mut Facts) {
+    let at = f.order.1;
+    if let Some(n) = f.needs.as_mut().filter(|_| at > 0) {
+        n.retain(|&d| at + d as i64 >= 0);
+    }
 }
 
 /// The start of a frame's first slice, and whether a recovery point message comes before it.
@@ -782,6 +823,46 @@ mod tests {
             number: Some((n, 16, false)),
             ..Facts::default()
         }
+    }
+
+    #[test]
+    fn a_gap_that_comes_back_is_a_habit_of_the_camera() {
+        let gap = |bytes, zeros| Gap { bytes, zeros };
+        let g = [
+            gap(4997, 800),
+            gap(0, 0),
+            gap(4990, 0),
+            gap(70_000, 0),
+            gap(5100, 10),
+            gap(5000, 5000),
+        ];
+        assert_eq!(habitual(&g), [true, false, true, false, true, false]);
+        assert!(!habitual(&g[..4]).contains(&true));
+    }
+
+    #[test]
+    fn a_distance_over_a_new_count_is_no_lost_picture() {
+        // GoPro: each fourth frame is drawn from the one 8 before, also right behind an IDR.
+        let gop: Vec<Facts> = (0..24)
+            .map(|i| {
+                let needs: &[i32] = match i {
+                    0 => &[],
+                    i if i % 4 == 2 => &[-8],
+                    _ => &[-1],
+                };
+                let mut f = hevc(i, needs, i == 0);
+                f.restarts = i == 0;
+                drop_impossible(&mut f);
+                f
+            })
+            .collect();
+        assert_eq!(gop[2].needs, Some(vec![]));
+        assert_eq!(gop[6].needs, Some(vec![]));
+        assert_eq!(gop[10].needs, Some(vec![-8]));
+        // A leading picture can need another one from before the keyframe's place.
+        let mut early = hevc(-1, &[-1, 1], false);
+        drop_impossible(&mut early);
+        assert_eq!(early.needs, Some(vec![-1, 1]));
     }
 
     #[test]

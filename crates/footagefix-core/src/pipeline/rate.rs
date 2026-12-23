@@ -254,8 +254,10 @@ fn line(
     let (mut end, mut missing) = (None, false);
     // Sound behind missing bytes: the next frame tells whether frames are gone there.
     let mut held = None;
+    let (mut unknown, mut sound) = (0u64, 0u64);
     for s in &scan.samples {
         missing |= end.is_some_and(|e| e != s.offset);
+        unknown += end.map_or(0, |e| s.offset.saturating_sub(e));
         end = Some(s.offset + s.size as u64);
         if s.track == video {
             let bytes_missing = std::mem::take(&mut missing);
@@ -279,6 +281,7 @@ fn line(
                 after_video = false;
             }
             time += seconds(s.size);
+            sound += s.size as u64;
         }
     }
     let span = |r: &[(f64, f64)]| match (r.first(), r.last()) {
@@ -291,8 +294,14 @@ fn line(
     // Many writers put more sound at the start than later.
     let run = run.get(1..)?;
     let length = span(run);
+    let sample = scan
+        .samples
+        .iter()
+        .find(|s| s.track == audio)
+        .map_or(0.0, |s| seconds(s.size));
     if run.len() < MIN_PIECES || length < MIN_SPAN {
-        return None;
+        // Bytes that no track explains may be sound; so few pieces cannot show it.
+        return few(run, sample).filter(|_| unknown <= sound);
     }
     // The line through the pieces: its slope is the frame rate.
     let n = run.len() as f64;
@@ -322,11 +331,6 @@ fn line(
         let mut steps: Vec<f64> = run.windows(2).map(|w| w[1].0 - w[0].0).collect();
         steps.sort_by(f64::total_cmp);
         let step = steps[steps.len() / 2];
-        let sample = scan
-            .samples
-            .iter()
-            .find(|s| s.track == audio)
-            .map_or(0.0, |s| seconds(s.size));
         let each = (1.0 / fps + sample) / step;
         error += (step / length).min(each);
         // That one more stretch of sound is a step in the line. Nearly every single stretch still
@@ -338,6 +342,27 @@ fn line(
         }
     }
     (error <= MAX_ERROR && (1.0..=1000.0).contains(&fps)).then_some(Measured { fps, error })
+}
+
+/// The rate from three or four pieces: at least two stretches, and two in three, say the same but
+/// for the frame and the sample of sound that end them (`sample`, in seconds; a piece of
+/// uncompressed sound is one sample here, and exact).
+fn few(run: &[(f64, f64)], sample: f64) -> Option<Measured> {
+    let mut steps: Vec<(f64, f64)> = run
+        .windows(2)
+        .map(|w| (w[1].1 - w[0].1, w[1].0 - w[0].0))
+        .filter(|s| s.0 >= 1.0 && s.1 > 0.0)
+        .collect();
+    steps.sort_by(|a, b| (a.0 / a.1).total_cmp(&(b.0 / b.1)));
+    let &(frames, seconds) = steps.get(steps.len() / 2)?;
+    let last = if sample < seconds / 2.0 { sample } else { 0.0 };
+    let (fps, error) = (frames / seconds, 1.0 / frames + last / seconds);
+    let agree = steps
+        .iter()
+        .filter(|s| (s.0 / s.1 / fps - 1.0).abs() <= error)
+        .count();
+    (agree >= 2 && agree * 3 >= steps.len() * 2 && error <= ROUGH)
+        .then_some(Measured { fps, error })
 }
 
 /// Frames per second of the usual stretch, when at least three in four stretches agree with it
@@ -771,6 +796,28 @@ mod tests {
                 assert!((got / fps - 1.0).abs() < 0.04, "{fps}: {got} {m:?}");
             }
         }
+    }
+
+    /// A Canon clip of 2 s: half a second of sound before each 12 frames, and silence that is no
+    /// sound at the start.
+    #[test]
+    fn three_even_pieces_tell_24_from_60() {
+        let mut out = ScanOutput::default();
+        let mut offset = 0;
+        for (sound, frames) in [(4.8, 12), (0.512, 12), (0.512, 12), (0.512, 12), (0.512, 6)] {
+            let size = (sound * 48_000.0) as u32 * 4;
+            out.samples.push(sample(1, offset, size));
+            offset += size as u64;
+            for _ in 0..frames {
+                out.samples.push(sample(0, offset, 700_000));
+                offset += 700_000;
+            }
+        }
+        let m = measure(&out, 0, 1, 1, |size| size as f64 / 192_000.0).unwrap();
+        assert!((m.fps / 24.0 - 1.0).abs() <= m.error, "{m:?}");
+        let d = decide(Some(m), &known(60000.0 / 1001.0, RateBasis::Profile));
+        assert!((d.rate.unwrap().fps() / 24.0 - 1.0).abs() < 0.002, "{d:?}");
+        assert!(!d.sure);
     }
 
     /// Frames before and seconds of sound before each stretch of sound, from a real phone: it
