@@ -287,11 +287,18 @@ fn line(
     // Phones write a second of picture and a second of sound in turn, in whole frames: 31 frames
     // and 47 AAC frames, 1.033 s and 1.003 s. The picture runs ahead by 3 % in the file until the
     // writer puts in one more stretch of sound. So the line can be off by one stretch over its
-    // whole length, however straight it is. A line that hits a usual rate is no such accident.
+    // whole length, however straight it is; and by no more than a frame and a sample of sound in
+    // each stretch. A line that hits a usual rate is no such accident.
     if fits(Measured { fps, error }).is_empty() {
         let mut steps: Vec<f64> = run.windows(2).map(|w| w[1].0 - w[0].0).collect();
         steps.sort_by(f64::total_cmp);
-        error += steps[steps.len() / 2] / length;
+        let step = steps[steps.len() / 2];
+        let sample = scan
+            .samples
+            .iter()
+            .find(|s| s.track == audio)
+            .map_or(0.0, |s| seconds(s.size));
+        error += (step / length).min((1.0 / fps + sample) / step);
     }
     (error <= MAX_ERROR && (1.0..=1000.0).contains(&fps)).then_some(Measured { fps, error })
 }
@@ -698,6 +705,12 @@ mod tests {
                 // The profile is right: it stays, also when the line says 30.9.
                 let d = decide(m, &known(fps, RateBasis::Profile));
                 assert_eq!(d.rate, None, "{fps} for {seconds} s: {m:?}");
+                // A profile of a cinema camera is no longer close enough.
+                if seconds > 10.0 {
+                    let d = decide(m, &known(24000.0 / 1001.0, RateBasis::Profile));
+                    let got = d.rate.map_or(0.0, |r| r.fps());
+                    assert!((got / fps - 1.0).abs() < 0.04, "{fps}: {got} {m:?}");
+                }
                 // The profile has half or twice the rate.
                 let d = decide(m, &known(other, RateBasis::Profile));
                 let got = d.rate.expect("the sound speaks against it").fps();
