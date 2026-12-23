@@ -441,7 +441,10 @@ impl Strategy for GenericScan {
             {
                 let aac = match stated {
                     Some(fps) => {
-                        let found = sound.map(|m| fps / m.fps * assumed as f64);
+                        // The two rates are 9 % apart.
+                        let found = sound
+                            .filter(|m| m.error <= 0.04)
+                            .map(|m| fps / m.fps * assumed as f64);
                         sound = None;
                         found.and_then(|rate| {
                             [48_000u32, 44_100, 32_000, 24_000, 22_050, 16_000]
