@@ -326,6 +326,12 @@ cannot notice slightly wrong colours (a chroma offset or colour description of a
 Without ffmpeg, the first candidate is used as it is. ProRes and AV1 carry their own picture
 settings: there the candidate with the fewest errors in a small rebuilt file wins.
 
+**Sound no candidate has.** When the winner finds no AAC in the recording, plain AAC (AAC-LC,
+stereo and mono) is tried in place of its sound. It is taken when at least 12 frames can be read
+to their last bit and the picture is found as before. Many phones record in mono, and a
+candidate with uncompressed sound "finds" it in any bytes. The sample rate is then worked out
+with the frame rate (`generic-scan.md` §4.6).
+
 The winner's source is the candidate's `settings` and the report's `settings_source`
 (`kind`: `own_index`, `user_clip`, `auto_clip`, `in_file_header`, `in_band`,
 `builtin_profile`; `detail`; `description`). `FOOTAGEFIX_SETTINGS_DEBUG` prints every

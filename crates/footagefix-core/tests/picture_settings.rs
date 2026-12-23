@@ -152,3 +152,55 @@ fn picture_and_sound_settings_can_come_from_two_clips() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&log.stderr), "");
 }
+
+/// The only clip that fits the picture has mono sound, or uncompressed sound. AAC is read to its
+/// last bit, so it is found without a clip that has it.
+#[test]
+fn aac_sound_is_found_when_no_clip_has_it() {
+    for (sound, channels) in [("aac", "1"), ("pcm_s16le", "2")] {
+        let dir = tempfile::tempdir().unwrap();
+        let clips = dir.path().join("clips");
+        std::fs::create_dir(&clips).unwrap();
+        let Some(clip) = make(&clips, "a.mov", AVC, "640x360", channels) else {
+            return;
+        };
+        if sound != "aac" {
+            let pcm = clips.join("b.mov");
+            let ok = Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&clip)
+                .args(["-c:v", "copy", "-c:a", sound])
+                .arg(&pcm)
+                .status();
+            assert!(ok.unwrap().success());
+            std::fs::remove_file(&clip).unwrap();
+        }
+        let whole = make(dir.path(), "whole.mp4", AVC, "640x360", "2").unwrap();
+        let mut b = std::fs::read(&whole).unwrap();
+        let moov = b.windows(4).rposition(|w| w == b"moov").unwrap() - 4;
+        b.truncate(moov);
+        let broken = dir.path().join("broken.mp4");
+        std::fs::write(&broken, b).unwrap();
+        let out = dir.path().join("fixed.mp4");
+        let options = FixOptions {
+            output: Some(out.clone()),
+            reference: Some(ReferenceSource::Dir(clips)),
+            ..Default::default()
+        };
+        let r = pipeline::fix(&broken, &options, &mut |_| {}).unwrap();
+        assert_eq!(r.result, FixResult::Repaired, "{sound}: {:?}", r.summary);
+        let (a, b) = (
+            Reference::open(&whole).unwrap(),
+            Reference::open(&out).unwrap(),
+        );
+        let count = |r: &Reference| {
+            let t = r.tracks.iter().find(|t| t.codec.0 == *b"mp4a");
+            t.map(|t| (t.sample_count, t.audio.as_ref().map(|a| a.channels)))
+        };
+        let (n, m) = (count(&a).unwrap(), count(&b).expect("AAC sound"));
+        assert!(n.0.abs_diff(m.0) <= 2, "{sound}: {n:?} {m:?}");
+        assert_eq!(n.1, m.1, "{sound}");
+        let frames = |r: &Reference| r.video_track().unwrap().sample_count;
+        assert_eq!(frames(&a), frames(&b), "{sound}");
+    }
+}

@@ -43,7 +43,7 @@ use crate::mp4::tables::TimedHeader;
 use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
 
-use super::generic::{self, ScanInput, ScanOutput, TrackTemplate, UnindexedScanner};
+use super::generic::{self, ScanInput, ScanOutput, ScannedSample, TrackTemplate, UnindexedScanner};
 use super::picture::{self, Frames, Picture, VideoEntry};
 use super::{Context, PipelineEvent, StrategyId};
 
@@ -83,6 +83,7 @@ pub struct SettingsSource {
 }
 
 /// Settings for a rebuild: a reference (real or built) plus how far to trust it.
+#[derive(Clone)]
 pub struct Settings {
     pub reference: Reference,
     pub source: SettingsSource,
@@ -99,6 +100,9 @@ pub struct Settings {
     pub inband: Option<InBandSpec>,
     /// The camera varies its frame length, as its built-in profile says.
     pub varies: bool,
+    /// The sound is plain AAC that no clip or profile describes ([`other_aac`]): its sample rate
+    /// is assumed.
+    pub assumed_aac: bool,
     pub notes: Vec<String>,
 }
 
@@ -226,6 +230,7 @@ pub fn resolve(
                 creation_time: None,
                 inband: None,
                 varies: p.varies,
+                assumed_aac: false,
                 notes: Vec::new(),
             },
             2,
@@ -318,7 +323,10 @@ pub fn resolve(
     if ctx.cancelled() {
         return Err(Error::Cancelled);
     }
-    let chosen = chosen.unwrap_or_else(|| cands.remove(0));
+    let mut chosen = chosen.unwrap_or_else(|| cands.remove(0));
+    if let Some(c) = other_aac(&chosen, &src, start, scanner, ctx) {
+        chosen = c;
+    }
     let mut s = chosen.settings;
     s.notes.push(format!(
         "codec settings: {} (it placed {:.0} % of the first {:.1} MB in a track)",
@@ -327,6 +335,80 @@ pub fn resolve(
         chosen.probed as f64 / 1e6
     ));
     Ok(s)
+}
+
+/// AAC frames that show a recording has AAC sound: each was read to its last bit.
+const AAC_SEEN: usize = 12;
+
+/// The chosen settings with plain AAC sound instead of their own, when theirs finds no AAC in the
+/// recording and plain AAC does. A profile or a clip can fit the picture and have other sound:
+/// one channel instead of two, or uncompressed sound, which has no syntax and is "found" in
+/// anything. (48 and 44.1 kHz read alike; the rebuild tells them apart by the sound's length.)
+fn other_aac(
+    chosen: &Cand,
+    src: &FileSource,
+    start: u64,
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> Option<Cand> {
+    // In-band settings were tried with every kind of sound already.
+    if chosen.aac.0 >= AAC_SEEN || chosen.settings.source.kind == SettingsKind::InBand {
+        return None;
+    }
+    let mut best: Option<Cand> = None;
+    for channels in [2, 1] {
+        let mut settings = chosen.settings.clone();
+        settings.reference = with_aac(&settings.reference, 48_000, channels)?;
+        // The clip's layout is that of its own sound.
+        settings.learn_layout = false;
+        settings.assumed_aac = true;
+        let mut c = Cand::new(settings, chosen.order);
+        let end = start.saturating_add(chosen.probed).min(src.size());
+        c.probe(src, start..end, scanner, ctx);
+        let (frames, bytes) = c.aac;
+        // Frames of silence are a few bytes long: many of those prove little.
+        let real = frames >= AAC_SEEN && bytes >= frames as u64 * 40;
+        if real
+            && c.video_bytes as f64 >= chosen.video_bytes as f64 * 0.99
+            && best.as_ref().is_none_or(|b| b.aac.0 < frames)
+        {
+            // Of settings put together from two sources, only the picture's are left.
+            let from = &chosen.settings.source.description;
+            let picture = from
+                .split_once(" for the sound, and ")
+                .map_or(from.as_str(), |(_, picture)| picture);
+            c.settings.source.description = match channels {
+                1 => format!("{picture}, with mono AAC sound"),
+                _ => format!("{picture}, with stereo AAC sound"),
+            };
+            best = Some(c);
+        }
+    }
+    best
+}
+
+/// `r` with one plain AAC track in place of its sound.
+fn with_aac(r: &Reference, rate: u32, channels: u16) -> Option<Reference> {
+    let mut moov = r.moov.clone();
+    let mut sound: Vec<usize> = r
+        .tracks
+        .iter()
+        .filter(|t| t.handler.0 == *b"soun")
+        .map(|t| t.moov_index)
+        .collect();
+    sound.sort_unstable();
+    let id = r.tracks.iter().map(|t| t.track_id).max()? + 1;
+    let new = synth::aac_trak(id, channels, rate, 0)?;
+    let traks = moov.children_mut();
+    let at = sound
+        .first()
+        .copied()
+        .or_else(|| r.tracks.iter().map(|t| t.moov_index + 1).max())?;
+    for i in sound.into_iter().rev() {
+        traks.remove(i);
+    }
+    traks.insert(at.min(traks.len()), new);
+    Reference::from_parts(&r.path, r.file_size, r.ftyp.clone(), moov).ok()
 }
 
 /// The candidates' picture settings, when every one is H.264 or HEVC.
@@ -444,6 +526,7 @@ fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Setti
         creation_time: None,
         inband: None,
         varies: false,
+        assumed_aac: false,
         notes: Vec::new(),
     }
 }
@@ -456,6 +539,8 @@ struct Cand {
     covered: u64,
     video_bytes: u64,
     sound_bytes: u64,
+    /// AAC frames found, and their bytes.
+    aac: (usize, u64),
     probed: u64,
     frames: usize,
     mean_seen: f64,
@@ -471,6 +556,7 @@ impl Cand {
             covered: 0,
             video_bytes: 0,
             sound_bytes: 0,
+            aac: (0, 0),
             probed: 0,
             frames: 0,
             mean_seen: 0.0,
@@ -504,6 +590,7 @@ impl Cand {
         self.covered = 0;
         self.video_bytes = 0;
         self.sound_bytes = 0;
+        self.aac = (0, 0);
         self.frames = 0;
         self.scan = None;
         self.probed = range.end - range.start;
@@ -553,6 +640,12 @@ impl Cand {
             .filter(|s| templates[s.track].handler.0 == *b"soun")
             .map(|s| s.size as u64)
             .sum();
+        let aac = |s: &&ScannedSample| templates[s.track].codec.0 == *b"mp4a";
+        self.aac = out
+            .samples
+            .iter()
+            .filter(aac)
+            .fold((0, 0), |(n, b), s| (n + 1, b + s.size as u64));
         self.scan = Some((out, templates));
     }
 
@@ -827,6 +920,7 @@ fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Optio
         creation_time,
         inband: None,
         varies: false,
+        assumed_aac: false,
         notes: vec![format!(
             "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
              and date are used"
@@ -1486,6 +1580,7 @@ fn inband_candidates(
                 creation_time: None,
                 inband: matches!(audio, Some(InBandAudio::Aac { .. })).then(|| spec.clone()),
                 varies: false,
+                assumed_aac: false,
                 notes: Vec::new(),
             },
             1,

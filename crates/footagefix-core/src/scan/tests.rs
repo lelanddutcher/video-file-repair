@@ -1170,3 +1170,66 @@ fn a_chunk_at_the_end_of_the_64_bit_range_is_an_error() {
     assert!(layout::track_runs(&r, &track).is_err());
     let _ = learn_layout(&r);
 }
+
+/// A Pixel phone writes about 200 bytes of its own metadata before each frame. They give their
+/// own length, so the scan does not lose its place, also with settings that name no such track.
+#[test]
+fn phone_metadata_between_the_frames_costs_no_sample() {
+    let mut rng = Rng(0x0919_e100_0000_0007);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    for g in 0..24u32 {
+        let meta = super::meta::phone_sample(g as u8);
+        truth.push((2, d.len() as u64, meta.len() as u32));
+        d.extend(meta);
+        let size = 300 + rng.below(3000);
+        let f = frame(&mut rng, g % 8 == 0, g % 8, (g % 8) * 2, size);
+        truth.push((0, d.len() as u64, f.len() as u32));
+        d.extend(f);
+        for _ in 0..rng.below(3) {
+            let len = 150 + rng.below(250);
+            let a = aac_frame(&mut rng, 100, len);
+            truth.push((1, d.len() as u64, a.len() as u32));
+            d.extend(a);
+        }
+    }
+    let plain = run(&d, 16, &ScanOptions::default());
+    let known: Vec<_> = truth.iter().filter(|t| t.0 < 2).copied().collect();
+    assert_eq!(found(&plain), known, "{:?}", plain.notes);
+
+    let mut entry = vec![0u8; 8];
+    entry.extend(b"application/meta\0application/meta\0");
+    let mut t = templates();
+    t.push(TrackTemplate {
+        sample_entry: boxed(b"mett", &entry),
+        ..meta_template(b"mett")
+    });
+    assert_eq!(found(&scan_tracks(&d, &t, None)), truth);
+}
+
+/// Other phones put a second of metadata in an unknown form before each second of sound.
+#[test]
+fn sound_far_behind_unknown_bytes_is_found() {
+    let mut rng = Rng(0x0919_e100_0000_0011);
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut n = 0;
+    for g in 0..6 {
+        for _ in 0..10 {
+            let size = 300 + rng.below(3000);
+            let f = frame(&mut rng, n % 20 == 0, n % 20, (n % 20) * 2, size);
+            n += 1;
+            truth.push((0, d.len() as u64, f.len() as u32));
+            d.extend(f);
+        }
+        // No start of AAC, of a frame or of a box.
+        d.extend((0..14_000 + g * 100).map(|i| 0xe0 | (i % 23) as u8));
+        for _ in 0..47 {
+            let a = aac_frame(&mut rng, 100, 300);
+            truth.push((1, d.len() as u64, a.len() as u32));
+            d.extend(a);
+        }
+    }
+    let out = run(&d, 16, &ScanOptions::default());
+    assert_eq!(found(&out), truth, "{:?}", out.notes);
+}

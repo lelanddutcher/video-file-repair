@@ -283,6 +283,9 @@ impl<'a, 'p> Engine<'a, 'p> {
             return Ok(true);
         }
         let head = self.w.get(e, 4096)?.to_vec();
+        if meta::phone_records(&head).is_some() {
+            return Ok(true);
+        }
         for (t, k) in self.kinds.iter().enumerate() {
             let ok = match k {
                 // The last frame seen may be far back; only the element type must agree.
@@ -570,6 +573,18 @@ impl<'a, 'p> Engine<'a, 'p> {
             }
             return Ok(Some(Step::Skip(e)));
         }
+        // The metadata of a Pixel phone gives its own length, whether the settings know of such a
+        // track or not.
+        if let Some(n) = self.phone_records(p)? {
+            let track = self
+                .kinds
+                .iter()
+                .position(|k| matches!(k, ScanKind::PhoneMeta));
+            return Ok(Some(match track {
+                Some(t) => Step::Chunk(phone_sample(t, p, n)),
+                None => Step::Skip(p + n),
+            }));
+        }
         for (t, g) in self.candidates(prev) {
             let s = p + g;
             if s >= self.limit {
@@ -602,10 +617,21 @@ impl<'a, 'p> Engine<'a, 'p> {
         Ok(None)
     }
 
+    /// Length of a Pixel phone's metadata at `p` ([`meta::phone_records`]).
+    fn phone_records(&mut self, p: u64) -> io::Result<Option<u64>> {
+        let n = self.limit.saturating_sub(p).min(1024) as usize;
+        let data = self.w.get(p, n)?;
+        Ok(meta::phone_records(&data[..n.min(data.len())]).map(|n| n as u64))
+    }
+
     /// Looks a little past unknown bytes, and before the next frame at `stop`, for an audio
     /// chunk that confirms itself (an AAC chain or a GPMF record).
     fn seek_audio(&mut self, p: u64, stop: u64) -> io::Result<Option<Proposal>> {
-        const WINDOW: u64 = 4096;
+        // Phones put a second of their own metadata before each second of sound. Far from the
+        // start, only several whole AAC frames in a row count.
+        const NEAR: u64 = 4096;
+        const FAR: u64 = 512 << 10;
+        const ROW: usize = 8;
         let aac: Vec<(usize, AacConfig)> = self
             .kinds
             .iter()
@@ -643,7 +669,8 @@ impl<'a, 'p> Engine<'a, 'p> {
         // The search below starts one byte after `p`: start it at the first non-zero byte.
         let p = if p > from { p - 1 } else { p };
         // Only up to the next frame found: a chain must not start inside it or cross it.
-        let end = (p + WINDOW).min(stop);
+        let exact = aac.iter().any(|(_, c)| aac_frame::supported(c));
+        let end = (p + if exact { FAR } else { NEAR }).min(stop);
         if end <= p + 1 {
             return Ok(None);
         }
@@ -651,11 +678,12 @@ impl<'a, 'p> Engine<'a, 'p> {
         for i in 1..(end - p) as usize {
             let q = p + i as u64;
             let b = &buf[i..];
+            let near = (i as u64) < NEAR;
             // DJI protobuf records from here on: a chain must not start inside them.
             if self.dji && meta::dji_records_at(b) {
                 break;
             }
-            if let Some(t) = gpmd {
+            if let Some(t) = gpmd.filter(|_| near) {
                 if meta::gpmd_start(b) {
                     if let Some(prop) = self.propose_gpmd(t, q)?.into_iter().next() {
                         if prop.end <= stop {
@@ -665,7 +693,7 @@ impl<'a, 'p> Engine<'a, 'p> {
                 }
             }
             for (t, cfg) in &ac3 {
-                if audio::ac3_header(b, cfg).is_none() {
+                if !near || audio::ac3_header(b, cfg).is_none() {
                     continue;
                 }
                 if let Some(prop) = self.propose_ac3(*t, q, cfg)?.into_iter().next() {
@@ -675,11 +703,11 @@ impl<'a, 'p> Engine<'a, 'p> {
                 }
             }
             for (t, cfg) in &aac {
-                if aac::check_start(b, cfg).is_none() {
+                if !(near || aac_frame::supported(cfg)) || aac::check_start(b, cfg).is_none() {
                     continue;
                 }
                 if let Some(prop) = self.propose_aac(*t, q, cfg)?.into_iter().next() {
-                    if prop.verified && prop.end <= stop {
+                    if prop.verified && prop.end <= stop && (near || prop.samples.len() >= ROW) {
                         return Ok(Some(prop));
                     }
                 }
@@ -776,6 +804,11 @@ impl<'a, 'p> Engine<'a, 'p> {
             ScanKind::Gpmd => self.propose_gpmd(t, s),
             ScanKind::Fdsc => self.propose_fdsc(t, s),
             ScanKind::DjiMeta => self.propose_dji(t, s),
+            ScanKind::PhoneMeta => Ok(self
+                .phone_records(s)?
+                .map(|n| phone_sample(t, s, n))
+                .into_iter()
+                .collect()),
             ScanKind::Mebx { keys } => self.propose_mebx(t, s, &keys),
             ScanKind::Ac3(cfg) => self.propose_ac3(t, s, &cfg),
             ScanKind::Opus(cfg) => self.propose_opus(t, s, &cfg),
@@ -974,7 +1007,10 @@ impl<'a, 'p> Engine<'a, 'p> {
             last = Some(info);
             p += len as u64;
             // Another track or a box: the chunk ends, whatever the bytes also look like.
-            confirmed = p == self.limit || self.video_ok_inside(p)? || self.video_cut(p)?;
+            confirmed = p == self.limit
+                || self.video_ok_inside(p)?
+                || self.video_cut(p)?
+                || self.phone_records(p)?.is_some();
             if confirmed {
                 break;
             }
@@ -2601,4 +2637,18 @@ fn ac3_frame_ok(data: &[u8], cfg: &Ac3Config) -> bool {
 /// chunks. Coded audio never holds such a run.
 fn zero_padding(data: &[u8]) -> bool {
     data.len() >= 64 && data[..64].iter().all(|&b| b == 0)
+}
+
+/// One sample of a Pixel phone's metadata.
+fn phone_sample(track: usize, start: u64, len: u64) -> Proposal {
+    Proposal {
+        track,
+        start,
+        end: start + len,
+        samples: vec![(start, len as u32)],
+        verified: true,
+        aac_last: None,
+        tmcd_last: None,
+        then_video: None,
+    }
 }
