@@ -34,6 +34,7 @@ use crate::bank;
 use crate::codec::VideoCodec;
 use crate::codec::bits::unescape;
 use crate::codec::{avc, hevc};
+use crate::container::entries;
 use crate::diagnose::{Container, Diagnosis};
 use crate::error::{Error, Result};
 use crate::mp4::atom::{self, Atom};
@@ -333,6 +334,8 @@ pub fn resolve(
     let mut chosen = chosen.unwrap_or_else(|| cands.remove(0));
     if let Some(c) = other_aac(&chosen, &src, start, scanner, ctx) {
         chosen = c;
+    } else if let Some(c) = other_pcm(&chosen, &src, start, scanner, ctx) {
+        chosen = c;
     }
     let mut s = chosen.settings;
     s.notes.push(format!(
@@ -365,7 +368,8 @@ fn other_aac(
     let mut best: Option<Cand> = None;
     for channels in [2, 1] {
         let mut settings = chosen.settings.clone();
-        settings.reference = with_aac(&settings.reference, 48_000, channels)?;
+        let track = |id| synth::aac_trak(id, channels, 48_000, 0);
+        settings.reference = with_sound(&settings.reference, track)?;
         // The clip's layout is that of its own sound.
         settings.learn_layout = false;
         settings.assumed_aac = true;
@@ -394,8 +398,52 @@ fn other_aac(
     best
 }
 
-/// `r` with one plain AAC track in place of its sound.
-fn with_aac(r: &Reference, rate: u32, channels: u16) -> Option<Reference> {
+/// The chosen settings with uncompressed stereo sound instead of AAC, when no AAC is in the
+/// recording and what the scan left over sounds like that.
+fn other_pcm(
+    chosen: &Cand,
+    src: &FileSource,
+    start: u64,
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> Option<Cand> {
+    let has_pcm = |r: &Reference| r.tracks.iter().any(|t| t.kind == TrackKind::PcmAudio);
+    if chosen.aac.0 > 0
+        || chosen.settings.source.kind == SettingsKind::InBand
+        || has_pcm(&chosen.settings.reference)
+    {
+        return None;
+    }
+    let end = start.saturating_add(chosen.probed).min(src.size());
+    // The probe that was scored may be gone: a decode follows it.
+    let mut again = Cand::new(chosen.settings.clone(), chosen.order);
+    again.probe(src, start..end, scanner, ctx);
+    let (scan, _) = again.scan.as_ref()?;
+    // The last one is a frame that the end of the probe cuts off.
+    let mut left = scan.unassigned.clone();
+    left.retain(|r| r.end < end);
+    let kind = match super::pcm_order::stereo_width(src, &left)? {
+        2 => PcmCand::Sowt16,
+        _ => PcmCand::In24,
+    };
+    let mut settings = chosen.settings.clone();
+    settings.reference = with_sound(&settings.reference, |id| Some(pcm_trak(id, kind)))?;
+    settings.learn_layout = false;
+    let mut c = Cand::new(settings, chosen.order);
+    c.probe(src, start..end, scanner, ctx);
+    if c.sound_bytes == 0 || (c.video_bytes as f64) < chosen.video_bytes as f64 * 0.99 {
+        return None;
+    }
+    let from = &chosen.settings.source.description;
+    let picture = from
+        .split_once(" for the sound, and ")
+        .map_or(from.as_str(), |(_, picture)| picture);
+    c.settings.source.description = format!("{picture}, with uncompressed stereo sound");
+    Some(c)
+}
+
+/// `r` with one track in place of its sound; `track` makes it from a track number.
+fn with_sound(r: &Reference, track: impl Fn(u32) -> Option<Atom>) -> Option<Reference> {
     let mut moov = r.moov.clone();
     let mut sound: Vec<usize> = r
         .tracks
@@ -405,7 +453,7 @@ fn with_aac(r: &Reference, rate: u32, channels: u16) -> Option<Reference> {
         .collect();
     sound.sort_unstable();
     let id = r.tracks.iter().map(|t| t.track_id).max()? + 1;
-    let new = synth::aac_trak(id, channels, rate, 0)?;
+    let new = track(id)?;
     let traks = moov.children_mut();
     let at = sound
         .first()
@@ -1300,7 +1348,7 @@ impl InBandSpec {
             Some(InBandAudio::Aac { rate, channels }) => {
                 traks.push(synth::aac_trak(2, channels, rate, 0)?);
             }
-            Some(InBandAudio::Pcm(p)) => traks.push(pcm_trak(p)),
+            Some(InBandAudio::Pcm(p)) => traks.push(pcm_trak(2, p)),
             None => {}
         }
         let moov = synth::movie(traks).ok()?;
@@ -1402,33 +1450,25 @@ pub fn with_plain_aac_rate(r: &Reference, rate: u32) -> Option<Reference> {
     Reference::from_parts(&r.path, r.file_size, r.ftyp.clone(), moov).ok()
 }
 
-fn pcm_trak(p: PcmCand) -> Atom {
-    match p {
-        PcmCand::Twos16 => synth::pcm_trak(2, synth::PcmKind::Twos),
-        PcmCand::Sowt16 | PcmCand::In24 => {
-            let mut t = synth::pcm_trak(2, synth::PcmKind::Twos);
-            // Same layout with another sample entry: little-endian 16-bit, or 24-bit stereo.
-            let (kind, bits, frame): (&[u8; 4], u16, u32) = if p == PcmCand::Sowt16 {
-                (b"sowt", 16, 4)
-            } else {
-                (b"in24", 24, 6)
-            };
-            if let Some(stsd) = t.find_mut(&[b"mdia", b"minf", b"stbl", b"stsd"]) {
-                if let Some(pl) = stsd.payload() {
-                    let mut pl = pl.to_vec();
-                    if pl.len() >= 8 + 16 + 12 {
-                        pl[12..16].copy_from_slice(kind);
-                        pl[8 + 16 + 10..8 + 16 + 12].copy_from_slice(&bits.to_be_bytes());
-                        *stsd = Atom::leaf(b"stsd", pl);
-                    }
-                }
-            }
-            if let Some(stsz) = t.find_mut(&[b"mdia", b"minf", b"stbl", b"stsz"]) {
-                *stsz = crate::mp4::tables::build_stsz_fixed(frame, 0);
-            }
-            t
-        }
+/// A 48 kHz stereo track. The byte order is settled later, by the sound itself (`pcm_order`).
+fn pcm_trak(id: u32, p: PcmCand) -> Atom {
+    let mut t = synth::pcm_trak(id, synth::PcmKind::Twos);
+    let format = entries::Pcm {
+        rate: 48_000,
+        channels: 2,
+        bits: if p == PcmCand::In24 { 24 } else { 16 },
+        big_endian: p == PcmCand::Twos16,
+        float: false,
+    };
+    if let Some(stsd) = t.find_mut(&[b"mdia", b"minf", b"stbl", b"stsd"]) {
+        let mut pl = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        pl.extend(entries::pcm(&format));
+        *stsd = Atom::leaf(b"stsd", pl);
     }
+    if let Some(stsz) = t.find_mut(&[b"mdia", b"minf", b"stbl", b"stsz"]) {
+        *stsz = crate::mp4::tables::build_stsz_fixed(format.frame_bytes(), 0);
+    }
+    t
 }
 
 /// The first ProRes frame in `buf`: a size, `icpf`, and a frame header with a legal size,
@@ -1473,11 +1513,29 @@ fn prores_rate(code: u8) -> Option<f64> {
     })
 }
 
-/// The frame rate the recording's own video stream states: in ProRes frame headers or in H.264
+/// The frame rate that Canon's own index gives: how much sound belongs to how many pictures.
+fn canon_rate(src: &FileSource, start: u64, head: &[u8]) -> Option<f64> {
+    if !head
+        .windows(20)
+        .any(|w| w.starts_with(b"repi") && crate::scan::repi_header(w).is_some())
+    {
+        return None;
+    }
+    let index = crate::repi::walk_window(src, start, 40, 32 << 20, &mut |_| true).ok()?;
+    let lay = crate::layout::analyze(src, &index, "");
+    let sure = lay.frame_rate_source != crate::layout::RateSource::GroupSize
+        && lay.frame_rate_twin.is_none();
+    lay.frame_rate.filter(|_| sure).map(|r| r.fps())
+}
+
+/// The frame rate the recording states: in Canon's index, or in its own video stream, in ProRes frame headers or in H.264
 /// and HEVC parameter sets repeated in the stream.
 pub fn stated_rate(src: &FileSource, start: u64) -> Option<f64> {
     let n = src.size().saturating_sub(start).min(INBAND_SCAN as u64) as usize;
     let buf = src.read_vec(start, n).ok()?;
+    if let Some(fps) = canon_rate(src, start, &buf) {
+        return Some(fps);
+    }
     if let Some(at) = prores_frame(&buf) {
         return prores_rate(buf.get(at + 21)? & 0x0f);
     }

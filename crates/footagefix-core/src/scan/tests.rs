@@ -1274,3 +1274,98 @@ fn an_announced_sample_of_no_track_is_stepped_over() {
     let out = scan_tracks(&d, &t, None);
     assert_eq!(found(&out), truth, "{:?}", out.notes);
 }
+
+/// Canon writes a header before each group of samples. The chunks of four mono tracks lie side by
+/// side and sound alike: only the headers say which is which.
+#[test]
+fn canons_group_headers_tell_four_mono_tracks_apart() {
+    let mut rng = Rng(0xca40_0000_0000_0011);
+    let group = |d: &mut Vec<u8>, kind: &[u8; 4], fixed: u32, samples: &[Vec<u8>]| {
+        let n = if fixed == 0 {
+            samples.len()
+        } else {
+            samples[0].len() / fixed as usize
+        };
+        let sizes = if fixed == 0 { 4 * n } else { 0 };
+        d.extend(b"repi");
+        d.extend(&(20 + sizes as u32).to_le_bytes()[..3]);
+        d.push(0x83);
+        d.extend(kind);
+        d.extend(fixed.to_le_bytes());
+        d.extend((n as u32).to_le_bytes());
+        if fixed == 0 {
+            for s in samples {
+                d.extend((s.len() as u32).to_le_bytes());
+            }
+        }
+        let at = d.len();
+        for s in samples {
+            d.extend(s);
+        }
+        at as u64
+    };
+    let mut d = vec![0u8; 16];
+    let mut truth = Vec::new();
+    let mut rows = Vec::new();
+    let mut n = 0u32;
+    for interval in 0..6 {
+        group(&mut d, b"tdmt", 0, &[rng.bytes(700), rng.bytes(700)]);
+        rows.push(d.len());
+        for t in 0..4 {
+            // The same quiet sound on each track, 24-bit; the last interval is shorter.
+            let len = if interval == 5 { 1500 } else { 6000 };
+            let sound: Vec<u8> = (0..len)
+                .flat_map(|i| {
+                    let v = ((i as f64 / 40.0).sin() * 90_000.0) as i32 + t as i32;
+                    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+                })
+                .collect();
+            let size = sound.len() as u32;
+            truth.push((1 + t as usize, group(&mut d, b"lpcm", 3, &[sound]), size));
+        }
+        let frames: Vec<Vec<u8>> = (0..12)
+            .map(|k| {
+                let size = 300 + rng.below(3000);
+                frame(&mut rng, k == 0, k, k * 2, size)
+            })
+            .collect();
+        n += 12;
+        let mut at = group(&mut d, b"vide", 0, &frames);
+        for f in &frames {
+            truth.push((0, at, f.len() as u32));
+            at += f.len() as u64;
+        }
+        // Bytes no header describes.
+        d.extend(vec![0u8; 1536]);
+    }
+    assert_eq!(n, 72);
+    let mut entry = vec![0u8; 28];
+    entry[7] = 1; // data reference
+    entry[17] = 1; // channels
+    entry[19] = 24; // bits
+    entry[24..26].copy_from_slice(&48_000u16.to_be_bytes());
+    let pcm = TrackTemplate {
+        handler: FourCC::new(b"soun"),
+        sample_entry: boxed(b"in24", &entry),
+        pcm_frame_bytes: Some(3),
+        ..meta_template(b"in24")
+    };
+    let mut t = vec![templates().remove(0)];
+    t.extend(std::iter::repeat_n(pcm, 4));
+    let out = scan_tracks(&d, &t, None);
+    assert_eq!(found(&out), truth, "{:?}", out.notes);
+
+    // A blank over the first two sound chunks of a row: the other two keep their tracks.
+    let mut hurt = d.clone();
+    let from = rows[2];
+    hurt[from..from + 2 * 18_020 + 8].fill(0);
+    let left: Vec<_> = truth
+        .iter()
+        .filter(|x| !(from as u64..from as u64 + 2 * 18_020).contains(&x.1))
+        .copied()
+        .collect();
+    let mut hidden = left.clone();
+    hidden.retain(|x| x.1 != from as u64 + 2 * 18_020 + 20);
+    let got = found(&scan_tracks(&hurt, &t, None));
+    assert_eq!(got, hidden);
+}

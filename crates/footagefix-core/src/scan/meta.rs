@@ -171,6 +171,14 @@ pub fn repi_header(data: &[u8]) -> Option<usize> {
     (n > 0 && n < 1 << 20 && len == want).then_some(len)
 }
 
+/// What a Canon `repi` group header at the start of `data` declares: sample type, header length,
+/// the size of each sample (0 when the header lists them) and the number of samples.
+pub fn repi_group(data: &[u8]) -> Option<([u8; 4], usize, u32, u32)> {
+    let len = repi_header(data)?;
+    let u = |i: usize| u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+    Some(([data[8], data[9], data[10], data[11]], len, u(12), u(16)))
+}
+
 /// Length of a header that belongs to no track at the start of `data`: a Canon `repi`
 /// group header, a QuickTime `wide` placeholder box (8 bytes), or a box written into the
 /// middle of the media data:
