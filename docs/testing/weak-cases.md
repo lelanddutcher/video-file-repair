@@ -21,7 +21,7 @@ fails, which is honest. The one exception is entry 5.
    says "no audio track" and "nothing more can be recovered". The size of the media data shows that there is
    more.
 3. **Damaged data in files that are not checked is called healthy.** `zero-middle` for fragmented MP4 (all three)
-   and `av1-opus-25.mp4`; `flip-media` for 0 of 0 files. A person is told that nothing is wrong, and half of
+   and `av1-opus-25.mp4`; `flip-media` for 19 of 30 files. A person is told that nothing is wrong, and half of
    the pictures or more are broken or missing. The first-second and last-seconds decode does not see the middle.
 4. **`h264-pcm16-25.mov` without an index loses 55 of 200 frames** (`no-index`, `no-header`, `cut`), and the label says that
    the recording "ends early". The same picture with 24-bit sound or AAC gets every frame, so the scanner probably places

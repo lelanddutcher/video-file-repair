@@ -594,7 +594,11 @@ def cmd_accept(a):
     cells = load_results(a.results)
     if any(c.get("input_changed") for c in cells.values()):
         sys.exit("an input file was changed; that is never accepted")
-    n = merge_baseline(base, cells, a.reason, not a.partial)
+    gone = sorted(set(base["cells"]) - set(cells))
+    if gone and not a.partial and not a.drop:
+        sys.exit("%d cases of the baseline are not in these results (first: %s). Use --partial to keep them, "
+                 "or --drop when they no longer exist. Nothing was changed." % (len(gone), gone[0]))
+    n = merge_baseline(base, cells, a.reason, a.drop)
     save_baseline(a.baseline, base)
     print("%d cases changed in %s" % (n, a.baseline))
 
@@ -760,6 +764,7 @@ def main():
         s.add_argument("--partial", action="store_true", help="the results hold only some cases")
         if name == "accept":
             s.add_argument("--reason", required=True)
+            s.add_argument("--drop", action="store_true", help="remove cases that the results do not hold")
         s.set_defaults(f=f)
     s = sub.add_parser("private-list")
     s.add_argument("root")
