@@ -32,6 +32,7 @@ use crate::repair::ReferenceSource;
 use crate::timing;
 
 use super::audiofit::Hold;
+use super::picture::{Picture, VideoEntry};
 use super::rate::{self, Known, LikelyRate, Measured, RateBasis};
 use super::settings::SettingsKind;
 use super::{
@@ -428,6 +429,9 @@ impl Strategy for GenericScan {
         // (Not where the file's layout already says what is lost: `lost_pictures` counts by the
         // pictures found.)
         let in_blocks = scan.lost_pictures.is_some();
+        let parts = (codec.is_some())
+            .then(|| Picture::from_entry(&reference.video_entry()?))
+            .flatten();
         let closed = match templates.iter().position(|t| t.handler.0 == *b"vide") {
             Some(vi) if !in_blocks => super::holes::close(
                 &src,
@@ -435,6 +439,7 @@ impl Strategy for GenericScan {
                 vi,
                 vt.codec,
                 codec.as_ref(),
+                parts.as_ref().map_or(&[], |p| p.pps()),
                 templates[vi].sample_duration.unwrap_or(1).max(1),
             )?,
             _ => Default::default(),

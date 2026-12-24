@@ -116,6 +116,11 @@ fn take_nal(b: &[u8], at: &mut usize) -> Option<Vec<u8>> {
 }
 
 impl Picture {
+    /// The picture parameter sets, as NAL units.
+    pub fn pps(&self) -> &[Vec<u8>] {
+        &self.pps
+    }
+
     pub fn from_entry(entry: &[u8]) -> Option<Picture> {
         let (start, n, hevc) = config_box(entry)?;
         let c = &entry[start + 8..start + n];
