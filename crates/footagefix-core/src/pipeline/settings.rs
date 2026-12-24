@@ -458,21 +458,16 @@ fn with_sound(r: &Reference, track: impl Fn(u32) -> Option<Atom>) -> Option<Refe
 fn best_first(cands: &mut [Cand], most: u64) {
     let best = cands.iter().map(|c| c.covered).max().unwrap_or(0);
     // Sound is a small share of the bytes: it is compared on its own.
-    let (sound, with_it) = cands
-        .iter()
-        .map(|c| (c.sound_bytes, c.covered))
-        .max()
-        .unwrap_or((0, 0));
+    let sound = cands.iter().map(|c| c.sound_bytes).max().unwrap_or(0);
     cands.sort_by(|a, b| {
         let rest = |c: &Cand| {
             // A frame or two at the end of the probe is no advantage.
             let less = most.saturating_sub(c.video_bytes);
-            // Uncompressed sound has no syntax: settings that do not know the camera's own data take
-            // it for sound. Settings that place as many bytes in all have found as much.
             ((c.covered + less) as f64) < best as f64 * 0.99
-                || ((c.sound_bytes as f64) < sound as f64 * 0.95 && c.covered < with_it)
+                || (c.sound_bytes as f64) < sound as f64 * 0.95
         };
-        // Sony's blocks fit only settings with the right frame rate and sound.
+        // Sony's blocks fit only settings with the right frame rate and sound. Others can seem to find
+        // more: uncompressed sound has no syntax, and they take the camera's own data for it.
         b.in_blocks()
             .cmp(&a.in_blocks())
             .then(rest(a).cmp(&rest(b)))
@@ -1821,22 +1816,15 @@ mod tests {
                 2,
             )
         };
-        let right = |blocks| cand("right", 192_192, 8_200_477, blocks, 196_260.0);
+        let right = || cand("right", 192_192, 8_200_477, true, 196_260.0);
         let greedy = |mean| cand("greedy", 530_112, 8_031_517, false, mean);
         let silent = || cand("silent", 0, 7_501_405, false, 208_372.0);
         let first = |mut c: Vec<Cand>| {
             best_first(&mut c, 7_651_174);
             c[0].settings.source.detail.clone()
         };
-        assert_eq!(
-            first(vec![greedy(577_049.0), silent(), right(false)]),
-            "right"
-        );
-        // The size of the frames is a weak hint; the blocks are none.
-        assert_eq!(
-            first(vec![greedy(208_372.0), silent(), right(true)]),
-            "right"
-        );
+        // The size of the frames speaks for the others, but it is a weak hint.
+        assert_eq!(first(vec![greedy(208_372.0), silent(), right()]), "right");
         // Sound still counts.
         assert_eq!(first(vec![silent(), greedy(577_049.0)]), "greedy");
     }
