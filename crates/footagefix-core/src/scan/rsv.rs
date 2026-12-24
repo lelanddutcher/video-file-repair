@@ -400,6 +400,7 @@ pub fn scan(
         return None;
     }
     out.lost_pictures = Some(lost_pictures(&found, size));
+    out.layout_fits = found.iter().any(|b| b.fits);
     out.notes.push(format!(
         "the file is laid out like a Sony .RSV: {blocks} blocks of camera data, pictures and sound"
     ));
@@ -588,6 +589,19 @@ mod tests {
             for rate in [20, 30, 50] {
                 assert!(found_at(&b, rate).is_none(), "{what} at {rate}");
             }
+        }
+    }
+
+    /// A short recording is a single block. It is read with other settings too, but only the right ones
+    /// may say that they fit.
+    #[test]
+    fn a_single_block_fits_only_the_right_frame_rate() {
+        let mut b = file(1);
+        let n = b.len();
+        b[n - 4 * 1920 * 4..].fill(7);
+        assert!(found(&b).unwrap().layout_fits);
+        for rate in [20, 30, 50] {
+            assert!(!found_at(&b, rate).is_some_and(|o| o.layout_fits), "{rate}");
         }
     }
 

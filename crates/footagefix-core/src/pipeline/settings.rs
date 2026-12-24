@@ -668,7 +668,7 @@ impl Cand {
     /// as the pictures of each.
     fn in_blocks(&self) -> bool {
         let scan = self.scan.as_ref();
-        self.sound_bytes > 0 && scan.is_some_and(|(s, _)| s.lost_pictures.is_some())
+        self.sound_bytes > 0 && scan.is_some_and(|(s, _)| s.layout_fits)
     }
 
     /// Whether these settings find the frames as well as the best ones do. Near the end of the
@@ -1806,7 +1806,7 @@ mod tests {
             mean_frame: Some(mean_frame),
             scan: blocks.then(|| {
                 let scan = ScanOutput {
-                    lost_pictures: Some(Vec::new()),
+                    layout_fits: true,
                     ..Default::default()
                 };
                 (scan, Vec::new())
