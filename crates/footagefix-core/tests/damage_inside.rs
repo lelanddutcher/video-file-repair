@@ -32,13 +32,15 @@ const H264: &[&str] = &[
 ];
 /// Full pictures that no mark announces, between the keyframes: the scene changes too soon after a
 /// keyframe for another one. GoPro HERO6 writes such a picture in the middle of every group.
+/// A delimiter (`aud`) starts every picture, as cameras write it: the search behind the damage
+/// needs it to trust a picture whose number does not follow the last one.
 const UNMARKED: &[&str] = &[
     "-c:v",
     "libx264",
     "-preset",
     "veryfast",
     "-x264-params",
-    "keyint=24:min-keyint=13:scenecut=80:bframes=0:ref=1:weightp=0",
+    "keyint=24:min-keyint=13:scenecut=80:bframes=0:ref=1:weightp=0:aud=1",
     "-vf",
     "noise=alls=6:allf=t,negate=enable='lt(mod(n,24),12)'",
 ];
