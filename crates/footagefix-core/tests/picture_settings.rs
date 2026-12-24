@@ -98,6 +98,31 @@ fn a_picture_size_no_clip_has_is_worked_out_from_the_frames() {
     }
 }
 
+/// The frames are tested without their times, and ffmpeg complains about that when there are many a
+/// second. The right settings must not lose to others because of it.
+#[test]
+fn a_fast_recording_keeps_its_own_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, codec) in [("h264", AVC), ("hevc", HEVC)] {
+        for rate in ["120", "240"] {
+            let codec = [codec, &["-r", rate]].concat();
+            let Some(clip) = make(
+                dir.path(),
+                &format!("{name}-{rate}.mp4"),
+                &codec,
+                "640x360",
+                "2",
+            ) else {
+                return;
+            };
+            let found =
+                picture::search(&[settings(&clip)], &frames(&clip), &AtomicBool::new(false))
+                    .unwrap_or_else(|| panic!("{name} at {rate}: its own settings do not fit"));
+            assert!(!found.resized, "{name} at {rate}");
+        }
+    }
+}
+
 #[test]
 fn picture_and_sound_settings_can_come_from_two_clips() {
     let dir = tempfile::tempdir().unwrap();
