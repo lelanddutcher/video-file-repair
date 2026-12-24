@@ -298,8 +298,8 @@ pub fn scan(
                     let most = whole(f.len()) + 2 * one;
                     let ends = end - from <= most + BEHIND || empty(src, from + most, end);
                     // Old data can lie in the space the camera reserved ahead. As many pictures as
-                    // packets, behind blocks that were read the same way, are proof enough.
-                    let counted = blocks > 0 && f.len() == packets;
+                    // packets, behind a block whose sound has the right length, are proof enough.
+                    let counted = found.iter().any(|b| b.fits) && f.len() == packets;
                     (counted || (full && ends)).then_some(from)
                 }
             })
@@ -324,6 +324,9 @@ pub fn scan(
             bytes: block_end - block_start,
             damaged: next.is_some() && one > 0 && sound.is_none(),
             whole: f.len() == packets && (one == 0 || sound.is_some()),
+            fits: sound.is_some_and(|from| {
+                next.is_some() || (block_end - from).abs_diff(whole(f.len())) <= 2 * one
+            }),
         });
         for f in &f {
             out.samples.push(ScannedSample {
@@ -390,8 +393,9 @@ pub fn scan(
             .iter()
             .any(|b| b.damaged || b.pictures == 0 || !b.whole);
     // Sound that fits no block belongs to another frame rate than the settings have: the general
-    // scan does not need to know it.
-    let strange = one > 0 && blocks > 1 && !found.iter().any(|b| b.whole);
+    // scan does not need to know it. (The last block proves nothing by itself: some of its sound
+    // can be missing, or other data can follow.)
+    let strange = one > 0 && blocks > 1 && !found.iter().any(|b| b.fits);
     if alone || strange || !out.samples.iter().any(|s| s.track == t.video) {
         return None;
     }
@@ -423,6 +427,8 @@ struct Block {
     damaged: bool,
     /// As many pictures as packets of camera data, and sound behind them.
     whole: bool,
+    /// Its sound is as long as its pictures at the frame rate of the settings.
+    fits: bool,
 }
 
 /// `(pictures before, lost pictures)` of the damaged blocks. Every block has as many pictures
@@ -486,6 +492,11 @@ mod tests {
     }
 
     fn found(b: &[u8]) -> Option<ScanOutput> {
+        found_at(b, 25)
+    }
+
+    /// The same with settings of `rate` pictures a second.
+    fn found_at(b: &[u8], rate: u32) -> Option<ScanOutput> {
         let t = |handler: &[u8; 4], codec: &[u8; 4], timescale, duration, pcm| TrackTemplate {
             handler: FourCC::new(handler),
             codec: FourCC::new(codec),
@@ -495,7 +506,7 @@ mod tests {
             pcm_frame_bytes: pcm,
         };
         let tracks = [
-            t(b"vide", b"avc1", 25, 1, None),
+            t(b"vide", b"avc1", rate, 1, None),
             t(b"soun", b"twos", 48_000, 1, Some(4)),
         ];
         let input = ScanInput {
@@ -559,6 +570,27 @@ mod tests {
         assert_eq!(found(&b).unwrap().samples, found(&whole).unwrap().samples);
     }
 
+    /// Settings with another frame rate than the recording's expect more or less sound in each block.
+    /// They must not pass because of the last block, where the length of the sound says little.
+    #[test]
+    fn settings_with_another_frame_rate_do_not_fit() {
+        let mut whole = file(4);
+        // A tone: silence would read as padding behind the last picture.
+        let block = whole.len() / 4;
+        for b in whole.chunks_mut(block) {
+            b[block - 4 * 1920 * 4..].fill(7);
+        }
+        let mut more = whole.clone();
+        more.extend((0..200_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8 | 0x80));
+        let cut = whole[..whole.len() - 9000].to_vec();
+        for (what, b) in [("whole", whole), ("old data behind", more), ("cut", cut)] {
+            assert!(found(&b).is_some(), "{what}");
+            for rate in [20, 30, 50] {
+                assert!(found_at(&b, rate).is_none(), "{what} at {rate}");
+            }
+        }
+    }
+
     /// Quiet sound that reads as one more unit, longer than the rest of its block.
     #[test]
     fn sound_like_a_long_unit_costs_no_picture() {
@@ -616,6 +648,7 @@ mod tests {
             bytes,
             damaged,
             whole: !damaged,
+            fits: !damaged,
         };
         let blocks = [
             block(0, 12, 1000, false),
