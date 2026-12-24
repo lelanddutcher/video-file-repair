@@ -1,0 +1,28 @@
+# Temporary: Mac builds of the command line program and the gate helper for a private measurement.
+# This branch is never merged.
+name: measure-build
+on:
+  push:
+    branches: [chore/engine-measure-build]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.100.0
+      - run: mkdir -p app/dist && echo '<!doctype html><title>ci</title>' > app/dist/index.html
+      - run: cargo build --release --locked -p footagefix
+      - run: cargo build --release --locked -p footagefix-app --example gate_fix
+      - run: mkdir out && cp target/release/footagefix target/release/examples/gate_fix out/ && shasum -a 256 out/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measure-build
+          path: out/*
+          retention-days: 3
