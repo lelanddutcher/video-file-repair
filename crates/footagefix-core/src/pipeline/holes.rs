@@ -85,19 +85,24 @@ struct Facts {
     needs: Option<Vec<i32>>,
     /// H.264: `(frame_num, max_frame_num, field)`.
     number: Option<(u32, u32, bool)>,
+    /// H.264: made of I slices only, without a mark (IDR, recovery point) that says so.
+    full: bool,
+    /// H.264: needs the reference frame just before it and no other.
+    follows: bool,
     /// HEVC: starts a new count (IDR or BLA).
     restarts: bool,
 }
 
 /// Leaves out the video frames that are damaged or need a lost picture, and sets the time hint
 /// of the others to their place in the recording, in units of `duration` ticks. Without damage
-/// the scan stays as it is.
+/// the scan stays as it is. `pps`: the clip's H.264 picture parameter sets.
 pub fn close<R: ReadAt + Sync + ?Sized>(
     src: &R,
     scan: &mut ScanOutput,
     video: usize,
     fourcc: FourCC,
     codec: Option<&VideoCodec>,
+    pps: &[Vec<u8>],
     duration: u32,
 ) -> Result<Closed> {
     let at: Vec<(u64, u32)> = scan
@@ -138,7 +143,7 @@ pub fn close<R: ReadAt + Sync + ?Sized>(
     }
     let interval = key_interval(&keys, &gaps, &damaged);
     let facts = match codec {
-        Some(c) => facts(src, c, &at),
+        Some(c) => facts(src, c, pps, &at),
         None => Vec::new(),
     };
     let trace: Vec<bool> = (0..at.len())
@@ -376,7 +381,13 @@ fn fit_interval(lost: &mut [u32], keys: &[bool], interval: usize, first: usize) 
 }
 
 /// Reads what every frame says about the pictures it needs.
-fn facts<R: ReadAt + ?Sized>(src: &R, codec: &VideoCodec, at: &[(u64, u32)]) -> Vec<Facts> {
+fn facts<R: ReadAt + ?Sized>(
+    src: &R,
+    codec: &VideoCodec,
+    pps: &[Vec<u8>],
+    at: &[(u64, u32)],
+) -> Vec<Facts> {
+    let heads: Vec<PpsHead> = pps.iter().filter_map(|p| PpsHead::read(p)).collect();
     let mut an = FrameAnalyzer::new(codec.clone());
     // The last count of pictures that began with an IDR or BLA picture.
     let mut restarted = None;
@@ -411,12 +422,104 @@ fn facts<R: ReadAt + ?Sized>(src: &R, codec: &VideoCodec, at: &[(u64, u32)]) -> 
                         f.reference = s.is_reference;
                         f.fresh = info.sync || (s.slice_type == 2 && recovery);
                         f.number = Some((s.frame_num, s.max_frame_num, s.field.is_some()));
+                        let whole = s.field.is_none();
+                        f.full = whole && !f.fresh && every_slice(&nal) == Some(2);
+                        f.follows = whole && names_only_the_last(&nal, cfg, &heads) == Some(true);
                     }
                 }
             }
             f
         })
         .collect()
+}
+
+/// What a slice header needs from an H.264 picture parameter set.
+struct PpsHead {
+    id: u32,
+    bottom_field_order: bool,
+    /// Reference pictures of a P slice that says nothing else, minus one.
+    references: u32,
+    redundant_count: bool,
+}
+
+impl PpsHead {
+    /// Reads a PPS NAL unit (§7.3.2.2). `None` for slice groups, which no camera uses.
+    fn read(nal: &[u8]) -> Option<PpsHead> {
+        let rbsp = unescape(nal.get(1..)?);
+        let mut r = BitReader::new(&rbsp);
+        let id = r.ue().ok()?;
+        r.ue().ok()?;
+        r.flag().ok()?;
+        let bottom_field_order = r.flag().ok()?;
+        if r.ue().ok()? != 0 {
+            return None;
+        }
+        let references = r.ue().ok()?;
+        r.ue().ok()?;
+        r.skip(3).ok()?;
+        for _ in 0..3 {
+            r.se().ok()?;
+        }
+        r.skip(2).ok()?;
+        Some(PpsHead {
+            id,
+            bottom_field_order,
+            references,
+            redundant_count: r.flag().ok()?,
+        })
+    }
+}
+
+/// The type of every slice of an H.264 picture (0 P, 1 B, 2 I), when the first one says that all
+/// are the same (`slice_type` 5 to 9).
+fn every_slice(nal: &[u8]) -> Option<u32> {
+    let rbsp = unescape(nal.get(1..)?);
+    let mut r = BitReader::new(&rbsp);
+    r.ue().ok()?;
+    r.ue().ok()?.checked_sub(5)
+}
+
+/// True for an H.264 picture of P slices with one reference picture, in the usual order: the
+/// reference frame decoded just before it (§8.2.4.2.1). `None` when the header cannot be read.
+fn names_only_the_last(nal: &[u8], cfg: &avc::AvcConfig, heads: &[PpsHead]) -> Option<bool> {
+    if every_slice(nal)? != 0 {
+        return Some(false);
+    }
+    let rbsp = unescape(nal.get(1..)?);
+    let mut r = BitReader::new(&rbsp);
+    r.ue().ok()?;
+    r.ue().ok()?;
+    let id = r.ue().ok()?;
+    let head = heads.iter().find(|h| h.id == id)?;
+    let sps_id = cfg.pps.iter().find(|p| p.id == id)?.sps_id;
+    let sps = cfg.sps.iter().find(|s| s.id == sps_id)?;
+    if sps.separate_colour_plane {
+        r.skip(2).ok()?;
+    }
+    r.u(sps.log2_max_frame_num).ok()?;
+    if !sps.frame_mbs_only && r.flag().ok()? {
+        return Some(false);
+    }
+    match sps.poc_type {
+        0 => {
+            r.u(sps.log2_max_poc_lsb).ok()?;
+            if head.bottom_field_order {
+                r.se().ok()?;
+            }
+        }
+        2 => {}
+        _ => return None,
+    }
+    if head.redundant_count {
+        r.ue().ok()?;
+    }
+    let references = if r.flag().ok()? {
+        r.ue().ok()?
+    } else {
+        head.references
+    };
+    let reordered = r.flag().ok()?;
+    Some(references == 0 && !reordered)
 }
 
 /// Some encoders (GoPro HERO6) list the same distances in every frame, also where they reach back
@@ -698,6 +801,16 @@ fn avc_breaks(facts: &[Facts]) -> Vec<bool> {
         .collect()
 }
 
+/// True when the recording can go on at frame `i`, a picture of I slices that no mark announces
+/// (GoPro HERO6 writes one between two IDR pictures): every frame up to the next mark or the next
+/// damage needs only the one before it, so none reaches back to a lost picture.
+fn goes_on(facts: &[Facts], damaged: &[bool], trace: &[bool], i: usize) -> bool {
+    facts[i].full
+        && (i + 1..facts.len())
+            .take_while(|&k| !facts[k].fresh && !damaged[k] && !trace[k])
+            .all(|k| facts[k].full || facts[k].follows)
+}
+
 fn avc_keep(facts: &[Facts], damaged: &[bool], trace: &[bool], far: &[bool]) -> Vec<bool> {
     let mut last = None;
     let mut broken = false;
@@ -713,7 +826,8 @@ fn avc_keep(facts: &[Facts], damaged: &[bool], trace: &[bool], far: &[bool]) -> 
                 broken |= f.reference || !f.known;
                 return false;
             }
-            if f.fresh && (broken || f.restarts) {
+            let go_on = f.fresh || (broken && goes_on(facts, damaged, trace, i));
+            if go_on && (broken || f.restarts) {
                 from = (broken && !f.restarts).then_some(f.order);
                 broken = false;
                 last = next_number(f, None);
@@ -752,9 +866,9 @@ pub(super) fn starts_anew<R: ReadAt + ?Sized>(
     offset: u64,
     size: u32,
 ) -> bool {
-    facts(src, codec, &[(offset, size)])
+    facts(src, codec, &[], &[(offset, size)])
         .first()
-        .is_some_and(|f| f.fresh)
+        .is_some_and(|f| f.fresh || f.full)
 }
 
 #[cfg(test)]
@@ -902,6 +1016,59 @@ mod tests {
             keep,
             [true, true, false, false, false, false, false, true, true]
         );
+    }
+
+    /// Every second full picture has no mark. The pictures after it are kept only when none of them
+    /// can reach back to a lost one.
+    #[test]
+    fn a_full_picture_without_a_mark_can_go_on() {
+        let p = |n| Facts {
+            follows: true,
+            ..avc(n, true, false)
+        };
+        let full = |n| Facts {
+            full: true,
+            ..avc(n, true, false)
+        };
+        // IDR 0, P 1, [lost P 2], P 3, I 4, P 5, P 6, IDR 0, P 1.
+        let mut f = vec![
+            avc(0, true, true),
+            p(1),
+            p(3),
+            full(4),
+            p(5),
+            p(6),
+            avc(0, true, true),
+            p(1),
+        ];
+        let none = vec![false; f.len()];
+        let mut trace = none.clone();
+        trace[2] = true;
+        assert_eq!(
+            avc_keep(&f, &none, &trace, &none),
+            [true, true, false, true, true, true, true, true]
+        );
+        // One picture with more references: it may need the lost one, so nothing goes on early.
+        f[5].follows = false;
+        assert_eq!(
+            avc_keep(&f, &none, &trace, &none),
+            [true, true, false, false, false, false, true, true]
+        );
+        // Without damage a full picture changes nothing.
+        assert_eq!(avc_keep(&f, &none, &none, &none), vec![true; f.len()]);
+    }
+
+    #[test]
+    fn slice_headers_tell_which_pictures_are_needed() {
+        // PPS 0 of SPS 0, one reference picture, and the same with two.
+        // ue 0, ue 0, flags 0 0, ue 0, ue 0 | ue 0, 000, se 0 x3, 00, 0, stop.
+        let one = PpsHead::read(&[0x68, 0b1100_1110, 0b0011_1000, 0b1000_0000]).unwrap();
+        assert_eq!((one.id, one.references), (0, 0));
+        assert!(!one.bottom_field_order && !one.redundant_count);
+        // Slice type 5 (all P), 7 (all I), 0 (this one P): first block 0, then the type.
+        assert_eq!(every_slice(&[0x41, 0b1001_1011, 0x80]), Some(0));
+        assert_eq!(every_slice(&[0x41, 0b1000_1000, 0x80]), Some(2));
+        assert_eq!(every_slice(&[0x41, 0b1110_0000, 0x80]), None);
     }
 
     #[test]
