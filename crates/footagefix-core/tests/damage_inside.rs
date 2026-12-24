@@ -306,21 +306,25 @@ fn the_recording_goes_on_at_a_full_picture_without_a_mark() {
     let p = packets(&clip);
     let whole = pictures(&clip);
     assert_eq!(whole.len(), p.len());
-    let o = Command::new(ffprobe_path().unwrap())
-        .args(["-v", "error", "-select_streams", "v:0"])
-        .args(["-show_entries", "frame=pict_type", "-of", "csv=p=0"])
-        .arg(&clip)
-        .output()
-        .unwrap();
-    let full: Vec<bool> = String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| l.starts_with('I'))
-        .collect();
-    assert_eq!(full.len(), p.len());
+    // The decoder says which full pictures have a mark. (The MP4 lists all of them as keyframes.)
+    let flag = |entry: &str, value: &str| -> Vec<bool> {
+        let o = Command::new(ffprobe_path().unwrap())
+            .args(["-v", "error", "-select_streams", "v:0"])
+            .args(["-show_entries", entry, "-of", "csv=p=0"])
+            .arg(&clip)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.starts_with(value))
+            .collect()
+    };
+    let (full, marked) = (flag("frame=pict_type", "I"), flag("frame=key_frame", "1"));
+    assert_eq!((full.len(), marked.len()), (p.len(), p.len()));
     // No B pictures: decode order is display order. Three pictures before it are of its group.
     let places: Vec<usize> = (20..p.len() - 4)
-        .filter(|&i| full[i] && !p[i].key && !full[i - 3..i].contains(&true))
+        .filter(|&i| full[i] && !marked[i] && !full[i - 3..i].contains(&true))
         .take(3)
         .collect();
     assert!(!places.is_empty(), "the encoder wrote no such picture");
