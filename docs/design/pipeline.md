@@ -373,7 +373,9 @@ drawn from a picture that is gone. `pipeline/holes.rs` runs after the scan and:
 2. **leaves out frames that need a lost picture, and no others.** An HEVC frame lists the pictures
    it needs (the short-term reference picture set of its first slice). H.264 reference frames are
    numbered (`frame_num`), so a missing one shows as a jump; then everything up to the next IDR
-   picture, or the next I picture with a recovery point, is left out. ProRes frames stand alone.
+   picture, or the next I picture with a recovery point, is left out. An I picture without such a mark
+   (GoPro HERO6 writes one between two IDR pictures) will do when every frame up to the next mark
+   names one reference picture, the one before it. ProRes frames stand alone.
    Without a trace of damage (zeros in a frame, or unclaimed bytes between two frames) nothing is
    left out. When the references do not add up away from any damage (2 % of the frames or more),
    the settings do not describe them well enough; then only the simple rule holds: after 64 KiB of

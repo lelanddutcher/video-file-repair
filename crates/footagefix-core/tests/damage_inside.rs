@@ -30,6 +30,18 @@ const H264: &[&str] = &[
     "-sc_threshold",
     "0",
 ];
+/// Full pictures that no mark announces, between the keyframes: the scene changes too soon after a
+/// keyframe for another one. GoPro HERO6 writes such a picture in the middle of every group.
+const UNMARKED: &[&str] = &[
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-x264-params",
+    "keyint=24:min-keyint=13:scenecut=80:bframes=0:ref=1:weightp=0",
+    "-vf",
+    "noise=alls=6:allf=t,negate=enable='lt(mod(n,24),12)'",
+];
 /// Open groups: the pictures shown just before a keyframe also need the group before it.
 const HEVC: &[&str] = &[
     "-c:v",
@@ -278,6 +290,62 @@ fn a_zeroed_block_in_the_middle_costs_only_what_it_took() {
                     "{what}: no beep at {s} s in {heard:?}"
                 );
             }
+        }
+    }
+}
+
+/// After a lost picture the recording goes on at the next full picture, marked or not, when the
+/// pictures after it need no older one.
+#[test]
+fn the_recording_goes_on_at_a_full_picture_without_a_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "a.mp4", UNMARKED, "testsrc2") else {
+        return;
+    };
+    let healthy = make(dir.path(), "ok.mp4", UNMARKED, "testsrc").unwrap();
+    let p = packets(&clip);
+    let whole = pictures(&clip);
+    assert_eq!(whole.len(), p.len());
+    let o = Command::new(ffprobe_path().unwrap())
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "frame=pict_type", "-of", "csv=p=0"])
+        .arg(&clip)
+        .output()
+        .unwrap();
+    let full: Vec<bool> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| l.starts_with('I'))
+        .collect();
+    assert_eq!(full.len(), p.len());
+    // No B pictures: decode order is display order. Three pictures before it are of its group.
+    let places: Vec<usize> = (20..p.len() - 4)
+        .filter(|&i| full[i] && !p[i].key && !full[i - 3..i].contains(&true))
+        .take(3)
+        .collect();
+    assert!(!places.is_empty(), "the encoder wrote no such picture");
+    for i in places {
+        let broken = dir.path().join("broken.mp4");
+        damage(&clip, p[i - 3].at.clone(), &broken);
+        let out = dir.path().join("fixed.mp4");
+        let _ = std::fs::remove_file(&out);
+        let r = repair(&broken, &healthy, &out);
+        let what = format!("picture {} lost: {:?}", i - 3, r.lost);
+        assert_eq!(decode_errors(&out), "", "{what}");
+        let got = pictures(&out);
+        for (k, (m, time)) in whole.iter().enumerate() {
+            let here = got.iter().find(|g| g.0 == *m);
+            if (i - 3..i).contains(&k) {
+                assert!(here.is_none(), "{what}: picture {k} needs the lost one");
+                continue;
+            }
+            let Some((_, t)) = here else {
+                panic!("{what}: the intact picture {k} is missing");
+            };
+            assert!(
+                (t - time).abs() < 0.5 / FPS,
+                "{what}: {k} is at {t:.3}, not {time:.3}"
+            );
         }
     }
 }
