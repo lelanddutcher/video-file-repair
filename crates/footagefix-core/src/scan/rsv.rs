@@ -297,7 +297,10 @@ pub fn scan(
                     let full = f.len() == packets || (usual > 0 && f.len() >= usual);
                     let most = whole(f.len()) + 2 * one;
                     let ends = end - from <= most + BEHIND || empty(src, from + most, end);
-                    (full && ends).then_some(from)
+                    // Old data can lie in the space the camera reserved ahead. As many pictures as
+                    // packets, behind blocks that were read the same way, are proof enough.
+                    let counted = blocks > 0 && f.len() == packets;
+                    (counted || (full && ends)).then_some(from)
                 }
             })
             .flatten();
@@ -545,6 +548,15 @@ mod tests {
             let sound: u32 = of(1).map(|s| s.size).sum();
             assert_eq!(sound as usize, blocks * 4 * 1920 * 4);
         }
+    }
+
+    /// The reserved space is not empty: it holds what the card had there before.
+    #[test]
+    fn old_data_behind_the_last_sound_costs_no_picture() {
+        let whole = file(3);
+        let mut b = whole.clone();
+        b.extend((0..200_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8 | 0x80));
+        assert_eq!(found(&b).unwrap().samples, found(&whole).unwrap().samples);
     }
 
     /// Quiet sound that reads as one more unit, longer than the rest of its block.
