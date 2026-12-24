@@ -32,8 +32,9 @@ const H264: &[&str] = &[
 ];
 /// Full pictures that no mark announces, between the keyframes: the scene changes too soon after a
 /// keyframe for another one. GoPro HERO6 writes such a picture in the middle of every group.
-/// A delimiter (`aud`) starts every picture, as cameras write it: the search behind the damage
-/// needs it to trust a picture whose number does not follow the last one.
+/// As in a camera's file, a delimiter (`aud`) starts every picture and pictures lie in a row, not
+/// one between two sound frames as ffmpeg writes them (so no sound here): the search behind the
+/// damage needs both to trust a picture whose number does not follow the last one.
 const UNMARKED: &[&str] = &[
     "-c:v",
     "libx264",
@@ -43,6 +44,7 @@ const UNMARKED: &[&str] = &[
     "keyint=24:min-keyint=13:scenecut=80:bframes=0:ref=1:weightp=0:aud=1",
     "-vf",
     "noise=alls=6:allf=t,negate=enable='lt(mod(n,24),12)'",
+    "-an",
 ];
 /// Open groups: the pictures shown just before a keyframe also need the group before it.
 const HEVC: &[&str] = &[
