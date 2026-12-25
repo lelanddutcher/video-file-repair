@@ -12,7 +12,7 @@ resolver = "3"
 [package]
 name = "footagefix-ui"
 description = "The FootageFix interface (Leptos, WebAssembly)"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 # Leptos 0.8 needs Rust 1.88.
