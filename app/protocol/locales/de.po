@@ -2208,6 +2208,9 @@ msgstr "Unbekannt"
 msgid "Unknown camera"
 msgstr "Unbekannte Kamera"
 
+msgid "Unknown format"
+msgstr "Unbekanntes Format"
+
 msgid "Unknown · {mode}"
 msgstr "Unbekannt · {mode}"
 
@@ -2588,9 +2591,6 @@ msgstr "{time} Video waren nicht lesbar ({places}) und wurden ausgelassen."
 
 msgid "{time} recovered"
 msgstr "{time} gerettet"
-
-msgid "{time} skipped"
-msgstr "{time} übersprungen"
 
 msgid "{time}: picture stands still"
 msgstr "{time}: Bild steht still"

@@ -107,7 +107,7 @@ fn write(
                 line!(o, "    {}", scrub(&a.note).replace('\n', "\n    "));
             }
         }
-        if let Some(s) = r.recovered_seconds {
+        if let Some(s) = r.picture_seconds() {
             line!(
                 o,
                 "  Recovered: {s:.2} s{}{}",

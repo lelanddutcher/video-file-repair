@@ -149,15 +149,17 @@ pub fn Inspector() -> impl IntoView {
             .filter(|_| matches!(st, Status::Recovered | Status::Partly));
         let lost: Vec<_> = o.as_ref().map(|o| o.lost.clone()).unwrap_or_default();
         let range = o.as_ref().and_then(|o| {
-            let rec = o.recovered_seconds?;
-            // Time lost inside the file; a cut-off end is shown on its own line.
-            let skipped: f64 = o
+            let rec = o.picture_seconds()?;
+            // Time lost inside the file, unless the one line below says it. A cut-off end is shown
+            // on its own line.
+            let inside: Vec<_> = o
                 .lost
                 .iter()
                 .filter(|l| l.kind != job_protocol::LossKind::Cutoff && !l.audio_only)
-                .filter_map(|l| l.seconds)
-                .sum();
-            Some((rec, skipped))
+                .collect();
+            let said = matches!(inside[..], [l] if l.from.is_some());
+            let gone: f64 = inside.iter().filter_map(|l| l.seconds).sum();
+            Some((rec, if said { 0.0 } else { gone }))
         });
         Some(view! {
             <div class="res" style=format!("--oc:{}", icons::status_color(st))>
@@ -169,9 +171,9 @@ pub fn Inspector() -> impl IntoView {
                         {explain.into_iter().map(|l| view! { <p class="ex">{message(&l)}</p> }).collect_view()}
                     </details>
                 })}
-                {range.filter(|_| st.is_outcome()).map(|(rec, skipped)| view! {
+                {range.filter(|_| st.is_outcome()).map(|(rec, gone)| view! {
                     <div class="rl">{tf!("{time} recovered", time = number(&format!("{rec:.2} s")))}
-                        {(skipped > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{tf!("{time} skipped", time = number(&format!("{skipped:.1} s")))}</em> })}
+                        {(gone > 0.0).then(|| view! { "\u{a0}\u{a0}"<em>{tf!("{time} lost", time = number(&format!("{gone:.1} s")))}</em> })}
                     </div>
                 })}
                 {timing.map(|t| view! { <p class="tnote">{message(&t)}</p> })}

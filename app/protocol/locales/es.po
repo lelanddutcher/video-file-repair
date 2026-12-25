@@ -2208,6 +2208,9 @@ msgstr "Desconocida"
 msgid "Unknown camera"
 msgstr "Cámara desconocida"
 
+msgid "Unknown format"
+msgstr "Formato desconocido"
+
 msgid "Unknown · {mode}"
 msgstr "Desconocida · {mode}"
 
@@ -2588,9 +2591,6 @@ msgstr "{time} de vídeo no se pudieron leer ({places}) y se omitieron."
 
 msgid "{time} recovered"
 msgstr "{time} recuperados"
-
-msgid "{time} skipped"
-msgstr "{time} omitidos"
 
 msgid "{time}: picture stands still"
 msgstr "{time}: imagen congelada"

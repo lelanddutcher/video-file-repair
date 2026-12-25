@@ -62,6 +62,7 @@ fn no_text_skips_the_translation_layer() {
         "Canon",
         "Unknown",
         "Unknown camera",
+        "Unknown format",
         "Mac OS X",
         "Windows",
         "Enter",

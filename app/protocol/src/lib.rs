@@ -188,6 +188,18 @@ impl FileRow {
             .sum()
     }
 
+    /// Seconds of the recording that are back. Shorter than the repaired file (`seconds`) when the
+    /// picture stands still over a loss: that time is in the file, but its pictures are not.
+    pub fn recovered_seconds(&self) -> Option<f64> {
+        let held: f64 = self
+            .spans
+            .iter()
+            .filter(|s| s.held && !s.audio_only)
+            .map(|s| (s.to - s.from).max(0.0))
+            .sum();
+        self.seconds.map(|s| (s - held).max(0.0))
+    }
+
     /// The length the strips draw: the whole recording when time is missing.
     pub fn bar_seconds(&self) -> Option<f64> {
         self.recording.or(self.seconds)
@@ -449,6 +461,7 @@ pub struct Outcome {
     /// The winner's score out of 1000. Internal: it ranks the methods tried. Not shown in the
     /// inspector; it is in the Log, "Copy details" and the JSON export.
     pub score: Option<u32>,
+    /// The length of the repaired file. What came back is [`Outcome::picture_seconds`].
     pub recovered_seconds: Option<f64>,
     pub expected_seconds: Option<f64>,
     /// Video frames in the repaired file.
@@ -488,6 +501,20 @@ pub struct Outcome {
     /// The frame rate is a guess (or was chosen before): what to ask the person.
     #[serde(default)]
     pub rate: Option<RateQuestion>,
+}
+
+impl Outcome {
+    /// Seconds of the recording that are back: the length of the repaired file without the time
+    /// over which the picture stands still.
+    pub fn picture_seconds(&self) -> Option<f64> {
+        let held: f64 = self
+            .lost
+            .iter()
+            .filter(|l| l.held && !l.audio_only)
+            .filter_map(|l| l.seconds)
+            .sum();
+        self.recovered_seconds.map(|s| (s - held).max(0.0))
+    }
 }
 
 /// "Which frame rate did you film at?"
@@ -807,6 +834,40 @@ mod tests {
         assert!(!s.contains("spans"), "empty spans stay off the wire: {s}");
         let back: JobEvent = serde_json::from_str(&s).unwrap();
         assert_eq!(back, ev);
+    }
+
+    /// A 10 s file whose picture stands still for 2 s has 8 s of the recording. Time cut out of the
+    /// file is not in its length, and lost sound costs no picture.
+    #[test]
+    fn a_picture_that_stands_still_is_not_recovered_time() {
+        let spans: Vec<Span> = serde_json::from_str(
+            r#"[{"from":4.0,"to":6.0,"kind":"damaged","held":true},
+                {"from":7.0,"to":8.0,"kind":"damaged"},
+                {"from":1.0,"to":2.0,"kind":"damaged","audioOnly":true,"held":true}]"#,
+        )
+        .unwrap();
+        let mut row: FileRow = serde_json::from_str(
+            r#"{"id":1,"name":"A.MP4","folder":"","camera":"","size":1,"seconds":10.0,
+                "status":"partly","progress":1.0,"line":""}"#,
+        )
+        .unwrap();
+        row.spans = spans.clone();
+        assert_eq!(row.recovered_seconds(), Some(8.0));
+        let lost = |s: &Span| Lost {
+            message: String::new(),
+            seconds: Some(s.to - s.from),
+            from: Some(s.from),
+            to: Some(s.to),
+            held: s.held,
+            kind: s.kind,
+            audio_only: s.audio_only,
+        };
+        let o = Outcome {
+            recovered_seconds: Some(10.0),
+            lost: spans.iter().map(lost).collect(),
+            ..Default::default()
+        };
+        assert_eq!(o.picture_seconds(), Some(8.0));
     }
 
     #[test]
