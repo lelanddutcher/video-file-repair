@@ -300,23 +300,7 @@ pub fn resolve(
     // when its sound is another.
     let most = cands[0].found();
     cands.retain(|c| c.as_many(most));
-    // Of those, the ones that also place the sound come first.
-    // (Sound is a small share of the bytes: it is compared on its own.)
-    let best = cands.iter().map(|c| c.covered).max().unwrap_or(0);
-    let sound = cands.iter().map(|c| c.sound_bytes).max().unwrap_or(0);
-    cands.sort_by(|a, b| {
-        let rest = |c: &Cand| {
-            // A frame or two at the end of the probe is no advantage.
-            let less = most.1.saturating_sub(c.video_bytes);
-            ((c.covered + less) as f64) < best as f64 * 0.99
-                || (c.sound_bytes as f64) < sound as f64 * 0.95
-        };
-        rest(a)
-            .cmp(&rest(b))
-            .then(a.order.cmp(&b.order))
-            .then(a.size_misfit().total_cmp(&b.size_misfit()))
-            .then(b.covered.cmp(&a.covered))
-    });
+    best_first(&mut cands, most.1);
     let mut chosen = None;
     if ctx.decode && crate::ffmpeg::ffmpeg_path().is_some() {
         note(
@@ -469,6 +453,30 @@ fn with_sound(r: &Reference, track: impl Fn(u32) -> Option<Atom>) -> Option<Refe
     Reference::from_parts(&r.path, r.file_size, r.ftyp.clone(), moov).ok()
 }
 
+/// Puts the candidates that also place the sound first. All of them find the frames; `most` are the
+/// bytes of the most frames one finds.
+fn best_first(cands: &mut [Cand], most: u64) {
+    let best = cands.iter().map(|c| c.covered).max().unwrap_or(0);
+    // Sound is a small share of the bytes: it is compared on its own.
+    let sound = cands.iter().map(|c| c.sound_bytes).max().unwrap_or(0);
+    cands.sort_by(|a, b| {
+        let rest = |c: &Cand| {
+            // A frame or two at the end of the probe is no advantage.
+            let less = most.saturating_sub(c.video_bytes);
+            ((c.covered + less) as f64) < best as f64 * 0.99
+                || (c.sound_bytes as f64) < sound as f64 * 0.95
+        };
+        // Sony's blocks fit only settings with the right frame rate and sound. Others can seem to find
+        // more: uncompressed sound has no syntax, and they take the camera's own data for it.
+        b.in_blocks()
+            .cmp(&a.in_blocks())
+            .then(rest(a).cmp(&rest(b)))
+            .then(a.order.cmp(&b.order))
+            .then(a.size_misfit().total_cmp(&b.size_misfit()))
+            .then(b.covered.cmp(&a.covered))
+    });
+}
+
 /// The candidates' picture settings, when every one is H.264 or HEVC.
 fn pictures(cands: &[Cand]) -> Option<Vec<Picture>> {
     cands
@@ -529,7 +537,8 @@ fn fit_picture(
     };
     let as_good = |c: &Cand| {
         let less = cands[0].video_bytes.saturating_sub(c.video_bytes);
-        (c.covered + less) as f64 >= cands[0].covered as f64 * 0.99
+        (c.in_blocks() || !cands[0].in_blocks())
+            && (c.covered + less) as f64 >= cands[0].covered as f64 * 0.99
             && c.sound_bytes as f64 >= cands[0].sound_bytes as f64 * 0.95
     };
     if !found.resized && as_good(&cands[found.from]) {
@@ -653,6 +662,13 @@ impl Cand {
     /// Frames found, and their bytes.
     fn found(&self) -> (usize, u64) {
         (self.frames, self.video_bytes)
+    }
+
+    /// Whether the recording is laid out in Sony's blocks and the sound of these settings is as long
+    /// as the pictures of each.
+    fn in_blocks(&self) -> bool {
+        let scan = self.scan.as_ref();
+        self.sound_bytes > 0 && scan.is_some_and(|(s, _)| s.layout_fits)
     }
 
     /// Whether these settings find the frames as well as the best ones do. Near the end of the
@@ -1773,6 +1789,44 @@ mod tests {
         // With one frame in the probe, nothing is close.
         assert!(!cand(0, 0).as_many((1, 1_656_363)));
         assert!(cand(130, 9_950_000).as_many((134, 10_000_000)));
+    }
+
+    /// Sony's camera data is no sound. Settings that take it for sound find more of it than the right
+    /// ones, and must not come first for that.
+    #[test]
+    fn camera_data_taken_for_sound_is_no_advantage() {
+        let r = crate::bank::bank()[0].to_reference().unwrap();
+        // The numbers of a Sony recording: the first settings fit its blocks, the others do not.
+        let cand = |name: &str, sound_bytes, covered, blocks: bool, mean_frame| Cand {
+            frames: 36,
+            video_bytes: 7_501_405,
+            sound_bytes,
+            covered,
+            mean_seen: 208_372.0,
+            mean_frame: Some(mean_frame),
+            scan: blocks.then(|| {
+                let scan = ScanOutput {
+                    layout_fits: true,
+                    ..Default::default()
+                };
+                (scan, Vec::new())
+            }),
+            ..Cand::new(
+                clip_settings(r.clone(), Path::new(name), SettingsKind::AutoClip),
+                2,
+            )
+        };
+        let right = || cand("right", 192_192, 8_200_477, true, 196_260.0);
+        let greedy = |mean| cand("greedy", 530_112, 8_031_517, false, mean);
+        let silent = || cand("silent", 0, 7_501_405, false, 208_372.0);
+        let first = |mut c: Vec<Cand>| {
+            best_first(&mut c, 7_651_174);
+            c[0].settings.source.detail.clone()
+        };
+        // The size of the frames speaks for the others, but it is a weak hint.
+        assert_eq!(first(vec![greedy(208_372.0), silent(), right()]), "right");
+        // Sound still counts.
+        assert_eq!(first(vec![silent(), greedy(577_049.0)]), "greedy");
     }
 
     #[test]

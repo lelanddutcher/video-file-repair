@@ -104,6 +104,9 @@ pub struct ScanOutput {
     /// pictures)` of each damaged place. Sound and picture then start together, and the places
     /// of the sound in the file say nothing about lost sound.
     pub lost_pictures: Option<Vec<(usize, usize)>>,
+    /// The sound of a part of such a layout is exactly as long as its pictures: frame rate and sound
+    /// of the settings are right.
+    pub layout_fits: bool,
 }
 
 /// Scanner progress: bytes of [`ScanInput::range`] done.
@@ -2261,6 +2264,7 @@ mod tests {
         }
         let scan = ScanOutput {
             lost_pictures: None,
+            layout_fits: false,
             samples: vec![
                 vs(0),
                 vs(1000),
@@ -2300,6 +2304,7 @@ mod tests {
         }
         let scan = ScanOutput {
             lost_pictures: None,
+            layout_fits: false,
             samples,
             unassigned,
             ..Default::default()
@@ -2358,6 +2363,7 @@ mod tests {
         };
         let mut scan = ScanOutput {
             lost_pictures: None,
+            layout_fits: false,
             samples: vec![sample(0), sample(20_000)],
             ..Default::default()
         };
@@ -2367,6 +2373,7 @@ mod tests {
         // A whole last frame stays.
         let mut scan = ScanOutput {
             lost_pictures: None,
+            layout_fits: false,
             samples: vec![sample(0)],
             ..Default::default()
         };

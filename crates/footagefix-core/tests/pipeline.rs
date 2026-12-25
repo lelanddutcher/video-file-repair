@@ -387,6 +387,7 @@ impl UnindexedScanner for Oracle {
         });
         Ok(ScanOutput {
             lost_pictures: None,
+            layout_fits: false,
             samples: self.0.clone(),
             unassigned: Vec::new(),
             notes: vec!["oracle scan".into()],
