@@ -41,3 +41,13 @@ appcast offered them with the release signatures.
 | 0.1.0 offers 0.1.1 | Pass: "FootageFix 0.1.1 is now available—you have 0.1.0" (the window appears when the app comes to the front) | Pass (`FOOTAGEFIX_DEV_UPDATE=install` skips the first question) |
 | Download, signature accepted | Pass | Pass |
 | Install and restart | Pass: **Install and Relaunch**; 0.1.1, notarized, running | Pass: **Install update**; 0.1.1, running |
+
+## Real update, 0.1.1 to 0.2.0 (2026-12-25)
+
+The published 0.1.1 updated itself to the 0.2.0 release files before 0.2.0 was published, in the same way.
+
+| Step | macOS | Windows (clean GitHub machine, `update-test` workflow) |
+|---|---|---|
+| 0.1.1 offers 0.2.0 | Pass | Pass |
+| Download, signature accepted | Pass | Pass |
+| Install and restart | Pass: 0.2.0, notarized, running | Pass: 0.2.0, running |

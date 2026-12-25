@@ -6,6 +6,15 @@
     <description>Updates for FootageFix</description>
     <language>en</language>
     <item>
+      <title>Version 0.2.0</title>
+      <pubDate>Fri, 25 Dec 2026 18:04:08 GMT</pubDate>
+      <sparkle:version>0.2.0</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/lelanddutcher/video-file-repair/releases/tag/v0.2.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/lelanddutcher/video-file-repair/releases/download/v0.2.0/FootageFix_0.2.0_macos_universal.dmg" length="38754013" type="application/octet-stream" sparkle:os="macos" sparkle:edSignature="jBqPeB2JgA53sm/TljdhiiA1/2eovY9TSmQrhaz3kEmAhvnSrcXjI71mqeu++4IT8PgkAy0ssOEHcqYi2qd2Dg==" />
+    </item>
+    <item>
       <title>Version 0.1.1</title>
       <pubDate>Tue, 22 Dec 2026 19:21:31 GMT</pubDate>
       <sparkle:version>0.1.1</sparkle:version>
