@@ -17,7 +17,8 @@ built-in settings and the meaning of "usable" differ.
   - **C** (66) was drawn after the last change and run once. It is the blind test of the final engine.
 - **Damage**: healthy camera clips cut at 37 % or 91 %, without their index, reduced to the media data, with
   their first bytes zero, or with a block of zeros in the middle, with and without the index. 22 cases are real broken files.
-- **Before** is release 0.1.1. **After** is the engine of pull request #121 (not yet released).
+- **Before** is release 0.1.1. **After** is the engine of pull request #121. Version 0.2.0 has five more
+  fixes; [the check before the release](#check-before-020-2026-12-25) measured them.
 - **No case may use settings from its own recording.** The built-in settings were made from healthy clips, and
   many of these clips are also the originals of the cases. Both runs therefore used, for each case, a set of
   settings built without that clip. This is what a stranger's file meets, and it lowers the "before" numbers too.
@@ -127,6 +128,29 @@ Length says nothing about content. In the cases with PCM sound, each stretch of 
 place in the original, and the shares were added up: 8.4 → 35.3 of 51 cases in sample A, 6.5 → 24.3 of 38 in B and
 2.1 → 11.7 of 19 in C. Stretches of silence are not counted. A cut file cannot reach a full share. Version 0.1.1 often
 wrote the sound into the wrong track, with the wrong byte order, or moved by part of a sample, and nothing in its report said so.
+
+### Check before 0.2.0 (2026-12-25)
+
+A last comparison of 0.1.1 and the engine of 0.2.0, both with the built-in settings they ship with. Some of these settings
+were made from the originals of the cases, so these numbers are higher than the ones above.
+
+**Without a healthy clip:** 121 damaged copies. No copy came out worse in a way that a user would notice.
+
+| 121 copies | 0.1.1 | 0.2.0 |
+|---|---:|---:|
+| File written | 110 | 115 |
+| Clean decode | 81 | 114 |
+| Pictures identical to the original | 90,811 | 93,102 |
+| Wrong pictures | 4,204 | 2,891 |
+
+- One copy no longer gets a file: 0.1.1 wrote one with 22 pictures, all of them wrong.
+- Most of the wrong pictures that are left (2,459) come from one phone recording and are the same in both versions. The cause is not known.
+
+**With a healthy clip from the same camera:** 101 cases: 71 damaged copies, 20 real broken files and 10 Canon `.DAT` files. None came out worse
+than with 0.1.1.
+
+The check found five faults that 0.1.1 did not have. They were fixed before the release, and the affected cases were measured again:
+#127 (GoPro HERO6 with a hole), #128 and #131 (Sony A7 IV), #129 (a healthy download was "repaired") and #130 (settings of fast recordings).
 
 ### Android phones
 
