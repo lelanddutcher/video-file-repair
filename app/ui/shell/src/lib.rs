@@ -664,6 +664,11 @@ fn finished(store: Store) -> String {
         return model::spoken(one);
     }
     let count = |s: Status| rows.iter().filter(|r| r.status == s).count();
+    tf!("Repairs finished: {results}", results = results(count))
+}
+
+/// "3 recovered, 1 partly recovered, 1 could not be repaired": the same groups as the filters show.
+pub fn results(count: impl Fn(Status) -> usize) -> String {
     let mut parts = Vec::new();
     let n = count(Status::Recovered);
     if n > 0 {
@@ -681,7 +686,7 @@ fn finished(store: Store) -> String {
             "{n} could not be repaired"
         ));
     }
-    tf!("Repairs finished: {results}", results = parts.join(", "))
+    parts.join(", ")
 }
 
 /// Selects a row and scrolls it into view.
@@ -713,5 +718,22 @@ pub fn select_and_show(store: Store, layout: Memo<Layout>, id: FileId) {
         let want = row_top + m.row_h + below - h;
         // Never push the row itself above the top.
         wall.set_scroll_top(want.min(row_top - head) as i32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bottom bar counts like the filters: a partly recovered file is not a recovered one.
+    #[test]
+    fn results_keep_partly_apart() {
+        let text = results(|s| match s {
+            Status::Recovered => 4,
+            Status::Partly => 1,
+            _ => 0,
+        });
+        assert_eq!(text, "4 recovered, 1 partly recovered");
+        assert_eq!(results(|_| 0), "");
     }
 }

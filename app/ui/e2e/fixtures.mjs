@@ -139,6 +139,26 @@ const partly = file(2, "GX010022.MP4", "partly", {
     }),
   },
 });
+// The usual case after damage inside a file: the picture stands still over it, so the file is as long
+// as the recording, but less of it is back.
+const held = file(11, "CLIP_0046.MP4", "partly", {
+  camera: "Unknown · H.264 1920 × 1080 30p",
+  line: "Partly recovered (2.0 s of damaged video skipped)",
+  seconds: 10,
+  recording: 10,
+  spans: [{ from: 4, to: 6, kind: "damaged", held: true }],
+  detail: {
+    output: "/Volumes/Work/Harbour film/Card A/DCIM/100MEDIA/CLIP_0046_repaired.mp4",
+    outcome: outcome({
+      label: "Partly recovered",
+      score: 850,
+      recoveredSeconds: 10,
+      expectedSeconds: 10,
+      complete: false,
+      lost: [{ message: "damaged data", seconds: 2, from: 4, to: 6, held: true, kind: "damaged" }],
+    }),
+  },
+});
 const failed = file(3, "C0007_interview_with_a_rather_long_file_name.MP4", "failed", {
   camera: "Sony ILCE-7M4",
   line: "FootageFix could not repair this file",
@@ -240,6 +260,20 @@ const playing = (native) => {
 /** Scenario name -> data, and what to do once it is drawn. */
 export const scenarios = {
   empty: { data: () => scenario("empty", [], { clips: [] }) },
+  // Five clips of cameras nobody could name, one of them with a picture that stands still.
+  held: {
+    data: () =>
+      scenario(
+        "done",
+        [
+          held,
+          ...[12, 13].map((id) => file(id, `CLIP_00${id}.MP4`, "recovered", { camera: "Unknown camera", line: "Recovered", seconds: 10, recording: 10, detail: { outcome: outcome({}) } })),
+          ...[14, 15].map((id) => file(id, `CLIP_00${id}.MP4`, "recovered", { camera: "Unknown · H.264 1920 × 1080 30p", line: "Recovered", seconds: 10, recording: 10, detail: { outcome: outcome({}) } })),
+        ],
+        { clips: [] },
+      ),
+    open: "row:11",
+  },
   settings: { data: () => scenario("empty", [], { clips: [] }), open: "settings" },
   advice: { data: () => scenario("empty", [], { clips: [] }), open: ".advl" },
   // A card, and a file of 0 bytes on it.

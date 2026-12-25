@@ -2208,6 +2208,9 @@ msgstr "不明"
 msgid "Unknown camera"
 msgstr "不明なカメラ"
 
+msgid "Unknown format"
+msgstr "不明な形式"
+
 msgid "Unknown · {mode}"
 msgstr "不明 · {mode}"
 
@@ -2588,9 +2591,6 @@ msgstr "映像{time}（{places}）は読み取れず、除外しました。"
 
 msgid "{time} recovered"
 msgstr "{time}を復元"
-
-msgid "{time} skipped"
-msgstr "{time}を省略"
 
 msgid "{time}: picture stands still"
 msgstr "{time}：映像が静止"

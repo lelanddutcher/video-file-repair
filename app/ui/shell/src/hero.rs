@@ -109,9 +109,9 @@ fn HeroFor(id: FileId) -> impl IntoView {
                 view! {
                     <div class="ot cut"><span>{band::cut_words(r).1}</span><b>{model::secs(t.cutoff)}</b>
                         <em>{if band::copy_stopped(r) {
-                            tf!("after {time} · the copy stopped", time = model::secs(t.recovered))
+                            tf!("after {time} · the copy stopped", time = model::secs(t.length))
                         } else {
-                            tf!("after {time} · the recording stopped", time = model::secs(t.recovered))
+                            tf!("after {time} · the recording stopped", time = model::secs(t.length))
                         }}</em></div>
                 }
                 .into_any()

@@ -894,13 +894,18 @@ pub fn camera_tree(cameras: &[(String, usize)], closed: &HashSet<String>) -> Vec
         }
         for (name, n) in members {
             // "Canon EOS R5" under "Canon" reads "EOS R5"; "Unknown · H.264 …" reads "H.264 …".
+            // Files whose format is not known either do not repeat the group's name.
             let prefix = if crate::is_unknown(g) { "Unknown" } else { g };
             let label = Some(name.as_str())
                 .filter(|n| *n != g)
                 .and_then(|n| n.strip_prefix(prefix))
                 .map(|l| l.trim_start_matches([' ', '·']).trim())
                 .filter(|l| !l.is_empty())
-                .unwrap_or(name)
+                .unwrap_or(if crate::is_unknown(name) {
+                    "Unknown format"
+                } else {
+                    name
+                })
                 .to_string();
             out.push(TreeLine {
                 key: name.clone(),
@@ -1486,7 +1491,7 @@ mod tests {
                 ("Sony ILCE-7M4", 0, 30, false),
                 ("Unknown camera", 0, 8, true),
                 ("H.264 1920 × 1080 25p", 1, 5, false),
-                ("Unknown camera", 1, 3, false),
+                ("Unknown format", 1, 3, false),
             ]
         );
         // A closed group hides its cameras; its line stays.

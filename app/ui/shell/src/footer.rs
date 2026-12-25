@@ -123,13 +123,17 @@ pub fn Footer() -> impl IntoView {
                 .into_any()
             }
             Phase::Done => {
-                let ok = count(Status::Recovered) + count(Status::Partly);
-                let all = d.counts.with(|c| c.all);
+                let mut results = crate::results(count);
+                if results.is_empty() {
+                    // Every repair was stopped before a result.
+                    let all = d.counts.with(|c| c.all);
+                    results = tf!("{n} of {all} recovered", n = 0, all = thousands(all));
+                }
                 let took = model::clock(j.repair.elapsed_seconds as f64);
                 let reveal = j.reveal.clone();
                 view! {
                     <div class="sum">{icon(icons::FULL, "")}
-                        <span>{tf!("{n} of {all} recovered", n = thousands(ok), all = thousands(all))}</span>
+                        <span>{results}</span>
                         {(j.repair.elapsed_seconds > 0).then(|| view! { <span style="color:var(--tx3)">{format!("· {took}")}</span> })}</div>
                     {safe()}
                     <div class="sp"></div>
