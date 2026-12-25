@@ -6,6 +6,14 @@
     <description>Updates for FootageFix</description>
     <language>en</language>
     <item>
+      <title>Version 0.2.1</title>
+      <pubDate>Fri, 25 Dec 2026 22:56:13 GMT</pubDate>
+      <sparkle:version>0.2.1</sparkle:version>
+      <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
+      <sparkle:releaseNotesLink>https://github.com/lelanddutcher/video-file-repair/releases/tag/v0.2.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/lelanddutcher/video-file-repair/releases/download/v0.2.1/FootageFix_0.2.1_windows_x64-setup.exe" length="15032183" type="application/octet-stream" sparkle:os="windows" sparkle:edSignature="2PFkhf5GTAlKfyjyhqtm4VJBDOBZ4gb/7xmfOISStIilHF8leGTlccFqM7tmD7jESAsu/ppgqummqMprOfdUAA==" sparkle:installerArguments="/P /R /UPDATE" />
+    </item>
+    <item>
       <title>Version 0.2.0</title>
       <pubDate>Fri, 25 Dec 2026 18:04:08 GMT</pubDate>
       <sparkle:version>0.2.0</sparkle:version>
