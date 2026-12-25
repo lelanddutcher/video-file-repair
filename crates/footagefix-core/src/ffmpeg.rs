@@ -522,7 +522,10 @@ pub fn picture_check(
         missing_blocks: 0,
     };
     for l in String::from_utf8_lossy(&out.stderr).lines() {
-        if l.contains("[error]") || l.contains("[fatal]") {
+        if l.contains("monotonic") {
+            // Raw frames carry no times. From about 120 frames a second on, two of them get the
+            // same one, and the output complains. That says nothing about the pictures.
+        } else if l.contains("[error]") || l.contains("[fatal]") {
             c.errors += 1;
         } else if let Some(n) = l
             .split("concealing ")
