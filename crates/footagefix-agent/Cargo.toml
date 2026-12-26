@@ -13,6 +13,8 @@ serde.workspace = true
 serde_json.workspace = true
 # Random ids and the connection key (MIT or Apache-2.0).
 getrandom = "0.3"
+# `footagefix agent …`, for the command-line tool and the app's program (cli.rs).
+clap.workspace = true
 
 # Who is at the other end of a local socket, and the session lock.
 [target.'cfg(unix)'.dependencies]

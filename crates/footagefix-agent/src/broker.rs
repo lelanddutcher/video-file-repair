@@ -1,7 +1,7 @@
 //! The broker: owns the session, reads files and runs jobs on one worker thread, and does what
 //! the tools ask.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,10 +21,10 @@ use crate::precision::{Grid, Level};
 use crate::protect;
 use crate::schema;
 use crate::session::{
-    Attempt, Decision, File, Item, ItemState, Job, OpenError, PathText, Request, Root, Session,
-    Settings, settle, stamp,
+    Attempt, Decision, File, Item, ItemState, Job, Now, OpenError, PathText, Request, Root,
+    Session, Settings, Stamp, drive_of, fingerprint, look, now_at, really_under, settle, stamp,
 };
-use crate::tools::Refusal;
+use crate::tools::{Place, Refusal, place};
 use crate::wire::{Checked, Id, IdKind, Val};
 
 /// Attempts whose video is kept for each file until one is accepted.
@@ -42,7 +42,13 @@ pub struct Config {
     pub level: Level,
     /// Attempts per file, instead of the level's own limit.
     pub attempts: Option<u32>,
+    /// Refuse an output folder whose session has other broken videos, instead of going on with
+    /// these ones in it. Two folders then never share a session.
+    pub same_inputs: bool,
 }
+
+/// How often the broker looks whether the files are still the same ones.
+const LOOK: Duration = Duration::from_secs(5);
 
 /// The largest `attempts`.
 pub const MAX_ATTEMPTS: u32 = 200;
@@ -56,11 +62,18 @@ pub(crate) struct Inner {
     percent: Mutex<Progress>,
     /// Files still to be read.
     reading: AtomicBool,
+    /// The files of this start are known.
+    found: AtomicBool,
     closing: AtomicBool,
     links: Links,
     pub(crate) audit: Audit,
     pub(crate) connections: AtomicU64,
+    /// The protection of each open connection.
+    pub(crate) open: Mutex<BTreeMap<u64, &'static str>>,
+    /// A file is not the one that was read: look at the folders again.
+    changed: AtomicBool,
     folders: Vec<PathBuf>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     _lock: std::fs::File,
 }
 
@@ -101,6 +114,20 @@ impl Progress {
     }
 }
 
+/// Files that somebody still writes, for example while a card is copied: their size and time, and
+/// since when. They are read when both are the same for [`LOOK`].
+type Busy = BTreeMap<Id, (Stamp, Instant)>;
+
+/// How an item of a job ended.
+enum End {
+    Done(Id, Attempt),
+    /// The file has no attempts left, is closed, or is another one now.
+    Skipped,
+    /// The file or the healthy clip cannot be read now. The item waits until it can.
+    Away,
+    Cancelled,
+}
+
 /// A running broker. Clones share it.
 #[derive(Clone)]
 pub struct Broker(pub(crate) Arc<Inner>);
@@ -110,29 +137,56 @@ pub struct Broker(pub(crate) Arc<Inner>);
 pub struct Named {
     pub id: Id,
     pub path: PathBuf,
+    /// Inside the folder that the person gave; empty for a single file.
+    pub inside: PathBuf,
+    pub place: Place,
+    /// Why the agent closed it: one of the words that `reject` takes.
+    pub reason: Option<String>,
     /// The accepted result.
     pub output: Option<PathBuf>,
     pub rejected: bool,
     pub clip_only: bool,
+    /// The file is not there any more, or another one is at its path.
+    pub gone: bool,
+    /// Nobody looked whether this file is still the same one ([`Session::look_again`]).
+    pub unchecked: bool,
+    /// The agent does not know this file yet; the id is not saved.
+    pub new: bool,
 }
 
-/// Every file with its real path. For the person, never for an answer.
+/// Every file with its real path, first the ones that are there. For the person, never for an
+/// answer.
 pub fn names_of(s: &Session) -> Vec<Named> {
-    let mut v: Vec<Named> = s
+    let named = |id: &Id, f: &File, path: PathBuf, gone: bool| Named {
+        id: id.clone(),
+        path,
+        inside: f.rel.path().to_path_buf(),
+        place: match s.unchecked.contains(id) {
+            true => Place::NotChecked,
+            _ if gone => Place::Other,
+            _ => place(s, f),
+        },
+        reason: match &f.decision {
+            Decision::Rejected { reason } => Some(reason.clone()),
+            _ => None,
+        },
+        output: match &f.decision {
+            Decision::Accepted { output, .. } => Some(s.out().join(output.path())),
+            _ => None,
+        },
+        rejected: matches!(f.decision, Decision::Rejected { .. }),
+        clip_only: !gone && s.roots[f.root].clips_only,
+        gone,
+        unchecked: s.unchecked.contains(id),
+        new: s.new.contains(id),
+    };
+    let here = s
         .files
         .iter()
-        .map(|(id, f)| Named {
-            id: id.clone(),
-            path: s.path_of(f),
-            output: match &f.decision {
-                Decision::Accepted { output, .. } => Some(s.out().join(output.path())),
-                _ => None,
-            },
-            rejected: matches!(f.decision, Decision::Rejected { .. }),
-            clip_only: s.roots[f.root].clips_only,
-        })
-        .collect();
-    v.sort_by(|a, b| a.path.cmp(&b.path));
+        .map(|(id, f)| named(id, f, s.path_of(f), false));
+    let gone = (s.gone.iter()).map(|(id, g)| named(id, &g.file, g.path.path().into(), true));
+    let mut v: Vec<Named> = here.chain(gone).collect();
+    v.sort_by(|a, b| (a.gone, &a.path).cmp(&(b.gone, &b.path)));
     v
 }
 
@@ -151,7 +205,7 @@ impl Broker {
             .map_err(|e| OpenError::Io("cannot make the session folder", e))?;
         let lock = lock(&folder.join("lock"))?;
         let limit = config.attempts.map(|n| n.clamp(1, MAX_ATTEMPTS));
-        let mut s = Session::open(&out, roots, config.level, limit)?;
+        let mut s = Session::open(&out, roots, config.level, limit, config.same_inputs)?;
         let links = Links::make(&mut s)
             .map_err(|e| OpenError::Io("cannot make a private temporary folder", e))?;
         let io = |e| OpenError::Io("cannot save the session", e);
@@ -166,15 +220,20 @@ impl Broker {
             cancel: Mutex::new(None),
             percent: Mutex::new(Progress::new(1000)),
             reading: AtomicBool::new(true),
+            found: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             links,
             audit,
             connections: AtomicU64::new(0),
+            open: Mutex::new(BTreeMap::new()),
+            changed: AtomicBool::new(false),
             folders,
+            worker: Mutex::new(None),
             _lock: lock,
         }));
         let w = b.clone();
-        std::thread::spawn(move || w.work());
+        let worker = std::thread::spawn(move || w.work());
+        *b.0.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(worker);
         Ok(b)
     }
 
@@ -210,6 +269,25 @@ impl Broker {
         self.0.reading.load(Ordering::Relaxed)
     }
 
+    /// Waits for the first look into the folders, for at most `most`. Before it, no file is known.
+    pub(crate) fn found_files(&self, most: Duration) -> bool {
+        let found = || self.0.found.load(Ordering::Relaxed);
+        let end = Instant::now() + most;
+        let mut s = self.state();
+        while !found() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let r = self
+                .0
+                .moved
+                .wait_timeout(s, left.min(Duration::from_millis(100)));
+            s = r.unwrap_or_else(|e| e.into_inner()).0;
+        }
+        true
+    }
+
     pub(crate) fn percent(&self) -> u32 {
         let mut p = self.progress();
         let at = p.start.elapsed();
@@ -220,13 +298,31 @@ impl Broker {
         self.0.percent.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stops the running attempt and the worker, and removes the links. Unfinished jobs can be
-    /// resumed in the next run.
+    /// Like [`Broker::close`], but first lets the worker end, for at most `most`: ffmpeg and the
+    /// scratch files of the running attempt are then gone too.
+    pub fn finish(&self, most: Duration) {
+        let end = Instant::now() + most;
+        self.0.closing.store(true, Ordering::Relaxed);
+        self.0.moved.notify_all();
+        let ended = || {
+            let w = self.0.worker.lock().unwrap_or_else(|e| e.into_inner());
+            w.as_ref().is_none_or(|w| w.is_finished())
+        };
+        while !ended() && Instant::now() < end {
+            // Again each time: the worker may have been between two attempts.
+            self.stop_running();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.close();
+    }
+
+    /// Stops the running attempt and the worker, and removes the links and the socket. Its folder
+    /// stays ([`Links::close`]). Unfinished jobs can be resumed in the next run.
     pub fn close(&self) {
         self.0.closing.store(true, Ordering::Relaxed);
         self.stop_running();
         self.0.moved.notify_all();
-        self.0.links.remove();
+        self.0.links.close();
     }
 
     fn stop_running(&self) {
@@ -238,31 +334,45 @@ impl Broker {
     // ---- The worker -------------------------------------------------------------------------
 
     fn work(&self) {
-        self.state().walk();
-        let mut unread: Vec<Id> = Vec::new();
-        {
-            let s = self.state();
-            for (id, f) in &s.files {
-                if f.facts.is_none() {
-                    unread.push(id.clone());
-                } else if f.lends {
-                    self.0.links.add_healthy(id, &s.path_of(f));
-                }
-            }
-        }
+        let mut busy = Busy::new();
+        let mut drives = self.drives();
+        let mut unread = self.find_files(&mut busy);
+        self.0.found.store(true, Ordering::Relaxed);
+        self.0.moved.notify_all();
+        let mut looked = Instant::now();
         let mut since_save = 0;
         // Which methods apply depends on whether there is a healthy file. Files that were read
         // before the first one was found are read again.
         let mut early: Vec<Id> = Vec::new();
         while !self.0.closing.load(Ordering::Relaxed) {
+            if looked.elapsed() > LOOK {
+                let start = Instant::now();
+                // A card that was put in later can have any files.
+                if self.drives() != drives || !self.all_the_same(&mut busy) {
+                    self.0.changed.store(true, Ordering::Relaxed);
+                }
+                unread.extend(self.quiet(&mut busy));
+                // A slow drive is not asked all the time.
+                looked = Instant::now() + start.elapsed() * 20;
+            }
+            if self.0.changed.swap(false, Ordering::Relaxed) {
+                self.0.reading.store(true, Ordering::Relaxed);
+                drives = self.drives();
+                unread = self.find_files(&mut busy);
+                early.clear();
+                let _ = self.state().save();
+            }
+            unread.retain(|i| !busy.contains_key(i));
             // Jobs first: an agent waits for them.
             if let Some((job, item)) = self.next_item() {
                 self.run_item(&job, item);
             } else if let Some(id) = unread.pop() {
-                self.read_file(&id);
+                self.0.reading.store(true, Ordering::Relaxed);
+                self.read_file(&id, &mut busy);
                 let s = self.state();
                 if s.files.values().any(|f| f.lends) {
-                    unread.extend(early.drain(..).filter(|i| !s.files[i].lends && *i != id));
+                    let poor = |i: &Id| s.files.get(i).is_some_and(|f| !f.lends);
+                    unread.extend(early.drain(..).filter(|i| poor(i) && *i != id));
                 } else {
                     early.push(id);
                 }
@@ -281,11 +391,138 @@ impl Broker {
         }
     }
 
-    fn read_file(&self, id: &Id) {
+    /// The drive of each folder of this start, or `None` while it is not connected.
+    fn drives(&self) -> Vec<Option<u64>> {
+        let n = self.0.folders.len() - 1;
+        self.0.folders[..n].iter().map(|p| drive_of(p)).collect()
+    }
+
+    /// Looks into the folders and returns the files that must be read.
+    fn find_files(&self, busy: &mut Busy) -> Vec<Id> {
+        let (roots, known) = self.state().known();
+        let seen = look(&roots, &known);
+        let mut s = self.state();
+        let before: BTreeMap<Id, PathBuf> = (s.files.iter())
+            .map(|(id, f)| (id.clone(), s.path_of(f)))
+            .collect();
+        s.take(seen);
+        for id in before.keys().filter(|i| !s.files.contains_key(i)) {
+            self.0.links.remove_healthy(id);
+        }
+        // A file that was read and then written to is perhaps still being copied.
+        let paths: BTreeSet<&PathBuf> = before.values().collect();
+        for (id, f) in &s.files {
+            if !before.contains_key(id) && f.stamp.is_fresh() && paths.contains(&s.path_of(f)) {
+                busy.insert(id.clone(), (f.stamp, Instant::now()));
+            }
+        }
+        busy.retain(|id, _| s.files.contains_key(id));
+        let mut unread = Vec::new();
+        for (id, f) in &s.files {
+            if f.facts.is_none() {
+                unread.push(id.clone());
+            } else if f.lends {
+                self.0.links.add_healthy(id, &s.path_of(f));
+            }
+        }
+        unread
+    }
+
+    /// Whether every file is still the one that was found, and none came back.
+    fn all_the_same(&self, busy: &mut Busy) -> bool {
+        let (here, away) = {
+            let s = self.state();
+            let here: Vec<_> = (s.files.iter())
+                .filter(|(id, _)| !busy.contains_key(id))
+                .map(|(id, f)| (id.clone(), s.path_of(f), f.stamp, f.print))
+                .collect();
+            let away: Vec<_> = (s.gone.values().filter(|g| !g.replaced))
+                .map(|g| (g.path.path().to_path_buf(), g.file.stamp, g.file.print))
+                .collect();
+            (here, away)
+        };
+        for (id, p, was, print) in here {
+            let now = Stamp::of(&p);
+            if now == Some(was) {
+                continue;
+            }
+            match (now, print) {
+                (Some(now), None) => {
+                    busy.insert(id, (now, Instant::now()));
+                }
+                // Only the system's record of the file is different.
+                (Some(now), Some(_)) if now_at(&p, was, print) == Now::Same => {
+                    if let Some(f) = self.state().files.get_mut(&id) {
+                        f.stamp = now;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        // Only in the folders of this start: the session can name any path.
+        let roots = &self.0.folders[..self.0.folders.len() - 1];
+        !away.iter().any(|(p, was, print)| {
+            print.is_some()
+                && roots.iter().any(|r| really_under(p, r))
+                && now_at(p, *was, *print) == Now::Same
+        })
+    }
+
+    /// Takes the files that nobody writes any more out of `busy`: they can be read.
+    fn quiet(&self, busy: &mut Busy) -> Vec<Id> {
+        let mut quiet = Vec::new();
+        let ids: Vec<Id> = busy.keys().cloned().collect();
+        for id in ids {
+            let mut s = self.state();
+            let path = s.files.get(&id).map(|f| s.path_of(f));
+            let Some(now) = path.and_then(|p| Stamp::of(&p)) else {
+                busy.remove(&id);
+                self.0.changed.store(true, Ordering::Relaxed);
+                continue;
+            };
+            let (was, since) = busy[&id];
+            if now != was {
+                busy.insert(id, (now, Instant::now()));
+            } else if since.elapsed() >= LOOK {
+                busy.remove(&id);
+                if let Some(f) = s.files.get_mut(&id) {
+                    (f.stamp, f.facts) = (now, None);
+                }
+                quiet.push(id);
+            }
+        }
+        quiet
+    }
+
+    fn seen(&self, id: &Id) -> Now {
+        let known = {
+            let s = self.state();
+            // Another file is at its path: it does not come back by waiting.
+            if !s.files.contains_key(id) && !s.is_away(id) {
+                return Now::Changed;
+            }
+            s.files.get(id).map(|f| (s.path_of(f), f.stamp, f.print))
+        };
+        known.map_or(Now::Missing, |(p, was, print)| now_at(&p, was, print))
+    }
+
+    /// Whether the file `id` is still the one that was found, by its size, its time and samples of
+    /// its contents. When it is not, the worker looks into the folders again. Call it without the
+    /// session's lock.
+    pub(crate) fn now(&self, id: &Id) -> Now {
+        let now = self.seen(id);
+        if now != Now::Same {
+            self.0.changed.store(true, Ordering::Relaxed);
+            self.0.moved.notify_all();
+        }
+        now
+    }
+
+    fn read_file(&self, id: &Id, busy: &mut Busy) {
         let (real, size, level) = {
             let s = self.state();
             let Some(f) = s.files.get(id) else { return };
-            (s.path_of(f), f.size, s.level)
+            (s.path_of(f), f.stamp.size, s.level)
         };
         let path = self.0.links.input(id, &real).ok();
         let healthy = self.settings_folder();
@@ -301,11 +538,25 @@ impl Broker {
         // A healthy file that FootageFix made is not a camera original.
         let lends = d.as_ref().is_some_and(facts::can_lend_settings)
             && !settings::is_footagefix_output(&real);
+        let print = fingerprint(&real).ok();
+        // The facts must be of this file, not of one that took its place in the meantime.
+        let known = self.state().files.get(id).map(|f| f.print.is_some());
+        let now = self.seen(id);
+        if now != Now::Same {
+            // One that was not read before, and that changes, is still being copied.
+            match Stamp::of(&real).filter(|_| now == Now::Changed && known == Some(false)) {
+                Some(stamp) => {
+                    busy.insert(id.clone(), (stamp, Instant::now()));
+                }
+                None => self.0.changed.store(true, Ordering::Relaxed),
+            }
+            return;
+        }
         let mut s = self.state();
         let checked = schema::FACTS.seal(val, level, &*s).ok();
         let group = d.as_ref().and_then(facts::group_key).map(|k| s.group_id(k));
         if let Some(f) = s.files.get_mut(id) {
-            (f.facts, f.group, f.lends) = (checked, group, lends);
+            (f.facts, f.group, f.lends, f.print) = (checked, group, lends, print);
         }
         drop(s);
         if lends {
@@ -334,21 +585,19 @@ impl Broker {
         }
     }
 
-    /// The first waiting item of the oldest job that is not stopped; marks it running.
+    /// The first item of the oldest job that is not stopped and can go on; marks it running.
     fn next_item(&self) -> Option<(Id, usize)> {
         let mut s = self.state();
-        let (id, job) = s
-            .jobs
-            .iter_mut()
+        let ready = |j: &Job| {
+            let ready = |i: &Item| i.state == ItemState::Waiting && !is_away(&s, j, i);
+            j.items.iter().position(ready)
+        };
+        let (_, id, n) = (s.jobs.iter())
             .filter(|(_, j)| !j.stopped)
-            .filter(|(_, j)| j.items.iter().any(|i| i.state == ItemState::Waiting))
-            .min_by_key(|(_, j)| j.number)?;
-        let n = job
-            .items
-            .iter()
-            .position(|i| i.state == ItemState::Waiting)?;
-        job.items[n].state = ItemState::Running;
-        Some((id.clone(), n))
+            .filter_map(|(id, j)| Some((j.number, id.clone(), ready(j)?)))
+            .min_by_key(|(number, ..)| *number)?;
+        s.jobs.get_mut(&id)?.items[n].state = ItemState::Running;
+        Some((id, n))
     }
 
     fn run_item(&self, job: &Id, n: usize) {
@@ -360,22 +609,28 @@ impl Broker {
         let done = self.try_item(job, n, &cancel);
         // How long it took says something about the file: report only at the next full step. The
         // attempt goes into the session after that, so no other tool shows it early.
-        if matches!(done, Some(Some(_))) {
+        if matches!(done, End::Done(..)) {
             let over = started.elapsed().as_millis() as u64 % tick;
             std::thread::sleep(Duration::from_millis(tick - over));
         }
         let mut s = self.state();
         let (attempt, state) = match done {
-            Some(Some((id, mut a))) => {
+            End::Done(id, mut a) => {
                 let file = a.file.clone();
-                a.number = s.attempts.values().map(|a| a.number).max().unwrap_or(0) + 1;
+                a.number = s
+                    .attempts
+                    .values()
+                    .map(|a| a.number)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 s.attempts.insert(id.clone(), a);
                 prune(&mut s, &file, KEEP);
                 (Some(id), ItemState::Done)
             }
-            Some(None) => (None, ItemState::Skipped),
-            // Cancelled: it waits until the job is resumed.
-            None => (None, ItemState::Waiting),
+            End::Skipped => (None, ItemState::Skipped),
+            // A cancelled one waits until the job is resumed.
+            End::Away | End::Cancelled => (None, ItemState::Waiting),
         };
         if let Some(item) = s.jobs.get_mut(job).and_then(|j| j.items.get_mut(n)) {
             (item.attempt, item.state) = (attempt, state);
@@ -386,50 +641,86 @@ impl Broker {
         self.0.moved.notify_all();
     }
 
-    /// Runs one attempt. `None` when it was cancelled, `Some(None)` when it was skipped.
-    fn try_item(
-        &self,
-        job: &Id,
-        n: usize,
-        cancel: &Arc<AtomicBool>,
-    ) -> Option<Option<(Id, Attempt)>> {
-        let skip = Some(None);
-        let id = Id::random(IdKind::Attempt);
-        let (file, request, real, out, level, clip) = {
+    /// Counts one attempt and runs it.
+    fn try_item(&self, job: &Id, n: usize, cancel: &Arc<AtomicBool>) -> End {
+        let file = {
             let mut s = self.state();
-            let Some(j) = s.jobs.get(job) else {
-                return skip;
-            };
-            let (file, request) = (j.items[n].file.clone(), j.request.clone());
             let limit = s.limit;
-            let Some(f) = s.files.get(&file) else {
-                return skip;
+            let Some(j) = s.jobs.get(job) else {
+                return End::Skipped;
             };
-            let real = s.path_of(f);
-            let clip = request
-                .clip
-                .as_ref()
-                .and_then(|c| s.files.get(c).map(|f| (c.clone(), s.path_of(f))));
-            let f = s.files.get_mut(&file)?;
-            if f.used >= limit || f.decision != Decision::Open {
-                return skip;
+            let file = j.items[n].file.clone();
+            let Some(f) = s.files.get_mut(&file) else {
+                return End::Skipped;
+            };
+            // Without samples nobody could tell later whether a result is of this file.
+            if f.used >= limit || f.decision != Decision::Open || f.print.is_none() {
+                return End::Skipped;
             }
             f.used += 1;
             // Saved before the work, so a crash cannot give attempts back.
             if s.save().is_err() {
-                return skip;
+                return End::Skipped;
             }
+            file
+        };
+        let end = self.run_attempt(job, n, cancel);
+        // Without a result nothing was shown, and the agent did not cause it. A cancelled attempt
+        // counts: its progress was shown.
+        if matches!(end, End::Skipped | End::Away)
+            && let Some(f) = self.state().files.get_mut(&file)
+        {
+            f.used = f.used.saturating_sub(1);
+        }
+        end
+    }
+
+    fn run_attempt(&self, job: &Id, n: usize, cancel: &Arc<AtomicBool>) -> End {
+        let id = Id::random(IdKind::Attempt);
+        let (file, request, real, out, level, clip) = {
+            let s = self.state();
+            let Some(j) = s.jobs.get(job) else {
+                return End::Skipped;
+            };
+            let (file, request) = (j.items[n].file.clone(), j.request.clone());
+            let Some(f) = s.files.get(&file) else {
+                return End::Skipped;
+            };
+            let clip = request
+                .clip
+                .as_ref()
+                .and_then(|c| s.files.get(c).map(|f| (c.clone(), s.path_of(f))));
+            let real = s.path_of(f);
             (file, request, real, s.attempt_path(&id), s.level, clip)
         };
+        // The worst of the file and the healthy clip.
+        let now = {
+            let (b, ids) = (self.clone(), (file.clone(), request.clip.clone()));
+            move || {
+                let clip = ids.1.as_ref().map_or(Now::Same, |c| b.now(c));
+                match b.now(&ids.0) {
+                    Now::Same => clip,
+                    x => x,
+                }
+            }
+        };
+        let ended = |now| match now {
+            Now::Changed => End::Skipped,
+            _ => End::Away,
+        };
+        match now() {
+            Now::Same => {}
+            x => return ended(x),
+        }
         let Ok(input) = self.0.links.input(&file, &real) else {
-            return skip;
+            return End::Skipped;
         };
         let reference = match (request.settings, clip) {
             (Settings::Clip, Some((c, p))) => match self.0.links.input(&c, &p) {
                 Ok(p) => ReferenceSource::File(p),
-                Err(_) => return skip,
+                Err(_) => return End::Skipped,
             },
-            (Settings::Clip, None) => return skip,
+            (Settings::Clip, None) => return End::Skipped,
             (Settings::BuiltIn, _) => ReferenceSource::Builtin,
             (Settings::Auto, _) => self.settings_folder(),
         };
@@ -447,9 +738,23 @@ impl Broker {
                 let at = g.start.elapsed();
                 g.set(at, p.min(99));
             },
+            still: Arc::new({
+                let now = now.clone();
+                move || now() == Now::Same
+            }),
         });
-        // A cancelled attempt still counts: its progress was shown.
-        let done = done?;
+        let Some(done) = done else {
+            return End::Cancelled;
+        };
+        // A result is of this file when the file was still there after the method had read it. What
+        // happened later, while the result was tested, does not matter.
+        if !(done.written && done.whole) {
+            let now = now();
+            if done.written || now != Now::Same {
+                let _ = std::fs::remove_file(&out);
+                return ended(now);
+            }
+        }
         let s = self.state();
         let blocked = || schema::RESULT.seal(attempt::failed("other").result, level, &*s);
         let result = schema::RESULT
@@ -465,13 +770,26 @@ impl Broker {
             complete: done.complete,
             kept: done.written,
         };
-        Some(Some((id, attempt)))
+        End::Done(id, attempt)
     }
 
     // ---- What the tools do ------------------------------------------------------------------
 
+    /// An id that the session gave out, but whose file is another one now, is refused.
+    fn must_be_same(&self, id: &Id) -> Result<(), Refusal> {
+        if !self.state().files.contains_key(id) {
+            return Err(Refusal::UnknownId);
+        }
+        match self.now(id) {
+            Now::Same => Ok(()),
+            Now::Changed => Err(Refusal::FileChanged),
+            Now::Missing => Err(Refusal::CannotRead),
+        }
+    }
+
     /// The structure map, made at the first request.
     pub(crate) fn map(&self, id: &Id) -> Result<Checked, Refusal> {
+        self.must_be_same(id)?;
         let (path, level) = {
             let s = self.state();
             let f = s.files.get(id).ok_or(Refusal::UnknownId)?;
@@ -493,6 +811,7 @@ impl Broker {
         }))
         .unwrap_or(None)
         .ok_or(Refusal::CannotRead)?;
+        self.must_be_same(id)?;
         let mut s = self.state();
         let m = schema::MAP
             .seal(val, level, &*s)
@@ -505,6 +824,7 @@ impl Broker {
 
     /// Tests healthy files' settings on a file, once.
     pub(crate) fn clips(&self, id: &Id) -> Result<Checked, Refusal> {
+        self.must_be_same(id)?;
         let (path, level, tests) = {
             let s = self.state();
             let f = s.files.get(id).ok_or(Refusal::UnknownId)?;
@@ -555,6 +875,7 @@ impl Broker {
             f.done()
         });
         let val = Val::Obj(vec![("clips", Val::List(list.collect()))]);
+        self.must_be_same(id)?;
         let mut s = self.state();
         let c = schema::CLIPS
             .seal(val, level, &*s)
@@ -568,7 +889,13 @@ impl Broker {
     pub(crate) fn add_job(&self, files: Vec<Id>, request: Request) -> Result<Id, Refusal> {
         let mut s = self.state();
         let id = Id::random(IdKind::Job);
-        let number = s.jobs.values().map(|j| j.number).max().unwrap_or(0) + 1;
+        let number = s
+            .jobs
+            .values()
+            .map(|j| j.number)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
         let items = files
             .into_iter()
             .map(|file| Item {
@@ -598,7 +925,10 @@ impl Broker {
         let mut s = self.state();
         let moved = |s: &Session| {
             s.jobs.get(job).map(|j| {
-                let open = |i: &&Item| matches!(i.state, ItemState::Waiting | ItemState::Running);
+                let open = |i: &&Item| {
+                    i.state == ItemState::Running
+                        || (i.state == ItemState::Waiting && !is_away(s, j, i))
+                };
                 (j.stopped, j.items.iter().filter(open).count())
             })
         };
@@ -643,6 +973,8 @@ impl Broker {
 
     /// Moves the attempt's video to the output folder under the real name.
     pub(crate) fn accept(&self, attempt: &Id) -> Result<Id, Refusal> {
+        let file = self.state().attempts.get(attempt).map(|a| a.file.clone());
+        self.must_be_same(&file.ok_or(Refusal::UnknownId)?)?;
         let mut s = self.state();
         let a = s.attempts.get(attempt).ok_or(Refusal::UnknownId)?;
         let file = a.file.clone();
@@ -686,6 +1018,11 @@ impl Broker {
     }
 }
 
+/// Whether an item cannot go on now, because its file or the healthy clip is not there.
+pub(crate) fn is_away(s: &Session, j: &Job, i: &Item) -> bool {
+    s.is_away(&i.file) || j.request.clip.as_ref().is_some_and(|c| s.is_away(c))
+}
+
 /// Tests each clip's settings on the start of the media data.
 fn fits(path: &Path, clips: &[(Id, PathBuf)]) -> Vec<(&'static str, Option<f64>)> {
     let opts = DiagnoseOptions {
@@ -720,8 +1057,7 @@ fn give(s: &Session, f: &File, attempt: &Id) -> std::io::Result<(PathBuf, (u64, 
         let to = s.out().join(&rel);
         let dir = to.parent().unwrap_or(s.out());
         // A link in the output folder could lead into the originals.
-        let real = dir.ancestors().find_map(|a| a.canonicalize().ok());
-        if !real.is_some_and(|r| r.starts_with(s.out())) {
+        if !in_output(s, dir) || !is_own_video(&s.attempt_path(attempt)) {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         std::fs::create_dir_all(dir)?;
@@ -742,6 +1078,24 @@ fn give(s: &Session, f: &File, attempt: &Id) -> std::io::Result<(PathBuf, (u64, 
     }
 }
 
+/// Whether the part of `dir` that exists is really in the output folder.
+fn in_output(s: &Session, dir: &Path) -> bool {
+    let real = dir.ancestors().find_map(|a| a.canonicalize().ok());
+    real.is_some_and(|r| r.starts_with(s.out()))
+}
+
+/// A file of its own, not another name for an original.
+fn is_own_video(p: &Path) -> bool {
+    let Ok(m) = p.symlink_metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    let one = std::os::unix::fs::MetadataExt::nlink(&m) <= 1;
+    #[cfg(not(unix))]
+    let one = true;
+    m.is_file() && one
+}
+
 /// Moves an accepted result back into the session folder.
 fn take_back(s: &mut Session, file: &Id) -> Result<(), Refusal> {
     let Some(f) = s.files.get(file) else {
@@ -757,9 +1111,11 @@ fn take_back(s: &mut Session, file: &Id) -> Result<(), Refusal> {
     };
     let from = s.out().join(output.path());
     // The person may have moved it already, or put another file there: then it is theirs.
-    let kept = from
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && Some(stamp(&m)) == ours);
+    let kept = in_output(s, from.parent().unwrap_or(s.out()))
+        && is_own_video(&from)
+        && from
+            .symlink_metadata()
+            .is_ok_and(|m| Some(stamp(&m)) == ours);
     if kept {
         std::fs::rename(from, s.attempt_path(&attempt)).map_err(|_| Refusal::SaveFailed)?;
     }
@@ -774,7 +1130,7 @@ fn take_back(s: &mut Session, file: &Id) -> Result<(), Refusal> {
 
 /// Deletes the videos of all but the best `keep` attempts, except the accepted one.
 fn prune(s: &mut Session, file: &Id, keep: usize) {
-    let accepted = match s.files.get(file).map(|f| &f.decision) {
+    let accepted = match s.file(file).map(|f| &f.decision) {
         Some(Decision::Accepted { attempt, .. }) => Some(attempt.clone()),
         _ => None,
     };
@@ -808,16 +1164,19 @@ pub(crate) fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
     o.create(true).write(true).truncate(false);
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 0);
-    let f = match o.open(p) {
+    let f = match crate::session::own_file(p, &mut o) {
         Ok(f) => f,
         Err(_) if cfg!(windows) && p.exists() => return Err(OpenError::InUse),
         Err(e) => return Err(OpenError::Io("cannot open the session folder", e)),
     };
     #[cfg(unix)]
     {
-        use std::os::fd::AsRawFd;
-        // SAFETY: `f` is an open file.
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        // `names` holds it for a moment, to see whether a broker runs.
+        let mut tries = (0..5).map(|n| {
+            std::thread::sleep(Duration::from_millis(20 * n.min(1)));
+            crate::session::try_lock(&f)
+        });
+        if !tries.any(|locked| locked) {
             return Err(OpenError::InUse);
         }
     }
@@ -841,5 +1200,81 @@ mod tests {
         p.set(at(2100), 60);
         assert_eq!(p.shown(at(2900)), 35);
         assert_eq!(p.shown(at(9000)), 60);
+    }
+
+    /// The card was changed for one whose file has the same name, size, time and number. A result
+    /// of the first one is not given to the second one.
+    #[test]
+    fn a_result_is_not_given_to_a_file_with_the_same_stamp() {
+        let t = tempfile::tempdir().unwrap();
+        let film = t.path().join("Films/a.mp4");
+        std::fs::create_dir(t.path().join("Films")).unwrap();
+        std::fs::write(&film, b"the first card").unwrap();
+        let b = Broker::open(Config {
+            inputs: vec![t.path().join("Films")],
+            healthy: Vec::new(),
+            out: t.path().join("out"),
+            level: Level::Standard,
+            attempts: None,
+            same_inputs: false,
+        })
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while b.reading() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (file, attempt) = (b.names()[0].id.clone(), Id::random(IdKind::Attempt));
+        let add = || {
+            let mut s = b.state();
+            std::fs::write(s.attempt_path(&attempt), b"a result").unwrap();
+            let request = Request {
+                method: None,
+                settings: Settings::Auto,
+                clip: None,
+                use_anyway: false,
+                skip_start: 0,
+                skip_end: 0,
+                try_all: false,
+                rotate: 0,
+                check: crate::session::Check::None,
+            };
+            let result = attempt::failed("other").result;
+            let a = Attempt {
+                file: file.clone(),
+                number: 1,
+                request,
+                result: schema::RESULT.seal(result, Level::Standard, &*s).unwrap(),
+                score: 1,
+                complete: false,
+                kept: true,
+            };
+            s.attempts.insert(attempt.clone(), a);
+        };
+        add();
+        assert_eq!(b.accept(&attempt), Ok(file.clone()));
+        b.decide(&file, Decision::Open).unwrap();
+        {
+            // Under the lock, so that the worker does not see the new stamp first.
+            let mut s = b.state();
+            std::fs::write(&film, b"the other card").unwrap();
+            let f = s.files.get_mut(&file).unwrap();
+            f.stamp = Stamp::of(&film).unwrap();
+        }
+        assert_eq!(b.accept(&attempt), Err(Refusal::FileChanged));
+        while b.names().iter().all(|n| !n.gone) {
+            assert!(Instant::now() < end, "the new file was not found");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let now = b.names();
+        assert!(now.len() == 2 && now[0].id != file && !now[0].gone);
+        assert_eq!(b.accept(&attempt), Err(Refusal::UnknownId));
+        b.close();
+        drop(b);
+        // The worker ends a moment later.
+        while crate::forget(&t.path().join("out")).is_err() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

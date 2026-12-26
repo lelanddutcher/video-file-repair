@@ -83,6 +83,8 @@ fn fps_of(d: Option<&FileDetail>) -> f64 {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Totals {
     pub recovered: f64,
+    /// The length of the repaired file.
+    pub length: f64,
     pub damaged: f64,
     pub cutoff: f64,
 }
@@ -113,7 +115,8 @@ pub fn totals(r: &FileRow) -> Totals {
             .sum()
     };
     Totals {
-        recovered: r.seconds.unwrap_or(0.0),
+        recovered: r.recovered_seconds().unwrap_or(0.0),
+        length: r.seconds.unwrap_or(0.0),
         damaged: sum(false),
         cutoff: sum(true),
     }

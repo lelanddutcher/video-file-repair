@@ -1,6 +1,7 @@
 # Agent mode promises that an agent on another user account cannot reach the person's files. This
 # makes such an account on a real macOS and Linux machine and tries. See scripts/agent-boundary-test.py.
 # The second job runs the printed commands for Claude Code. See scripts/agent-recipe-test.py.
+# Both run with the command-line tool and with the app's own program, which has the same server.
 #
 # The same safety rules as ci.yml: a read-only token, no secrets, pinned actions.
 name: agent-boundary
@@ -9,7 +10,8 @@ on:
   pull_request:
     paths:
       - crates/footagefix-agent/**
-      - crates/footagefix/src/agent.rs
+      - app/src-tauri/src/agent.rs
+      - app/src-tauri/src/main.rs
       - scripts/agent-*.py
       - .github/workflows/agent-boundary.yml
   workflow_dispatch:
@@ -54,7 +56,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # A slow package mirror sometimes hangs. Only the downloads are cut off and tried again.
-          packages=(ffmpeg bindfs)
+          packages=(ffmpeg bindfs libwebkit2gtk-4.1-dev librsvg2-dev)
           for attempt in 1 2 3 4; do
             if sudo timeout 90 apt-get update -q &&
               sudo timeout 120 apt-get install -y -q --no-install-recommends --download-only "${packages[@]}"; then
@@ -64,8 +66,12 @@ jobs:
             echo "::warning::package download failed or hung (attempt $attempt)"
           done
           sudo apt-get install -y -q --no-install-recommends "${packages[@]}"
-      - run: cargo build --locked -p footagefix
+      - name: Stand-in web page
+        run: mkdir -p app/dist && echo '<!doctype html><title>ci</title>' > app/dist/index.html
+      - run: cargo build --locked -p footagefix -p footagefix-app
       - run: python3 -I scripts/agent-boundary-test.py target/debug/footagefix
+      - name: The same with the app's program
+        run: python3 -I scripts/agent-boundary-test.py target/debug/footagefix-app
 
   # The commands that `agent start` prints for Claude Code, run as they are printed, in each shell.
   # Claude Code talks to a server in the test, not to the internet.
@@ -88,13 +94,33 @@ jobs:
         with:
           save-if: false # only main saves caches, see ci.yml
       - run: npm install -g @anthropic-ai/claude-code@2.1.355
-      - run: cargo build --locked -p footagefix
+      - name: Install WebKitGTK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo timeout 90 apt-get update -q || sudo timeout 90 apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+      - name: Stand-in web page
+        shell: bash
+        run: mkdir -p app/dist && echo '<!doctype html><title>ci</title>' > app/dist/index.html
+      # Without debug assertions the app is a Windows program without a console, as in a release:
+      # this shows that it can still talk to Claude Code.
+      - run: cargo build --locked -p footagefix -p footagefix-app
+        env:
+          CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: false
       - name: bash
         if: runner.os != 'Windows'
-        run: python3 -I scripts/agent-recipe-test.py target/debug/footagefix bash
+        run: |
+          python3 -I scripts/agent-recipe-test.py target/debug/footagefix bash
+          python3 -I scripts/agent-recipe-test.py target/debug/footagefix-app bash
       - name: PowerShell 7
         if: runner.os == 'Windows'
-        run: python -I scripts/agent-recipe-test.py target/debug/footagefix.exe pwsh
+        run: |
+          python -I scripts/agent-recipe-test.py target/debug/footagefix.exe pwsh
+          if ($LASTEXITCODE) { exit 1 }
+          python -I scripts/agent-recipe-test.py target/debug/footagefix-app.exe pwsh
       - name: Windows PowerShell 5
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: python -I scripts/agent-recipe-test.py target/debug/footagefix.exe powershell
+        run: |
+          python -I scripts/agent-recipe-test.py target/debug/footagefix.exe powershell
+          if ($LASTEXITCODE) { exit 1 }
+          python -I scripts/agent-recipe-test.py target/debug/footagefix-app.exe powershell

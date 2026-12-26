@@ -5,6 +5,16 @@
 (function (scenario) {
   const calls = (window.__calls = []);
   let channel = null;
+  let agentChannel = null;
+  const looks = (window.__looks = { now: 0, most: 0 });
+  const agent = scenario.agent || { view: { phase: "off", inputs: [], healthy: [], out: null, strict: false, separateUser: false, canCheckUser: true, session: false, commands: "", otherClient: "", foldersClosed: false, protection: null, refused: false, met: false, found: null, counts: null, requests: 0, failed: null } };
+  window.__agent = (change) => {
+    const { phase, run } = agent.view;
+    change(agent.view);
+    // Each start has its own number.
+    agent.view.run = (run || 0) + (phase !== "starting" && agent.view.phase === "starting");
+    agentChannel.onmessage(agent.view);
+  };
   const rows = () => Object.values(scenario.files).map((f) => f.row);
   const send = (type) => channel && channel.onmessage({ type, job: scenario.job, files: rows() });
   window.__emit = (change) => {
@@ -61,7 +71,7 @@
     file_report: (a) => ({
       form: "repair-report.yml",
       text: [
-        "FootageFix 0.1.1, macos aarch64",
+        "FootageFix 0.2.2, macos aarch64",
         "Result: Failed",
         ...(a.camera ? ["Camera: Sony ILCE-7M4"] : []),
         "Diagnosis: This recording was cut off before the camera or app finished saving it.",
@@ -92,11 +102,52 @@
     previews_cache_info: () => ({ bytes: 48300000, files: 212 }),
     previews_clear: () => ({ bytes: 0, files: 0 }),
     update_available: () => true,
+    // Private agent mode. The page may only ask; it never gets to name a path.
+    agent_subscribe: (a) => {
+      agentChannel = a.onEvent;
+      setTimeout(() => agentChannel.onmessage(agent.view), 0);
+      return null;
+    },
+    agent_options: (a) => {
+      window.__agent((v) => Object.assign(v, a));
+      return null;
+    },
+    agent_answer: (a) => {
+      window.__agent((v) => {
+        const f = v.found;
+        Object.assign(v, a.goOn ? { inputs: f.inputs, healthy: f.healthy, out: f.out, session: true, found: null } : { out: f.out + " 2", found: null });
+        if (a.goOn) v.strict = f.strict;
+      });
+      return null;
+    },
+    agent_no_healthy: () => {
+      window.__agent((v) => Object.assign(v, { healthy: [] }));
+      return null;
+    },
+    agent_stop: () => {
+      window.__agent((v) => Object.assign(v, { phase: "off", commands: "", otherClient: "" }));
+      return null;
+    },
+    agent_forget: () => {
+      window.__agent((v) => Object.assign(v, { session: false, counts: null }));
+      return null;
+    },
+    // `__files` puts another card in; `__slow` is how long a look takes.
+    agent_files: async () => {
+      const files = agent.files || [];
+      looks.now += 1;
+      looks.most = Math.max(looks.most, looks.now);
+      if (window.__slow) await new Promise((r) => setTimeout(r, window.__slow));
+      looks.now -= 1;
+      return files;
+    },
+    agent_log: (a) => ({ total: agent.log.length, messages: agent.log.filter((m) => !a.before || m.n < a.before).slice(0, 4) }),
     dev_autorun: () => null,
     job_retry: (a) => (a.ids || []).length,
     job_action: () => true,
     ...(window.__answers || {}),
   };
+  window.__files = (f) => (agent.files = f);
   window.__TAURI__ = {
     core: {
       convertFileSrc: (path) => "asset://localhost/" + encodeURIComponent(path),

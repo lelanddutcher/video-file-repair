@@ -102,6 +102,9 @@ pub struct Store {
     pub lang: RwSignal<Lang>,
     pub dragging: RwSignal<bool>,
     pub settings_open: RwSignal<bool>,
+    /// The agent screen is open (`agent.rs`), and what the back-end says about agent mode.
+    pub agent_open: RwSignal<bool>,
+    pub agent: RwSignal<job_protocol::agent::AgentView>,
     /// The file in the player (`player.rs`).
     pub playing: RwSignal<Option<FileId>>,
     /// The file whose "Report this" window is open (`report.rs`).
@@ -212,6 +215,8 @@ impl Store {
             lang: RwSignal::new(i18n::current()),
             dragging: RwSignal::new(false),
             settings_open: RwSignal::new(false),
+            agent_open: RwSignal::new(false),
+            agent: RwSignal::new(Default::default()),
             playing: RwSignal::new(None),
             report: RwSignal::new(None),
             advice_open: RwSignal::new(false),

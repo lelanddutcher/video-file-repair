@@ -4,11 +4,13 @@
 //! decoder settings (H.264/HEVC parameter sets, the audio configuration, the frame rate)
 //! usually lived only in the index. [`resolve`] finds them, in this order:
 //!
-//! 1. **The user's clip** (`--reference`): always used as given.
-//! 2. **The file's own provisional header.** iPhones (and AVFoundation apps) write a full
+//! 1. **The file's own provisional header.** iPhones (and AVFoundation apps) write a full
 //!    `moov` as a `hoov` box into the media data a few seconds into a recording, so that a
 //!    cut recording can be recovered. It describes this very recording: codec settings,
-//!    sample layout, rotation and creation date.
+//!    sample layout, rotation and creation date. No clip knows these better.
+//! 2. **The user's clip** (`--reference`): used as given. Its picture settings are tried on the
+//!    first pictures ([`Settings::clip_decodes`]); when they do not fit, the pipeline also tries
+//!    the steps below ([`super::generic::BuiltinScan`]) and keeps the better result.
 //! 3. **A healthy clip found nearby**: the same folder, its sibling folders, and the
 //!    memory card's root (the folder above `DCIM`, `PRIVATE`, ...). Every candidate is tried
 //!    on the first megabytes of the broken file; the one whose settings explain the most
@@ -104,6 +106,9 @@ pub struct Settings {
     /// The sound is plain AAC that no clip or profile describes ([`other_aac`]): its sample rate
     /// is assumed.
     pub assumed_aac: bool,
+    /// Whether the picture settings of the clip a person chose decode the first pictures without an
+    /// error. `None`: not a chosen clip, or nothing could tell.
+    pub clip_decodes: Option<bool>,
     pub notes: Vec<String>,
 }
 
@@ -163,11 +168,16 @@ pub fn resolve(
     let start = d
         .payload_offset
         .ok_or_else(|| Error::Unsupported("no media data".into()))?;
+    // "Use this clip anyway" is the person's word against everything else.
+    if !ctx.repair.force_reference {
+        if let Some(s) = in_file_header(d, &src, start) {
+            return Ok(s);
+        }
+    }
     if let ReferenceSource::File(p) = &ctx.reference {
         let reference = Reference::open(p)?;
-        return Ok(clip_settings(reference, p, SettingsKind::UserClip));
-    }
-    if let Some(s) = in_file_header(d, &src, start) {
+        let mut s = clip_settings(reference, p, SettingsKind::UserClip);
+        s.clip_decodes = clip_decodes(&s, &src, start, scanner, ctx);
         return Ok(s);
     }
     let note = |events: &mut dyn FnMut(&PipelineEvent), m: String| {
@@ -235,6 +245,7 @@ pub fn resolve(
                 inband: None,
                 varies: p.varies,
                 assumed_aac: false,
+                clip_decodes: None,
                 notes: Vec::new(),
             },
             2,
@@ -300,23 +311,7 @@ pub fn resolve(
     // when its sound is another.
     let most = cands[0].found();
     cands.retain(|c| c.as_many(most));
-    // Of those, the ones that also place the sound come first.
-    // (Sound is a small share of the bytes: it is compared on its own.)
-    let best = cands.iter().map(|c| c.covered).max().unwrap_or(0);
-    let sound = cands.iter().map(|c| c.sound_bytes).max().unwrap_or(0);
-    cands.sort_by(|a, b| {
-        let rest = |c: &Cand| {
-            // A frame or two at the end of the probe is no advantage.
-            let less = most.1.saturating_sub(c.video_bytes);
-            ((c.covered + less) as f64) < best as f64 * 0.99
-                || (c.sound_bytes as f64) < sound as f64 * 0.95
-        };
-        rest(a)
-            .cmp(&rest(b))
-            .then(a.order.cmp(&b.order))
-            .then(a.size_misfit().total_cmp(&b.size_misfit()))
-            .then(b.covered.cmp(&a.covered))
-    });
+    best_first(&mut cands, most.1);
     let mut chosen = None;
     if ctx.decode && crate::ffmpeg::ffmpeg_path().is_some() {
         note(
@@ -348,6 +343,27 @@ pub fn resolve(
         chosen.probed as f64 / 1e6
     ));
     Ok(s)
+}
+
+/// Whether a clip's picture settings decode the first pictures of the recording without an error.
+/// `None` when the clip's settings find no picture there or ffmpeg is missing.
+fn clip_decodes(
+    s: &Settings,
+    src: &FileSource,
+    start: u64,
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> Option<bool> {
+    if !ctx.decode {
+        return None;
+    }
+    crate::ffmpeg::ffmpeg_path()?;
+    let p = Picture::from_entry(&s.reference.video_entry()?)?;
+    let mut c = Cand::new(s.clone(), 0);
+    let end = src.size().min(start.saturating_add(PROBE_FULL));
+    c.probe(src, start..end, scanner, ctx);
+    let frames = c.first_frames(src, p.length_size)?;
+    Some(p.decodes(&frames.stream, &ctx.cancel))
 }
 
 /// AAC frames that show a recording has AAC sound: each was read to its last bit.
@@ -469,6 +485,30 @@ fn with_sound(r: &Reference, track: impl Fn(u32) -> Option<Atom>) -> Option<Refe
     Reference::from_parts(&r.path, r.file_size, r.ftyp.clone(), moov).ok()
 }
 
+/// Puts the candidates that also place the sound first. All of them find the frames; `most` are the
+/// bytes of the most frames one finds.
+fn best_first(cands: &mut [Cand], most: u64) {
+    let best = cands.iter().map(|c| c.covered).max().unwrap_or(0);
+    // Sound is a small share of the bytes: it is compared on its own.
+    let sound = cands.iter().map(|c| c.sound_bytes).max().unwrap_or(0);
+    cands.sort_by(|a, b| {
+        let rest = |c: &Cand| {
+            // A frame or two at the end of the probe is no advantage.
+            let less = most.saturating_sub(c.video_bytes);
+            ((c.covered + less) as f64) < best as f64 * 0.99
+                || (c.sound_bytes as f64) < sound as f64 * 0.95
+        };
+        // Sony's blocks fit only settings with the right frame rate and sound. Others can seem to find
+        // more: uncompressed sound has no syntax, and they take the camera's own data for it.
+        b.in_blocks()
+            .cmp(&a.in_blocks())
+            .then(rest(a).cmp(&rest(b)))
+            .then(a.order.cmp(&b.order))
+            .then(a.size_misfit().total_cmp(&b.size_misfit()))
+            .then(b.covered.cmp(&a.covered))
+    });
+}
+
 /// The candidates' picture settings, when every one is H.264 or HEVC.
 fn pictures(cands: &[Cand]) -> Option<Vec<Picture>> {
     cands
@@ -529,7 +569,8 @@ fn fit_picture(
     };
     let as_good = |c: &Cand| {
         let less = cands[0].video_bytes.saturating_sub(c.video_bytes);
-        (c.covered + less) as f64 >= cands[0].covered as f64 * 0.99
+        (c.in_blocks() || !cands[0].in_blocks())
+            && (c.covered + less) as f64 >= cands[0].covered as f64 * 0.99
             && c.sound_bytes as f64 >= cands[0].sound_bytes as f64 * 0.95
     };
     if !found.resized && as_good(&cands[found.from]) {
@@ -612,6 +653,7 @@ fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Setti
         inband: None,
         varies: false,
         assumed_aac: false,
+        clip_decodes: None,
         notes: Vec::new(),
     }
 }
@@ -653,6 +695,13 @@ impl Cand {
     /// Frames found, and their bytes.
     fn found(&self) -> (usize, u64) {
         (self.frames, self.video_bytes)
+    }
+
+    /// Whether the recording is laid out in Sony's blocks and the sound of these settings is as long
+    /// as the pictures of each.
+    fn in_blocks(&self) -> bool {
+        let scan = self.scan.as_ref();
+        self.sound_bytes > 0 && scan.is_some_and(|(s, _)| s.layout_fits)
     }
 
     /// Whether these settings find the frames as well as the best ones do. Near the end of the
@@ -1025,6 +1074,7 @@ fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Optio
         inband: None,
         varies: false,
         assumed_aac: false,
+        clip_decodes: None,
         notes: vec![format!(
             "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
              and date are used"
@@ -1694,6 +1744,7 @@ fn inband_candidates(
                 inband: matches!(audio, Some(InBandAudio::Aac { .. })).then(|| spec.clone()),
                 varies: false,
                 assumed_aac: false,
+                clip_decodes: None,
                 notes: Vec::new(),
             },
             1,
@@ -1773,6 +1824,44 @@ mod tests {
         // With one frame in the probe, nothing is close.
         assert!(!cand(0, 0).as_many((1, 1_656_363)));
         assert!(cand(130, 9_950_000).as_many((134, 10_000_000)));
+    }
+
+    /// Sony's camera data is no sound. Settings that take it for sound find more of it than the right
+    /// ones, and must not come first for that.
+    #[test]
+    fn camera_data_taken_for_sound_is_no_advantage() {
+        let r = crate::bank::bank()[0].to_reference().unwrap();
+        // The numbers of a Sony recording: the first settings fit its blocks, the others do not.
+        let cand = |name: &str, sound_bytes, covered, blocks: bool, mean_frame| Cand {
+            frames: 36,
+            video_bytes: 7_501_405,
+            sound_bytes,
+            covered,
+            mean_seen: 208_372.0,
+            mean_frame: Some(mean_frame),
+            scan: blocks.then(|| {
+                let scan = ScanOutput {
+                    layout_fits: true,
+                    ..Default::default()
+                };
+                (scan, Vec::new())
+            }),
+            ..Cand::new(
+                clip_settings(r.clone(), Path::new(name), SettingsKind::AutoClip),
+                2,
+            )
+        };
+        let right = || cand("right", 192_192, 8_200_477, true, 196_260.0);
+        let greedy = |mean| cand("greedy", 530_112, 8_031_517, false, mean);
+        let silent = || cand("silent", 0, 7_501_405, false, 208_372.0);
+        let first = |mut c: Vec<Cand>| {
+            best_first(&mut c, 7_651_174);
+            c[0].settings.source.detail.clone()
+        };
+        // The size of the frames speaks for the others, but it is a weak hint.
+        assert_eq!(first(vec![greedy(208_372.0), silent(), right()]), "right");
+        // Sound still counts.
+        assert_eq!(first(vec![silent(), greedy(577_049.0)]), "greedy");
     }
 
     #[test]

@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnose::{self, Diagnosis};
 use crate::error::{Error, Result};
+use crate::ffmpeg;
 use crate::repair::{RecordingHint, ReferenceSource, RepairOptions, RepairReport};
 
 pub use generic::UnindexedScanner;
@@ -47,6 +48,7 @@ pub enum StrategyId {
     CanonRepi,
     BuiltinProfile,
     GenericScan,
+    BuiltinScan,
     CardCarve,
     Salvage,
     Rewrap,
@@ -60,6 +62,7 @@ impl StrategyId {
             StrategyId::CanonRepi => "canon_repi",
             StrategyId::BuiltinProfile => "builtin_profile",
             StrategyId::GenericScan => "generic_scan",
+            StrategyId::BuiltinScan => "builtin_scan",
             StrategyId::CardCarve => "card_carve",
             StrategyId::Salvage => "salvage",
             StrategyId::Rewrap => "rewrap",
@@ -76,6 +79,9 @@ impl StrategyId {
             }
             StrategyId::GenericScan => {
                 "find every frame in the data and rebuild the index with a healthy clip's settings"
+            }
+            StrategyId::BuiltinScan => {
+                "find every frame in the data and rebuild the index without the healthy clip"
             }
             StrategyId::CardCarve => "search the card image for recordings",
             StrategyId::Salvage => "keep only the parts that decode",
@@ -149,6 +155,9 @@ pub struct Expectation {
     pub raw_lengths: Option<crate::repair::RawLengths>,
     /// The strategy knows that the file holds more than it recovered: another one may get it.
     pub short: bool,
+    /// Whether the picture settings of the clip a person chose decode the first pictures without
+    /// an error. `None`: not a chosen clip, or nothing could tell.
+    pub clip_decodes: Option<bool>,
 }
 
 impl Expectation {
@@ -205,6 +214,7 @@ pub enum Outcome {
 }
 
 /// Everything a strategy may use besides the diagnosis.
+#[derive(Clone)]
 pub struct Context {
     /// Where decoder settings come from (Canon strategies, reference graft).
     pub reference: ReferenceSource,
@@ -336,6 +346,7 @@ pub fn default_strategies() -> Vec<Box<dyn Strategy>> {
         Box::new(strategies::CanonRepi),
         Box::new(strategies::BuiltinProfile),
         Box::new(generic::GenericScan),
+        Box::new(generic::BuiltinScan),
         Box::new(strategies::CardCarve),
         Box::new(strategies::Salvage),
         Box::new(rewrap::Rewrap),
@@ -419,6 +430,13 @@ pub fn fix(
     fix_with(input, opts, &strategies, events)
 }
 
+/// Whether the name ends like the name of a video.
+pub fn has_video_name(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// The video files directly in `dir` (not in subfolders), sorted. Hidden files are left out.
 /// `fix <folder>` repairs these.
 pub fn video_files_in(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -428,10 +446,7 @@ pub fn video_files_in(dir: &Path) -> Result<Vec<PathBuf>> {
         .filter(|p| p.is_file())
         .filter(|p| {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            !name.starts_with('.')
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+            !name.starts_with('.') && has_video_name(p)
         })
         .collect();
     files.sort();
@@ -669,6 +684,22 @@ fn run(
             attempts.push(Attempt::new(s.id(), AttemptState::Skipped { reason }));
             continue;
         }
+        // The settings inside the app are for a clip that does not fit. After one that does, a second
+        // search costs time and cannot do better.
+        if s.id() == StrategyId::BuiltinScan
+            && !opts.try_all
+            && scored
+                .iter()
+                .any(|(c, sc)| c.strategy == StrategyId::GenericScan && !clip_in_doubt(c, sc))
+        {
+            let reason = "the healthy clip fits this recording".to_string();
+            events(&PipelineEvent::StrategySkipped {
+                strategy: s.id(),
+                reason: reason.clone(),
+            });
+            attempts.push(Attempt::new(s.id(), AttemptState::Skipped { reason }));
+            continue;
+        }
         events(&PipelineEvent::StrategyStarted {
             strategy: s.id(),
             message: format!("Trying: {}", s.id().describe()),
@@ -831,13 +862,64 @@ fn alternative_path(output: &Path, s: StrategyId) -> PathBuf {
     crate::volume::parent_dir(output).join(format!("{stem}.{}.{ext}", s.name()))
 }
 
+/// Less of the media data than this in a track: the clip's settings may not be the recording's.
+const LOW_COVERAGE: f64 = 0.8;
+
+/// Whether the result with the clip a person chose gives a reason to try without the clip: the clip
+/// does not decode the first pictures and the result has errors, no result came out, most pictures
+/// are broken, or much of the data has no place. Errors alone say nothing: damaged data gives them
+/// with the right clip too.
+fn clip_in_doubt(c: &Candidate, s: &Score) -> bool {
+    let damage = s.decode.as_ref().map_or(0, |d| d.damage);
+    !s.passed_gates
+        || (damage > 0 && c.expected.clip_decodes != Some(true))
+        || report::many_broken(s)
+        || c.expected.coverage().is_some_and(|x| x < LOW_COVERAGE)
+}
+
+/// Pictures that can be shown, less those the decoder complained about.
+fn good_pictures(s: &Score) -> f64 {
+    let Some(d) = &s.decode else {
+        return s.video_frames as f64;
+    };
+    let shown = d.frames.unwrap_or(s.video_frames) as f64;
+    // A sampled check played a few seconds.
+    let rate = s.video_frames as f64 / s.video_seconds.max(1e-3);
+    let checked = d
+        .frames
+        .map_or((ffmpeg::SAMPLED_SECONDS * rate).min(shown), |n| n as f64);
+    shown * (1.0 - (d.damage as f64 / checked.max(1.0)).min(1.0))
+}
+
+/// Whether the result without the clip takes the place of the one with it. Only the pictures
+/// decide. The score also has lengths estimated from the clip's or the profile's own data rate, and
+/// a clip a person chose knows the speed, the sound and the orientation better than a profile: when
+/// both show about the same, the clip stays.
+fn beats_the_clip(without: &Score, with: &Score) -> bool {
+    if !without.passed_gates || !with.passed_gates {
+        return without.passed_gates;
+    }
+    good_pictures(without) > good_pictures(with) * 1.01 + 1.0
+}
+
 /// Best candidate: gates passed, highest score, fewest dropped bytes, most tracks, earliest
-/// strategy. Deterministic.
+/// strategy. Deterministic. Of the scans with and without the chosen clip only one takes part
+/// ([`beats_the_clip`]).
 pub fn pick_winner(scored: &[(Candidate, Score)]) -> Option<usize> {
+    let of = |id| scored.iter().find(|(c, _)| c.strategy == id);
+    let out = of(StrategyId::GenericScan)
+        .zip(of(StrategyId::BuiltinScan))
+        .map(|((_, with), (_, without))| {
+            if beats_the_clip(without, with) {
+                StrategyId::GenericScan
+            } else {
+                StrategyId::BuiltinScan
+            }
+        });
     scored
         .iter()
         .enumerate()
-        .filter(|(_, (_, s))| s.passed_gates)
+        .filter(|(_, (c, s))| s.passed_gates && Some(c.strategy) != out)
         .max_by(|(ia, (ca, a)), (ib, (cb, b))| {
             a.total
                 .cmp(&b.total)

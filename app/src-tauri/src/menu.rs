@@ -40,18 +40,22 @@ const GUIDE_URL: &str = concat!(
     env!("CARGO_PKG_REPOSITORY"),
     "/blob/main/docs/user/guide.md"
 );
+const AGENT_URL: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/blob/main/docs/user/agent.md"
+);
 const ISSUE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new/choose");
 
 /// Opens a page of the user guide in the browser. The page names it; the address is made here.
 #[tauri::command]
 pub fn open_page(app: AppHandle, page: String) {
-    let anchor = match page.as_str() {
-        "rescue" => "#what-to-do-right-now",
-        _ => "",
+    let url = match page.as_str() {
+        "rescue" => format!("{GUIDE_URL}#what-to-do-right-now"),
+        "agent" => AGENT_URL.to_string(),
+        "agent-boundary" => format!("{AGENT_URL}#keep-the-agent-away-from-the-files"),
+        _ => GUIDE_URL.to_string(),
     };
-    let _ = app
-        .opener()
-        .open_url(format!("{GUIDE_URL}{anchor}"), None::<&str>);
+    let _ = app.opener().open_url(url, None::<&str>);
 }
 
 /// What the job can do now, from the page.
@@ -375,6 +379,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             )?,
             "retry-failed",
         ))
+        .separator()
+        .item(&item(app, "agent", t!("Private Agent Mode…"), None)?)
         .build()?;
 
     // Help

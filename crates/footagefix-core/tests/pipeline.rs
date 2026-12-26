@@ -387,6 +387,7 @@ impl UnindexedScanner for Oracle {
         });
         Ok(ScanOutput {
             lost_pictures: None,
+            layout_fits: false,
             samples: self.0.clone(),
             unassigned: Vec::new(),
             notes: vec!["oracle scan".into()],
@@ -606,20 +607,26 @@ fn a_provisional_header_near_the_end_of_the_file_is_used() {
     broken[mdat.0..mdat.0 + 4].copy_from_slice(&[0; 4]);
     std::fs::write(&input, &broken).unwrap();
 
-    let r = pipeline::fix(
-        &input,
-        &FixOptions {
-            out_dir: Some(dir.path().join("out")),
-            reference: Some(ReferenceSource::Builtin),
-            score: no_decode(),
-            ..Default::default()
-        },
-        &mut |_| {},
-    )
-    .unwrap();
-    assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
-    let kind = serde_json::to_value(r.settings_source.unwrap()).unwrap()["kind"].clone();
-    assert_eq!(kind, "in_file_header");
+    // The header describes this very recording, so a clip a person gives does not replace it.
+    for (name, reference) in [
+        ("alone", ReferenceSource::Builtin),
+        ("clip", ReferenceSource::File(whole.clone())),
+    ] {
+        let r = pipeline::fix(
+            &input,
+            &FixOptions {
+                out_dir: Some(dir.path().join(name)),
+                reference: Some(reference),
+                score: no_decode(),
+                ..Default::default()
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(r.result, FixResult::Repaired, "{name}: {:?}", r.summary);
+        let kind = serde_json::to_value(r.settings_source.unwrap()).unwrap()["kind"].clone();
+        assert_eq!(kind, "in_file_header", "{name}");
+    }
 }
 
 /// Uncompressed sound has one table entry per sample point: 30 s are 1.4 million samples of one

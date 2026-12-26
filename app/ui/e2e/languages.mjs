@@ -4,9 +4,10 @@
 //  - the page logs an error.
 //
 //   cd app && npm run check:languages            (needs app/dist: trunk build --release)
+//   ONLY=agent LANGS=de npm run check:languages  only some screens and languages
 //   SHOTS=dir npm run check:languages            also saves a picture of every screen
 import { readFile, mkdir } from "node:fs/promises";
-import { LANGS, draw, launch, serve } from "./harness.mjs";
+import { LANGS, chosen, draw, launch, serve } from "./harness.mjs";
 import { scenarios } from "./fixtures.mjs";
 
 const SIZES = [
@@ -83,7 +84,7 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
   const browser = await launch(engine);
   for (const lang of LANGS) {
     const cat = await catalogue(lang);
-    for (const [name, sc] of Object.entries(scenarios)) {
+    for (const [name, sc] of chosen(scenarios)) {
       for (const [width, height] of SIZES) {
         const theme = width > 1200 ? "dark" : "light";
         const { page, errors } = await draw(browser, site.url, sc, { lang, theme, width, height });

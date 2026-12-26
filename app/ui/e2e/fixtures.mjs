@@ -139,6 +139,26 @@ const partly = file(2, "GX010022.MP4", "partly", {
     }),
   },
 });
+// The usual case after damage inside a file: the picture stands still over it, so the file is as long
+// as the recording, but less of it is back.
+const held = file(11, "CLIP_0046.MP4", "partly", {
+  camera: "Unknown · H.264 1920 × 1080 30p",
+  line: "Partly recovered (2.0 s of damaged video skipped)",
+  seconds: 10,
+  recording: 10,
+  spans: [{ from: 4, to: 6, kind: "damaged", held: true }],
+  detail: {
+    output: "/Volumes/Work/Harbour film/Card A/DCIM/100MEDIA/CLIP_0046_repaired.mp4",
+    outcome: outcome({
+      label: "Partly recovered",
+      score: 850,
+      recoveredSeconds: 10,
+      expectedSeconds: 10,
+      complete: false,
+      lost: [{ message: "damaged data", seconds: 2, from: 4, to: 6, held: true, kind: "damaged" }],
+    }),
+  },
+});
 const failed = file(3, "C0007_interview_with_a_rather_long_file_name.MP4", "failed", {
   camera: "Sony ILCE-7M4",
   line: "FootageFix could not repair this file",
@@ -237,9 +257,83 @@ const playing = (native) => {
   return s;
 };
 
+// Private agent mode. The ids and the key are made up; so is the program's place.
+const SIXTY_FOUR = "0123456789abcdef".repeat(4);
+const TICKET = `ffa1-${SIXTY_FOUR}-501@/tmp/footagefix-agent-tt8sjqn9w0/s`;
+const APP = "/Applications/FootageFix.app/Contents/MacOS/footagefix-app";
+const agentView = (more) => ({
+  phase: "off",
+  inputs: ["/Volumes/Work/Harbour film"],
+  healthy: [],
+  out: "/Volumes/Work/Harbour film repaired",
+  strict: false,
+  separateUser: false,
+  canCheckUser: true,
+  session: false,
+  commands: "",
+  otherClient: "",
+  foldersClosed: false,
+  protection: null,
+  refused: false,
+  met: false,
+  found: null,
+  counts: null,
+  requests: 0,
+  failed: null,
+  ...more,
+});
+const agentOn = {
+  phase: "on",
+  session: true,
+  commands: [
+    `export FOOTAGEFIX_AGENT_TICKET='${TICKET}'`,
+    'cd "$(mktemp -d)"',
+    'claude --restricted --tools "" --strict-mcp-config --allowedTools "mcp__footagefix" --mcp-config \\',
+    `  '{"mcpServers":{"footagefix":{"command":"${APP}","args":["agent","connect"]}}}'`,
+  ].join("\n"),
+  otherClient: JSON.stringify({ mcpServers: { footagefix: { command: APP, args: ["agent", "connect"], env: { FOOTAGEFIX_AGENT_TICKET: TICKET } } } }, null, 2),
+};
+const agentCounts = { files: 9, unread: 0, open: 3, repaired: 4, closed: 1, healthy: 1, other: 0, unreadableFolders: 0, earlier: 0, working: true };
+const agentFile = (id, name, place, more = {}) => ({ id, name, folder: "Card A/DCIM/100MEDIA", place, reason: null, output: null, ...more });
+const agentFiles = [
+  agentFile("f_tw5xxwc8bg", "GX010019.MP4", "healthy"),
+  agentFile("f_288pkhtx56", "GX010021.MP4", "repaired", { output: "GX010021_repaired.MP4" }),
+  agentFile("f_54nwx58c5f", "GX010022.MP4", "repaired", { output: "GX010022_repaired.MP4" }),
+  agentFile("f_7zkh2qsk4b", "GX010023.MP4", "repaired"),
+  agentFile("f_bs98s5bp0p", "C0007.MP4", "closed", { folder: "Card B/PRIVATE/M4ROOT/CLIP", reason: "no_healthy_clip" }),
+  agentFile("f_d8qrbz6j4v", "DJI_0092.MP4", "open", { folder: "Drone" }),
+  agentFile("f_dr989k8qr7", "DJI_0093.MP4", "open", { folder: "Drone" }),
+  agentFile("f_nhdfx6rq8h", "DJI_0094.MP4", "open", { folder: "Drone" }),
+  agentFile("f_pbqpwgqt5j", "DJI_0095.MP4", "repaired", { folder: "Drone", output: "DJI_0095_repaired.MP4" }),
+];
+const agentLog = [
+  [true, null, '{"id":7,"jsonrpc":"2.0","result":{"structuredContent":{"accepted":4,"failed":0,"left":3}}}'],
+  [false, "accept_best", '{"id":7,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"min_score":900},"name":"accept_best"}}'],
+  [true, null, '{"id":6,"jsonrpc":"2.0","result":{"structuredContent":{"file":"f_288pkhtx56","facts":{"kind":"mp4","maker":"gopro","seconds":22,"size_kb":190000,"verdict":"missing_index"}}}}'],
+  [false, "diagnose", '{"id":6,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"file":"f_288pkhtx56"},"name":"diagnose"}}'],
+  [true, null, '{"id":5,"jsonrpc":"2.0","result":{}}'],
+  [false, "ping", '{"id":5,"jsonrpc":"2.0","method":"ping"}'],
+].map(([toAgent, tool, text], i, all) => ({ n: all.length - i, time: `2026-12-22T18:04:0${8 - i}Z`, toAgent, tool, text, damaged: false }));
+const agentScene = (view, more = {}) => ({ ...scenario("empty", [], { clips: [] }), agent: clone({ view: agentView(view), files: agentFiles, log: agentLog, ...more }) });
+const connected = (protection, refused = false) => ({ protection: refused ? null : protection, refused, met: !refused, counts: agentCounts, requests: 1284 });
+
 /** Scenario name -> data, and what to do once it is drawn. */
 export const scenarios = {
   empty: { data: () => scenario("empty", [], { clips: [] }) },
+  // Five clips of cameras nobody could name, one of them with a picture that stands still.
+  held: {
+    data: () =>
+      scenario(
+        "done",
+        [
+          held,
+          ...[12, 13].map((id) => file(id, `CLIP_00${id}.MP4`, "recovered", { camera: "Unknown camera", line: "Recovered", seconds: 10, recording: 10, detail: { outcome: outcome({}) } })),
+          ...[14, 15].map((id) => file(id, `CLIP_00${id}.MP4`, "recovered", { camera: "Unknown · H.264 1920 × 1080 30p", line: "Recovered", seconds: 10, recording: 10, detail: { outcome: outcome({}) } })),
+        ],
+        { clips: [] },
+      ),
+    open: "row:11",
+  },
   settings: { data: () => scenario("empty", [], { clips: [] }), open: "settings" },
   advice: { data: () => scenario("empty", [], { clips: [] }), open: ".advl" },
   // A card, and a file of 0 bytes on it.
@@ -297,6 +391,47 @@ export const scenarios = {
   player: { data: () => playing(false), open: ".btn.play" },
   // The web view says it can play the file but cannot: segments take over.
   playerFallback: { data: () => playing(true), open: ".btn.play" },
+  // Private agent mode: nothing chosen, ready to start, waiting for the agent, at work, the log,
+  // a checked boundary, and a session from before.
+  agentFirst: { data: () => ({ ...agentScene({ inputs: [], out: null }) }), open: "agent" },
+  agentReady: { data: () => agentScene({ healthy: ["/Volumes/Work/Healthy clips"], failed: "in_use" }), open: "agent" },
+  agentOn: { data: () => agentScene({ ...agentOn, counts: { ...agentCounts, unread: 9, open: 0, repaired: 0, closed: 0, healthy: 0, working: false } }), open: "agent,.agent details:nth-of-type(1) summary,.agent details:nth-of-type(2) summary" },
+  agentWorking: { data: () => agentScene({ ...agentOn, ...connected("none") }), open: "agent" },
+  agentLog: { data: () => agentScene({ ...agentOn, ...connected("separate_user"), foldersClosed: true }), open: "agent,.agent [role=tab]:nth-child(2),.alog li:nth-child(3) button" },
+  agentRefused: { data: () => agentScene({ ...agentOn, ...connected("folder_open", true), separateUser: true }), open: "agent" },
+  // The last two: on a network drive that nobody opened, and new since the last start.
+  agentEarlier: {
+    data: () =>
+      agentScene(
+        { session: true, counts: { ...agentCounts, working: false } },
+        {
+          files: [
+            ...agentFiles.slice(0, -1),
+            agentFile("f_pbqpwgqt5j", "DJI_0095.MP4", "notChecked", { folder: "Drone" }),
+            agentFile("", "DJI_0096.MP4", "unread", { folder: "Drone" }),
+          ],
+        },
+      ),
+    open: "agent",
+  },
+  // A session that the person did not choose: here for the same folder, with results of a card before.
+  agentFound: {
+    data: () =>
+      agentScene({ out: null, found: { out: "/Volumes/Work/Harbour film repaired", inputs: ["/Volumes/Work/Harbour film"], healthy: ["/Volumes/Work/Healthy clips"], strict: true, counts: { ...agentCounts, earlier: 2, working: false } } }),
+    open: "agent",
+  },
+  // The agent has left, one line of the log is cut, and two repaired files are of an earlier card.
+  agentGone: {
+    data: () => {
+      const s = agentScene({ ...agentOn, met: true, counts: { ...agentCounts, earlier: 2, working: false }, requests: 1284 });
+      Object.assign(s.agent.log[2], { damaged: true, time: "", tool: null, text: "" });
+      return s;
+    },
+    open: "agent,.agent [role=tab]:nth-child(2)",
+  },
+  agentOdd: { data: () => agentScene({ ...agentOn, commands: "", otherClient: "", oddProgram: true }), open: "agent" },
+  agentForget: { data: () => agentScene({ session: true }), open: "agent,.aearly .btn" },
+  agentPill: { data: () => agentScene({ ...agentOn, ...connected("none") }) },
   hero: { data: () => scenario("done", [partly]) },
   heroFailed: { data: () => scenario("done", [failed]) },
 };

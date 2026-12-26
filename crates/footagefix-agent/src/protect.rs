@@ -29,6 +29,13 @@ pub fn sentence(word: &str) -> &'static str {
     }
 }
 
+/// The weakest of `words`, for several connections at once.
+pub fn weakest(words: impl IntoIterator<Item = &'static str>) -> Option<&'static str> {
+    const ORDER: [&str; 4] = ["none", "folder_open", "not_checked", "separate_user"];
+    let place = |w: &&str| ORDER.iter().position(|o| o == w);
+    words.into_iter().min_by_key(place)
+}
+
 /// The user at the other end of a connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Peer {
@@ -106,12 +113,18 @@ fn closed_to(_: &Path, _: u32) -> bool {
 /// bits already show the widest right an access list gives.)
 #[cfg(target_os = "macos")]
 fn has_acl(p: &Path) -> bool {
-    std::process::Command::new("/bin/ls")
-        .arg("-lde")
-        .arg(p)
+    list_rules(p)
         .output()
         // An answer that cannot be read counts as "has one".
         .map_or(true, |o| !o.status.success() || lets_in(&o.stdout))
+}
+
+/// Every user can see a program's arguments, but not its working directory: the folder goes there.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn list_rules(p: &Path) -> std::process::Command {
+    let mut c = std::process::Command::new("/bin/ls");
+    c.args(["-lde", "."]).current_dir(p);
+    c
 }
 
 /// Whether `ls -lde` lists a rule that gives a right. The rules follow the first line. The `+`
@@ -285,6 +298,45 @@ mod tests {
             assert_eq!(judge(other, &folders), "separate_user");
         }
     }
+    #[test]
+    fn the_weakest_connection_counts() {
+        assert_eq!(weakest([]), None);
+        assert_eq!(weakest(["separate_user", "none"]), Some("none"));
+        assert_eq!(
+            weakest(["separate_user", "not_checked"]),
+            Some("not_checked")
+        );
+        for w in PROTECTION {
+            assert_eq!(weakest([*w]), Some(*w));
+            assert_eq!(weakest([*w, "none"]), Some("none"));
+        }
+    }
+
+    /// The process list must not show the folder.
+    #[test]
+    fn the_question_for_rules_names_no_folder() {
+        let c = list_rules(Path::new("/Users/anna/Films"));
+        let shown = [c.get_program()]
+            .into_iter()
+            .chain(c.get_args())
+            .collect::<Vec<_>>();
+        assert!(shown.iter().all(|a| !a.to_string_lossy().contains("Films")));
+        assert_eq!(c.get_current_dir(), Some(Path::new("/Users/anna/Films")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_rule_is_found() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(!has_acl(t.path()));
+        let ok = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow list"])
+            .arg(t.path())
+            .status();
+        assert!(ok.unwrap().success());
+        assert!(has_acl(t.path()));
+    }
+
     #[test]
     fn access_lists_of_macos() {
         let first = "drwx------@ 3 anna  staff  96 Dec 22 10:00 clips\n";

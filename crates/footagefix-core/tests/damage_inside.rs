@@ -32,15 +32,19 @@ const H264: &[&str] = &[
 ];
 /// Full pictures that no mark announces, between the keyframes: the scene changes too soon after a
 /// keyframe for another one. GoPro HERO6 writes such a picture in the middle of every group.
+/// As in a camera's file, a delimiter (`aud`) starts every picture and pictures lie in a row, not
+/// one between two sound frames as ffmpeg writes them (so no sound here): the search behind the
+/// damage needs both to trust a picture whose number does not follow the last one.
 const UNMARKED: &[&str] = &[
     "-c:v",
     "libx264",
     "-preset",
     "veryfast",
     "-x264-params",
-    "keyint=24:min-keyint=13:scenecut=80:bframes=0:ref=1:weightp=0",
+    "keyint=24:min-keyint=13:scenecut=80:bframes=0:ref=1:weightp=0:aud=1",
     "-vf",
     "noise=alls=6:allf=t,negate=enable='lt(mod(n,24),12)'",
+    "-an",
 ];
 /// Open groups: the pictures shown just before a keyframe also need the group before it.
 const HEVC: &[&str] = &[
@@ -306,21 +310,25 @@ fn the_recording_goes_on_at_a_full_picture_without_a_mark() {
     let p = packets(&clip);
     let whole = pictures(&clip);
     assert_eq!(whole.len(), p.len());
-    let o = Command::new(ffprobe_path().unwrap())
-        .args(["-v", "error", "-select_streams", "v:0"])
-        .args(["-show_entries", "frame=pict_type", "-of", "csv=p=0"])
-        .arg(&clip)
-        .output()
-        .unwrap();
-    let full: Vec<bool> = String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| l.starts_with('I'))
-        .collect();
-    assert_eq!(full.len(), p.len());
+    // The decoder says which full pictures have a mark. (The MP4 lists all of them as keyframes.)
+    let flag = |entry: &str, value: &str| -> Vec<bool> {
+        let o = Command::new(ffprobe_path().unwrap())
+            .args(["-v", "error", "-select_streams", "v:0"])
+            .args(["-show_entries", entry, "-of", "csv=p=0"])
+            .arg(&clip)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.starts_with(value))
+            .collect()
+    };
+    let (full, marked) = (flag("frame=pict_type", "I"), flag("frame=key_frame", "1"));
+    assert_eq!((full.len(), marked.len()), (p.len(), p.len()));
     // No B pictures: decode order is display order. Three pictures before it are of its group.
     let places: Vec<usize> = (20..p.len() - 4)
-        .filter(|&i| full[i] && !p[i].key && !full[i - 3..i].contains(&true))
+        .filter(|&i| full[i] && !marked[i] && !full[i - 3..i].contains(&true))
         .take(3)
         .collect();
     assert!(!places.is_empty(), "the encoder wrote no such picture");

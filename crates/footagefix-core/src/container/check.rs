@@ -22,7 +22,7 @@ pub fn errors(path: &Path, map: &str, cancel: &AtomicBool) -> Vec<Option<f64>> {
     let Some(ff) = ffmpeg::ffmpeg_path() else {
         return Vec::new();
     };
-    let Ok(mut child) = Command::new(ff)
+    let Ok(mut child) = ffmpeg::no_window(&mut Command::new(ff))
         .args(["-nostdin", "-hide_banner", "-nostats", "-v", "level+info"])
         .args(["-debug_ts", "-threads", "1", "-i"])
         .arg(path)

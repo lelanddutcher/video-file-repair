@@ -127,6 +127,18 @@ The repaired video is a new file named `<name>_repaired.MP4`, next to the broken
 somewhere else, click **Change…** before you press **Repair**. If the folder is read-only (for
 example a locked card), FootageFix asks where to save before it starts.
 
+### Private agent mode
+
+You have many broken videos that you do not want to show anyone? An AI agent such as Claude Code can do
+the repairs without seeing them. FootageFix sends it random ids, fixed words and rounded numbers, never a
+name, a folder, a picture or a sound. You get the repaired files under their real names.
+
+Click **Private agent mode** on the first screen, or choose **Job → Private Agent Mode…**. Choose your
+folder, start, and copy the commands for the agent. FootageFix controls only what it sends itself: an agent
+that can run commands could open your folder. So use the commands as FootageFix shows them, and read
+[Let an AI agent repair your files without showing them](agent.md) before you use this with
+sensitive videos.
+
 ### Settings
 
 Click the gear in the title bar, or **Save to** in the footer, or press ⌘, (Ctrl+, on
@@ -164,7 +176,7 @@ tour** (or Esc) to close it. It does not start by itself again. To see it again,
 | File | Open Folder…, Open Recent, Add Files…, Show Output in Finder (Explorer), Export Report as CSV… or JSON…, Settings… (Windows; on macOS it is in the FootageFix menu), Close Window |
 | Edit | Select All, Copy Details (the selected file's details, for a bug report), Find… |
 | View | Strips, List, Denser Rows, Roomier Rows, Theme, Show or Hide Sidebar, Show or Hide Inspector, Actual Size, Zoom In, Zoom Out |
-| Job | Repair All, Pause (Resume), Stop, Retry Failed |
+| Job | Repair All, Pause (Resume), Stop, Retry Failed, Private Agent Mode… |
 | Help | Show Walkthrough, FootageFix User Guide, Report an Issue…, Check for Updates… |
 
 Items that cannot act now are grey. For example, **Pause** works only while repairs run.
@@ -506,7 +518,7 @@ Player, and it does not ask the computer for its processor name.
 ### Let an AI agent do the work
 
 The report above is for people who help you. To let an AI agent repair a whole folder without
-seeing names, paths or contents, use [agent mode](agent.md).
+seeing names, paths or contents, use [agent mode](agent.md), in the app or on the command line.
 
 ## Recover a 0-byte or missing `.DAT`
 

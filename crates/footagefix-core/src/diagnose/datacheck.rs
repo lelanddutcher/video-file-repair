@@ -228,6 +228,15 @@ fn zero_probe<R: ReadAt + ?Sized>(
     }
 }
 
+/// True when `rest` is one H.264 unit that says the sequence (type 10) or the stream (type 11) ends:
+/// a header without any data, the only units of one byte (§7.3.2.5, §7.3.2.6). Streams and
+/// downloads made of pieces have one behind the last picture of each piece.
+fn ends_sequence(rest: &[u8], length_size: usize) -> bool {
+    rest.len() == length_size + 1
+        && be(&rest[..length_size]) == 1
+        && matches!(rest[length_size], 10 | 11)
+}
+
 /// Checks one sample. `Some(reason)` when it is damaged.
 fn check_sample<R: ReadAt + ?Sized>(
     c: &mut Cache<R>,
@@ -251,7 +260,7 @@ fn check_sample<R: ReadAt + ?Sized>(
                 if end - pos < ls + 2 {
                     // Padding after the last unit; it must be zeros.
                     let rest = c.get(pos, (end - pos) as usize)?;
-                    if rest.iter().any(|&b| b != 0) {
+                    if rest.iter().any(|&b| b != 0) && (hevc || !ends_sequence(rest, ls as usize)) {
                         return Some("the frame ends inside a NAL unit header".into());
                     }
                     break;
@@ -562,6 +571,21 @@ mod tests {
         let mut f = nal_frame(1000, 0x5a);
         f.extend([0u8; 6]);
         assert_eq!(run(f, AVC, 0, 1006), None);
+    }
+
+    #[test]
+    fn an_end_of_sequence_behind_the_picture_is_fine() {
+        let mark = |kind: u8| [0, 0, 0, 1, kind];
+        for marks in [vec![10], vec![11], vec![10, 11]] {
+            let mut f = nal_frame(1000, 0x5a);
+            marks.iter().for_each(|&m| f.extend(mark(m)));
+            let size = f.len() as u32;
+            assert_eq!(run(f, AVC, 0, size), None, "{marks:?}");
+        }
+        // One byte of any other unit is a cut-off header.
+        let mut f = nal_frame(1000, 0x5a);
+        f.extend(mark(0x41));
+        assert!(run(f, AVC, 0, 1005).is_some());
     }
 
     #[test]

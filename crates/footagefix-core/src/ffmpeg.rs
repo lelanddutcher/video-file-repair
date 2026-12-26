@@ -148,6 +148,17 @@ pub fn run_until(
     run_with_input(cmd, None, timeout, cancel)
 }
 
+/// Keeps Windows from opening a console window for a program that the app starts. The app has no
+/// console of its own that the program could use.
+pub fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// [`run_until`] with bytes for the program's standard input.
 fn run_with_input(
     cmd: &mut Command,
@@ -155,7 +166,7 @@ fn run_with_input(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<Output, String> {
-    let mut child = cmd
+    let mut child = no_window(cmd)
         .stdin(match input {
             Some(_) => Stdio::piped(),
             None => Stdio::null(),
@@ -522,7 +533,10 @@ pub fn picture_check(
         missing_blocks: 0,
     };
     for l in String::from_utf8_lossy(&out.stderr).lines() {
-        if l.contains("[error]") || l.contains("[fatal]") {
+        if l.contains("monotonic") {
+            // Raw frames carry no times. From about 120 frames a second on, two of them get the
+            // same one, and the output complains. That says nothing about the pictures.
+        } else if l.contains("[error]") || l.contains("[fatal]") {
             c.errors += 1;
         } else if let Some(n) = l
             .split("concealing ")
@@ -588,6 +602,9 @@ pub fn quick_errors(path: &Path, seconds: f64, timeout: Duration) -> Option<u32>
         _ => u32::MAX,
     })
 }
+
+/// Seconds that the check of a larger file plays: four pieces of 2 s.
+pub const SAMPLED_SECONDS: f64 = 8.0;
 
 /// Decodes a candidate: the whole file when it is at most [`FULL_DECODE_LIMIT`] bytes (or
 /// `full` is set), else samples. `duration` is the video duration in seconds (for sampling).

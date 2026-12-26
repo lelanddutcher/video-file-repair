@@ -489,3 +489,31 @@ fn the_scan_does_not_overrule_the_canon_engine_on_a_chosen_clip() {
     assert!(planned(ReferenceSource::Builtin));
     assert!(!planned(ReferenceSource::File(input.clone())));
 }
+
+/// The scan without the clip a person chose runs only when the clip is in doubt, and takes its place
+/// only when it shows more pictures.
+#[test]
+fn a_chosen_clip_stays_unless_the_settings_inside_show_more() {
+    let run = |with: Option<u32>, without: Option<u32>, try_all: bool| {
+        let s = setup();
+        let st = boxed(vec![
+            fake(&s, StrategyId::GenericScan, true, with, 100),
+            fake(&s, StrategyId::BuiltinScan, true, without, 100),
+        ]);
+        let o = FixOptions {
+            try_all,
+            ..opts(&s)
+        };
+        let r = fix_with(&s.input, &o, &st, &mut |_| {}).unwrap();
+        let ran = s.runs.lock().unwrap().len();
+        (r.winner, ran)
+    };
+    let (clip, inside) = (Some(StrategyId::GenericScan), Some(StrategyId::BuiltinScan));
+    // The clip gives a result that nothing speaks against.
+    assert_eq!(run(Some(90), Some(100), false), (clip, 1));
+    // It gives none.
+    assert_eq!(run(None, Some(50), false), (inside, 2));
+    // Both were asked for: about the same pictures, then clearly more.
+    assert_eq!(run(Some(90), Some(91), true), (clip, 2));
+    assert_eq!(run(Some(50), Some(90), true), (inside, 2));
+}

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::broker::{Broker, open_for_repair, rank};
+use crate::broker::{Broker, is_away, open_for_repair, rank};
 use crate::facts::Fields;
 use crate::precision::{Grid, Level};
 use crate::protect::PROTECTION;
@@ -19,6 +19,7 @@ pub enum Refusal {
     UnknownTool,
     BadArgument,
     UnknownId,
+    FileChanged,
     NotReadYet,
     CannotRead,
     NoAttemptsLeft,
@@ -46,6 +47,10 @@ impl Refusal {
             Refusal::UnknownId => (
                 "unknown_id",
                 "Use an id from list_files, compare_attempts or session_info.",
+            ),
+            Refusal::FileChanged => (
+                "file_changed",
+                "Another file is at this place now. Use list_files again.",
             ),
             Refusal::NotReadYet => (
                 "not_read_yet",
@@ -227,8 +232,8 @@ const MAX_WAIT: i64 = 25;
 const COUNT: Kind = Kind::Num(Grid::Exact(MAX_EXACT));
 const FILE_STATES: &[&str] = &["open", "accepted", "rejected", "clip_only"];
 const JOB_STATES: &[&str] = &["waiting", "running", "finished", "stopped"];
-const ITEM_STATES: &[&str] = &["waiting", "running", "done", "skipped"];
-const REASONS: &[&str] = &[
+const ITEM_STATES: &[&str] = &["waiting", "file_missing", "running", "done", "skipped"];
+pub(crate) const REASONS: &[&str] = &[
     "not_repairable",
     "no_healthy_clip",
     "result_too_damaged",
@@ -512,7 +517,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "job_status",
         title: "Job status",
-        about: "How far a job is. With wait_seconds, returns as soon as another file is done.",
+        about: "How far a job is. With wait_seconds, returns as soon as another file is done. A file with the state file_missing cannot be read now, for example because its drive is not connected. It goes on by itself when it is back: tell the person, and do not wait for it.",
         args: &[
             need("job", JOB, ""),
             may(
@@ -753,7 +758,12 @@ pub(crate) fn call(
     if !ok {
         return Err(Refusal::BadArgument);
     }
-    let val = (t.run)(b, &Args(given), protection)?;
+    let found = b.found_files(Duration::from_secs(5));
+    let val = (t.run)(b, &Args(given), protection).map_err(|r| match r {
+        // The id may be of a file that is not found yet.
+        Refusal::UnknownId if !found => Refusal::NotReadYet,
+        r => r,
+    })?;
     let s = b.state();
     t.out.seal(val, level, &*s).map_err(|_| Refusal::Blocked)
 }
@@ -808,6 +818,91 @@ fn done(b: &Broker, file: Id) -> Result<Val, Refusal> {
         ("file", Val::Id(file)),
         ("state", Val::Word(state)),
     ]))
+}
+
+/// Where one file is, for the person's screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Not read yet.
+    Unread,
+    /// Broken, and no decision yet.
+    Open,
+    /// The person has a repaired file.
+    Repaired,
+    /// Closed by the agent without a result.
+    Closed,
+    Healthy,
+    /// Empty, not a video, or not readable.
+    Other,
+    /// From a folder of healthy videos.
+    LendsOnly,
+    /// Nobody looked whether it is still the same file.
+    NotChecked,
+}
+
+pub(crate) fn place(s: &Session, f: &File) -> Place {
+    let verdict = f.facts.as_ref().map(|x| x.word("verdict"));
+    match (&f.decision, verdict) {
+        _ if s.roots[f.root].clips_only => Place::LendsOnly,
+        (Decision::Accepted { .. }, _) => Place::Repaired,
+        (Decision::Rejected { .. }, _) => Place::Closed,
+        (_, None) => Place::Unread,
+        _ if needs_repair(s, f) => Place::Open,
+        (_, Some(Some("healthy" | "healthy_but_hard"))) => Place::Healthy,
+        _ => Place::Other,
+    }
+}
+
+/// How many files are where, for the person's screen. Each file counts once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Counts {
+    /// All files to repair (not the healthy ones that only lend their settings).
+    pub files: usize,
+    /// Not read yet.
+    pub unread: usize,
+    /// Broken, and no decision yet.
+    pub open: usize,
+    /// The person has a repaired file.
+    pub repaired: usize,
+    /// Closed by the agent without a result.
+    pub closed: usize,
+    pub healthy: usize,
+    /// Empty, not a video, or not readable.
+    pub other: usize,
+    pub lend_only: usize,
+    /// Repaired files that are not there any more. Their results stay.
+    pub earlier: usize,
+    pub unreadable_folders: usize,
+    /// An attempt runs now.
+    pub working: bool,
+}
+
+/// Counts the files of a session, also one that no server has open.
+pub fn counts(s: &Session) -> Counts {
+    let mut c = Counts {
+        unreadable_folders: s.unreadable_folders,
+        earlier: (s.gone.values())
+            .filter(|g| matches!(g.file.decision, Decision::Accepted { .. }))
+            .count(),
+        working: (s.jobs.values()).any(|j| j.items.iter().any(|i| i.state == ItemState::Running)),
+        ..Counts::default()
+    };
+    for f in s.files.values() {
+        *match place(s, f) {
+            Place::LendsOnly => {
+                c.lend_only += 1;
+                continue;
+            }
+            Place::Unread | Place::NotChecked => &mut c.unread,
+            Place::Open => &mut c.open,
+            Place::Repaired => &mut c.repaired,
+            Place::Closed => &mut c.closed,
+            Place::Healthy => &mut c.healthy,
+            Place::Other => &mut c.other,
+        } += 1;
+        c.files += 1;
+    }
+    c
 }
 
 fn session_info(b: &Broker, _: &Args, protection: &'static str) -> Result<Val, Refusal> {
@@ -1041,6 +1136,7 @@ fn job_status(b: &Broker, a: &Args, _: &'static str) -> Result<Val, Refusal> {
             .put(
                 "state",
                 Val::Word(match i.state {
+                    ItemState::Waiting if is_away(&s, j, i) => "file_missing",
                     ItemState::Waiting => "waiting",
                     ItemState::Running => "running",
                     ItemState::Done => "done",
