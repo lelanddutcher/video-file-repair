@@ -395,7 +395,8 @@ fn load(out: &Path) -> Result<Session, String> {
 }
 
 fn names(out: &Path) -> Result<(), String> {
-    let s = load(out)?;
+    let mut s = load(out)?;
+    s.look_again();
     let list = names_of(&s);
     let mut o = std::io::stdout().lock();
     let mut gone = false;
@@ -404,7 +405,8 @@ fn names(out: &Path) -> Result<(), String> {
             gone = true;
             let _ = writeln!(
                 o,
-                "\nNo longer in the folders of the last start: removed, changed, or on another card"
+                "\nNo longer in the folders of the last start: removed, changed, on another card, or the drive \
+                 is not connected"
             );
         }
         let state = match (&n.output, n.rejected, n.clip_only) {

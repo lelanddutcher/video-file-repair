@@ -281,7 +281,8 @@ full disk cut is marked there, and the next one starts on a new line.
   when it is connected again, and two cards can have the same one. Otherwise it gets a new id, and starts without
   attempts and without a decision. Two camera cards often have the same folder and the same names: a result of the
   first card never counts for the second one.
-- A file that is gone is in no list, no count and no answer. `names` shows it to the person apart from the others. Its
+- A file that is gone is in no list, no count and no answer. `names` looks into the folders itself, and shows it to the
+  person apart from the others. Its
   result stays in the output folder. When the same file comes back, it has its id and its result again.
 - The broker compares the samples at each start, before and after each attempt, and before a result is accepted. Every few
   seconds it compares only what the system says about each file (size, times, number).

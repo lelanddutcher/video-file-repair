@@ -740,6 +740,13 @@ impl Session {
         (self.roots.clone(), known)
     }
 
+    /// Finds the files as they are now, for a person who looks at a session that is not open. It
+    /// saves nothing. A saved session still tells of the card that was there at its last use.
+    pub fn look_again(&mut self) {
+        let (roots, known) = self.known();
+        self.take(look(&roots, &known));
+    }
+
     /// Takes over what [`look`] found. A file keeps its id, its facts and its results only while it
     /// is the same file. Another file at the same path is a new one, and the earlier one is gone.
     pub(crate) fn take(&mut self, seen: Seen) {

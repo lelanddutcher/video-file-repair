@@ -340,6 +340,18 @@ fn a_second_card_is_not_the_first() {
     assert!(make_clip(&source, "5"));
     let b = fs::read(&source).unwrap();
     fs::write(&card, &b[..find_box(&b, b"moov").0]).unwrap();
+    // Before the next start, too, nobody is told that this file is repaired.
+    let names = || {
+        let o = s.command(&["agent", "names"]).arg(&s.out).output().unwrap();
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let (now, before) = {
+        let n = names();
+        let (a, b) = n.split_once("No longer in the folders").unwrap();
+        (a.to_string(), b.to_string())
+    };
+    assert!(now.contains("SECRET_Wedding.MP4") && !now.contains("repaired"));
+    assert!(before.contains("the earlier file was repaired"));
     let mut c = Client::new(s.start());
     let (second, clip) = c.pair();
     assert_ne!(first, second);
@@ -371,8 +383,7 @@ fn a_second_card_is_not_the_first() {
     assert!(s.out.join("SECRET_Wedding_repaired_2.MP4").is_file());
 
     // The person sees which result is of the file that is there now.
-    let o = s.command(&["agent", "names"]).arg(&s.out).output().unwrap();
-    let names = String::from_utf8(o.stdout).unwrap();
+    let names = names();
     let (now, before) = names.split_once("No longer in the folders").unwrap();
     assert!(now.contains("repaired: ") && now.contains("_repaired_2.MP4"));
     assert!(!now.contains("_repaired.MP4"), "{names}");
