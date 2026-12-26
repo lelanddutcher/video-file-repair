@@ -352,8 +352,11 @@ recording came out wrong in every picture with the table of an iPhone XS. When s
 4. Else it is a guess: a nearby clip first, then the set that most camera models share. The report has a loss of kind `tones`
    and the app says "Recovered (the tones may be a little off)", never "Fully recovered".
 
+Tones say little about the frame rate and the sound. Those stay with the first candidate that decodes, unless the recording
+names the camera or one clip is the only one that fits.
+
 Sets with equal pictures can still say to show them differently: black at 0 or at 16, or HDR. Nothing in the pictures
-tells which is right, so 3 and 4 decide there too. In the bank this concerns 64 of the 141 H.264 profiles.
+tells which is right: the camera's name decides, then a clip. Else the likeliest candidate stays, as a guess. In the bank this concerns 64 of the 141 H.264 profiles.
 
 **How a size is found.** An H.264 keyframe says how wide it is: decoded into a picture 8192 points wide, its
 first row is read as it was written up to the true width, and there the decoder loses its place, at once or up to five
