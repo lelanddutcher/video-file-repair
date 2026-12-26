@@ -85,44 +85,6 @@ pub struct SettingsSource {
     pub description: String,
 }
 
-/// What is known about the tones (brightness and colours) that picture settings give. A decoder does
-/// not notice when they are wrong.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Tones {
-    /// Nothing speaks against them.
-    #[default]
-    Sure,
-    /// Other settings fit as well and give other tones, and nothing says which are right.
-    Guess,
-    /// The clip a person chose is of another camera or mode. `used`: whose picture settings took the place
-    /// of the clip's, when others fit better.
-    OtherClip { used: Option<String> },
-}
-
-impl Tones {
-    /// The report's sentence, when there is something to say.
-    pub fn sentence(&self) -> Option<String> {
-        match self {
-            Tones::Sure => None,
-            Tones::Guess => Some(
-                "The settings of several cameras fit this recording, and each gives slightly \
-                 different tones. Compare the picture with another clip from this camera."
-                    .into(),
-            ),
-            Tones::OtherClip { used: None } => Some(
-                "The healthy clip is from another camera than this recording. Their picture \
-                 settings can differ, so the tones may be a little off."
-                    .into(),
-            ),
-            Tones::OtherClip { used: Some(used) } => Some(format!(
-                "The picture settings of the healthy clip are not those of this recording. Those of \
-                 {used} fit better and were used. Compare the picture with another clip from this \
-                 camera."
-            )),
-        }
-    }
-}
-
 /// Settings for a rebuild: a reference (real or built) plus how far to trust it.
 #[derive(Clone)]
 pub struct Settings {
@@ -147,8 +109,9 @@ pub struct Settings {
     /// Whether the picture settings of the clip a person chose decode the first pictures without an
     /// error. `None`: not a chosen clip, or nothing could tell.
     pub clip_decodes: Option<bool>,
-    /// Whether the settings give the right tones.
-    pub tones: Tones,
+    /// Other settings decode the pictures as well and give other tones, and nothing says which are
+    /// right.
+    pub tones_unsure: bool,
     pub notes: Vec<String>,
 }
 
@@ -222,13 +185,7 @@ pub fn resolve(
     if let ReferenceSource::File(p) = &ctx.reference {
         let reference = Reference::open(p)?;
         let mut s = clip_settings(reference, p, SettingsKind::UserClip);
-        if let Some((p, frames)) = clip_frames(&s, &src, start, scanner, ctx) {
-            let decodes = p.decodes(&frames.stream, &ctx.cancel);
-            s.clip_decodes = Some(decodes);
-            if decodes {
-                s = with_right_tones(s, p, &frames, &src, start, scanner, ctx);
-            }
-        }
+        s.clip_decodes = clip_decodes(&s, &src, start, scanner, ctx);
         return Ok(s);
     }
     let note = |events: &mut dyn FnMut(&PipelineEvent), m: String| {
@@ -279,7 +236,33 @@ pub fn resolve(
             format!("trying {} built-in camera profile(s)", profiles.len()),
         );
     }
-    cands.extend(profiles.into_iter().filter_map(profile_cand));
+    for p in profiles {
+        let Ok(r) = p.to_reference() else { continue };
+        cands.push(Cand::new(
+            Settings {
+                reference: r,
+                source: SettingsSource {
+                    kind: SettingsKind::BuiltinProfile,
+                    detail: p.id.clone(),
+                    description: format!("the built-in profile for {}", p.plain()),
+                },
+                // Profiles keep the start of their clip's sample table: the camera's layout.
+                learn_layout: true,
+                own_recording: false,
+                creation_time: None,
+                inband: None,
+                varies: p.varies,
+                assumed_aac: false,
+                clip_decodes: None,
+                tones_unsure: false,
+                notes: Vec::new(),
+            },
+            2,
+        ));
+        let c = cands.last_mut().unwrap();
+        c.mean_frame = Some(p.mean_frame_bytes);
+        c.model = Some(p.model.replace('_', " "));
+    }
     if cands.is_empty() {
         return Err(no_settings());
     }
@@ -363,9 +346,6 @@ pub fn resolve(
     } else if let Some(c) = other_pcm(&chosen, &src, start, scanner, ctx) {
         chosen = c;
     }
-    if chosen.settings.tones == Tones::Sure && chosen.of_another_camera(&src, start) {
-        chosen.settings.tones = Tones::OtherClip { used: None };
-    }
     let mut s = chosen.settings;
     s.notes.push(format!(
         "codec settings: {} (it placed {:.0} % of the first {:.1} MB in a track)",
@@ -376,15 +356,15 @@ pub fn resolve(
     Ok(s)
 }
 
-/// A clip's picture settings, and the first pictures of the recording that they find. `None` when they
-/// find none or ffmpeg is missing.
-fn clip_frames(
+/// Whether a clip's picture settings decode the first pictures of the recording without an error.
+/// `None` when the clip's settings find no picture there or ffmpeg is missing.
+fn clip_decodes(
     s: &Settings,
     src: &FileSource,
     start: u64,
     scanner: &Arc<dyn UnindexedScanner>,
     ctx: &Context,
-) -> Option<(Picture, Frames)> {
+) -> Option<bool> {
     if !ctx.decode {
         return None;
     }
@@ -394,69 +374,7 @@ fn clip_frames(
     let end = src.size().min(start.saturating_add(PROBE_FULL));
     c.probe(src, start..end, scanner, ctx);
     let frames = c.first_frames(src, p.length_size)?;
-    Some((p, frames))
-}
-
-/// The settings of a clip that decodes the recording, compared with the built-in ones of the same picture
-/// size. Two cameras of one maker can differ only in tables that a decoder does not check. When
-/// others fit better, or the recording names another camera than the clip, the clip keeps its sound,
-/// layout, speed and orientation, and [`Settings::tones`] says what happened.
-fn with_right_tones(
-    clip: Settings,
-    picture: Picture,
-    frames: &Frames,
-    src: &FileSource,
-    start: u64,
-    scanner: &Arc<dyn UnindexedScanner>,
-    ctx: &Context,
-) -> Settings {
-    let family = clip.reference.video_track().map(|t| family_of(t.codec));
-    let mut cands = vec![Cand::new(clip, 0)];
-    let mut pictures = vec![picture];
-    for c in bank_candidates(family).into_iter().filter_map(profile_cand) {
-        let entry = c.settings.reference.video_entry();
-        let Some(p) = entry.and_then(|e| Picture::from_entry(&e)) else {
-            continue;
-        };
-        if p.size() == pictures[0].size() && p.hevc == pictures[0].hevc {
-            cands.push(c);
-            pictures.push(p);
-        }
-    }
-    let found = picture::search(&pictures, frames, &ctx.cancel);
-    let (best, unsure) = match found.filter(|f| !f.resized && f.from == 0) {
-        Some(f) => {
-            let (k, unsure) = right_tones(src, start, &cands, &f.rivals, scanner, ctx);
-            (f.rivals[k].0, unsure)
-        }
-        None => (0, false),
-    };
-    let other_camera = cands[0].of_another_camera(src, start);
-    let donor = cands[best].settings.source.description.clone();
-    let mut clip = cands.swap_remove(0).settings;
-    let better = !pictures[best].same_settings(&pictures[0]);
-    clip.tones = Tones::Sure;
-    // "Use this clip anyway" is the person's word: nothing is replaced.
-    let replaced = (better && !ctx.repair.force_reference)
-        .then(|| {
-            let p = &pictures[best];
-            clip.reference.with_video_entry(p.entry(), p.size())
-        })
-        .flatten();
-    if let Some(r) = replaced {
-        clip.reference = r;
-        let s = &mut clip.source;
-        s.description = format!(
-            "{} for the sound, and {donor} for the picture",
-            s.description
-        );
-        clip.tones = Tones::OtherClip { used: Some(donor) };
-    } else if better || other_camera {
-        clip.tones = Tones::OtherClip { used: None };
-    } else if unsure {
-        clip.tones = Tones::Guess;
-    }
-    clip
+    Some(p.decodes(&frames.stream, &ctx.cancel))
 }
 
 /// AAC frames that show a recording has AAC sound: each was read to its last bit.
@@ -677,7 +595,7 @@ fn fit_picture(
     };
     if !found.resized && as_good(&cands[found.from]) {
         let mut c = cands.swap_remove(found.from);
-        c.settings.tones = if unsure { Tones::Guess } else { Tones::Sure };
+        c.settings.tones_unsure = unsure;
         return Ok(Some(c));
     }
     // The first candidate keeps its sound, its layout and its timing.
@@ -692,7 +610,7 @@ fn fit_picture(
         return Ok(Some(c));
     };
     c.settings.reference = reference;
-    c.settings.tones = if unsure { Tones::Guess } else { Tones::Sure };
+    c.settings.tones_unsure = unsure;
     let s = &mut c.settings.source;
     let (sound, picture) = (&s.description, &donor.description);
     s.description = if found.resized {
@@ -717,9 +635,13 @@ fn fit_picture(
 /// detail; cameras of one maker have different ones.
 ///
 /// 1. Settings from the stream itself are the recording's own.
-/// 2. The pictures decide when one kind is clearly better ([`picture::tell_apart`]).
+/// 2. The pictures decide when one kind is clearly better ([`picture::tell_apart`]). Settings with room for
+///    too few references are out ([`Picture::too_few_references`]).
 /// 3. Else the camera that the recording names, when a profile is of that model.
 /// 4. Else it is a guess: a healthy clip nearby, then the settings that most profiles share.
+///
+/// Settings that give the same pictures can say to show them differently ([`crate::ffmpeg::Shown`]): 3 and 4
+/// decide there too.
 fn right_tones(
     src: &FileSource,
     start: u64,
@@ -742,43 +664,60 @@ fn right_tones(
     let verdict = cand(0)
         .run_over_keyframes(src, start, rivals[0].1.length_size, scanner, ctx)
         .and_then(|run| picture::tell_apart(&compared, &run, &ctx.cancel));
-    let mut left: Vec<Vec<usize>> = match verdict {
-        Some(v) => v.left,
+    let (mut left, shown) = match verdict {
+        Some(v) => (v.left, v.shown),
         // Nothing could be compared: each kind of settings is a group.
-        None => {
-            let mut g: Vec<Vec<usize>> = Vec::new();
-            for k in 0..rivals.len() {
-                match g.iter_mut().find(|g| same(g[0], k)) {
-                    Some(g) => g.push(k),
-                    None => g.push(vec![k]),
-                }
-            }
-            g
-        }
+        None => (split((0..rivals.len()).collect(), same), Vec::new()),
     };
     for g in &mut left {
         g.sort_unstable();
     }
-    if left.len() > 1 {
-        let named = models_named(src, start);
-        let of_camera = |g: &Vec<usize>| {
-            !named.is_empty()
-                && (g.iter()).any(|&i| cand(i).models().iter().any(|m| named.contains(m)))
-        };
-        if left.iter().any(of_camera) {
-            left.retain(of_camera);
-        }
+    // Room for too few references gives wrong pictures; room for more does no harm.
+    let too_few = |a: &Vec<usize>, b: &Vec<usize>| {
+        (a.iter()).any(|&x| (b.iter()).any(|&y| rivals[x].1.too_few_references(&rivals[y].1)))
+    };
+    let enough: Vec<Vec<usize>> = (left.iter())
+        .filter(|a| !left.iter().any(|b| too_few(a, b)))
+        .cloned()
+        .collect();
+    if !enough.is_empty() {
+        left = enough;
     }
+    let model = |i: usize| cand(i).model.as_deref();
+    let named = models_named(src, start, (0..rivals.len()).filter_map(model));
+    let of_camera = |g: &Vec<usize>| {
+        g.iter()
+            .any(|&i| model(i).is_some_and(|m| named.contains(&m)))
+    };
     let clip = |g: &Vec<usize>| g.iter().any(|&i| kind(i) != SettingsKind::BuiltinProfile);
     let models = |g: &Vec<usize>| {
-        let m: std::collections::HashSet<_> = g.iter().map(|&i| cand(i).model.as_deref()).collect();
+        let m: std::collections::HashSet<_> = g.iter().map(|&i| model(i)).collect();
         m.len()
     };
-    let unsure = left.len() > 1;
     // `max_by_key` takes the last of equals; the first is the likeliest.
-    let best = (left.iter().rev())
-        .max_by_key(|g| (clip(g), models(g)))
-        .map_or(0, |g| g[0]);
+    let likeliest = |all: &[Vec<usize>]| -> Vec<usize> {
+        (all.iter().rev().max_by_key(|g| (clip(g), models(g))))
+            .cloned()
+            .unwrap_or_default()
+    };
+    if left.iter().any(of_camera) {
+        left.retain(of_camera);
+    }
+    let mut unsure = left.len() > 1;
+    let mut group = likeliest(&left);
+    // The same pictures can still be shown in two ways: another black and white, or HDR. Nothing in the
+    // pictures tells which is right.
+    let mut ways = split(group.clone(), |a, b| shown.get(a) == shown.get(b));
+    if ways.len() > 1 {
+        if ways.iter().any(of_camera) {
+            ways.retain(of_camera);
+        } else if ways.iter().any(clip) {
+            ways.retain(clip);
+        }
+        unsure |= ways.len() > 1;
+        group = likeliest(&ways);
+    }
+    let best = group.first().copied().unwrap_or(0);
     if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
         eprintln!(
             "settings: {} of {} candidates fit, {} kind(s) of tones left; taken: {}",
@@ -791,18 +730,34 @@ fn right_tones(
     (best, unsure)
 }
 
-/// Which of the camera models that FootageFix knows a file names in its own data: Sony and DJI write the
-/// model with every picture, and Sony also after the media data.
-fn models_named(src: &FileSource, start: u64) -> Vec<String> {
+/// Splits candidates into groups of equal ones; both keep their order.
+fn split(all: Vec<usize>, same: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for k in all {
+        match out.iter_mut().find(|g| same(g[0], k)) {
+            Some(g) => g.push(k),
+            None => out.push(vec![k]),
+        }
+    }
+    out
+}
+
+/// Which of the camera models the recording names in its own data: Sony and DJI write the model with
+/// every picture, and Sony also after the media data.
+fn models_named<'a>(
+    src: &FileSource,
+    start: u64,
+    models: impl Iterator<Item = &'a str>,
+) -> Vec<&'a str> {
     let read = |from: u64, n: u64| {
         let n = n.min(src.size().saturating_sub(from)) as usize;
         src.read_vec(from, n).unwrap_or_default()
     };
     let head = read(start, PROBE_FULL);
     let tail = read(src.size().saturating_sub(1 << 20), 1 << 20);
-    let mut out: Vec<String> = Vec::new();
-    for m in bank::bank().iter().map(camera_name) {
-        if !out.contains(&m) && (names(&head, &m) || names(&tail, &m)) {
+    let mut out: Vec<&str> = Vec::new();
+    for m in models {
+        if !out.contains(&m) && (names(&head, m) || names(&tail, m)) {
             out.push(m);
         }
     }
@@ -837,37 +792,6 @@ fn cleanest(src: &FileSource, cands: &mut Vec<Cand>, ctx: &Context) -> Result<Op
     Ok((best.0 < u32::MAX).then(|| cands.remove(best.1)))
 }
 
-/// A built-in profile as a candidate.
-fn profile_cand(p: &bank::GeneralProfile) -> Option<Cand> {
-    let settings = Settings {
-        reference: p.to_reference().ok()?,
-        source: SettingsSource {
-            kind: SettingsKind::BuiltinProfile,
-            detail: p.id.clone(),
-            description: format!("the built-in profile for {}", p.plain()),
-        },
-        // Profiles keep the start of their clip's sample table: the camera's layout.
-        learn_layout: true,
-        own_recording: false,
-        creation_time: None,
-        inband: None,
-        varies: p.varies,
-        assumed_aac: false,
-        clip_decodes: None,
-        tones: Tones::Sure,
-        notes: Vec::new(),
-    };
-    let mut c = Cand::new(settings, 2);
-    c.mean_frame = Some(p.mean_frame_bytes);
-    c.model = Some(camera_name(p));
-    Some(c)
-}
-
-/// The camera model of a profile, as the camera writes it.
-fn camera_name(p: &bank::GeneralProfile) -> String {
-    p.model.replace('_', " ")
-}
-
 fn no_settings() -> Error {
     Error::Unsupported(
         "The codec settings are not in the file and no built-in profile or nearby clip fits \
@@ -896,7 +820,7 @@ fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Setti
         varies: false,
         assumed_aac: false,
         clip_decodes: None,
-        tones: Tones::Sure,
+        tones_unsure: false,
         notes: Vec::new(),
     }
 }
@@ -936,30 +860,6 @@ impl Cand {
             model: None,
             scan: None,
         }
-    }
-
-    /// The camera models these settings are known to come from: the profile's, or what the clip names.
-    fn models(&self) -> Vec<String> {
-        if let Some(m) = &self.model {
-            return vec![m.clone()];
-        }
-        let source = &self.settings.source;
-        if !matches!(source.kind, SettingsKind::UserClip | SettingsKind::AutoClip) {
-            return Vec::new();
-        }
-        FileSource::open(Path::new(&source.detail))
-            .map(|src| models_named(&src, 0))
-            .unwrap_or_default()
-    }
-
-    /// Whether these settings come from a clip that names another camera than the recording does.
-    fn of_another_camera(&self, src: &FileSource, start: u64) -> bool {
-        let kind = self.settings.source.kind;
-        if !matches!(kind, SettingsKind::UserClip | SettingsKind::AutoClip) {
-            return false;
-        }
-        let (own, recording) = (self.models(), models_named(src, start));
-        !own.is_empty() && !recording.is_empty() && !own.iter().any(|m| recording.contains(m))
     }
 
     /// Frames found, and their bytes.
@@ -1398,7 +1298,7 @@ fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Optio
         varies: false,
         assumed_aac: false,
         clip_decodes: None,
-        tones: Tones::Sure,
+        tones_unsure: false,
         notes: vec![format!(
             "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
              and date are used"
@@ -2069,7 +1969,7 @@ fn inband_candidates(
                 varies: false,
                 assumed_aac: false,
                 clip_decodes: None,
-                tones: Tones::Sure,
+                tones_unsure: false,
                 notes: Vec::new(),
             },
             1,
