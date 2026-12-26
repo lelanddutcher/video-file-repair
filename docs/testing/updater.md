@@ -61,3 +61,13 @@ The same test with the 0.2.1 release files. The Windows feed was published first
 | 0.2.0 offers 0.2.1 | Pass | Pass |
 | Download, signature accepted | Pass | Pass |
 | Install and restart | Pass: 0.2.1, notarized, running | Pass: 0.2.1, running |
+
+## Real update, 0.2.1 to 0.2.2 (2026-12-26)
+
+The same test with the 0.2.2 release files, on both systems before 0.2.2 was published.
+
+| Step | macOS | Windows (clean GitHub machine, `update-test` workflow) |
+|---|---|---|
+| 0.2.1 offers 0.2.2 | Pass | Pass |
+| Download, signature accepted | Pass | Pass |
+| Install and restart | Pass: 0.2.2, notarized, running | Pass: 0.2.2, running |
