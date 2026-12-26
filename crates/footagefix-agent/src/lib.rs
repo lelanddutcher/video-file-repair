@@ -54,12 +54,15 @@ pub use transport::{Address, News, Rules, Ticket, relay};
 /// stay. Refuses while a broker runs on it: that broker would go on without a log.
 pub fn forget(out: &std::path::Path) -> std::io::Result<()> {
     let folder = session::Session::folder_in(out);
+    if folder.is_symlink() {
+        return Err(std::io::Error::other("the session folder is a link"));
+    }
     let lock = broker::lock(&folder.join("lock")).map_err(|e| match e {
         session::OpenError::Io(_, e) => e,
         e => std::io::Error::other(format!("{e}. Stop it first")),
     })?;
-    if let Ok(s) = session::Session::load(out) {
-        links::Links::of(&s).remove();
+    if let Some(l) = links::Links::of(&folder) {
+        l.remove();
     }
     // Windows does not delete an open file.
     #[cfg(windows)]

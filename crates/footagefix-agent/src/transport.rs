@@ -184,7 +184,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn greet<S: Stream>(b: &Broker, mut s: S, rules: Rules, news: &News) -> io::Result<()> {
+fn greet<S: Stream>(b: &Broker, key: &str, mut s: S, rules: Rules, news: &News) -> io::Result<()> {
     s.limit(Some(Duration::from_secs(10)))?;
     // Byte by byte, so that nothing after the first line is taken.
     let mut hello = Vec::new();
@@ -198,7 +198,7 @@ fn greet<S: Stream>(b: &Broker, mut s: S, rules: Rules, news: &News) -> io::Resu
     {
         hello.push(one[0]);
     }
-    let want = format!("{HELLO}{}", b.state().key);
+    let want = format!("{HELLO}{key}");
     if !same(&hello, want.as_bytes()) {
         return Ok(());
     }
@@ -218,6 +218,7 @@ pub type News = Arc<dyn Fn(&'static str, bool) + Send + Sync>;
 
 fn accept<S: Stream>(
     b: Broker,
+    key: String,
     rules: Rules,
     news: News,
     next: impl Fn() -> io::Result<S> + Send + 'static,
@@ -234,10 +235,10 @@ fn accept<S: Stream>(
                 s.hang_up();
                 continue;
             }
-            let (b, news, open) = (b.clone(), news.clone(), open.clone());
+            let (b, key, news, open) = (b.clone(), key.clone(), news.clone(), open.clone());
             std::thread::spawn(move || {
                 let end = s.twin();
-                let _ = greet(&b, s, rules, &news);
+                let _ = greet(&b, &key, s, rules, &news);
                 if let Ok(e) = end {
                     e.hang_up();
                 }
@@ -273,9 +274,12 @@ impl Broker {
         let l = UnixListener::bind(&p)?;
         // Anyone may knock; only the key opens.
         crate::session::set_mode(&p, 0o666)?;
-        accept(self.clone(), rules, news, move || l.accept().map(|x| x.0));
+        let key = self.state().key.clone();
+        accept(self.clone(), key.clone(), rules, news, move || {
+            l.accept().map(|x| x.0)
+        });
         Ok(Ticket {
-            key: self.state().key.clone(),
+            key,
             address: Address::Socket(p),
         })
     }
@@ -288,14 +292,17 @@ impl Broker {
             .and_then(|p| TcpListener::bind((Ipv4Addr::LOCALHOST, p)).ok())
             .map_or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, port)), Ok)?;
         let port = l.local_addr()?.port();
-        {
+        let key = {
             let mut s = self.state();
-            s.port = Some(port);
+            s.set_port(port);
             s.save()?;
-        }
-        accept(self.clone(), rules, news, move || l.accept().map(|x| x.0));
+            s.port_key.clone()
+        };
+        accept(self.clone(), key.clone(), rules, news, move || {
+            l.accept().map(|x| x.0)
+        });
         Ok(Ticket {
-            key: self.state().key.clone(),
+            key,
             address: Address::Tcp(format!("127.0.0.1:{port}")),
         })
     }

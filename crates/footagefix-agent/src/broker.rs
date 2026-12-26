@@ -22,7 +22,7 @@ use crate::protect;
 use crate::schema;
 use crate::session::{
     Attempt, Decision, File, Item, ItemState, Job, OpenError, PathText, Request, Root, Session,
-    Settings, settle, stamp,
+    Settings, Stamp, fingerprint, settle, stamp,
 };
 use crate::tools::Refusal;
 use crate::wire::{Checked, Id, IdKind, Val};
@@ -44,6 +44,9 @@ pub struct Config {
     pub attempts: Option<u32>,
 }
 
+/// How often the broker looks whether the files are still the same ones.
+const LOOK: Duration = Duration::from_secs(5);
+
 /// The largest `attempts`.
 pub const MAX_ATTEMPTS: u32 = 200;
 
@@ -60,6 +63,8 @@ pub(crate) struct Inner {
     links: Links,
     pub(crate) audit: Audit,
     pub(crate) connections: AtomicU64,
+    /// A file is not the one that was read: look at the folders again.
+    changed: AtomicBool,
     folders: Vec<PathBuf>,
     _lock: std::fs::File,
 }
@@ -114,25 +119,31 @@ pub struct Named {
     pub output: Option<PathBuf>,
     pub rejected: bool,
     pub clip_only: bool,
+    /// The file is not there any more, or another one is at its path.
+    pub gone: bool,
 }
 
-/// Every file with its real path. For the person, never for an answer.
+/// Every file with its real path, first the ones that are there. For the person, never for an
+/// answer.
 pub fn names_of(s: &Session) -> Vec<Named> {
-    let mut v: Vec<Named> = s
+    let named = |id: &Id, f: &File, path: PathBuf, gone: bool| Named {
+        id: id.clone(),
+        path,
+        output: match &f.decision {
+            Decision::Accepted { output, .. } => Some(s.out().join(output.path())),
+            _ => None,
+        },
+        rejected: matches!(f.decision, Decision::Rejected { .. }),
+        clip_only: !gone && s.roots[f.root].clips_only,
+        gone,
+    };
+    let here = s
         .files
         .iter()
-        .map(|(id, f)| Named {
-            id: id.clone(),
-            path: s.path_of(f),
-            output: match &f.decision {
-                Decision::Accepted { output, .. } => Some(s.out().join(output.path())),
-                _ => None,
-            },
-            rejected: matches!(f.decision, Decision::Rejected { .. }),
-            clip_only: s.roots[f.root].clips_only,
-        })
-        .collect();
-    v.sort_by(|a, b| a.path.cmp(&b.path));
+        .map(|(id, f)| named(id, f, s.path_of(f), false));
+    let gone = (s.gone.iter()).map(|(id, g)| named(id, &g.file, g.path.path().into(), true));
+    let mut v: Vec<Named> = here.chain(gone).collect();
+    v.sort_by(|a, b| (a.gone, &a.path).cmp(&(b.gone, &b.path)));
     v
 }
 
@@ -170,6 +181,7 @@ impl Broker {
             links,
             audit,
             connections: AtomicU64::new(0),
+            changed: AtomicBool::new(false),
             folders,
             _lock: lock,
         }));
@@ -220,13 +232,13 @@ impl Broker {
         self.0.percent.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stops the running attempt and the worker, and removes the links. Unfinished jobs can be
-    /// resumed in the next run.
+    /// Stops the running attempt and the worker, and removes the links and the socket. Its folder
+    /// stays ([`Links::close`]). Unfinished jobs can be resumed in the next run.
     pub fn close(&self) {
         self.0.closing.store(true, Ordering::Relaxed);
         self.stop_running();
         self.0.moved.notify_all();
-        self.0.links.remove();
+        self.0.links.close();
     }
 
     fn stop_running(&self) {
@@ -238,23 +250,27 @@ impl Broker {
     // ---- The worker -------------------------------------------------------------------------
 
     fn work(&self) {
-        self.state().walk();
-        let mut unread: Vec<Id> = Vec::new();
-        {
-            let s = self.state();
-            for (id, f) in &s.files {
-                if f.facts.is_none() {
-                    unread.push(id.clone());
-                } else if f.lends {
-                    self.0.links.add_healthy(id, &s.path_of(f));
-                }
-            }
-        }
+        let mut unread = self.find_files();
+        let mut looked = Instant::now();
         let mut since_save = 0;
         // Which methods apply depends on whether there is a healthy file. Files that were read
         // before the first one was found are read again.
         let mut early: Vec<Id> = Vec::new();
         while !self.0.closing.load(Ordering::Relaxed) {
+            if looked.elapsed() > LOOK {
+                let start = Instant::now();
+                if !self.all_the_same() {
+                    self.0.changed.store(true, Ordering::Relaxed);
+                }
+                // A slow drive is not asked all the time.
+                looked = Instant::now() + start.elapsed() * 20;
+            }
+            if self.0.changed.swap(false, Ordering::Relaxed) {
+                self.0.reading.store(true, Ordering::Relaxed);
+                unread = self.find_files();
+                early.clear();
+                let _ = self.state().save();
+            }
             // Jobs first: an agent waits for them.
             if let Some((job, item)) = self.next_item() {
                 self.run_item(&job, item);
@@ -262,7 +278,8 @@ impl Broker {
                 self.read_file(&id);
                 let s = self.state();
                 if s.files.values().any(|f| f.lends) {
-                    unread.extend(early.drain(..).filter(|i| !s.files[i].lends && *i != id));
+                    let poor = |i: &Id| s.files.get(i).is_some_and(|f| !f.lends);
+                    unread.extend(early.drain(..).filter(|i| poor(i) && *i != id));
                 } else {
                     early.push(id);
                 }
@@ -281,11 +298,54 @@ impl Broker {
         }
     }
 
+    /// Looks into the folders and returns the files that must be read.
+    fn find_files(&self) -> Vec<Id> {
+        let mut s = self.state();
+        let before: Vec<Id> = s.files.keys().cloned().collect();
+        s.walk();
+        for id in before.iter().filter(|i| !s.files.contains_key(i)) {
+            self.0.links.remove_healthy(id);
+        }
+        let mut unread = Vec::new();
+        for (id, f) in &s.files {
+            if f.facts.is_none() {
+                unread.push(id.clone());
+            } else if f.lends {
+                self.0.links.add_healthy(id, &s.path_of(f));
+            }
+        }
+        unread
+    }
+
+    /// Whether every file is still the one that was found.
+    fn all_the_same(&self) -> bool {
+        let known: Vec<(PathBuf, Stamp)> = {
+            let s = self.state();
+            s.files.values().map(|f| (s.path_of(f), f.stamp)).collect()
+        };
+        known.iter().all(|(p, was)| Stamp::of(p) == Some(*was))
+    }
+
+    /// Whether the file `id` is still the one that was found. When it is not, the worker looks
+    /// into the folders again. Call it without the session's lock.
+    pub(crate) fn still(&self, id: &Id) -> bool {
+        let known = {
+            let s = self.state();
+            s.files.get(id).map(|f| (s.path_of(f), f.stamp))
+        };
+        let same = known.is_some_and(|(p, was)| Stamp::of(&p) == Some(was));
+        if !same {
+            self.0.changed.store(true, Ordering::Relaxed);
+            self.0.moved.notify_all();
+        }
+        same
+    }
+
     fn read_file(&self, id: &Id) {
         let (real, size, level) = {
             let s = self.state();
             let Some(f) = s.files.get(id) else { return };
-            (s.path_of(f), f.size, s.level)
+            (s.path_of(f), f.stamp.size, s.level)
         };
         let path = self.0.links.input(id, &real).ok();
         let healthy = self.settings_folder();
@@ -301,11 +361,16 @@ impl Broker {
         // A healthy file that FootageFix made is not a camera original.
         let lends = d.as_ref().is_some_and(facts::can_lend_settings)
             && !settings::is_footagefix_output(&real);
+        let print = fingerprint(&real).ok();
+        // The facts must be of this file, not of one that took its place in the meantime.
+        if !self.still(id) {
+            return;
+        }
         let mut s = self.state();
         let checked = schema::FACTS.seal(val, level, &*s).ok();
         let group = d.as_ref().and_then(facts::group_key).map(|k| s.group_id(k));
         if let Some(f) = s.files.get_mut(id) {
-            (f.facts, f.group, f.lends) = (checked, group, lends);
+            (f.facts, f.group, f.lends, f.print) = (checked, group, lends, print);
         }
         drop(s);
         if lends {
@@ -368,7 +433,13 @@ impl Broker {
         let (attempt, state) = match done {
             Some(Some((id, mut a))) => {
                 let file = a.file.clone();
-                a.number = s.attempts.values().map(|a| a.number).max().unwrap_or(0) + 1;
+                a.number = s
+                    .attempts
+                    .values()
+                    .map(|a| a.number)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
                 s.attempts.insert(id.clone(), a);
                 prune(&mut s, &file, KEEP);
                 (Some(id), ItemState::Done)
@@ -395,6 +466,19 @@ impl Broker {
     ) -> Option<Option<(Id, Attempt)>> {
         let skip = Some(None);
         let id = Id::random(IdKind::Attempt);
+        let of = {
+            let s = self.state();
+            s.jobs
+                .get(job)
+                .map(|j| (j.items[n].file.clone(), j.request.clip.clone()))
+        };
+        let same = || {
+            of.as_ref()
+                .is_some_and(|(f, c)| self.still(f) && c.as_ref().is_none_or(|c| self.still(c)))
+        };
+        if !same() {
+            return skip;
+        }
         let (file, request, real, out, level, clip) = {
             let mut s = self.state();
             let Some(j) = s.jobs.get(job) else {
@@ -450,6 +534,11 @@ impl Broker {
         });
         // A cancelled attempt still counts: its progress was shown.
         let done = done?;
+        // Another file took the place of this one while it was repaired.
+        if !same() {
+            let _ = std::fs::remove_file(&out);
+            return skip;
+        }
         let s = self.state();
         let blocked = || schema::RESULT.seal(attempt::failed("other").result, level, &*s);
         let result = schema::RESULT
@@ -470,8 +559,21 @@ impl Broker {
 
     // ---- What the tools do ------------------------------------------------------------------
 
+    /// An id that the session gave out, but whose file is another one now, is refused.
+    fn must_be_same(&self, id: &Id) -> Result<(), Refusal> {
+        if !self.state().files.contains_key(id) {
+            return Err(Refusal::UnknownId);
+        }
+        if self.still(id) {
+            Ok(())
+        } else {
+            Err(Refusal::FileChanged)
+        }
+    }
+
     /// The structure map, made at the first request.
     pub(crate) fn map(&self, id: &Id) -> Result<Checked, Refusal> {
+        self.must_be_same(id)?;
         let (path, level) = {
             let s = self.state();
             let f = s.files.get(id).ok_or(Refusal::UnknownId)?;
@@ -493,6 +595,7 @@ impl Broker {
         }))
         .unwrap_or(None)
         .ok_or(Refusal::CannotRead)?;
+        self.must_be_same(id)?;
         let mut s = self.state();
         let m = schema::MAP
             .seal(val, level, &*s)
@@ -505,6 +608,7 @@ impl Broker {
 
     /// Tests healthy files' settings on a file, once.
     pub(crate) fn clips(&self, id: &Id) -> Result<Checked, Refusal> {
+        self.must_be_same(id)?;
         let (path, level, tests) = {
             let s = self.state();
             let f = s.files.get(id).ok_or(Refusal::UnknownId)?;
@@ -555,6 +659,7 @@ impl Broker {
             f.done()
         });
         let val = Val::Obj(vec![("clips", Val::List(list.collect()))]);
+        self.must_be_same(id)?;
         let mut s = self.state();
         let c = schema::CLIPS
             .seal(val, level, &*s)
@@ -568,7 +673,13 @@ impl Broker {
     pub(crate) fn add_job(&self, files: Vec<Id>, request: Request) -> Result<Id, Refusal> {
         let mut s = self.state();
         let id = Id::random(IdKind::Job);
-        let number = s.jobs.values().map(|j| j.number).max().unwrap_or(0) + 1;
+        let number = s
+            .jobs
+            .values()
+            .map(|j| j.number)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
         let items = files
             .into_iter()
             .map(|file| Item {
@@ -643,6 +754,8 @@ impl Broker {
 
     /// Moves the attempt's video to the output folder under the real name.
     pub(crate) fn accept(&self, attempt: &Id) -> Result<Id, Refusal> {
+        let file = self.state().attempts.get(attempt).map(|a| a.file.clone());
+        self.must_be_same(&file.ok_or(Refusal::UnknownId)?)?;
         let mut s = self.state();
         let a = s.attempts.get(attempt).ok_or(Refusal::UnknownId)?;
         let file = a.file.clone();
@@ -720,8 +833,7 @@ fn give(s: &Session, f: &File, attempt: &Id) -> std::io::Result<(PathBuf, (u64, 
         let to = s.out().join(&rel);
         let dir = to.parent().unwrap_or(s.out());
         // A link in the output folder could lead into the originals.
-        let real = dir.ancestors().find_map(|a| a.canonicalize().ok());
-        if !real.is_some_and(|r| r.starts_with(s.out())) {
+        if !in_output(s, dir) || !is_own_video(&s.attempt_path(attempt)) {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         std::fs::create_dir_all(dir)?;
@@ -742,6 +854,24 @@ fn give(s: &Session, f: &File, attempt: &Id) -> std::io::Result<(PathBuf, (u64, 
     }
 }
 
+/// Whether the part of `dir` that exists is really in the output folder.
+fn in_output(s: &Session, dir: &Path) -> bool {
+    let real = dir.ancestors().find_map(|a| a.canonicalize().ok());
+    real.is_some_and(|r| r.starts_with(s.out()))
+}
+
+/// A file of its own, not another name for an original.
+fn is_own_video(p: &Path) -> bool {
+    let Ok(m) = p.symlink_metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    let one = std::os::unix::fs::MetadataExt::nlink(&m) <= 1;
+    #[cfg(not(unix))]
+    let one = true;
+    m.is_file() && one
+}
+
 /// Moves an accepted result back into the session folder.
 fn take_back(s: &mut Session, file: &Id) -> Result<(), Refusal> {
     let Some(f) = s.files.get(file) else {
@@ -757,9 +887,11 @@ fn take_back(s: &mut Session, file: &Id) -> Result<(), Refusal> {
     };
     let from = s.out().join(output.path());
     // The person may have moved it already, or put another file there: then it is theirs.
-    let kept = from
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && Some(stamp(&m)) == ours);
+    let kept = in_output(s, from.parent().unwrap_or(s.out()))
+        && is_own_video(&from)
+        && from
+            .symlink_metadata()
+            .is_ok_and(|m| Some(stamp(&m)) == ours);
     if kept {
         std::fs::rename(from, s.attempt_path(&attempt)).map_err(|_| Refusal::SaveFailed)?;
     }
@@ -808,7 +940,7 @@ pub(crate) fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
     o.create(true).write(true).truncate(false);
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 0);
-    let f = match o.open(p) {
+    let f = match crate::session::own_file(p, &mut o) {
         Ok(f) => f,
         Err(_) if cfg!(windows) && p.exists() => return Err(OpenError::InUse),
         Err(e) => return Err(OpenError::Io("cannot open the session folder", e)),

@@ -19,6 +19,7 @@ pub enum Refusal {
     UnknownTool,
     BadArgument,
     UnknownId,
+    FileChanged,
     NotReadYet,
     CannotRead,
     NoAttemptsLeft,
@@ -46,6 +47,10 @@ impl Refusal {
             Refusal::UnknownId => (
                 "unknown_id",
                 "Use an id from list_files, compare_attempts or session_info.",
+            ),
+            Refusal::FileChanged => (
+                "file_changed",
+                "Another file is at this place now. Use list_files again.",
             ),
             Refusal::NotReadYet => (
                 "not_read_yet",
@@ -228,7 +233,7 @@ const COUNT: Kind = Kind::Num(Grid::Exact(MAX_EXACT));
 const FILE_STATES: &[&str] = &["open", "accepted", "rejected", "clip_only"];
 const JOB_STATES: &[&str] = &["waiting", "running", "finished", "stopped"];
 const ITEM_STATES: &[&str] = &["waiting", "running", "done", "skipped"];
-const REASONS: &[&str] = &[
+pub(crate) const REASONS: &[&str] = &[
     "not_repairable",
     "no_healthy_clip",
     "result_too_damaged",
