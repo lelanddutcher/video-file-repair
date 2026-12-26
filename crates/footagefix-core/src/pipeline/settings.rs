@@ -426,8 +426,8 @@ fn with_right_tones(
     let found = picture::search(&pictures, frames, &ctx.cancel);
     let (best, unsure) = match found.filter(|f| !f.resized && f.from == 0) {
         Some(f) => {
-            let (k, unsure) = right_tones(src, start, &cands, &f.rivals, scanner, ctx);
-            (f.rivals[k].0, unsure)
+            let t = right_tones(src, start, &cands, &f.rivals, scanner, ctx);
+            (f.rivals[t.first].0, t.unsure)
         }
         None => (0, false),
     };
@@ -661,10 +661,21 @@ fn fit_picture(
         return Ok(None);
     };
     let mut unsure = false;
+    // The candidate that gives the sound, the layout and the timing.
+    let mut base = found.from;
     if !found.rivals.is_empty() {
-        let best;
-        (best, unsure) = right_tones(src, start, cands, &found.rivals, scanner, ctx);
-        (found.from, found.picture) = found.rivals.swap_remove(best);
+        let t = right_tones(src, start, cands, &found.rivals, scanner, ctx);
+        unsure = t.unsure;
+        // The tones say little about the frame rate and the sound: those stay with the likeliest
+        // candidate, unless the camera is known or a clip is the only one that fits.
+        let first = found.rivals[0].0;
+        (found.from, found.picture) = found.rivals.swap_remove(t.best);
+        let clip = cands[found.from].settings.source.kind != SettingsKind::BuiltinProfile;
+        base = if t.of_camera || (clip && !unsure) {
+            found.from
+        } else {
+            first
+        };
     }
     if ctx.cancelled() {
         return Err(Error::Cancelled);
@@ -675,15 +686,19 @@ fn fit_picture(
             && (c.covered + less) as f64 >= cands[0].covered as f64 * 0.99
             && c.sound_bytes as f64 >= cands[0].sound_bytes as f64 * 0.95
     };
-    if !found.resized && as_good(&cands[found.from]) {
-        let mut c = cands.swap_remove(found.from);
+    let whole = !found.resized && as_good(&cands[base]);
+    if whole && pictures[base].same_settings(&found.picture) {
+        let mut c = cands.swap_remove(base);
         c.settings.tones = if unsure { Tones::Guess } else { Tones::Sure };
         return Ok(Some(c));
     }
-    // The first candidate keeps its sound, its layout and its timing.
+    if !whole {
+        // The first candidate keeps its sound, its layout and its timing.
+        base = 0;
+    }
     let donor = cands[found.from].settings.source.clone();
     let (w, h) = found.picture.size();
-    let mut c = cands.swap_remove(0);
+    let mut c = cands.swap_remove(base);
     let Some(reference) = c
         .settings
         .reference
@@ -701,19 +716,33 @@ fn fit_picture(
         format!("{sound} for the sound, and {picture} for the picture")
     };
     s.detail = format!("{} + picture of {} ({w}x{h})", s.detail, donor.detail);
-    c.settings.notes.push(
-        "No known camera mode fits this recording as a whole. Its picture settings were put \
-         together from known ones and checked by decoding its first frames. A decoder cannot \
-         notice slightly wrong colours: compare them with another clip of this camera."
-            .into(),
-    );
+    if !whole {
+        c.settings.notes.push(
+            "No known camera mode fits this recording as a whole. Its picture settings were put \
+             together from known ones and checked by decoding its first frames. A decoder cannot \
+             notice slightly wrong colours: compare them with another clip of this camera."
+                .into(),
+        );
+    }
     let end = start.saturating_add(c.probed).min(src.size());
     c.probe(src, start..end, scanner, ctx);
     Ok(Some(c))
 }
 
+/// What [`right_tones`] finds.
+struct RightTones {
+    /// The candidate, by its place among the rivals.
+    best: usize,
+    /// The first candidate that gives the same pictures.
+    first: usize,
+    /// It stays a guess.
+    unsure: bool,
+    /// The settings are the recording's own, or of the camera that it names.
+    of_camera: bool,
+}
+
 /// Of candidates whose picture settings all decode the first frames, the one that most likely gives the
-/// right tones (its place in `rivals`), and whether that stays a guess. A decoder does not notice a wrong table for the picture
+/// right tones. A decoder does not notice a wrong table for the picture
 /// detail; cameras of one maker have different ones.
 ///
 /// 1. Settings from the stream itself are the recording's own.
@@ -722,8 +751,8 @@ fn fit_picture(
 /// 3. Else the camera that the recording names, when a profile is of that model.
 /// 4. Else it is a guess: a healthy clip nearby, then the settings that most profiles share.
 ///
-/// Settings that give the same pictures can say to show them differently ([`crate::ffmpeg::Shown`]): 3 and 4
-/// decide there too.
+/// Settings that give the same pictures can say to show them differently ([`crate::ffmpeg::Shown`]). There the
+/// camera's name decides, then a clip; else it is a guess, and the likeliest candidate stays.
 fn right_tones(
     src: &FileSource,
     start: u64,
@@ -731,16 +760,22 @@ fn right_tones(
     rivals: &[(usize, Picture)],
     scanner: &Arc<dyn UnindexedScanner>,
     ctx: &Context,
-) -> (usize, bool) {
+) -> RightTones {
+    let certain = |best, of_camera| RightTones {
+        best,
+        first: best,
+        unsure: false,
+        of_camera,
+    };
     // From here on a candidate is its place in `rivals`.
     let same = |a: usize, b: usize| rivals[a].1.same_settings(&rivals[b].1);
     let cand = |k: usize| &cands[rivals[k].0];
     if (1..rivals.len()).all(|k| same(k, 0)) {
-        return (0, false);
+        return certain(0, false);
     }
     let kind = |k: usize| cand(k).settings.source.kind;
     if let Some(own) = (0..rivals.len()).find(|&k| kind(k) == SettingsKind::InBand) {
-        return (own, false);
+        return certain(own, true);
     }
     let compared: Vec<&Picture> = rivals.iter().map(|r| &r.1).collect();
     let verdict = cand(0)
@@ -767,9 +802,9 @@ fn right_tones(
     }
     let model = |i: usize| cand(i).model.as_deref();
     let named = models_named(src, start);
-    let of_camera = |g: &Vec<usize>| {
-        !named.is_empty() && (g.iter()).any(|&i| cand(i).models().iter().any(|m| named.contains(m)))
-    };
+    let is_named =
+        |i: usize| !named.is_empty() && cand(i).models().iter().any(|m| named.contains(m));
+    let of_camera = |g: &Vec<usize>| g.iter().any(|&i| is_named(i));
     let clip = |g: &Vec<usize>| g.iter().any(|&i| kind(i) != SettingsKind::BuiltinProfile);
     let models = |g: &Vec<usize>| {
         let m: std::collections::HashSet<_> = g.iter().map(|&i| model(i)).collect();
@@ -795,10 +830,13 @@ fn right_tones(
         } else if ways.iter().any(clip) {
             ways.retain(clip);
         }
+        // The first way is that of the likeliest candidate.
         unsure |= ways.len() > 1;
-        group = likeliest(&ways);
+        group = ways.swap_remove(0);
     }
-    let best = group.first().copied().unwrap_or(0);
+    let own = group.iter().copied().find(|&i| is_named(i));
+    let first = group.first().copied().unwrap_or(0);
+    let best = own.unwrap_or(first);
     if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
         eprintln!(
             "settings: {} of {} candidates fit, {} kind(s) of tones left; taken: {}",
@@ -808,7 +846,12 @@ fn right_tones(
             cand(best).settings.source.detail
         );
     }
-    (best, unsure)
+    RightTones {
+        best,
+        first,
+        unsure,
+        of_camera: own.is_some(),
+    }
 }
 
 /// Splits candidates into groups of equal ones; both keep their order.
