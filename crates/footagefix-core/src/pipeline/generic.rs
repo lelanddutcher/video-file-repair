@@ -1053,8 +1053,15 @@ impl GenericScan {
                 .iter()
                 .map(|b| format!("{b} was not rebuilt")),
         );
-        if let Some(m) = settings.tones.sentence() {
-            losses.push(Loss::new(None, m).kind(LossKind::Tones));
+        if settings.tones_unsure {
+            losses.push(
+                Loss::new(
+                    None,
+                    "The settings of several cameras fit this recording, and each gives slightly \
+                     different tones. Compare the picture with another clip from this camera.",
+                )
+                .kind(LossKind::Tones),
+            );
         }
         // Say so when the picture may play at the wrong speed or drift from the sound. A rate the
         // person chose settles the speed, not the unevenness.
