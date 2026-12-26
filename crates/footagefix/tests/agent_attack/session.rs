@@ -445,6 +445,54 @@ fn the_contents_tell_two_files_apart() {
     assert_ne!(s.one_id(), first, "another file");
 }
 
+/// Two cards of cameras that were started together: the same name, size, time and number on the
+/// drive, but other contents.
+#[test]
+fn a_twin_on_another_card_is_a_new_file() {
+    let Some(s) = small() else { return };
+    let card = s.input.join("SECRET_Wedding.MP4");
+    let mut c = Client::new(s.start());
+    let (first, clip) = c.pair();
+    let a = c.repair(json!({ "file": first, "clip": clip }));
+    c.ok("accept", json!({ "attempt": a }));
+    c.end();
+    let mut b = fs::read(&card).unwrap();
+    let middle = b.len() / 2;
+    b[middle..].reverse();
+    fs::write(&card, b).unwrap();
+    // No file system here gives two files the same number, so the session gets the new one's.
+    let p = s.session().join("session.json");
+    let mut v: Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+    v["files"][first.as_str().unwrap()]["stamp"] = stamp(&card);
+    fs::write(&p, v.to_string()).unwrap();
+    let mut c = Client::new(s.start());
+    c.wait_until_read();
+    let info = c.ok("session_info", json!({}));
+    assert_eq!((&info["files"], &info["accepted"]), (&json!(2), &json!(0)));
+    assert!(c.files(json!({})).iter().all(|f| f["file"] != first));
+    c.end();
+    assert!(s.out.join("SECRET_Wedding_repaired.MP4").is_file());
+}
+
+/// How a session stores what the system says about a file.
+fn stamp(p: &Path) -> Value {
+    let m = fs::metadata(p).unwrap();
+    let since = |t: std::time::SystemTime| {
+        let d = t.duration_since(std::time::UNIX_EPOCH).unwrap();
+        d.as_nanos() as u64
+    };
+    let modified = since(m.modified().unwrap());
+    #[cfg(unix)]
+    let (place, changed) = {
+        use std::os::unix::fs::MetadataExt;
+        let changed = m.ctime() * 1_000_000_000 + m.ctime_nsec();
+        ((m.dev(), m.ino()), changed as u64)
+    };
+    #[cfg(not(unix))]
+    let (place, changed) = ((0, 0), since(m.created().unwrap()));
+    json!({ "size": m.len(), "modified": modified, "place": place, "changed": changed })
+}
+
 #[test]
 fn a_file_that_is_gone_is_not_listed() {
     let s = saved();

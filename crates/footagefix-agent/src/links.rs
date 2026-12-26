@@ -147,6 +147,13 @@ impl Links {
         // have it open.
         Links::left_by(s.folder(), &s.link_name, s.private_dir.as_ref()).close();
         let temp = std::env::temp_dir();
+        // The tests of this crate run in one process, without the program that sets the folder.
+        #[cfg(test)]
+        let temp = {
+            let t = temp.join(format!("footagefix-test-{}", std::process::id()));
+            crate::session::private_dir(&t)?;
+            t
+        };
         let m = std::fs::metadata(&temp)?;
         // SAFETY: no arguments, cannot fail.
         if m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {

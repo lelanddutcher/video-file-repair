@@ -276,15 +276,15 @@ full disk cut is marked there, and the next one starts on a new line.
 - Links are not followed in the output folder, and the session folder may not be a link. So no
   result can land among the originals.
 - The output folder may not be inside the input folder, nor the other way round.
-- **A changed file is a new file.** A file keeps its id, its facts and its results only while its size, its
-  times and its number on the drive stay the same, or, when only the number or the time of its record is another one (a drive
-  that was connected again), while parts of its contents are the same. Otherwise it gets a new id, and starts without
+- **A changed file is a new file.** A file keeps its id, its facts and its results only while its size and its time
+  stay the same, and samples of its contents too. The number of the file on the drive does not decide: a drive can get another one
+  when it is connected again, and two cards can have the same one. Otherwise it gets a new id, and starts without
   attempts and without a decision. Two camera cards often have the same folder and the same names: a result of the
   first card never counts for the second one.
 - A file that is gone is in no list, no count and no answer. `names` shows it to the person apart from the others. Its
   result stays in the output folder. When the same file comes back, it has its id and its result again.
-- The broker looks every few seconds whether the files are still the same. It also looks before and after each attempt, and
-  before a result is accepted.
+- The broker compares the samples at each start, before and after each attempt, and before a result is accepted. Every few
+  seconds it compares only what the system says about each file (size, times, number).
 - **A saved session is not trusted.** The output folder can come from another computer. A session is refused
   unless each name, key, path, id, word and number in it has the form that this program writes. Paths in it may only lead down
   from the folder they belong to. Facts that do not match the schema are read again. A session of another

@@ -716,86 +716,67 @@ impl Session {
         self.folder.join("attempts").join(format!("{a}.mp4"))
     }
 
-    /// Finds the files again. A file keeps its id, its facts and its results only while it is the
-    /// same file. Another file at the same path is a new one, and the earlier one is gone.
-    pub fn walk(&mut self) {
-        self.put_away();
-        let mut known: BTreeMap<PathBuf, Vec<Id>> = BTreeMap::new();
-        for (id, g) in &self.gone {
-            let path = g.path.path().to_path_buf();
-            known.entry(path).or_default().push(id.clone());
-        }
-        self.unreadable_folders = 0;
-        let mut seen = BTreeSet::new();
-        for (n, root) in self.roots.clone().iter().enumerate() {
-            let root = root.path();
-            let (found, failed) = videos_under(root);
-            self.unreadable_folders += failed;
-            for p in found {
-                let Some(now) = Stamp::of(&p) else {
-                    continue;
-                };
-                if !seen.insert(p.clone()) {
-                    continue;
-                }
-                let rel = PathText::new(p.strip_prefix(root).unwrap_or(Path::new("")));
-                let same = known
-                    .get(&p)
-                    .and_then(|v| self.same_file(v, &p, now))
-                    .and_then(|id| self.gone.remove_entry(&id));
-                let (id, f) = match same {
-                    Some((id, Gone { file: mut f, .. })) => {
-                        // A file that could not be read is tried again.
-                        let unread = |c: &Checked| c.word("verdict") == Some("unreadable");
-                        if f.facts.as_ref().is_some_and(unread) {
-                            (f.facts, f.map, f.clips) = (None, None, None);
-                        }
-                        (f.root, f.rel, f.stamp) = (n, rel, now);
-                        (id, f)
-                    }
-                    None => (
-                        Id::random(IdKind::File),
-                        File {
-                            root: n,
-                            rel,
-                            stamp: now,
-                            print: None,
-                            facts: None,
-                            map: None,
-                            clips: None,
-                            group: None,
-                            lends: false,
-                            decision: Decision::Open,
-                            used: 0,
-                        },
-                    ),
-                };
-                self.files.insert(id, f);
+    /// What [`look`] needs to find the files again.
+    pub(crate) fn known(&self) -> (Vec<Root>, Known) {
+        let mut known = Known::new();
+        let mut add = |path: PathBuf, id: &Id, f: &File| {
+            // Without samples a decision could be of another file.
+            if f.print.is_none() && f.decision != Decision::Open {
+                return;
             }
+            let was = Was {
+                id: id.clone(),
+                stamp: f.stamp,
+                print: f.print,
+            };
+            known.entry(path).or_default().push(was);
+        };
+        for (id, f) in &self.files {
+            add(self.path_of(f), id, f);
         }
+        for (id, g) in &self.gone {
+            add(g.path.path().into(), id, &g.file);
+        }
+        (self.roots.clone(), known)
     }
 
-    /// Which of the earlier files `ids` is the one at `p` now.
-    fn same_file(&self, ids: &[Id], p: &Path, now: Stamp) -> Option<Id> {
-        let at = |id: &&Id| self.gone.get(id).map(|g| &g.file);
-        // Windows does not tell which file it is, so there the contents decide.
-        if cfg!(unix)
-            && let Some(id) = ids.iter().find(|i| at(i).is_some_and(|f| f.stamp == now))
-        {
-            return Some(id.clone());
+    /// Takes over what [`look`] found. A file keeps its id, its facts and its results only while it
+    /// is the same file. Another file at the same path is a new one, and the earlier one is gone.
+    pub(crate) fn take(&mut self, seen: Seen) {
+        self.put_away();
+        self.unreadable_folders = seen.failed;
+        for x in seen.files {
+            let rel = PathText::new(&x.rel);
+            let same = x.same.and_then(|id| self.gone.remove_entry(&id));
+            let (id, f) = match same {
+                Some((id, Gone { file: mut f, .. })) => {
+                    // A file that could not be read is tried again.
+                    let unread = |c: &Checked| c.word("verdict") == Some("unreadable");
+                    if f.facts.as_ref().is_some_and(unread) {
+                        (f.facts, f.map, f.clips) = (None, None, None);
+                    }
+                    (f.root, f.rel, f.stamp) = (x.root, rel, x.stamp);
+                    (id, f)
+                }
+                None => (
+                    Id::random(IdKind::File),
+                    File {
+                        root: x.root,
+                        rel,
+                        stamp: x.stamp,
+                        print: None,
+                        facts: None,
+                        map: None,
+                        clips: None,
+                        group: None,
+                        lends: false,
+                        decision: Decision::Open,
+                        used: 0,
+                    },
+                ),
+            };
+            self.files.insert(id, f);
         }
-        // The same size and time, but another number: a drive that was connected again, or
-        // another card. The contents tell.
-        let like = |f: &File| (f.stamp.size, f.stamp.modified) == (now.size, now.modified);
-        let maybe: Vec<&Id> = ids.iter().filter(|i| at(i).is_some_and(like)).collect();
-        if maybe.is_empty() {
-            return None;
-        }
-        let print = fingerprint(p).ok()?;
-        let found = maybe
-            .into_iter()
-            .find(|i| at(i).is_some_and(|f| f.print == Some(print)));
-        found.cloned()
     }
 
     pub fn group_id(&mut self, key: String) -> Id {
@@ -826,6 +807,79 @@ impl Session {
         }
         rel
     }
+}
+
+/// A file that was at a path before.
+pub(crate) struct Was {
+    id: Id,
+    stamp: Stamp,
+    print: Option<u64>,
+}
+
+pub(crate) type Known = BTreeMap<PathBuf, Vec<Was>>;
+
+/// What is in the folders now.
+pub(crate) struct Seen {
+    files: Vec<SeenFile>,
+    /// Folders that could not be read.
+    failed: usize,
+}
+
+struct SeenFile {
+    root: usize,
+    rel: PathBuf,
+    stamp: Stamp,
+    /// The earlier file that this one is.
+    same: Option<Id>,
+}
+
+/// Looks into the folders. It reads samples of the files that were read before, which can take
+/// long on a slow drive: call it without the session's lock.
+pub(crate) fn look(roots: &[Root], known: &Known) -> Seen {
+    let mut seen = Seen {
+        files: Vec::new(),
+        failed: 0,
+    };
+    let mut paths = BTreeSet::new();
+    for (root, r) in roots.iter().enumerate() {
+        let (found, failed) = videos_under(r.path());
+        seen.failed += failed;
+        for p in found {
+            let Some(stamp) = Stamp::of(&p) else {
+                continue;
+            };
+            if !paths.insert(p.clone()) {
+                continue;
+            }
+            let was = known.get(&p).map_or(&[][..], |v| v);
+            seen.files.push(SeenFile {
+                root,
+                rel: p.strip_prefix(r.path()).unwrap_or(Path::new("")).into(),
+                stamp,
+                same: same_file(was, stamp, || fingerprint(&p).ok()),
+            });
+        }
+    }
+    seen
+}
+
+/// Which of the earlier files at a path is there now. `print` reads samples of its contents.
+///
+/// The stamp alone does not tell: two cameras that were started together give their first files
+/// the same name, size, time and place on the card, and the system can give the second card the
+/// first one's number. A file that was read is the same one only with the same samples. The number
+/// may differ, because a drive can get another one when it is connected again.
+fn same_file(was: &[Was], now: Stamp, print: impl FnOnce() -> Option<u64>) -> Option<Id> {
+    let like = |w: &&Was| (w.stamp.size, w.stamp.modified) == (now.size, now.modified);
+    if was.iter().filter(like).any(|w| w.print.is_some())
+        && let Some(print) = print()
+        && let Some(w) = was.iter().filter(like).find(|w| w.print == Some(print))
+    {
+        return Some(w.id.clone());
+    }
+    // One that could not be read has no results and no decision that could be mixed up.
+    let unread = was.iter().find(|w| w.print.is_none() && w.stamp == now);
+    unread.map(|w| w.id.clone())
 }
 
 impl KnownIds for Session {
@@ -928,4 +982,68 @@ fn videos_under(root: &Path) -> (Vec<PathBuf>, usize) {
         }
     }
     (out, failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn was(stamp: Stamp, print: Option<u64>) -> Was {
+        Was {
+            id: Id::random(IdKind::File),
+            stamp,
+            print,
+        }
+    }
+
+    #[test]
+    fn the_same_stamp_is_not_enough() {
+        let stamp = Stamp {
+            size: 4_000_000_000,
+            modified: 7,
+            place: (1, 2),
+            changed: 7,
+        };
+        let old = [was(stamp, Some(11))];
+        let id = Some(old[0].id.clone());
+        assert_eq!(same_file(&old, stamp, || Some(11)), id);
+        assert_eq!(same_file(&old, stamp, || Some(12)), None, "another card");
+        assert_eq!(same_file(&old, stamp, || None), None, "it cannot be read");
+        // The drive has another number now.
+        let again = Stamp {
+            place: (9, 9),
+            ..stamp
+        };
+        assert_eq!(same_file(&old, again, || Some(11)), id);
+        let longer = Stamp { size: 1, ..stamp };
+        assert_eq!(same_file(&old, longer, || Some(11)), None);
+        // Two cards were here before.
+        let two = [was(stamp, Some(11)), was(stamp, Some(12))];
+        let second = Some(two[1].id.clone());
+        assert_eq!(same_file(&two, stamp, || Some(12)), second);
+        let new = [was(stamp, None)];
+        let id = Some(new[0].id.clone());
+        assert_eq!(same_file(&new, stamp, || unreachable!()), id);
+        assert_eq!(same_file(&new, again, || unreachable!()), None);
+    }
+
+    #[test]
+    fn samples_see_the_start_the_middle_and_the_end() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a");
+        for size in [0usize, 100, 200_000, 1_000_003] {
+            let b = vec![7u8; size];
+            std::fs::write(&p, &b).unwrap();
+            let first = fingerprint(&p).unwrap();
+            for at in [0, size.saturating_sub(1)]
+                .into_iter()
+                .filter(|a| *a < size)
+            {
+                let mut c = b.clone();
+                c[at] = 8;
+                std::fs::write(&p, c).unwrap();
+                assert_ne!(fingerprint(&p).unwrap(), first, "{at} of {size}");
+            }
+        }
+    }
 }

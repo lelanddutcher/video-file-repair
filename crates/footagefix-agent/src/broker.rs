@@ -22,7 +22,7 @@ use crate::protect;
 use crate::schema;
 use crate::session::{
     Attempt, Decision, File, Item, ItemState, Job, OpenError, PathText, Request, Root, Session,
-    Settings, Stamp, fingerprint, settle, stamp,
+    Settings, Stamp, fingerprint, look, settle, stamp,
 };
 use crate::tools::Refusal;
 use crate::wire::{Checked, Id, IdKind, Val};
@@ -59,6 +59,8 @@ pub(crate) struct Inner {
     percent: Mutex<Progress>,
     /// Files still to be read.
     reading: AtomicBool,
+    /// The files of this start are known.
+    found: AtomicBool,
     closing: AtomicBool,
     links: Links,
     pub(crate) audit: Audit,
@@ -179,6 +181,7 @@ impl Broker {
             cancel: Mutex::new(None),
             percent: Mutex::new(Progress::new(1000)),
             reading: AtomicBool::new(true),
+            found: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             links,
             audit,
@@ -225,6 +228,25 @@ impl Broker {
         self.0.reading.load(Ordering::Relaxed)
     }
 
+    /// Waits for the first look into the folders, for at most `most`. Before it, no file is known.
+    pub(crate) fn found_files(&self, most: Duration) -> bool {
+        let found = || self.0.found.load(Ordering::Relaxed);
+        let end = Instant::now() + most;
+        let mut s = self.state();
+        while !found() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let r = self
+                .0
+                .moved
+                .wait_timeout(s, left.min(Duration::from_millis(100)));
+            s = r.unwrap_or_else(|e| e.into_inner()).0;
+        }
+        true
+    }
+
     pub(crate) fn percent(&self) -> u32 {
         let mut p = self.progress();
         let at = p.start.elapsed();
@@ -254,6 +276,8 @@ impl Broker {
 
     fn work(&self) {
         let mut unread = self.find_files();
+        self.0.found.store(true, Ordering::Relaxed);
+        self.0.moved.notify_all();
         let mut looked = Instant::now();
         let mut since_save = 0;
         // Which methods apply depends on whether there is a healthy file. Files that were read
@@ -303,9 +327,11 @@ impl Broker {
 
     /// Looks into the folders and returns the files that must be read.
     fn find_files(&self) -> Vec<Id> {
+        let (roots, known) = self.state().known();
+        let seen = look(&roots, &known);
         let mut s = self.state();
         let before: Vec<Id> = s.files.keys().cloned().collect();
-        s.walk();
+        s.take(seen);
         for id in before.iter().filter(|i| !s.files.contains_key(i)) {
             self.0.links.remove_healthy(id);
         }
@@ -329,14 +355,17 @@ impl Broker {
         known.iter().all(|(p, was)| Stamp::of(p) == Some(*was))
     }
 
-    /// Whether the file `id` is still the one that was found. When it is not, the worker looks
-    /// into the folders again. Call it without the session's lock.
+    /// Whether the file `id` is still the one that was found, by its stamp, and by samples of its
+    /// contents when it was read. When it is not, the worker looks into the folders again. Call it
+    /// without the session's lock.
     pub(crate) fn still(&self, id: &Id) -> bool {
         let known = {
             let s = self.state();
-            s.files.get(id).map(|f| (s.path_of(f), f.stamp))
+            s.files.get(id).map(|f| (s.path_of(f), f.stamp, f.print))
         };
-        let same = known.is_some_and(|(p, was)| Stamp::of(&p) == Some(was));
+        let same = known.is_some_and(|(p, was, print)| {
+            Stamp::of(&p) == Some(was) && (print.is_none() || fingerprint(&p).ok() == print)
+        });
         if !same {
             self.0.changed.store(true, Ordering::Relaxed);
             self.0.moved.notify_all();
@@ -479,9 +508,6 @@ impl Broker {
             of.as_ref()
                 .is_some_and(|(f, c)| self.still(f) && c.as_ref().is_none_or(|c| self.still(c)))
         };
-        if !same() {
-            return skip;
-        }
         let (file, request, real, out, level, clip) = {
             let mut s = self.state();
             let Some(j) = s.jobs.get(job) else {
@@ -498,7 +524,8 @@ impl Broker {
                 .as_ref()
                 .and_then(|c| s.files.get(c).map(|f| (c.clone(), s.path_of(f))));
             let f = s.files.get_mut(&file)?;
-            if f.used >= limit || f.decision != Decision::Open {
+            // Without samples nobody could tell later whether a result is of this file.
+            if f.used >= limit || f.decision != Decision::Open || f.print.is_none() {
                 return skip;
             }
             f.used += 1;
@@ -508,6 +535,10 @@ impl Broker {
             }
             (file, request, real, s.attempt_path(&id), s.level, clip)
         };
+        // After the attempt was counted.
+        if !same() {
+            return skip;
+        }
         let Ok(input) = self.0.links.input(&file, &real) else {
             return skip;
         };
@@ -976,5 +1007,80 @@ mod tests {
         p.set(at(2100), 60);
         assert_eq!(p.shown(at(2900)), 35);
         assert_eq!(p.shown(at(9000)), 60);
+    }
+
+    /// The card was changed for one whose file has the same name, size, time and number. A result
+    /// of the first one is not given to the second one.
+    #[test]
+    fn a_result_is_not_given_to_a_file_with_the_same_stamp() {
+        let t = tempfile::tempdir().unwrap();
+        let film = t.path().join("Films/a.mp4");
+        std::fs::create_dir(t.path().join("Films")).unwrap();
+        std::fs::write(&film, b"the first card").unwrap();
+        let b = Broker::open(Config {
+            inputs: vec![t.path().join("Films")],
+            healthy: Vec::new(),
+            out: t.path().join("out"),
+            level: Level::Standard,
+            attempts: None,
+        })
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while b.reading() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (file, attempt) = (b.names()[0].id.clone(), Id::random(IdKind::Attempt));
+        let add = || {
+            let mut s = b.state();
+            std::fs::write(s.attempt_path(&attempt), b"a result").unwrap();
+            let request = Request {
+                method: None,
+                settings: Settings::Auto,
+                clip: None,
+                use_anyway: false,
+                skip_start: 0,
+                skip_end: 0,
+                try_all: false,
+                rotate: 0,
+                check: crate::session::Check::None,
+            };
+            let result = attempt::failed("other").result;
+            let a = Attempt {
+                file: file.clone(),
+                number: 1,
+                request,
+                result: schema::RESULT.seal(result, Level::Standard, &*s).unwrap(),
+                score: 1,
+                complete: false,
+                kept: true,
+            };
+            s.attempts.insert(attempt.clone(), a);
+        };
+        add();
+        assert_eq!(b.accept(&attempt), Ok(file.clone()));
+        b.decide(&file, Decision::Open).unwrap();
+        {
+            // Under the lock, so that the worker does not see the new stamp first.
+            let mut s = b.state();
+            std::fs::write(&film, b"the other card").unwrap();
+            let f = s.files.get_mut(&file).unwrap();
+            f.stamp = Stamp::of(&film).unwrap();
+        }
+        assert_eq!(b.accept(&attempt), Err(Refusal::FileChanged));
+        while b.names().iter().all(|n| !n.gone) {
+            assert!(Instant::now() < end, "the new file was not found");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let now = b.names();
+        assert!(now.len() == 2 && now[0].id != file && !now[0].gone);
+        assert_eq!(b.accept(&attempt), Err(Refusal::UnknownId));
+        b.close();
+        drop(b);
+        // The worker ends a moment later.
+        while crate::forget(&t.path().join("out")).is_err() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

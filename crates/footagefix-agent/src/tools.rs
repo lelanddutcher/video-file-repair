@@ -758,7 +758,12 @@ pub(crate) fn call(
     if !ok {
         return Err(Refusal::BadArgument);
     }
-    let val = (t.run)(b, &Args(given), protection)?;
+    let found = b.found_files(Duration::from_secs(5));
+    let val = (t.run)(b, &Args(given), protection).map_err(|r| match r {
+        // The id may be of a file that is not found yet.
+        Refusal::UnknownId if !found => Refusal::NotReadYet,
+        r => r,
+    })?;
     let s = b.state();
     t.out.seal(val, level, &*s).map_err(|_| Refusal::Blocked)
 }
