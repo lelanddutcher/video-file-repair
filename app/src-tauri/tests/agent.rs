@@ -263,7 +263,8 @@ fn two_folders_do_not_mix() {
     a.answer(true);
     let v = a.view();
     assert!(v.session);
-    assert_eq!(v.out.unwrap(), shown(&out));
+    // Windows can write the same folder in a short form (`RUNNER~1`).
+    assert_eq!(shown(Path::new(&v.out.unwrap())), shown(&out));
 
     // The server itself refuses, whatever the screen allowed.
     let choice = footagefix_agent::host::Choice {
