@@ -21,8 +21,8 @@ use crate::precision::{Grid, Level};
 use crate::protect;
 use crate::schema;
 use crate::session::{
-    Attempt, Decision, File, Item, ItemState, Job, OpenError, PathText, Request, Root, Session,
-    Settings, Stamp, fingerprint, look, settle, stamp,
+    Attempt, Decision, File, Item, ItemState, Job, Now, OpenError, PathText, Request, Root,
+    Session, Settings, Stamp, drive_of, fingerprint, look, now_at, really_under, settle, stamp,
 };
 use crate::tools::Refusal;
 use crate::wire::{Checked, Id, IdKind, Val};
@@ -110,6 +110,20 @@ impl Progress {
     }
 }
 
+/// Files that somebody still writes, for example while a card is copied: their size and time, and
+/// since when. They are read when both are the same for [`LOOK`].
+type Busy = BTreeMap<Id, (Stamp, Instant)>;
+
+/// How an item of a job ended.
+enum End {
+    Done(Id, Attempt),
+    /// The file has no attempts left, is closed, or is another one now.
+    Skipped,
+    /// The file or the healthy clip cannot be read now. The item waits until it can.
+    Away,
+    Cancelled,
+}
+
 /// A running broker. Clones share it.
 #[derive(Clone)]
 pub struct Broker(pub(crate) Arc<Inner>);
@@ -125,6 +139,10 @@ pub struct Named {
     pub clip_only: bool,
     /// The file is not there any more, or another one is at its path.
     pub gone: bool,
+    /// Nobody looked whether this file is still the same one ([`Session::look_again`]).
+    pub unchecked: bool,
+    /// The agent does not know this file yet; the id is not saved.
+    pub new: bool,
 }
 
 /// Every file with its real path, first the ones that are there. For the person, never for an
@@ -140,6 +158,8 @@ pub fn names_of(s: &Session) -> Vec<Named> {
         rejected: matches!(f.decision, Decision::Rejected { .. }),
         clip_only: !gone && s.roots[f.root].clips_only,
         gone,
+        unchecked: s.unchecked.contains(id),
+        new: s.new.contains(id),
     };
     let here = s
         .files
@@ -275,7 +295,9 @@ impl Broker {
     // ---- The worker -------------------------------------------------------------------------
 
     fn work(&self) {
-        let mut unread = self.find_files();
+        let mut busy = Busy::new();
+        let mut drives = self.drives();
+        let mut unread = self.find_files(&mut busy);
         self.0.found.store(true, Ordering::Relaxed);
         self.0.moved.notify_all();
         let mut looked = Instant::now();
@@ -286,23 +308,28 @@ impl Broker {
         while !self.0.closing.load(Ordering::Relaxed) {
             if looked.elapsed() > LOOK {
                 let start = Instant::now();
-                if !self.all_the_same() {
+                // A card that was put in later can have any files.
+                if self.drives() != drives || !self.all_the_same(&mut busy) {
                     self.0.changed.store(true, Ordering::Relaxed);
                 }
+                unread.extend(self.quiet(&mut busy));
                 // A slow drive is not asked all the time.
                 looked = Instant::now() + start.elapsed() * 20;
             }
             if self.0.changed.swap(false, Ordering::Relaxed) {
                 self.0.reading.store(true, Ordering::Relaxed);
-                unread = self.find_files();
+                drives = self.drives();
+                unread = self.find_files(&mut busy);
                 early.clear();
                 let _ = self.state().save();
             }
+            unread.retain(|i| !busy.contains_key(i));
             // Jobs first: an agent waits for them.
             if let Some((job, item)) = self.next_item() {
                 self.run_item(&job, item);
             } else if let Some(id) = unread.pop() {
-                self.read_file(&id);
+                self.0.reading.store(true, Ordering::Relaxed);
+                self.read_file(&id, &mut busy);
                 let s = self.state();
                 if s.files.values().any(|f| f.lends) {
                     let poor = |i: &Id| s.files.get(i).is_some_and(|f| !f.lends);
@@ -325,16 +352,32 @@ impl Broker {
         }
     }
 
+    /// The drive of each folder of this start, or `None` while it is not connected.
+    fn drives(&self) -> Vec<Option<u64>> {
+        let n = self.0.folders.len() - 1;
+        self.0.folders[..n].iter().map(|p| drive_of(p)).collect()
+    }
+
     /// Looks into the folders and returns the files that must be read.
-    fn find_files(&self) -> Vec<Id> {
+    fn find_files(&self, busy: &mut Busy) -> Vec<Id> {
         let (roots, known) = self.state().known();
         let seen = look(&roots, &known);
         let mut s = self.state();
-        let before: Vec<Id> = s.files.keys().cloned().collect();
+        let before: BTreeMap<Id, PathBuf> = (s.files.iter())
+            .map(|(id, f)| (id.clone(), s.path_of(f)))
+            .collect();
         s.take(seen);
-        for id in before.iter().filter(|i| !s.files.contains_key(i)) {
+        for id in before.keys().filter(|i| !s.files.contains_key(i)) {
             self.0.links.remove_healthy(id);
         }
+        // A file that was read and then written to is perhaps still being copied.
+        let paths: BTreeSet<&PathBuf> = before.values().collect();
+        for (id, f) in &s.files {
+            if !before.contains_key(id) && f.stamp.is_fresh() && paths.contains(&s.path_of(f)) {
+                busy.insert(id.clone(), (f.stamp, Instant::now()));
+            }
+        }
+        busy.retain(|id, _| s.files.contains_key(id));
         let mut unread = Vec::new();
         for (id, f) in &s.files {
             if f.facts.is_none() {
@@ -346,34 +389,93 @@ impl Broker {
         unread
     }
 
-    /// Whether every file is still the one that was found.
-    fn all_the_same(&self) -> bool {
-        let known: Vec<(PathBuf, Stamp)> = {
+    /// Whether every file is still the one that was found, and none came back.
+    fn all_the_same(&self, busy: &mut Busy) -> bool {
+        let (here, away) = {
             let s = self.state();
-            s.files.values().map(|f| (s.path_of(f), f.stamp)).collect()
+            let here: Vec<_> = (s.files.iter())
+                .filter(|(id, _)| !busy.contains_key(id))
+                .map(|(id, f)| (id.clone(), s.path_of(f), f.stamp, f.print))
+                .collect();
+            let away: Vec<_> = (s.gone.values().filter(|g| !g.replaced))
+                .map(|g| (g.path.path().to_path_buf(), g.file.stamp, g.file.print))
+                .collect();
+            (here, away)
         };
-        known.iter().all(|(p, was)| Stamp::of(p) == Some(*was))
+        for (id, p, was, print) in here {
+            let now = Stamp::of(&p);
+            if now == Some(was) {
+                continue;
+            }
+            match (now, print) {
+                (Some(now), None) => {
+                    busy.insert(id, (now, Instant::now()));
+                }
+                // Only the system's record of the file is different.
+                (Some(now), Some(_)) if now_at(&p, was, print) == Now::Same => {
+                    if let Some(f) = self.state().files.get_mut(&id) {
+                        f.stamp = now;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        // Only in the folders of this start: the session can name any path.
+        let roots = &self.0.folders[..self.0.folders.len() - 1];
+        !away.iter().any(|(p, was, print)| {
+            print.is_some()
+                && roots.iter().any(|r| really_under(p, r))
+                && now_at(p, *was, *print) == Now::Same
+        })
     }
 
-    /// Whether the file `id` is still the one that was found, by its stamp, and by samples of its
-    /// contents when it was read. When it is not, the worker looks into the folders again. Call it
-    /// without the session's lock.
-    pub(crate) fn still(&self, id: &Id) -> bool {
+    /// Takes the files that nobody writes any more out of `busy`: they can be read.
+    fn quiet(&self, busy: &mut Busy) -> Vec<Id> {
+        let mut quiet = Vec::new();
+        let ids: Vec<Id> = busy.keys().cloned().collect();
+        for id in ids {
+            let mut s = self.state();
+            let path = s.files.get(&id).map(|f| s.path_of(f));
+            let Some(now) = path.and_then(|p| Stamp::of(&p)) else {
+                busy.remove(&id);
+                self.0.changed.store(true, Ordering::Relaxed);
+                continue;
+            };
+            let (was, since) = busy[&id];
+            if now != was {
+                busy.insert(id, (now, Instant::now()));
+            } else if since.elapsed() >= LOOK {
+                busy.remove(&id);
+                if let Some(f) = s.files.get_mut(&id) {
+                    (f.stamp, f.facts) = (now, None);
+                }
+                quiet.push(id);
+            }
+        }
+        quiet
+    }
+
+    fn seen(&self, id: &Id) -> Now {
         let known = {
             let s = self.state();
             s.files.get(id).map(|f| (s.path_of(f), f.stamp, f.print))
         };
-        let same = known.is_some_and(|(p, was, print)| {
-            Stamp::of(&p) == Some(was) && (print.is_none() || fingerprint(&p).ok() == print)
-        });
-        if !same {
+        known.map_or(Now::Missing, |(p, was, print)| now_at(&p, was, print))
+    }
+
+    /// Whether the file `id` is still the one that was found, by its size, its time and samples of
+    /// its contents. When it is not, the worker looks into the folders again. Call it without the
+    /// session's lock.
+    pub(crate) fn now(&self, id: &Id) -> Now {
+        let now = self.seen(id);
+        if now != Now::Same {
             self.0.changed.store(true, Ordering::Relaxed);
             self.0.moved.notify_all();
         }
-        same
+        now
     }
 
-    fn read_file(&self, id: &Id) {
+    fn read_file(&self, id: &Id, busy: &mut Busy) {
         let (real, size, level) = {
             let s = self.state();
             let Some(f) = s.files.get(id) else { return };
@@ -395,7 +497,16 @@ impl Broker {
             && !settings::is_footagefix_output(&real);
         let print = fingerprint(&real).ok();
         // The facts must be of this file, not of one that took its place in the meantime.
-        if !self.still(id) {
+        let known = self.state().files.get(id).map(|f| f.print.is_some());
+        let now = self.seen(id);
+        if now != Now::Same {
+            // One that was not read before, and that changes, is still being copied.
+            match Stamp::of(&real).filter(|_| now == Now::Changed && known == Some(false)) {
+                Some(stamp) => {
+                    busy.insert(id.clone(), (stamp, Instant::now()));
+                }
+                None => self.0.changed.store(true, Ordering::Relaxed),
+            }
             return;
         }
         let mut s = self.state();
@@ -431,21 +542,19 @@ impl Broker {
         }
     }
 
-    /// The first waiting item of the oldest job that is not stopped; marks it running.
+    /// The first item of the oldest job that is not stopped and can go on; marks it running.
     fn next_item(&self) -> Option<(Id, usize)> {
         let mut s = self.state();
-        let (id, job) = s
-            .jobs
-            .iter_mut()
+        let ready = |j: &Job| {
+            let ready = |i: &Item| i.state == ItemState::Waiting && !is_away(&s, j, i);
+            j.items.iter().position(ready)
+        };
+        let (_, id, n) = (s.jobs.iter())
             .filter(|(_, j)| !j.stopped)
-            .filter(|(_, j)| j.items.iter().any(|i| i.state == ItemState::Waiting))
-            .min_by_key(|(_, j)| j.number)?;
-        let n = job
-            .items
-            .iter()
-            .position(|i| i.state == ItemState::Waiting)?;
-        job.items[n].state = ItemState::Running;
-        Some((id.clone(), n))
+            .filter_map(|(id, j)| Some((j.number, id.clone(), ready(j)?)))
+            .min_by_key(|(number, ..)| *number)?;
+        s.jobs.get_mut(&id)?.items[n].state = ItemState::Running;
+        Some((id, n))
     }
 
     fn run_item(&self, job: &Id, n: usize) {
@@ -457,13 +566,13 @@ impl Broker {
         let done = self.try_item(job, n, &cancel);
         // How long it took says something about the file: report only at the next full step. The
         // attempt goes into the session after that, so no other tool shows it early.
-        if matches!(done, Some(Some(_))) {
+        if matches!(done, End::Done(..)) {
             let over = started.elapsed().as_millis() as u64 % tick;
             std::thread::sleep(Duration::from_millis(tick - over));
         }
         let mut s = self.state();
         let (attempt, state) = match done {
-            Some(Some((id, mut a))) => {
+            End::Done(id, mut a) => {
                 let file = a.file.clone();
                 a.number = s
                     .attempts
@@ -476,9 +585,9 @@ impl Broker {
                 prune(&mut s, &file, KEEP);
                 (Some(id), ItemState::Done)
             }
-            Some(None) => (None, ItemState::Skipped),
-            // Cancelled: it waits until the job is resumed.
-            None => (None, ItemState::Waiting),
+            End::Skipped => (None, ItemState::Skipped),
+            // A cancelled one waits until the job is resumed.
+            End::Away | End::Cancelled => (None, ItemState::Waiting),
         };
         if let Some(item) = s.jobs.get_mut(job).and_then(|j| j.items.get_mut(n)) {
             (item.attempt, item.state) = (attempt, state);
@@ -489,65 +598,86 @@ impl Broker {
         self.0.moved.notify_all();
     }
 
-    /// Runs one attempt. `None` when it was cancelled, `Some(None)` when it was skipped.
-    fn try_item(
-        &self,
-        job: &Id,
-        n: usize,
-        cancel: &Arc<AtomicBool>,
-    ) -> Option<Option<(Id, Attempt)>> {
-        let skip = Some(None);
-        let id = Id::random(IdKind::Attempt);
-        let of = {
-            let s = self.state();
-            s.jobs
-                .get(job)
-                .map(|j| (j.items[n].file.clone(), j.request.clip.clone()))
-        };
-        let same = || {
-            of.as_ref()
-                .is_some_and(|(f, c)| self.still(f) && c.as_ref().is_none_or(|c| self.still(c)))
-        };
-        let (file, request, real, out, level, clip) = {
+    /// Counts one attempt and runs it.
+    fn try_item(&self, job: &Id, n: usize, cancel: &Arc<AtomicBool>) -> End {
+        let file = {
             let mut s = self.state();
-            let Some(j) = s.jobs.get(job) else {
-                return skip;
-            };
-            let (file, request) = (j.items[n].file.clone(), j.request.clone());
             let limit = s.limit;
-            let Some(f) = s.files.get(&file) else {
-                return skip;
+            let Some(j) = s.jobs.get(job) else {
+                return End::Skipped;
             };
-            let real = s.path_of(f);
-            let clip = request
-                .clip
-                .as_ref()
-                .and_then(|c| s.files.get(c).map(|f| (c.clone(), s.path_of(f))));
-            let f = s.files.get_mut(&file)?;
+            let file = j.items[n].file.clone();
+            let Some(f) = s.files.get_mut(&file) else {
+                return End::Skipped;
+            };
             // Without samples nobody could tell later whether a result is of this file.
             if f.used >= limit || f.decision != Decision::Open || f.print.is_none() {
-                return skip;
+                return End::Skipped;
             }
             f.used += 1;
             // Saved before the work, so a crash cannot give attempts back.
             if s.save().is_err() {
-                return skip;
+                return End::Skipped;
             }
+            file
+        };
+        let end = self.run_attempt(job, n, cancel);
+        // Without a result nothing was shown, and the agent did not cause it. A cancelled attempt
+        // counts: its progress was shown.
+        if matches!(end, End::Skipped | End::Away)
+            && let Some(f) = self.state().files.get_mut(&file)
+        {
+            f.used = f.used.saturating_sub(1);
+        }
+        end
+    }
+
+    fn run_attempt(&self, job: &Id, n: usize, cancel: &Arc<AtomicBool>) -> End {
+        let id = Id::random(IdKind::Attempt);
+        let (file, request, real, out, level, clip) = {
+            let s = self.state();
+            let Some(j) = s.jobs.get(job) else {
+                return End::Skipped;
+            };
+            let (file, request) = (j.items[n].file.clone(), j.request.clone());
+            let Some(f) = s.files.get(&file) else {
+                return End::Skipped;
+            };
+            let clip = request
+                .clip
+                .as_ref()
+                .and_then(|c| s.files.get(c).map(|f| (c.clone(), s.path_of(f))));
+            let real = s.path_of(f);
             (file, request, real, s.attempt_path(&id), s.level, clip)
         };
-        // After the attempt was counted.
-        if !same() {
-            return skip;
+        // The worst of the file and the healthy clip.
+        let now = {
+            let (b, ids) = (self.clone(), (file.clone(), request.clip.clone()));
+            move || {
+                let clip = ids.1.as_ref().map_or(Now::Same, |c| b.now(c));
+                match b.now(&ids.0) {
+                    Now::Same => clip,
+                    x => x,
+                }
+            }
+        };
+        let ended = |now| match now {
+            Now::Changed => End::Skipped,
+            _ => End::Away,
+        };
+        match now() {
+            Now::Same => {}
+            x => return ended(x),
         }
         let Ok(input) = self.0.links.input(&file, &real) else {
-            return skip;
+            return End::Skipped;
         };
         let reference = match (request.settings, clip) {
             (Settings::Clip, Some((c, p))) => match self.0.links.input(&c, &p) {
                 Ok(p) => ReferenceSource::File(p),
-                Err(_) => return skip,
+                Err(_) => return End::Skipped,
             },
-            (Settings::Clip, None) => return skip,
+            (Settings::Clip, None) => return End::Skipped,
             (Settings::BuiltIn, _) => ReferenceSource::Builtin,
             (Settings::Auto, _) => self.settings_folder(),
         };
@@ -565,13 +695,22 @@ impl Broker {
                 let at = g.start.elapsed();
                 g.set(at, p.min(99));
             },
+            still: Arc::new({
+                let now = now.clone();
+                move || now() == Now::Same
+            }),
         });
-        // A cancelled attempt still counts: its progress was shown.
-        let done = done?;
-        // Another file took the place of this one while it was repaired.
-        if !same() {
-            let _ = std::fs::remove_file(&out);
-            return skip;
+        let Some(done) = done else {
+            return End::Cancelled;
+        };
+        // A result is of this file when the file was still there after the method had read it. What
+        // happened later, while the result was tested, does not matter.
+        if !(done.written && done.whole) {
+            let now = now();
+            if done.written || now != Now::Same {
+                let _ = std::fs::remove_file(&out);
+                return ended(now);
+            }
         }
         let s = self.state();
         let blocked = || schema::RESULT.seal(attempt::failed("other").result, level, &*s);
@@ -588,7 +727,7 @@ impl Broker {
             complete: done.complete,
             kept: done.written,
         };
-        Some(Some((id, attempt)))
+        End::Done(id, attempt)
     }
 
     // ---- What the tools do ------------------------------------------------------------------
@@ -598,10 +737,10 @@ impl Broker {
         if !self.state().files.contains_key(id) {
             return Err(Refusal::UnknownId);
         }
-        if self.still(id) {
-            Ok(())
-        } else {
-            Err(Refusal::FileChanged)
+        match self.now(id) {
+            Now::Same => Ok(()),
+            Now::Changed => Err(Refusal::FileChanged),
+            Now::Missing => Err(Refusal::CannotRead),
         }
     }
 
@@ -743,7 +882,10 @@ impl Broker {
         let mut s = self.state();
         let moved = |s: &Session| {
             s.jobs.get(job).map(|j| {
-                let open = |i: &&Item| matches!(i.state, ItemState::Waiting | ItemState::Running);
+                let open = |i: &&Item| {
+                    i.state == ItemState::Running
+                        || (i.state == ItemState::Waiting && !is_away(s, j, i))
+                };
                 (j.stopped, j.items.iter().filter(open).count())
             })
         };
@@ -831,6 +973,11 @@ impl Broker {
         }
         s.save().map_err(|_| Refusal::SaveFailed)
     }
+}
+
+/// Whether an item cannot go on now, because its file or the healthy clip is not there.
+pub(crate) fn is_away(s: &Session, j: &Job, i: &Item) -> bool {
+    s.is_away(&i.file) || j.request.clip.as_ref().is_some_and(|c| s.is_away(c))
 }
 
 /// Tests each clip's settings on the start of the media data.
@@ -940,7 +1087,7 @@ fn take_back(s: &mut Session, file: &Id) -> Result<(), Refusal> {
 
 /// Deletes the videos of all but the best `keep` attempts, except the accepted one.
 fn prune(s: &mut Session, file: &Id, keep: usize) {
-    let accepted = match s.files.get(file).map(|f| &f.decision) {
+    let accepted = match s.file(file).map(|f| &f.decision) {
         Some(Decision::Accepted { attempt, .. }) => Some(attempt.clone()),
         _ => None,
     };
@@ -981,9 +1128,12 @@ pub(crate) fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
     };
     #[cfg(unix)]
     {
-        use std::os::fd::AsRawFd;
-        // SAFETY: `f` is an open file.
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        // `names` holds it for a moment, to see whether a broker runs.
+        let mut tries = (0..5).map(|n| {
+            std::thread::sleep(Duration::from_millis(20 * n.min(1)));
+            crate::session::try_lock(&f)
+        });
+        if !tries.any(|locked| locked) {
             return Err(OpenError::InUse);
         }
     }

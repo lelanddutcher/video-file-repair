@@ -280,19 +280,36 @@ full disk cut is marked there, and the next one starts on a new line.
   stay the same, and samples of its contents too. The number of the file on the drive does not decide: a drive can get another one
   when it is connected again, and two cards can have the same one. Otherwise it gets a new id, and starts without
   attempts and without a decision. Two camera cards often have the same folder and the same names: a result of the
-  first card never counts for the second one.
+  first card never counts for the second one. The samples are the whole first megabyte and 32 pieces of 4 KB from the
+  rest. Two files that have the same size, the same time and the same samples count as one.
+- **A harmless change costs nothing.** New permissions, a tag, or another number on the drive do not make a file a new one.
+- **A file that cannot be read now is away, not changed**, for example because its drive is not connected. It keeps its id. Its items in
+  a job have the state `file_missing`, no attempt is counted, and they go on by themselves when it is back. A
+  video that was finished before the drive went is kept: the broker compares the samples when the method has read the
+  original, before the result is tested.
+- **A file that is still being written** is read when its size and its time stay the same for about 5 seconds. Until then it is
+  listed without facts and does not hold up the others.
 - A file that is gone is in no list, no count and no answer. `names` looks into the folders itself, and shows it to the
   person apart from the others. Its
   result stays in the output folder. When the same file comes back, it has its id and its result again.
-- The broker compares the samples at each start, before and after each attempt, and before a result is accepted. Every few
-  seconds it compares only what the system says about each file (size, times, number).
+- The broker compares the samples at each start, before each attempt, when the original was read, and before a result is
+  accepted. Every few seconds it compares only what the system says about each file (size, times, number), and
+  looks whether a file or a drive came back.
+- **`names` opens no folder only because a saved session names it.** A folder on a server would make the system connect
+  there, and Windows can send a proof of the person's password. So `names` decides from the path and the list of
+  mounted drives, before it opens anything. It leaves out network drives (unless the output folder is on the same one),
+  device folders, the drive that the system is on as a whole, links, and a folder that holds the output folder. Files there
+  are shown as "not checked", never as repaired. A camera card that is a whole drive is looked at. While a broker runs, `names` shows
+  what that broker found.
 - **A saved session is not trusted.** The output folder can come from another computer. A session is refused
   unless each name, key, path, id, word and number in it has the form that this program writes. Paths in it may only lead down
   from the folder they belong to. Facts that do not match the schema are read again. A session of another
   version is refused. `forget` can delete it, and the results stay.
 - The program follows no link in the session folder, and unlinks what is in the way of a new file instead of
   writing to it. It deletes a folder outside the output folder only when its name has the generated form, it is a real folder
-  of this user, and only the program's own files are in it.
+  of this user, and only the program's own files are in it. It knows its private folder by a random mark that is in the folder
+  and in the session, so `forget` also works after the output folder was moved. While a broker uses that folder, nobody
+  else deletes it.
 
 ## 12. For the app
 

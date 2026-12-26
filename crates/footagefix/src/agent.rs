@@ -405,11 +405,15 @@ fn names(out: &Path) -> Result<(), String> {
             gone = true;
             let _ = writeln!(
                 o,
-                "\nNo longer in the folders of the last start: removed, changed, on another card, or the drive \
-                 is not connected"
+                "\nNo longer in the folders of the last start: removed, changed, on another card, or not \
+                 readable now (is the drive connected?)"
             );
         }
         let state = match (&n.output, n.rejected, n.clip_only) {
+            _ if n.unchecked => match &n.output {
+                Some(p) => format!("not checked; its result at the last use: {}", plain(p)),
+                None => "not checked".into(),
+            },
             (Some(p), _, _) if n.gone => format!("the earlier file was repaired: {}", plain(p)),
             (Some(p), _, _) => format!("repaired: {}", plain(p)),
             (_, true, _) => "closed without a result".into(),
@@ -417,9 +421,21 @@ fn names(out: &Path) -> Result<(), String> {
             _ if n.gone => "no result".into(),
             _ => "open".into(),
         };
-        if writeln!(o, "{}  {}\n              {state}", n.id, plain(&n.path)).is_err() {
+        let id = if n.new {
+            "new, no id yet"
+        } else {
+            n.id.as_str()
+        };
+        if writeln!(o, "{id}  {}\n              {state}", plain(&n.path)).is_err() {
             break;
         }
+    }
+    if list.iter().any(|n| n.unchecked) {
+        let _ = writeln!(
+            o,
+            "\nNot checked: this command does not open a network drive or a whole system drive that only \
+             the saved session names. `footagefix agent start` with the same folders looks at them."
+        );
     }
     if std::io::stdout().is_terminal() {
         println!("Do not paste this list to the agent.");

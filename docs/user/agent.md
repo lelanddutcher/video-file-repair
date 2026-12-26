@@ -263,6 +263,8 @@ A repaired file can hold the recording's own details, such as its date. Remember
 | `FootageFix refused the connection` | The ticket is old or from another output folder, or `--require-separate-user` is on and the agent runs as you. |
 | `agent mode already runs on this output folder` | It is open in another window. |
 | `NO BOUNDARY` although the agent runs as another user | Close the folders (step 4), move the files to the computer's own disk (step 3), or take the agent's user out of the administrators. |
+| A file is `file_missing` | It cannot be read now. Is the drive connected? The work goes on by itself when it is back. No attempt is lost. |
+| `names` says `not checked` | It does not open a network drive or a whole system drive only because the saved session names it. Start agent mode with the same folders: then FootageFix looks. |
 | Each repair is `skipped`, after days of work | The system cleaned `/tmp`. Stop FootageFix and start it again. |
 | `already has a session at the standard level` | Use another output folder, or `footagefix agent forget`. |
 | The agent says `no_attempts_left` | Start again with a higher `--attempts`. |

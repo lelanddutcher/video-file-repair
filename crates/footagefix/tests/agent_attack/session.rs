@@ -652,3 +652,270 @@ fn half_a_line_hides_nothing_in_the_log() {
     let after = shown.split_once(&mark).unwrap().1;
     assert!(after.contains("session_info"), "{after}");
 }
+
+impl Small {
+    /// More files without an index, with the same length.
+    fn add_broken(&self, name: &str) {
+        fs::copy(self.input.join("SECRET_Wedding.MP4"), self.input.join(name)).unwrap();
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.session().join("session.json")).unwrap()).unwrap()
+    }
+
+    /// The folders in the temporary folder that belong to sessions.
+    fn left(&self) -> Vec<PathBuf> {
+        ours_in(self.tmp.path())
+    }
+}
+
+fn ours_in(tmp: &Path) -> Vec<PathBuf> {
+    let list = fs::read_dir(tmp).unwrap().flatten();
+    list.filter(|e| {
+        e.file_name()
+            .to_string_lossy()
+            .starts_with("footagefix-agent-")
+    })
+    .map(|e| e.path())
+    .collect()
+}
+
+/// Asks until `good` accepts the answer.
+fn until(c: &mut Client, tool: &str, args: Value, good: impl Fn(&Value) -> bool) -> Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let v = c.ok(tool, args.clone());
+        if good(&v) {
+            return v;
+        }
+        assert!(Instant::now() < end, "{tool}: {v}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Somebody sets the permissions of the original again while it is repaired. That changes only
+/// the system's record of the file, so the result is kept.
+#[cfg(unix)]
+#[test]
+fn a_harmless_change_does_not_cost_a_result() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    let args = json!({ "file": broken, "clip": clip });
+    let job = c.ok("try_repair", args)["job"].clone();
+    until(&mut c, "job_status", json!({ "job": job }), |v| {
+        v["state"] == "running"
+    });
+    let p = s.input.join("SECRET_Wedding.MP4");
+    let before = stamp(&p);
+    fs::set_permissions(&p, fs::metadata(&p).unwrap().permissions()).unwrap();
+    assert_ne!(stamp(&p), before);
+    let done = c.wait_for_job(&job);
+    assert_eq!(done["items"][0]["state"], "done", "{done}");
+    let a = done["items"][0]["attempt"].clone();
+    c.ok("accept", json!({ "attempt": a }));
+    c.end();
+}
+
+/// The drive is pulled out while a batch runs, and put in again. No attempt is lost, and the
+/// batch goes on by itself.
+#[cfg(unix)]
+#[test]
+fn a_batch_goes_on_when_the_drive_is_back() {
+    let Some(s) = small() else { return };
+    s.add_broken("SECRET_Second.MP4");
+    let mut c = Client::new(s.start());
+    c.wait_until_read();
+    let job = c.ok("batch_repair", json!({}))["job"].clone();
+    let status = json!({ "job": job });
+    until(&mut c, "job_status", status.clone(), |v| {
+        v["state"] == "running"
+    });
+    let away = s.tmp.path().join("away");
+    fs::rename(&s.input, &away).unwrap();
+    let all = |state: &'static str| {
+        move |v: &Value| {
+            let items = v["items"].as_array().unwrap();
+            items.iter().all(|i| i["state"] == state)
+        }
+    };
+    until(&mut c, "job_status", status.clone(), all("file_missing"));
+    let start = Instant::now();
+    let args = json!({ "job": job, "wait_seconds": 20 });
+    assert_eq!(c.ok("job_status", args)["finished"], 0);
+    assert!(start.elapsed() < Duration::from_secs(10), "it waited");
+    assert_eq!(s.json()["attempts"], json!({}));
+
+    fs::rename(&away, &s.input).unwrap();
+    until(&mut c, "job_status", status, all("done"));
+    for f in c.files(json!({ "verdict": "missing_index" })) {
+        assert_eq!((&f["state"], &f["attempts"]), (&json!("open"), &json!(1)));
+    }
+    c.end();
+}
+
+/// The drive is pulled out while the finished video is tested. The original was read to the end
+/// before that, so the result is kept.
+#[cfg(unix)]
+#[test]
+fn a_finished_video_stays_when_the_drive_goes() {
+    let Some(s) = small() else { return };
+    let long = s.tmp.path().join("long.mp4");
+    assert!(make_clip(&long, "40"));
+    let b = fs::read(&long).unwrap();
+    let card = s.input.join("SECRET_Wedding.MP4");
+    fs::write(&card, &b[..find_box(&b, b"moov").0]).unwrap();
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    let args = json!({ "file": broken, "clip": clip });
+    let job = c.ok("try_repair", args)["job"].clone();
+    // The test of the video starts at 60 percent.
+    let v = until(&mut c, "job_status", json!({ "job": job }), |v| {
+        v["state"] == "finished" || v["progress_percent"].as_u64().is_some_and(|p| p >= 60)
+    });
+    assert_eq!(v["state"], "running", "this computer is too fast: {v}");
+    let away = s.tmp.path().join("away");
+    fs::rename(&s.input, &away).unwrap();
+    let done = c.wait_for_job(&job);
+    let item = &done["items"][0];
+    assert_eq!(
+        (&item["state"], &item["outcome"]),
+        (&json!("done"), &json!("repaired"))
+    );
+    let video = s.session().join("attempts");
+    let video = video.join(format!("{}.mp4", item["attempt"].as_str().unwrap()));
+    assert!(video.is_file());
+
+    fs::rename(&away, &s.input).unwrap();
+    until(&mut c, "session_info", json!({}), |v| v["files"] == 2);
+    c.ok("accept", json!({ "attempt": item["attempt"] }));
+    c.end();
+}
+
+/// `forget` knows the private folder also after the output folder got another name.
+#[cfg(unix)]
+#[test]
+fn forget_after_the_output_folder_was_renamed() {
+    let Some(mut s) = small() else { return };
+    let mut start = s.command(&["agent", "start"]);
+    start.arg(&s.input).arg("--out").arg(&s.out);
+    let mut p = Running(start.stdout(Stdio::piped()).spawn().unwrap());
+    let lines = keep(p.0.stdout.take().unwrap(), Arc::default());
+    while !lines
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap()
+        .contains("ffa1-")
+    {}
+    assert_eq!(s.left().len(), 2);
+
+    // A copy of the output folder is another session: to delete it takes nothing from this one.
+    let copy = s.tmp.path().join("copy");
+    fs::create_dir_all(copy.join(".footagefix-agent")).unwrap();
+    for f in ["session.json", "lock"] {
+        fs::copy(s.session().join(f), copy.join(".footagefix-agent").join(f)).unwrap();
+    }
+    let forget = |s: &Small, out: &Path| {
+        let mut c = s.command(&["agent", "forget"]);
+        c.arg(out).output().unwrap().status.success()
+    };
+    let before = s.left();
+    assert!(forget(&s, &copy));
+    assert_eq!(s.left(), before);
+    assert!(before.iter().all(|d| fs::read_dir(d).unwrap().count() > 0));
+
+    // Killed, so nothing was tidied up.
+    p.0.kill().unwrap();
+    p.0.wait().unwrap();
+    let new = s.tmp.path().join("renamed");
+    fs::rename(&s.out, &new).unwrap();
+    s.out = new;
+    assert!(forget(&s, &s.out));
+    assert_eq!(s.left(), Vec::<PathBuf>::new());
+}
+
+/// A session can come from another computer. `names` does not open just any folder that it names,
+/// and does not say that a file is repaired when it did not look.
+#[cfg(unix)]
+#[test]
+fn names_does_not_open_any_folder() {
+    let s = saved();
+    s.edit(|v| file(v)["decision"] = json!({ "state": "rejected", "reason": "not_repairable" }));
+    let there = s.tmp.path().canonicalize().unwrap();
+    let films = there.join("Films");
+    std::os::unix::fs::symlink(&films, there.join("link")).unwrap();
+    fs::write(films.join("other.mp4"), b"another file").unwrap();
+    assert!(s.names().contains("other.mp4"));
+    let before = fs::read(s.folder().join("session.json")).unwrap();
+    for root in [
+        Path::new("/"),
+        &there,
+        &there.join("link"),
+        Path::new("/dev"),
+    ] {
+        s.edit(|v| v["roots"][0]["path"] = json!(root));
+        let start = Instant::now();
+        let names = s.names();
+        assert!(names.contains("not checked"), "{root:?}: {names}");
+        assert!(
+            !names.contains("closed") && !names.contains("other.mp4"),
+            "{names}"
+        );
+        assert!(start.elapsed() < Duration::from_secs(10));
+        fs::write(s.folder().join("session.json"), &before).unwrap();
+    }
+}
+
+/// `names` saves nothing, so an id that it made up means nothing to the agent.
+#[test]
+fn names_shows_no_id_that_nobody_knows() {
+    let s = saved();
+    fs::write(s.films.join("b.mp4"), b"a new file").unwrap();
+    let names = s.names();
+    let line = names.lines().find(|l| l.contains("b.mp4")).unwrap();
+    assert!(line.starts_with("new, no id yet"), "{names}");
+    assert_eq!(names, s.names());
+    let known = names.lines().find(|l| l.contains("a.mp4")).unwrap();
+    assert!(known.starts_with("f_"), "{names}");
+}
+
+/// A file is copied into the folder. It does not hold up the others, leaves no trace of its
+/// unfinished states, and is read when it is complete.
+#[test]
+fn a_file_that_is_being_copied_can_wait() {
+    let s = saved();
+    let mut g = fs::File::create(s.films.join("grow.mp4")).unwrap();
+    let mut write = move || {
+        g.write_all(&[7; 1 << 16]).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    write();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let copy = std::thread::spawn({
+        let stop = stop.clone();
+        move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                write();
+            }
+        }
+    });
+    let mut c = s.client(&[]);
+    c.wait_until_read();
+    // More than one look into the folders.
+    let end = Instant::now() + Duration::from_secs(12);
+    let (mut quiet, mut all) = (0, 0);
+    while Instant::now() < end {
+        all += 1;
+        quiet += u32::from(c.ok("session_info", json!({}))["reading_files"] == false);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        quiet * 2 > all,
+        "reading_files was false {quiet} of {all} times"
+    );
+    let gone = s.json()["gone"].as_object().unwrap().len();
+    assert!(gone <= 1, "{gone} earlier files");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    copy.join().unwrap();
+    until(&mut c, "session_info", json!({}), |v| v["files_read"] == 2);
+    c.end();
+}

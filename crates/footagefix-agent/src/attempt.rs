@@ -34,6 +34,8 @@ pub struct Attempt<'a> {
     pub cancel: Arc<AtomicBool>,
     /// Gets 0 to 100.
     pub progress: &'a (dyn Fn(u32) + Sync),
+    /// Called when a method has read the original to the end: is it still there?
+    pub still: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// What came out.
@@ -42,6 +44,8 @@ pub struct Done {
     pub score: u32,
     pub complete: bool,
     pub written: bool,
+    /// The original was still there when the method that made the result had read it.
+    pub whole: bool,
 }
 
 /// An engine strategy that scans only the window the agent chose and keeps the code of its error.
@@ -50,6 +54,9 @@ struct Tuned {
     skip_start: u8,
     skip_end: u8,
     failure: Arc<Mutex<Option<&'static str>>>,
+    still: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The methods that read the whole original.
+    whole: Arc<Mutex<Vec<StrategyId>>>,
 }
 
 impl Tuned {
@@ -95,8 +102,13 @@ impl Strategy for Tuned {
         events: &mut dyn FnMut(&PipelineEvent),
     ) -> Result<Outcome> {
         let r = self.inner.run(&self.windowed(d), ctx, out, events);
-        if let Err(e) = &r {
-            *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(code(e));
+        match &r {
+            Ok(_) if (self.still)() => {
+                let mut w = self.whole.lock().unwrap_or_else(|e| e.into_inner());
+                w.push(self.inner.id());
+            }
+            Ok(_) => {}
+            Err(e) => *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(code(e)),
         }
         r
     }
@@ -118,6 +130,7 @@ pub(crate) fn failed(why: &'static str) -> Done {
         score: 0,
         complete: false,
         written: false,
+        whole: false,
     }
 }
 
@@ -138,6 +151,7 @@ pub fn run(a: &Attempt) -> Option<Done> {
 fn run_inner(a: &Attempt) -> Option<Done> {
     let q = a.request;
     let failure = Arc::new(Mutex::new(None));
+    let whole = Arc::new(Mutex::new(Vec::new()));
     let strategies: Vec<Box<dyn Strategy>> = pipeline::default_strategies()
         .into_iter()
         .filter(|s| match &q.method {
@@ -150,6 +164,8 @@ fn run_inner(a: &Attempt) -> Option<Done> {
                 skip_start: q.skip_start,
                 skip_end: q.skip_end,
                 failure: failure.clone(),
+                still: a.still.clone(),
+                whole: whole.clone(),
             }) as Box<dyn Strategy>
         })
         .collect();
@@ -218,6 +234,10 @@ fn run_inner(a: &Attempt) -> Option<Done> {
         score: score.total,
         complete: score.complete,
         written: true,
+        whole: report.winner.is_some_and(|w| {
+            let whole = whole.lock().unwrap_or_else(|e| e.into_inner());
+            whole.contains(&w)
+        }),
     })
 }
 

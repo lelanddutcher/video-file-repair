@@ -33,6 +33,7 @@ mod broker;
 pub mod facts;
 mod links;
 mod mcp;
+mod places;
 pub mod precision;
 pub mod protect;
 mod quality;
