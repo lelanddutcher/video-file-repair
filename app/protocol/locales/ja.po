@@ -75,9 +75,6 @@ msgstr "ほかのエージェントプログラム"
 msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
 msgstr "MCPに対応したプログラムなら、この設定で接続できます。先に、コマンド実行、ファイル用ツール、ほかのサーバーをオフにしてください。FootageFixでは確認できません。"
 
-msgid "As it was when agent mode was last on."
-msgstr "エージェントモードが最後にオンだったときの状態です。"
-
 msgid "Ask, for example:"
 msgstr "たとえば、次のように頼みます:"
 
@@ -2903,9 +2900,6 @@ msgstr "{n}パーセント"
 
 msgid "{n} recovered"
 msgstr "{n}件を復元"
-
-msgid "{n} repaired"
-msgstr "{n}件修復済み"
 
 msgid "{n} repaired file is no longer in the folder. Its result stays."
 msgstr "修復した{n}件のファイルは、もうフォルダにありません。結果は残ります。"

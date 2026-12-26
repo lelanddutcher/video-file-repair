@@ -202,6 +202,8 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     await page.waitForTimeout(80);
     expect(/off/.test(await heard()), "the end is spoken");
     expect((await page.locator(".acmd").count()) === 0, "the key is gone from the screen after Stop");
+    // A saved number can be of another card.
+    expect((await page.locator(".atiles").count()) === 0, "no numbers while agent mode is off");
     // Deleting asks first, and gives the focus back.
     await page.focus(".aearly .btn");
     await page.keyboard.press("Enter");
@@ -222,6 +224,7 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
       const start = page.locator(".acard:not(.afound) .btn.pri");
       expect(await start.isDisabled(), "it cannot start before the answer");
       expect((await page.locator(".afiles").count()) === 0, "its files are not shown before the answer");
+      expect(!/repaired\b/.test(await page.locator(".afound p").first().innerText()), "nothing is called repaired before anybody looked");
       await page.focus(`.afound .btn:nth-of-type(${goOn ? 1 : 2})`);
       await page.keyboard.press("Enter");
       await page.waitForTimeout(80);

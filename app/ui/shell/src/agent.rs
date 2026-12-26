@@ -299,7 +299,7 @@ fn Found() -> impl IntoView {
                     <dt>{t!("Folder for the repaired files")}</dt><dd><code>{f.out}</code></dd>
                     {healthy}
                 </dl>
-                <p>{t!("At its last use:")}" "<b>{tn!(f.counts.files, "{n} file", "{n} files")}", "{tf!("{n} repaired", n = count(f.counts.repaired))}</b></p>
+                <p>{t!("At its last use:")}" "<b>{tn!(f.counts.files, "{n} file", "{n} files")}</b></p>
             }
         })
     };
@@ -467,6 +467,8 @@ fn tiles(c: &AgentCounts) -> Vec<(&'static str, usize, &'static str)> {
     v
 }
 
+/// Only while agent mode is on. A saved number can be of another card, and somebody could erase a
+/// card because "Repaired" stands here.
 #[component]
 fn Progress() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -487,7 +489,6 @@ fn Progress() -> impl IntoView {
             })
             .collect_view()
     };
-    let on = move || v.with(|v| v.phase == AgentPhase::On);
     let counts = move || {
         v.with(|v| v.counts).map(|c| {
             let list = tiles(&c)
@@ -514,8 +515,7 @@ fn Progress() -> impl IntoView {
     view! {
         <section class="acard" aria-labelledby="ag-pro">
             <h2 id="ag-pro">{t!("Progress")}</h2>
-            <Show when=on>{news}</Show>
-            <Show when=move || !on()><p class="anow">{t!("As it was when agent mode was last on.")}</p></Show>
+            {news}
             {counts}
         </section>
     }
@@ -746,7 +746,6 @@ pub fn Screen() -> impl IntoView {
     let out = Memo::new(move |_| v.with(|v| v.out.clone()));
     let connected =
         Memo::new(move |_| v.with(|v| v.phase == AgentPhase::On && (v.met || v.refused)));
-    let counted = Memo::new(move |_| v.with(|v| v.counts.is_some() || v.phase == AgentPhase::On));
     let state = move || match phase.get() {
         AgentPhase::Off => "",
         AgentPhase::Starting => t!("Starting…"),
@@ -779,7 +778,7 @@ pub fn Screen() -> impl IntoView {
                 // Once an agent is there, its progress comes first.
                 <Show when=move || connected.get()><Progress/></Show>
                 <Show when=move || phase.get() == AgentPhase::On><Connect/></Show>
-                <Show when=move || !connected.get() && counted.get()><Progress/></Show>
+                <Show when=move || !connected.get() && phase.get() == AgentPhase::On><Progress/></Show>
                 {move || (session.get()).then(|| { out.get(); view! { <Session/> } })}
             </div>
             <Show when=move || ask.get()><Forget ask=ask/></Show>

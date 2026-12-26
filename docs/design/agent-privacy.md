@@ -358,7 +358,8 @@ alone. A session that does not pass the checks of §11 is not offered.
 
 **The folders on the screen are the folders in use**, the healthy ones too: each start takes exactly those (§2). While
 agent mode is off, the list of files is made from the folders as they are now, with the limits of `names` (§11), so another
-card is not shown with the results of the one before.
+card is not shown with the results of the one before. The numbers are shown only while agent mode is on: a saved "Repaired" could be of another
+card, and a person could erase a card because of it.
 
 **What the app keeps to itself:**
 

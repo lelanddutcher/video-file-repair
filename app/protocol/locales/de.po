@@ -75,9 +75,6 @@ msgstr "Ein anderes Agentenprogramm"
 msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
 msgstr "Jedes Programm, das MCP beherrscht, kann sich mit diesen Einstellungen verbinden. Schalten Sie vorher seine Befehle, seine Dateiwerkzeuge und seine anderen Server ab. FootageFix kann das nicht prüfen."
 
-msgid "As it was when agent mode was last on."
-msgstr "Stand, als der Agentenmodus zuletzt an war."
-
 msgid "Ask, for example:"
 msgstr "Bitten Sie zum Beispiel:"
 
@@ -2903,9 +2900,6 @@ msgstr "{n} Prozent"
 
 msgid "{n} recovered"
 msgstr "{n} gerettet"
-
-msgid "{n} repaired"
-msgstr "{n} repariert"
 
 msgid "{n} repaired file is no longer in the folder. Its result stays."
 msgstr "{n} reparierte Datei ist nicht mehr im Ordner. Ihr Ergebnis bleibt."
