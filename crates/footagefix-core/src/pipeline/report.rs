@@ -25,6 +25,8 @@ pub enum LossKind {
     /// Nothing says how long the frames last: the picture may play at the wrong speed or drift
     /// from the sound.
     Timing,
+    /// Several picture settings fit and give other tones: brightness and colours may be a little off.
+    Tones,
     /// Anything else: data no track claimed, a shortfall no other loss explains.
     #[default]
     Other,
@@ -439,6 +441,14 @@ impl FixReport {
         } else if !r.lost.is_empty() && r.lost.iter().all(|l| l.kind == LossKind::Timing) {
             format!(
                 "Recovered {} ({} frames); how long each frame lasts is not known.",
+                clock(s.video_seconds),
+                s.video_frames
+            )
+        } else if !r.lost.is_empty()
+            && (r.lost.iter()).all(|l| matches!(l.kind, LossKind::Tones | LossKind::Timing))
+        {
+            format!(
+                "Recovered {} ({} frames); the tones of the picture may be a little off.",
                 clock(s.video_seconds),
                 s.video_frames
             )

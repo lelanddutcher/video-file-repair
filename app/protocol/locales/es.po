@@ -942,6 +942,12 @@ msgstr "Filtrar por nombre, carpeta o cámara"
 msgid "Find every frame and rebuild the file"
 msgstr "Buscar cada fotograma y reconstruir el archivo"
 
+msgid "Recovered (the tones may be a little off)"
+msgstr "Recuperado (los tonos pueden variar un poco)"
+
+msgid "The settings of several cameras fit this recording, and each gives slightly different tones. Compare the picture with another clip from this camera."
+msgstr "Los ajustes de varias cámaras encajan con esta grabación y cada uno da tonos algo distintos. Compara la imagen con otro clip de esta cámara."
+
 msgid "Find every frame without the healthy clip"
 msgstr "Buscar cada fotograma sin el clip sano"
 
