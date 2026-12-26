@@ -417,7 +417,7 @@ export const scenarios = {
   // A session that the person did not choose: here for the same folder, with results of a card before.
   agentFound: {
     data: () =>
-      agentScene({ out: null, found: { out: "/Volumes/Work/Harbour film repaired", inputs: ["/Volumes/Work/Harbour film"], healthy: ["/Volumes/Work/Healthy clips"], counts: { ...agentCounts, earlier: 2, working: false } } }),
+      agentScene({ out: null, found: { out: "/Volumes/Work/Harbour film repaired", inputs: ["/Volumes/Work/Harbour film"], healthy: ["/Volumes/Work/Healthy clips"], strict: true, counts: { ...agentCounts, earlier: 2, working: false } } }),
     open: "agent",
   },
   // The agent has left, one line of the log is cut, and two repaired files are of an earlier card.
@@ -429,6 +429,7 @@ export const scenarios = {
     },
     open: "agent,.agent [role=tab]:nth-child(2)",
   },
+  agentOdd: { data: () => agentScene({ ...agentOn, commands: "", otherClient: "", oddProgram: true }), open: "agent" },
   agentForget: { data: () => agentScene({ session: true }), open: "agent,.aearly .btn" },
   agentPill: { data: () => agentScene({ ...agentOn, ...connected("none") }) },
   hero: { data: () => scenario("done", [partly]) },

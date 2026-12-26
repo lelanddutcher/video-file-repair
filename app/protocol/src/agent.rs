@@ -54,6 +54,8 @@ pub struct AgentFound {
     /// The folders of the session.
     pub inputs: Vec<String>,
     pub healthy: Vec<String>,
+    /// The session tells the agent less.
+    pub strict: bool,
     pub counts: AgentCounts,
 }
 
@@ -73,6 +75,9 @@ pub struct AgentView {
     pub session: bool,
     /// The lines that connect Claude Code with no other tools. Empty unless on.
     pub commands: String,
+    /// There are no commands: the path of the app has a character that nobody can see or copy.
+    #[serde(default)]
+    pub odd_program: bool,
     /// The settings for another MCP client.
     pub other_client: String,
     /// Other users of the computer cannot enter the folders.

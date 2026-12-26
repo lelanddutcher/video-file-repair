@@ -159,6 +159,9 @@ msgstr "FootageFix kann Blackmagic RAW noch nicht wiederherstellen."
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix kann sie nicht reparieren: {reason}."
 
+msgid "FootageFix cannot show the commands: the folder that the app is in has a hidden character or a line break in its name. Stop agent mode, move the app to another folder, and start it from there."
+msgstr "FootageFix kann die Befehle nicht anzeigen: Der Name des Ordners, in dem die App liegt, enthält ein unsichtbares Zeichen oder einen Zeilenumbruch. Beenden Sie den Agentenmodus, verschieben Sie die App in einen anderen Ordner und starten Sie sie von dort."
+
 msgid "FootageFix controls only what its own tools send. An agent that can run commands or open files could open your folder itself. So connect it with the commands that FootageFix shows you: they start an agent without such tools."
 msgstr "FootageFix kontrolliert nur, was die eigenen Werkzeuge senden. Ein Agent, der Befehle ausführen oder Dateien öffnen kann, könnte Ihren Ordner selbst öffnen. Verbinden Sie ihn deshalb mit den Befehlen, die FootageFix Ihnen zeigt: Sie starten einen Agenten ohne solche Werkzeuge."
 
@@ -266,6 +269,12 @@ msgstr "Nicht gewählt"
 
 msgid "Not read yet"
 msgstr "Noch nicht gelesen"
+
+msgid "Off in this session"
+msgstr "In dieser Sitzung aus"
+
+msgid "On in this session"
+msgstr "In dieser Sitzung an"
 
 msgid "On Windows, FootageFix cannot check who can open your folders."
 msgstr "Unter Windows kann FootageFix nicht prüfen, wer Ihre Ordner öffnen kann."

@@ -81,8 +81,19 @@ fn without_prefix(s: &str) -> String {
     }
 }
 
+/// The app's own path for the commands, or `None` when it has a character that [`visible`] would
+/// change: the commands would name another program.
+fn typed(p: &Path) -> Option<String> {
+    p.to_str().filter(|s| visible(s) == *s)?;
+    Some(shown(p))
+}
+
+/// Whether `out` holds a session. A link in its place could lead to a server, so it is no session.
 fn has_session(out: &Path) -> bool {
-    Session::folder_in(out).join("session.json").is_file()
+    let folder = Session::folder_in(out);
+    let own = |p: &Path| p.symlink_metadata().ok();
+    own(&folder).is_some_and(|m| m.is_dir())
+        && own(&folder.join("session.json")).is_some_and(|m| m.is_file())
 }
 
 impl Inner {
@@ -105,6 +116,7 @@ impl Inner {
                 out: shown(out),
                 inputs: roots(false),
                 healthy: roots(true),
+                strict: s.level == Level::Strict,
                 counts: counts(&footagefix_agent::counts(s)),
             }
         });
@@ -369,9 +381,11 @@ impl Agent {
                 }) => {
                     if let (Some(t), AgentPhase::Starting) = (Ticket::parse(&ticket), g.view.phase)
                     {
-                        let program = shown(&self.0.program);
-                        g.view.commands = cli::claude_code(&t, &program).join("\n");
-                        g.view.other_client = cli::other_client(&t, &program);
+                        if let Some(program) = typed(&self.0.program) {
+                            g.view.commands = cli::claude_code(&t, &program).join("\n");
+                            g.view.other_client = cli::other_client(&t, &program);
+                        }
+                        g.view.odd_program = g.view.commands.is_empty();
                         g.view.phase = AgentPhase::On;
                     }
                     g.view.folders_closed = folders_closed;
@@ -442,9 +456,11 @@ impl Agent {
     }
 
     fn named(&self) -> Result<Vec<Named>, Word> {
+        // The phase first: a session that was loaded before the server looked is an old one.
+        let phase = self.view().phase;
         let mut s = Session::load(&self.out()?).map_err(|e| host::why(&e))?;
-        // Nothing watches the files now: another card can be there since.
-        if !self.runs() {
+        // Unless a server watches the files, another card can be there since.
+        if !matches!(phase, AgentPhase::On | AgentPhase::Stopping) {
             s.look_again();
         }
         Ok(names_of(&s))
@@ -452,7 +468,7 @@ impl Agent {
 
     /// Every file under its real name.
     pub fn files(&self) -> Result<Vec<AgentFile>, Word> {
-        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into();
+        let name = |p: &Path| visible(&p.file_name().unwrap_or_default().to_string_lossy());
         // A file that is gone is not in the list, so its result cannot be taken for the result of
         // the file that has its name now.
         let here = self.named()?.into_iter().filter(|n| !n.gone);
@@ -571,7 +587,11 @@ fn tool(text: &str) -> Option<String> {
 fn visible(s: &str) -> String {
     let hides = |c: char| {
         c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+                | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+                | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
     };
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -717,7 +737,32 @@ pub async fn agent_forget(agent: State<'_, Agent>) -> Result<(), Word> {
 
 #[cfg(test)]
 mod tests {
-    use super::without_prefix;
+    use std::path::Path;
+
+    use super::{typed, visible, without_prefix};
+
+    #[test]
+    fn nothing_in_a_name_is_hidden() {
+        let plain = "Été 東京 (2) 'a'.MP4";
+        assert_eq!(visible(plain), plain);
+        for c in [
+            '\n',
+            '\u{ad}',
+            '\u{61c}',
+            '\u{202e}',
+            '\u{2066}',
+            '\u{3164}',
+            '\u{e0041}',
+        ] {
+            let v = visible(&format!("a{c}b"));
+            assert!(v.starts_with("a\\u{") && !v.contains(c), "{v}");
+            assert_eq!(typed(Path::new(&format!("/x/a{c}/app"))), None);
+        }
+        assert_eq!(
+            typed(Path::new("/x/It's/app")).as_deref(),
+            Some("/x/It's/app")
+        );
+    }
 
     #[test]
     fn windows_paths_look_as_people_know_them() {

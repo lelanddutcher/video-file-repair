@@ -23,6 +23,9 @@ use crate::tauri::{self, NoArgs};
 
 /// Rows of the file list drawn at first, and added by "Show more".
 const ROWS: usize = 200;
+/// How often the page asks for the files again while no server watches them. After a slow look it
+/// waits longer.
+const LOOK_MS: f64 = 4000.0;
 
 #[derive(serde::Serialize)]
 struct What {
@@ -298,6 +301,7 @@ fn Found() -> impl IntoView {
                     <dt>{t!("Folder with the broken videos")}</dt><dd>{list(f.inputs)}</dd>
                     <dt>{t!("Folder for the repaired files")}</dt><dd><code>{f.out}</code></dd>
                     {healthy}
+                    <dt>{t!("Tell the agent less")}</dt><dd>{if f.strict { t!("On in this session") } else { t!("Off in this session") }}</dd>
                 </dl>
                 <p>{t!("At its last use:")}" "<b>{tn!(f.counts.files, "{n} file", "{n} files")}</b></p>
             }
@@ -426,6 +430,15 @@ fn Connect() -> impl IntoView {
             "Other users of this computer can enter your folders now. The guide shows how to close them."
         ),
     };
+    if v.with_untracked(|v| v.odd_program) {
+        return view! {
+            <section class="acard" aria-labelledby="ag-con">
+                <h2 id="ag-con">{t!("Connect Claude Code, with no other tools")}</h2>
+                <p class="awarn" role="alert">{icon(icons::INFO, "")}<span>{t!("FootageFix cannot show the commands: the folder that the app is in has a hidden character or a line break in its name. Stop agent mode, move the app to another folder, and start it from there.")}</span></p>
+            </section>
+        }
+        .into_any();
+    }
     view! {
         <section class="acard" aria-labelledby="ag-con">
             <h2 id="ag-con">{t!("Connect Claude Code, with no other tools")}</h2>
@@ -450,6 +463,7 @@ fn Connect() -> impl IntoView {
             </details>
         </section>
     }
+    .into_any()
 }
 
 /// The numbers, as (label, count). Lines with nothing are left out, except the first two.
@@ -521,7 +535,13 @@ fn Progress() -> impl IntoView {
     }
 }
 
-/// Loads the files again when a number changes.
+/// Milliseconds, from any start.
+fn now() -> f64 {
+    let p = web_sys::window().and_then(|w| w.performance());
+    p.map_or(0.0, |p| p.now())
+}
+
+/// Loads the files again when a number changes, and every few seconds while no server runs.
 #[component]
 fn Files() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -532,16 +552,80 @@ fn Files() -> impl IntoView {
     let key = Memo::new(move |_| {
         v.with(|v| {
             let c = v.counts.unwrap_or_default();
-            let on = v.phase == AgentPhase::On;
-            (on, v.out.clone(), c.files, c.unread, c.repaired, c.closed)
+            (
+                v.phase,
+                v.out.clone(),
+                c.files,
+                c.unread,
+                c.repaired,
+                c.closed,
+            )
         })
     });
+    // One look at a time. A request during a look starts another one after it, and the first
+    // result, which is then an old one, is not shown.
+    let (busy, again) = (StoredValue::new(false), StoredValue::new(false));
+    let next = StoredValue::new(0.0);
     let load = move || {
+        if busy.get_value() {
+            return again.set_value(true);
+        }
+        busy.set_value(true);
         leptos::task::spawn_local(async move {
-            let r = tauri::invoke::<_, Vec<AgentFile>>("agent_files", &NoArgs {}).await;
-            let _ = list.try_set(Some(r));
+            loop {
+                again.try_set_value(false);
+                let start = now();
+                let r = tauri::invoke::<_, Vec<AgentFile>>("agent_files", &NoArgs {}).await;
+                // The screen can be closed by now.
+                let Some(more) = again.try_get_value() else {
+                    return;
+                };
+                if more {
+                    continue;
+                }
+                next.try_set_value(now() + LOOK_MS.max((now() - start) * 10.0));
+                // The same list is not drawn again: that would take the focus away.
+                let new = list.try_with_untracked(|l| l.as_ref() != Some(&r));
+                if new == Some(true) {
+                    list.try_set(Some(r));
+                }
+                busy.try_set_value(false);
+                return;
+            }
         });
     };
+    // No server watches the files, so the card can be another one at any time.
+    let unwatched =
+        move || v.with_untracked(|v| matches!(v.phase, AgentPhase::Off | AgentPhase::Starting));
+    let tick = set_interval_with_handle(
+        move || {
+            // A hidden window lets a drive sleep.
+            if unwatched() && !document().hidden() && !busy.get_value() && now() >= next.get_value()
+            {
+                load();
+            }
+        },
+        std::time::Duration::from_millis(500),
+    );
+    let focus = window_event_listener(leptos::ev::focus, move |_| {
+        if unwatched() {
+            load();
+        }
+    });
+    let shown = window_event_listener(leptos::ev::visibilitychange, move |_| {
+        if unwatched() && !document().hidden() {
+            // Nobody looked for a while.
+            list.set(None);
+            load();
+        }
+    });
+    on_cleanup(move || {
+        if let Ok(t) = tick {
+            t.clear();
+        }
+        focus.remove();
+        shown.remove();
+    });
     Effect::new(move |_| {
         // `get`, not `track`: a memo that nobody has read yet does not listen to anything.
         key.get();

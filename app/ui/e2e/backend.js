@@ -6,6 +6,7 @@
   const calls = (window.__calls = []);
   let channel = null;
   let agentChannel = null;
+  const looks = (window.__looks = { now: 0, most: 0 });
   const agent = scenario.agent || { view: { phase: "off", inputs: [], healthy: [], out: null, strict: false, separateUser: false, canCheckUser: true, session: false, commands: "", otherClient: "", foldersClosed: false, protection: null, refused: false, met: false, found: null, counts: null, requests: 0, failed: null } };
   window.__agent = (change) => {
     change(agent.view);
@@ -112,6 +113,7 @@
       window.__agent((v) => {
         const f = v.found;
         Object.assign(v, a.goOn ? { inputs: f.inputs, healthy: f.healthy, out: f.out, session: true, found: null } : { out: f.out + " 2", found: null });
+        if (a.goOn) v.strict = f.strict;
       });
       return null;
     },
@@ -127,13 +129,22 @@
       window.__agent((v) => Object.assign(v, { session: false, counts: null }));
       return null;
     },
-    agent_files: () => agent.files || [],
+    // `__files` puts another card in; `__slow` is how long a look takes.
+    agent_files: async () => {
+      const files = agent.files || [];
+      looks.now += 1;
+      looks.most = Math.max(looks.most, looks.now);
+      if (window.__slow) await new Promise((r) => setTimeout(r, window.__slow));
+      looks.now -= 1;
+      return files;
+    },
     agent_log: (a) => ({ total: agent.log.length, messages: agent.log.filter((m) => !a.before || m.n < a.before).slice(0, 4) }),
     dev_autorun: () => null,
     job_retry: (a) => (a.ids || []).length,
     job_action: () => true,
     ...(window.__answers || {}),
   };
+  window.__files = (f) => (agent.files = f);
   window.__TAURI__ = {
     core: {
       convertFileSrc: (path) => "asset://localhost/" + encodeURIComponent(path),

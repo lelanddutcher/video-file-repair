@@ -217,12 +217,74 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     await page.close();
   }
   {
+    // While agent mode is off, nobody watches the card. Another one is noticed without a click.
+    const { page } = await draw(browser, site.url, scenarios.agentEarlier);
+    const looks = () => page.evaluate(() => window.__calls.filter((c) => c[0] === "agent_files").length);
+    const good = () => page.locator(".afiles td.good").count();
+    const card = (place) =>
+      page.evaluate((p) => window.__files([{ id: "f_bcdfghjkmn", name: "C0001.MP4", folder: "", place: p, reason: null, output: null }]), place);
+    const hide = (hidden) =>
+      page.evaluate((h) => {
+        Object.defineProperty(document, "hidden", { value: h, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+      }, hidden);
+    const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForSelector(".afiles");
+    expect((await good()) > 0, "the first card has repaired files");
+    // The same list again does not take the focus away.
+    await page.focus(".afiles .ares .btn");
+    const first = await looks();
+    await page.waitForTimeout(5000);
+    expect((await looks()) > first, "it looks again by itself");
+    expect(await page.evaluate(() => document.activeElement.matches(".afiles .ares .btn")), "a look that finds the same keeps the focus");
+    await card("open");
+    await page.waitForTimeout(5000);
+    expect((await good()) === 0, "another card is not shown as repaired");
+    await card("repaired");
+    await focus();
+    await page.waitForTimeout(100);
+    expect((await good()) === 1, "it looks when the window gets the focus");
+    // A failed start: each change of the phase is a new look.
+    for (const phase of ["starting", "off"]) {
+      const before = await looks();
+      await page.evaluate((p) => window.__agent((v) => (v.phase = p)), phase);
+      await page.waitForTimeout(100);
+      expect((await looks()) > before, `it looks again when the phase is ${phase}`);
+    }
+    // One look at a time, and what an old look says is not shown after a newer request.
+    await page.evaluate(() => {
+      window.__slow = 400;
+      window.__looks.most = 0;
+    });
+    await focus();
+    await card("open");
+    for (let i = 0; i < 3; i++) await focus();
+    await page.waitForTimeout(1200);
+    expect((await page.evaluate(() => window.__looks.most)) === 1, "one look at a time");
+    expect((await good()) === 0, "the last look counts");
+    await page.evaluate(() => (window.__slow = 0));
+    // A hidden window lets the drive sleep.
+    await hide(true);
+    const before = await looks();
+    await page.waitForTimeout(6000);
+    expect((await looks()) === before, "a hidden window does not look");
+    await hide(false);
+    await page.waitForTimeout(100);
+    expect((await looks()) > before, "it looks when the window is back");
+    await page.click(".ahead .btn");
+    const last = await looks();
+    await page.waitForTimeout(5000);
+    expect((await looks()) === last, "a closed screen does not look");
+    await page.close();
+  }
+  {
     // A session that was found: nothing starts before the person has answered.
     for (const goOn of [false, true]) {
       const { page } = await draw(browser, site.url, scenarios.agentFound);
       const calls = (name) => page.evaluate((n) => window.__calls.filter((c) => c[0] === n).map((c) => c[1]), name);
       const start = page.locator(".acard:not(.afound) .btn.pri");
       expect(await start.isDisabled(), "it cannot start before the answer");
+      expect(/Tell the agent less/.test(await page.innerText(".afound")), "it says how much the session tells the agent");
       expect((await page.locator(".afiles").count()) === 0, "its files are not shown before the answer");
       expect(!/repaired\b/.test(await page.locator(".afound p").first().innerText()), "nothing is called repaired before anybody looked");
       await page.focus(`.afound .btn:nth-of-type(${goOn ? 1 : 2})`);

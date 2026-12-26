@@ -768,7 +768,11 @@ fn a_batch_goes_on_when_the_drive_is_back() {
 fn a_finished_video_stays_when_the_drive_goes() {
     let Some(s) = small() else { return };
     let long = s.tmp.path().join("long.mp4");
-    assert!(make_clip(&long, "40"));
+    // Minutes of video, so that the test of the result lasts longer than a step of the progress.
+    let clip = s.input.join("SECRET_Healthy.MP4");
+    let clip = clip.to_str().unwrap();
+    let args = ["-stream_loop", "99", "-i", clip, "-map", "0", "-c", "copy"];
+    assert!(ffmpeg(&args, &long));
     let b = fs::read(&long).unwrap();
     let card = s.input.join("SECRET_Wedding.MP4");
     fs::write(&card, &b[..find_box(&b, b"moov").0]).unwrap();
@@ -776,9 +780,9 @@ fn a_finished_video_stays_when_the_drive_goes() {
     let (broken, clip) = c.pair();
     let args = json!({ "file": broken, "clip": clip });
     let job = c.ok("try_repair", args)["job"].clone();
-    // The test of the video starts at 60 percent.
+    // 60 percent is shown a moment before the method has finished. Above it, the video is tested.
     let v = until(&mut c, "job_status", json!({ "job": job }), |v| {
-        v["state"] == "finished" || v["progress_percent"].as_u64().is_some_and(|p| p >= 60)
+        v["state"] == "finished" || v["progress_percent"].as_u64().is_some_and(|p| p > 60)
     });
     assert_eq!(v["state"], "running", "this computer is too fast: {v}");
     let away = s.tmp.path().join("away");

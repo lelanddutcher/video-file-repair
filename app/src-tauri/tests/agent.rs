@@ -336,6 +336,7 @@ fn a_session_that_is_found_waits_for_an_answer() {
             (vec![shown(&input)], vec![shown(&healthy)])
         );
         assert_eq!((&f.out, f.counts.files), (&first, 1));
+        assert!(!f.strict);
         // Nothing of it is used yet.
         b.start();
         assert_eq!(b.view().phase, AgentPhase::Off);
@@ -680,4 +681,92 @@ fn links_beside_the_folder_and_in_a_result_are_not_followed() {
     let v = b.view();
     assert!(v.found.is_none(), "the link was followed");
     assert_eq!(v.out, Some(format!("{} 2", out.display())));
+}
+
+/// While agent mode starts, and after a start that fails, no server has looked at the files. A
+/// card that was changed before is not shown as repaired.
+#[cfg(unix)]
+#[test]
+fn another_card_while_it_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(f) = cli::files() else { return };
+    let card = folder(f.tmp.path().join("Card"));
+    let on_card = card.join("C0001.MP4");
+    std::fs::copy(f.input.join("SECRET_Wedding_Smith_0002.MP4"), &on_card).unwrap();
+    let (a, _) = agent(f.tmp.path());
+    a.set_inputs(vec![card.clone()]);
+    a.set_healthy(Some(f.input.clone()));
+    let v = start(&a);
+    let mut c = cli::Client::new(client(&v));
+    c.wait_until_read();
+    let j = c.ok("batch_repair", json!({ "check": "quick" }));
+    c.wait_for_job(&j["job"]);
+    c.ok("accept_best", json!({ "min_score": 100 }));
+    drop(c);
+    a.stop();
+
+    // A server that says nothing for a while, and then ends.
+    let slow = f.tmp.path().join("slow");
+    std::fs::write(&slow, "#!/bin/sh\nsleep 2\n").unwrap();
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let b = Agent::new(slow, f.tmp.path().into(), || false);
+    b.set_inputs(vec![card]);
+    b.answer(true);
+    let repaired = || {
+        let all = b.files().unwrap();
+        let x = all.into_iter().find(|x| x.name == "C0001.MP4").unwrap();
+        x.place == AgentPlace::Repaired || x.output.is_some()
+    };
+    assert!(repaired());
+    let first = std::fs::read(&on_card).unwrap();
+    std::fs::write(&on_card, &first[..first.len() - 5000]).unwrap();
+    b.start();
+    assert_eq!(b.view().phase, AgentPhase::Starting);
+    assert!(!repaired(), "while it starts");
+    assert_eq!(
+        b.view().phase,
+        AgentPhase::Starting,
+        "the test was too slow"
+    );
+    until(&b, "the end", |v| v.phase == AgentPhase::Off);
+    assert!(b.view().failed.is_some() && !repaired(), "after it failed");
+}
+
+/// A link in the place of a session can lead to a server. The app does not look where it goes.
+#[cfg(unix)]
+#[test]
+fn a_link_is_no_session() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let (a, _) = agent(t.path());
+    a.set_inputs(vec![films(t.path())]);
+    let real = PathBuf::from(start(&a).out.unwrap()).join(".footagefix-agent");
+    a.stop();
+    let (one, two) = (folder(t.path().join("one")), t.path().join("two"));
+    symlink(&real, one.join(".footagefix-agent")).unwrap();
+    let inner = folder(two.join(".footagefix-agent"));
+    symlink(real.join("session.json"), inner.join("session.json")).unwrap();
+    for out in [one, two] {
+        let (b, _) = agent(t.path());
+        b.set_out(out);
+        let v = b.view();
+        assert!(
+            !v.session && v.found.is_none() && v.failed.is_none(),
+            "{v:?}"
+        );
+    }
+}
+
+/// The commands never name a program that is not there.
+#[cfg(unix)]
+#[test]
+fn no_commands_for_a_path_that_nobody_can_copy() {
+    let t = tempfile::tempdir().unwrap();
+    let odd = folder(t.path().join("a\nb")).join("app");
+    std::os::unix::fs::symlink(PROGRAM, &odd).unwrap();
+    let a = Agent::new(odd, t.path().into(), || false);
+    a.set_inputs(vec![films(t.path())]);
+    let v = start(&a);
+    assert!(v.odd_program && v.commands.is_empty() && v.other_client.is_empty());
+    a.stop();
 }
