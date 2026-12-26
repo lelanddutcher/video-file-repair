@@ -109,6 +109,7 @@ const PAIRS: &[(&str, &[&str], &[&str])] = &[
             "ref=1:weightp=0:weightb=0:8x8dct=0",
         ],
     ),
+    // `hev1`: ffmpeg takes the repeated settings out of an `hvc1` file.
     (
         "hevc tools",
         &[
@@ -117,7 +118,7 @@ const PAIRS: &[(&str, &[&str], &[&str])] = &[
             "-preset",
             "ultrafast",
             "-tag:v",
-            "hvc1",
+            "hev1",
             "-x265-params",
             "log-level=error:keyint=30:open-gop=0:repeat-headers=1:sao=1:amp=1:rect=1",
         ],
