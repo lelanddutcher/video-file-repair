@@ -12,8 +12,8 @@
 //!
 //! The arithmetic coding of H.264 and HEVC loses its place at once with a wrong setting or a
 //! wrong width, and ffmpeg reports it. An H.264 picture also shows its height: decoded into a
-//! picture that is too tall, the decoder says how many blocks were missing. So any H.264 size
-//! is found, up to the crop of its last blocks. An HEVC decoder says nothing when a frame ends
+//! picture that is too tall, the decoder says how many blocks were missing; decoded into one that is too
+//! wide, it breaks at the true width. So any H.264 size is found, up to the crop of its last blocks. An HEVC decoder says nothing when a frame ends
 //! before the picture does, and a wrong width can pass that way too. So the keyframe must fill
 //! the picture to its last row ([`Picture::filled`]), and only known sizes are tried: the widths
 //! from the most to the least common, and the tallest picture of each width first.
@@ -31,7 +31,7 @@ use crate::mp4::atom::Atom;
 use crate::mp4::reference::Reference;
 
 /// Most settings tried in the search for a picture size. A count and not a time: a busy computer must
-/// not give another result than an idle one. An idle Mac needs about two minutes for all.
+/// not give another result than an idle one.
 const MAX_TRIES: usize = 2400;
 /// One decode of a few frames; a wrong setting can make the decoder crawl. Settings that run out of
 /// time count as wrong, so this has to be long enough for the right ones on a slow or busy
@@ -663,9 +663,9 @@ pub struct Found {
     pub from: usize,
     /// The candidate's picture size was replaced.
     pub resized: bool,
-    /// Every candidate whose own settings decode the frames as well, [`Found::from`] first. Of equal
-    /// settings each one is listed.
-    pub rivals: Vec<usize>,
+    /// Every candidate whose settings decode the frames as well, at the size found. Of equal settings
+    /// each one is listed.
+    pub rivals: Vec<(usize, Picture)>,
 }
 
 /// The start of a recording as a raw stream: a keyframe and the frames after it.
@@ -746,19 +746,18 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
     // All of them, not only the first that fits: a decoder does not notice every wrong setting.
     let fits = passing(&own, cancel, false, all);
     if let Some(least) = fits.iter().map(|f| f.1).min() {
-        let mut equal: Vec<&Picture> = (fits.iter())
+        let equal: Vec<&Picture> = (fits.iter())
             .filter(|f| f.1 == least)
             .map(|f| own[f.0].1)
             .collect();
         let size = equal[0].size();
-        equal.retain(|p| p.size() == size);
-        let rivals: Vec<usize> = (cands.iter().enumerate())
-            .filter(|(_, p)| equal.iter().any(|q| q.same_settings(p)))
-            .map(|(i, _)| i)
+        let rivals: Vec<(usize, Picture)> = (cands.iter().enumerate())
+            .filter(|(_, p)| p.size() == size && equal.iter().any(|q| q.same_settings(p)))
+            .map(|(i, p)| (i, p.clone()))
             .collect();
         return Some(Found {
-            picture: cands[rivals[0]].clone(),
-            from: rivals[0],
+            picture: rivals[0].1.clone(),
+            from: rivals[0].0,
             resized: false,
             rivals,
         });
@@ -782,7 +781,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             sizes.push(p.size());
         }
     }
-    let (from, picture) = if families.first()?.1.hevc {
+    let (from, picture, grid) = if families.first()?.1.hevc {
         // A picture that is cut too short decodes without an error and is full: of the sizes
         // of one width, the tallest that fits is right.
         let rank: Vec<u32> = sizes.iter().map(|s| s.0).collect();
@@ -805,27 +804,35 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             let q = families[f].1.resized(size, grid)?;
             judge(&q, true).map(|e| (e, q))
         })?;
-        (tries[k].0, q)
+        (tries[k].0, q, tries[k].2)
     } else {
-        // The width decides; the height follows from the blocks a tall picture lacks.
+        // The first keyframe itself says how wide it is ([`widths`]); the height follows from the
+        // blocks a tall picture lacks.
         let coded = |s: &(u32, u32)| (s.0.next_multiple_of(16), s.1.next_multiple_of(16));
-        let mut widths: Vec<u32> = Vec::new();
+        let mut known: Vec<u32> = Vec::new();
         for (w, _) in sizes.iter().map(coded) {
-            if !widths.contains(&w) {
-                widths.push(w);
+            if !known.contains(&w) {
+                known.push(w);
             }
         }
-        let mut tries = Vec::new();
-        for &w in &widths {
-            tries.extend((0..families.len()).map(|f| (f, w)));
+        let key = &few[..frames.key];
+        let measured = passing(&families, cancel, false, |(_, p, _)| {
+            Some((0, widths(p, key, cancel)))
+        });
+        let mut tries: Vec<(usize, u32)> = Vec::new();
+        for n in 0..=PAST_THE_EDGE as usize {
+            for (f, _, w) in &measured {
+                tries.extend(w.as_ref().and_then(|w| w.get(n)).map(|&w| (*f, w)));
+            }
         }
-        // Screen recordings have any size: every other width, with the likeliest settings.
-        let rest = (15..=320).map(|n| n * 16).filter(|w| !widths.contains(w));
-        tries.extend(rest.flat_map(|w| (0..families.len().min(2)).map(move |f| (f, w))));
+        for w in known {
+            let silent = measured.iter().filter(|(_, _, m)| m.is_none());
+            tries.extend(silent.map(|(f, _, _)| (*f, w)));
+        }
         tries.truncate(MAX_TRIES);
         let (k, q) = fewest(&tries, cancel, |&(f, w)| {
             let p = families[f].1;
-            let h = avc_height(p, w, &few[..frames.key], cancel)?;
+            let h = avc_height(p, w, key, cancel)?;
             let size = sizes.iter().find(|s| coded(s) == (w, h)).copied();
             let q = p.resized(size.unwrap_or((w, h)), 16)?;
             if debug {
@@ -836,15 +843,57 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             }
             judge(&q, true).map(|e| (e, q))
         })?;
-        (tries[k].0, q)
+        (tries[k].0, q, 16)
     };
+    // The other encoders at the size that was found: they can differ in what a decoder does not notice.
+    let size = picture.size();
+    let mut fits = passing(&families, cancel, false, |(_, p, _)| {
+        let q = p.resized(size, grid)?;
+        judge(&q, true).map(|e| (e, q))
+    });
+    let least = fits.iter().map(|f| f.1).min().unwrap_or(0);
+    fits.retain(|f| f.1 == least);
+    let mut rivals: Vec<(usize, Picture)> = Vec::new();
+    for (i, p) in cands.iter().enumerate() {
+        let Some(s) = Sps::read(&p.sps[0], p.hevc) else {
+            continue;
+        };
+        let of = (fits.iter()).find(|(f, _, _)| {
+            let (_, q, t) = &families[*f];
+            q.pps == p.pps && t.family() == s.family()
+        });
+        rivals.extend(of.map(|(_, _, q)| (i, q.clone())));
+    }
     Some(Found {
         picture,
         from: families[from].0,
         resized: true,
-        rivals: Vec::new(),
+        rivals,
     })
 }
+
+/// How many blocks past the right edge a decoder can go on before it notices.
+const PAST_THE_EDGE: u32 = 3;
+
+/// The widths an H.264 keyframe can have with these settings, the likeliest first. Decoded into a picture
+/// far too wide, its first row is read as it was written, up to the true width; there the decoder loses its
+/// place, at once or a few blocks later. With settings of another encoder that happens after a few
+/// blocks. On recordings of 16 cameras the break was never before the edge and at most three blocks
+/// behind it. Empty: these settings do not fit at any width. `None`: the decoder does not say.
+fn widths(p: &Picture, key: &[u8], cancel: &AtomicBool) -> Option<Vec<u32>> {
+    let wide = p.resized((8192, 512), 16)?;
+    match ffmpeg::first_break(wide.stream(key), DECODE_LIMIT, cancel) {
+        ffmpeg::Break::At(x, 0) => {
+            let from = x.saturating_sub(PAST_THE_EDGE).max(SMALLEST);
+            Some((from..=x).rev().map(|n| n * 16).collect())
+        }
+        ffmpeg::Break::Unreadable => Some(Vec::new()),
+        ffmpeg::Break::At(..) | ffmpeg::Break::Nowhere => None,
+    }
+}
+
+/// The narrowest picture looked for, in blocks of 16 points.
+const SMALLEST: u32 = 8;
 
 /// The coded height of an H.264 keyframe at width `w`: decoded into a picture far too tall,
 /// it leaves whole rows of blocks missing and gives no other error. `None` at a wrong width.
