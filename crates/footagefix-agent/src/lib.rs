@@ -10,7 +10,8 @@
 //! - [`Broker`] holds the real paths and does the work. It answers over the Model Context
 //!   Protocol, on standard input and output or on a local socket.
 //!
-//! An app uses it like this:
+//! [`cli`] is `footagefix agent …`, for the command-line tool and for the app's program. The app
+//! runs the broker in a process of its own, with [`host`]. Another program uses it like this:
 //!
 //! ```no_run
 //! # use footagefix_agent::{Broker, Config, Level, Rules};
@@ -20,6 +21,7 @@
 //!     out: "/films/repaired".into(),
 //!     level: Level::Standard,
 //!     attempts: None,
+//!     same_inputs: true,
 //! })?;
 //! broker.on_audit(Box::new(|entry| { /* show it to the person */ }));
 //! let ticket = broker.listen_tcp(0, Rules::default(), std::sync::Arc::new(|contact| {}))?;
@@ -30,7 +32,9 @@
 mod attempt;
 pub mod audit;
 mod broker;
+pub mod cli;
 pub mod facts;
+pub mod host;
 mod links;
 mod mcp;
 mod places;
@@ -49,6 +53,7 @@ pub use links::BASE_ENV;
 #[cfg(unix)]
 pub use links::private_temp;
 pub use precision::Level;
+pub use tools::{Counts, Place, counts};
 pub use transport::{Address, Contact, News, Rules, Ticket, relay};
 
 /// Deletes a session: the names, the log, the results that were not accepted. Accepted files

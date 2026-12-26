@@ -20,6 +20,10 @@ const FREEZE: usize = 5;
 /// Sound: samples per second, and samples in one tenth of a second.
 const HZ: usize = 8000;
 const PART: usize = HZ / 10;
+/// The output format: each picture or piece of sound as it is, with nothing around it. The
+/// ffmpeg in the app has this one and not `rawvideo` or `s16le` (scripts/build-ffmpeg.sh); the
+/// bytes are the same.
+const PLAIN: &str = "image2pipe";
 /// Loudest sample (of 32 767) in a silent part: about -60 dB.
 const SILENT: u16 = 33;
 
@@ -86,7 +90,7 @@ impl Watcher {
 }
 
 fn start(path: &Path, args: &[&str]) -> Option<Child> {
-    Command::new(ffmpeg::ffmpeg_path()?)
+    ffmpeg::no_window(&mut Command::new(ffmpeg::ffmpeg_path()?))
         .args(["-nostdin", "-hide_banner", "-v", "quiet", "-i"])
         .arg(path)
         .args(args)
@@ -127,7 +131,7 @@ pub fn look(path: &Path, cancel: &AtomicBool, seen: &dyn Fn(f64)) -> Option<Look
     let child = start(
         path,
         &[
-            "-map", "0:v:0", "-vf", &size, "-r", &rate, "-c:v", "rawvideo", "-f", "rawvideo",
+            "-map", "0:v:0", "-vf", &size, "-r", &rate, "-c:v", "rawvideo", "-f", PLAIN,
         ],
     )?;
     let mut w = Watcher::default();
@@ -153,7 +157,7 @@ pub fn silent_share(path: &Path, cancel: &AtomicBool) -> Option<f64> {
             "-c:a",
             "pcm_s16le",
             "-f",
-            "s16le",
+            PLAIN,
         ],
     )?;
     let (mut parts, mut silent) = (0u64, 0u64);
@@ -171,6 +175,27 @@ pub fn silent_share(path: &Path, cancel: &AtomicBool) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app has only the parts of ffmpeg that its build script names. Without these, a result
+    /// would say `not_checked`.
+    #[test]
+    fn the_apps_ffmpeg_can_measure() {
+        let script = include_str!("../../../scripts/build-ffmpeg.sh");
+        let has = |option: &str, what: &str| {
+            let all: Vec<&str> = script
+                .split_whitespace()
+                .filter_map(|w| w.strip_prefix(option))
+                .flat_map(|w| w.split(','))
+                .collect();
+            assert!(all.contains(&what), "{option}{what}");
+        };
+        has("--enable-muxer=", PLAIN);
+        has("--enable-encoder=", "rawvideo");
+        has("--enable-encoder=", "pcm_s16le");
+        for f in ["scale", "format", "aresample", "aformat"] {
+            has("--enable-filter=", f);
+        }
+    }
 
     #[test]
     fn looks_are_told_apart() {

@@ -33,7 +33,7 @@ fn saved() -> Saved {
 
 impl Saved {
     fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_footagefix"));
+        let mut c = Command::new(PROGRAM);
         c.args(args)
             .env("FOOTAGEFIX_AGENT_TMP", self.tmp.path())
             .current_dir(self.tmp.path());
@@ -768,7 +768,11 @@ fn a_batch_goes_on_when_the_drive_is_back() {
 fn a_finished_video_stays_when_the_drive_goes() {
     let Some(s) = small() else { return };
     let long = s.tmp.path().join("long.mp4");
-    assert!(make_clip(&long, "40"));
+    // Minutes of video, so that the test of the result lasts longer than a step of the progress.
+    let clip = s.input.join("SECRET_Healthy.MP4");
+    let clip = clip.to_str().unwrap();
+    let args = ["-stream_loop", "99", "-i", clip, "-map", "0", "-c", "copy"];
+    assert!(ffmpeg(&args, &long));
     let b = fs::read(&long).unwrap();
     let card = s.input.join("SECRET_Wedding.MP4");
     fs::write(&card, &b[..find_box(&b, b"moov").0]).unwrap();
@@ -776,9 +780,9 @@ fn a_finished_video_stays_when_the_drive_goes() {
     let (broken, clip) = c.pair();
     let args = json!({ "file": broken, "clip": clip });
     let job = c.ok("try_repair", args)["job"].clone();
-    // The test of the video starts at 60 percent.
+    // 60 percent is shown a moment before the method has finished. Above it, the video is tested.
     let v = until(&mut c, "job_status", json!({ "job": job }), |v| {
-        v["state"] == "finished" || v["progress_percent"].as_u64().is_some_and(|p| p >= 60)
+        v["state"] == "finished" || v["progress_percent"].as_u64().is_some_and(|p| p > 60)
     });
     assert_eq!(v["state"], "running", "this computer is too fast: {v}");
     let away = s.tmp.path().join("away");
@@ -987,4 +991,62 @@ fn names_follows_no_link_to_a_file() {
         "{names}"
     );
     assert_eq!(used(&planted), before.1, "the link was followed");
+}
+
+/// A job names a healthy clip in a folder that the next start does not have. That file cannot
+/// come back by itself, so the job ends.
+#[test]
+fn a_job_ends_without_the_folder_of_its_clip() {
+    let Some(s) = small() else { return };
+    let folder = s.tmp.path().join("Healthy");
+    fs::create_dir(&folder).unwrap();
+    let clip = folder.join("clip.mp4");
+    fs::rename(s.input.join("SECRET_Healthy.MP4"), clip).unwrap();
+    s.add_broken("SECRET_Second.MP4");
+    let mut start = s.start();
+    let mut c = Client::new({
+        start.arg("--healthy").arg(&folder);
+        start
+    });
+    c.wait_until_read();
+    let clip = c.files(json!({ "can_lend_settings": true }))[0]["file"].clone();
+    let args = json!({ "settings": "clip", "clip": clip });
+    let job = c.ok("batch_repair", args)["job"].clone();
+    c.ok("cancel_job", json!({ "job": job }));
+    c.end();
+    let mut c = Client::new(s.start());
+    c.wait_until_read();
+    c.ok("resume_job", json!({ "job": job }));
+    let v = c.wait_for_job(&job);
+    assert_eq!(v["items"][1]["state"], "skipped", "{v}");
+    c.end();
+}
+
+/// The session folder is a link. `names` says so, and does not look where it goes.
+#[cfg(unix)]
+#[test]
+fn names_follows_no_link_to_a_session() {
+    use std::os::unix::fs::MetadataExt;
+    let s = saved();
+    let real = s.tmp.path().join("real");
+    fs::rename(s.folder(), &real).unwrap();
+    let control = s.tmp.path().join("control");
+    for p in [&control, &s.folder()] {
+        std::os::unix::fs::symlink(&real, p).unwrap();
+    }
+    let used = |p: &Path| {
+        let m = fs::symlink_metadata(p).unwrap();
+        (m.atime(), m.atime_nsec())
+    };
+    let before = (used(&control), used(&s.folder()));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(control.is_dir());
+    let notes = used(&control) != before.0;
+    let mut c = s.command(&["agent", "names"]);
+    assert!(!c.arg(&s.out).output().unwrap().status.success());
+    // Some drives do not note the last use of a link.
+    assert!(
+        !notes || used(&s.folder()) == before.1,
+        "the link was followed"
+    );
 }

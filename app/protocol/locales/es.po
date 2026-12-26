@@ -30,11 +30,92 @@ msgstr "29.97p o 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p o 60p"
 
+msgid "A new folder is closed to other users of this computer."
+msgstr "Una carpeta nueva queda cerrada para los demás usuarios de este ordenador."
+
+msgid "A repair runs now."
+msgstr "Hay una reparación en curso."
+
 msgid "About {time} from {at} was damaged in the file and was left out."
 msgstr "Unos {time} a partir de {at} estaban dañados en el archivo y se omitieron."
 
+msgid "Accept only an agent that the system keeps out"
+msgstr "Aceptar solo un agente al que el sistema impide el acceso"
+
+msgid "Agent mode already runs on this folder, in another window or a terminal."
+msgstr "El modo agente ya está activo en esta carpeta, en otra ventana o en un terminal."
+
+msgid "Agent mode is off"
+msgstr "El modo agente está desactivado"
+
+msgid "Agent mode is on"
+msgstr "El modo agente está activo"
+
+msgid "Agent mode stopped by itself. Start it again to go on."
+msgstr "El modo agente se detuvo solo. Inícialo de nuevo para continuar."
+
+msgid "An agent is connected. FootageFix cannot check what it can open."
+msgstr "Hay un agente conectado. FootageFix no puede comprobar qué puede abrir."
+
+msgid "An agent is connected. Only its own settings keep it out of your folders."
+msgstr "Hay un agente conectado. Solo su propia configuración le impide entrar en tus carpetas."
+
+msgid "An agent is connected. Other users can open your folders."
+msgstr "Hay un agente conectado. Otros usuarios pueden abrir tus carpetas."
+
+msgid "An agent is connected. The system keeps it out of your folders."
+msgstr "Hay un agente conectado. El sistema no le deja entrar en tus carpetas."
+
+msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
+msgstr "Un agente de IA repara tus vídeos a través de FootageFix, que nunca se los muestra. Recibes los archivos reparados con sus nombres reales."
+
+msgid "Another agent program"
+msgstr "Otro programa de agente"
+
+msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
+msgstr "Cualquier programa compatible con MCP puede conectarse con estos ajustes. Antes desactiva sus comandos, sus herramientas de archivos y sus otros servidores. FootageFix no puede comprobarlo."
+
+msgid "Ask, for example:"
+msgstr "Pide, por ejemplo:"
+
+msgid "At its last use:"
+msgstr "La última vez que se usó:"
+
 msgid "Blackmagic RAW pictures are not scanned yet"
 msgstr "Las imágenes Blackmagic RAW aún no se analizan"
+
+msgid "Choose a folder with healthy videos from the same cameras"
+msgstr "Elige una carpeta con vídeos sanos de las mismas cámaras"
+
+msgid "Choose the folder with the broken videos"
+msgstr "Elige la carpeta con los vídeos dañados"
+
+msgid "Closed without a result"
+msgstr "Cerrado sin resultado"
+
+msgid "Closed: a healthy video from the same camera is missing"
+msgstr "Cerrado: falta un vídeo sano de la misma cámara"
+
+msgid "Closed: it cannot be repaired"
+msgstr "Cerrado: no se puede reparar"
+
+msgid "Closed: it is healthy"
+msgstr "Cerrado: está en buen estado"
+
+msgid "Closed: it is not a video"
+msgstr "Cerrado: no es un vídeo"
+
+msgid "Closed: the results were too damaged"
+msgstr "Cerrado: los resultados estaban demasiado dañados"
+
+msgid "Commands for Claude Code"
+msgstr "Comandos para Claude Code"
+
+msgid "Connect Claude Code, with no other tools"
+msgstr "Conecta Claude Code, sin otras herramientas"
+
+msgid "Copied."
+msgstr "Copiado."
 
 msgid "Copy the card first."
 msgstr "Copia primero la tarjeta."
@@ -42,8 +123,32 @@ msgstr "Copia primero la tarjeta."
 msgid "a fragment in the middle is gone; the ones after it are kept"
 msgstr "falta un fragmento en el medio; se conservan los posteriores"
 
+msgid "Copy these commands, all of them, and run them there. Claude Code must be installed."
+msgstr "Copia estos comandos, todos, y ejecútalos allí. Claude Code debe estar instalado."
+
+msgid "Earlier session…"
+msgstr "Sesión anterior…"
+
+msgid "Empty, unreadable or not a video"
+msgstr "Vacío, ilegible o no es un vídeo"
+
+msgid "Every message, exactly as it was sent, newest first."
+msgstr "Todos los mensajes, tal como se enviaron, del más nuevo al más antiguo."
+
 msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
 msgstr "Aun así, FFmpeg da errores al decodificar el principio o el final: los datos pueden estar dañados."
+
+msgid "Files and log"
+msgstr "Archivos y registro"
+
+msgid "Files and results"
+msgstr "Archivos y resultados"
+
+msgid "Folder for the repaired files"
+msgstr "Carpeta para los archivos reparados"
+
+msgid "Folder with the broken videos"
+msgstr "Carpeta con los vídeos dañados"
 
 msgid "FootageFix can write what is left into a new file."
 msgstr "FootageFix puede escribir lo que queda en un archivo nuevo."
@@ -54,8 +159,65 @@ msgstr "FootageFix todavía no puede reconstruir Blackmagic RAW."
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix no puede repararlo: {reason}."
 
+msgid "FootageFix cannot show the commands: the folder that the app is in has a hidden character or a line break in its name. Stop agent mode, move the app to another folder, and start it from there."
+msgstr "FootageFix no puede mostrar los comandos: el nombre de la carpeta de la aplicación contiene un carácter oculto o un salto de línea. Detén el modo agente, mueve la aplicación a otra carpeta e iníciala desde allí."
+
+msgid "FootageFix controls only what its own tools send. An agent that can run commands or open files could open your folder itself. So connect it with the commands that FootageFix shows you: they start an agent without such tools."
+msgstr "FootageFix solo controla lo que envían sus propias herramientas. Un agente que pueda ejecutar comandos o abrir archivos podría abrir tu carpeta por su cuenta. Por eso, conéctalo con los comandos que te muestra FootageFix: inician un agente sin esas herramientas."
+
+msgid "FootageFix has no permission to open or write to one of the folders."
+msgstr "FootageFix no tiene permiso para abrir una de las carpetas o escribir en ella."
+
 msgid "FootageFix needs a healthy clip from the same camera with the same settings."
 msgstr "FootageFix necesita un clip en buen estado de la misma cámara con los mismos ajustes."
+
+msgid "FootageFix refused a connection"
+msgstr "FootageFix rechazó una conexión"
+
+msgid "Forget the session"
+msgstr "Olvidar la sesión"
+
+msgid "Forget the session…"
+msgstr "Olvidar la sesión…"
+
+msgid "Forget this session?"
+msgstr "¿Olvidar esta sesión?"
+
+msgid "From the agent"
+msgstr "Del agente"
+
+msgid "Go on"
+msgstr "Continuar"
+
+msgid "Go on only if you started this session yourself. If somebody else gave you the folder or the drive, start a new one."
+msgstr "Continúa solo si tú iniciaste esta sesión. Si otra persona te dio la carpeta o la unidad, empieza una nueva."
+
+msgid "Go on with this session"
+msgstr "Continuar con esta sesión"
+
+msgid "Healthy video, only lends its settings"
+msgstr "Vídeo sano, solo presta sus ajustes"
+
+msgid "Healthy videos from the same cameras (optional)"
+msgstr "Vídeos sanos de las mismas cámaras (opcional)"
+
+msgid "Id for the agent"
+msgstr "ID para el agente"
+
+msgid "It connected as another user, who cannot enter your folders. Make sure that the agent itself runs as that user, too."
+msgstr "Se conectó como otro usuario, que no puede entrar en tus carpetas. Asegúrate de que el propio agente también se ejecute como ese usuario."
+
+msgid "It is kept out of your files only if it has no tool that opens files. The commands on this screen start Claude Code without any."
+msgstr "Solo queda fuera de tus archivos si no tiene ninguna herramienta que abra archivos. Los comandos de esta pantalla inician Claude Code sin ninguna."
+
+msgid "It must run as another user of this computer. The strongest protection, with more to set up: see the guide."
+msgstr "Debe ejecutarse como otro usuario de este ordenador. Es la protección más fuerte, pero requiere más preparación: consulta la guía."
+
+msgid "It runs as another user, but the system does not keep that user out. The guide shows how to close the folders. Many external drives cannot be closed."
+msgstr "Se ejecuta como otro usuario, pero el sistema no le impide el acceso. La guía explica cómo cerrar las carpetas. Muchas unidades externas no se pueden cerrar."
+
+msgid "It runs as you, so the system lets it open your files. The commands on this screen start Claude Code without any tool that could. FootageFix cannot check that."
+msgstr "Se ejecuta con tu usuario, así que el sistema le permite abrir tus archivos. Los comandos de esta pantalla inician Claude Code sin ninguna herramienta que pueda hacerlo. FootageFix no puede comprobarlo."
 
 msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
 msgstr "La imagen no se decodifica correctamente en {n} lugar(es): los datos están dañados ahí."
@@ -72,11 +234,155 @@ msgstr "El principio se decodifica, pero el final no lo hace sin errores: el arc
 msgid "Its start does not decode: the data is damaged."
 msgstr "El principio no se puede decodificar: los datos están dañados."
 
+msgid "Keep it inside your user folder, which Windows closes to other users."
+msgstr "Déjala dentro de tu carpeta de usuario, que Windows cierra a los demás usuarios."
+
 msgid "Keep the file: other services can, and a sample would help FootageFix learn it."
 msgstr "Conserva el archivo: otros servicios sí pueden, y una muestra ayudaría a FootageFix a aprenderlo."
 
+msgid "Many repairs need one. They only lend their settings."
+msgstr "Muchas reparaciones necesitan uno. Solo prestan sus ajustes."
+
 msgid "Move the picture and sound into a new file"
 msgstr "Pasar la imagen y el sonido a un archivo nuevo"
+
+msgid "New, no id yet"
+msgstr "Nuevo, aún sin id"
+
+msgid "No agent has connected yet"
+msgstr "Aún no se ha conectado ningún agente"
+
+msgid "No agent is connected now"
+msgstr "Ahora no hay ningún agente conectado"
+
+msgid "No message yet."
+msgstr "Aún no hay mensajes."
+
+msgid "No repair runs now."
+msgstr "No hay ninguna reparación en curso."
+
+msgid "Not checked. Start agent mode to look at this file."
+msgstr "Sin comprobar. Inicia el modo agente para revisar este archivo."
+
+msgid "Not chosen"
+msgstr "Sin elegir"
+
+msgid "Not read yet"
+msgstr "Aún sin leer"
+
+msgid "Off in this session"
+msgstr "Desactivado en esta sesión"
+
+msgid "On in this session"
+msgstr "Activado en esta sesión"
+
+msgid "On Windows, FootageFix cannot check who can open your folders."
+msgstr "En Windows, FootageFix no puede comprobar quién puede abrir tus carpetas."
+
+msgid "On. Keep FootageFix open while the agent works."
+msgstr "Activo. Deja FootageFix abierto mientras el agente trabaja."
+
+msgid "Only you see this list. Do not paste it to the agent."
+msgstr "Solo tú ves esta lista. No se la pegues al agente."
+
+msgid "Open a terminal window, not one inside an editor."
+msgstr "Abre una ventana de terminal, no una dentro de un editor."
+
+msgid "Open PowerShell, not a terminal inside an editor."
+msgstr "Abre PowerShell, no un terminal dentro de un editor."
+
+msgid "Other users of this computer can enter your folders now. The guide shows how to close them."
+msgstr "Ahora mismo, otros usuarios de este ordenador pueden entrar en tus carpetas. La guía explica cómo cerrarlas."
+
+msgid "Other users of this computer cannot enter your folders now."
+msgstr "Ahora mismo, otros usuarios de este ordenador no pueden entrar en tus carpetas."
+
+msgid "Private agent mode"
+msgstr "Modo agente privado"
+
+msgid "Private Agent Mode…"
+msgstr "Modo agente privado…"
+
+msgid "Progress"
+msgstr "Progreso"
+
+msgid "Reading the files…"
+msgstr "Leyendo los archivos…"
+
+msgid "Reading the list…"
+msgstr "Leyendo la lista…"
+
+msgid "Reading the log…"
+msgstr "Leyendo el registro…"
+
+msgid "Real name"
+msgstr "Nombre real"
+
+msgid "Refresh"
+msgstr "Actualizar"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Repair the broken videos in this FootageFix session. Accept the good results and tell me what is left."
+msgstr "Repara los vídeos dañados de esta sesión de FootageFix. Acepta los buenos resultados y dime qué queda."
+
+msgid "Repaired"
+msgstr "Reparado"
+
+msgid "Repaired file"
+msgstr "Archivo reparado"
+
+msgid "Rougher numbers, no camera maker, and 8 attempts for each file instead of 24."
+msgstr "Números menos precisos, sin el fabricante de la cámara y 8 intentos por archivo en lugar de 24."
+
+msgid "Run the agent as another user of this computer, in a container or on another computer. Then it cannot open your folders, even if it can run commands."
+msgstr "Ejecuta el agente como otro usuario de este ordenador, en un contenedor o en otro ordenador. Así no puede abrir tus carpetas, aunque pueda ejecutar comandos."
+
+msgid "Sent to the agent"
+msgstr "Enviado al agente"
+
+msgid "Settings for another agent program"
+msgstr "Ajustes para otro programa de agente"
+
+msgid "Show more ({n} left)"
+msgstr "Mostrar más (quedan {n})"
+
+msgid "Show older messages"
+msgstr "Mostrar mensajes anteriores"
+
+msgid "Show the folder"
+msgstr "Mostrar la carpeta"
+
+msgid "Something went wrong. Try again, or choose another folder."
+msgstr "Algo salió mal. Inténtalo de nuevo o elige otra carpeta."
+
+msgid "Start a new one"
+msgstr "Empezar una nueva"
+
+msgid "Start agent mode"
+msgstr "Iniciar modo agente"
+
+msgid "Starting…"
+msgstr "Iniciando…"
+
+msgid "State"
+msgstr "Estado"
+
+msgid "Stopping…"
+msgstr "Deteniendo…"
+
+msgid "Stronger: let the system keep the agent out"
+msgstr "Más seguro: que el sistema impida el acceso al agente"
+
+msgid "Tell the agent less"
+msgstr "Decirle menos al agente"
+
+msgid "The accepted repaired files and your originals stay."
+msgstr "Los archivos reparados aceptados y tus originales se conservan."
+
+msgid "The agent never gets a name, a folder, a date, a place, a picture or a sound from FootageFix. It gets random ids, fixed words and rounded numbers. You can read every message."
+msgstr "El agente nunca recibe de FootageFix un nombre, una carpeta, una fecha, un lugar, una imagen ni un sonido. Recibe identificadores al azar, palabras fijas y números redondeados. Puedes leer todos los mensajes."
 
 msgid "The camera stopped before it made a video file of it; the picture and the sound are still there."
 msgstr "La cámara se detuvo antes de crear el archivo de vídeo; la imagen y el sonido siguen ahí."
@@ -86,6 +392,24 @@ msgstr "La cámara se detuvo antes de escribir el índice; la imagen y el sonido
 
 msgid "The camera stopped before it wrote the index; the pictures are still there."
 msgstr "La cámara se detuvo antes de escribir el índice; las imágenes siguen ahí."
+
+msgid "The drive for the repaired files is full."
+msgstr "La unidad para los archivos reparados está llena."
+
+msgid "The first line holds the key to this session. Give it to nobody else."
+msgstr "La primera línea contiene la clave de esta sesión. No se la des a nadie más."
+
+msgid "The folder for repaired files must not be inside the folder with the broken videos, or the other way round. Choose another one."
+msgstr "La carpeta para los archivos reparados no puede estar dentro de la carpeta con los vídeos dañados, ni al revés. Elige otra."
+
+msgid "The saved session in this folder cannot be read. Forget it, or choose another folder."
+msgstr "No se puede leer la sesión guardada en esta carpeta. Olvídala o elige otra carpeta."
+
+msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
+msgstr "La sesión de esta carpeta se creó con otra versión de FootageFix y no puede continuar. Los archivos reparados se conservan. Olvídala o elige otra carpeta."
+
+msgid "The session is deleted."
+msgstr "La sesión se ha eliminado."
 
 msgid "Then put it back into the camera: it may offer to repair the recording."
 msgstr "Después vuelve a ponerla en la cámara: puede que ofrezca reparar la grabación."
@@ -2061,6 +2385,9 @@ msgstr "Tema"
 msgid "There are no .MP4 clips in {folder}."
 msgstr "No hay clips .MP4 en {folder}."
 
+msgid "There is already a session here"
+msgstr "Aquí ya hay una sesión"
+
 msgid "there is no video track"
 msgstr "no hay pista de vídeo"
 
@@ -2081,6 +2408,9 @@ msgstr "El .DAT de esta cámara aún no se puede reparar"
 
 msgid "This computer's built-in player cannot show this format, so you see a small copy. The repaired file has the full quality."
 msgstr "El reproductor integrado de este ordenador no puede mostrar este formato, así que ves una copia pequeña. El archivo reparado tiene toda la calidad."
+
+msgid "This deletes the list of names and ids, the log, and every result that the agent did not accept. It cannot be undone."
+msgstr "Se eliminan la lista de nombres e identificadores, el registro y todos los resultados que el agente no aceptó. No se puede deshacer."
 
 msgid "This file already plays"
 msgstr "Este archivo ya se reproduce"
@@ -2118,8 +2448,17 @@ msgstr "Este archivo parece sano, pero a este ordenador puede costarle reproduci
 msgid "This file lost the part that says how the video was recorded. A short healthy clip from the same camera, recorded with the same settings, lets FootageFix fill it in."
 msgstr "Este archivo perdió la parte que indica cómo se grabó el vídeo. Con un clip sano corto de la misma cámara y los mismos ajustes, FootageFix puede completarla."
 
+msgid "This file or folder is no longer there."
+msgstr "Este archivo o carpeta ya no está ahí."
+
 msgid "This file's structure is complete."
 msgstr "La estructura de este archivo está completa."
+
+msgid "This folder already has a session for other videos. Choose another folder for the repaired files."
+msgstr "Esta carpeta ya tiene una sesión para otros vídeos. Elige otra carpeta para los archivos reparados."
+
+msgid "This folder holds an earlier session. You can go on with it, look at it below, or forget it."
+msgstr "Esta carpeta contiene una sesión anterior. Puedes continuarla, verla más abajo u olvidarla."
 
 msgid "This iPhone recording has spatial audio. Spatial audio can't be rebuilt; the video and the normal sound can."
 msgstr "Esta grabación de iPhone tiene audio espacial, que no se puede reconstruir; el vídeo y el sonido normal sí."
@@ -2147,6 +2486,9 @@ msgstr "Esto no es un archivo de vídeo."
 
 msgid "This isn't a Canon camera .DAT"
 msgstr "Esto no es un .DAT de cámara Canon"
+
+msgid "This line of the log is damaged."
+msgstr "Esta línea del registro está dañada."
 
 msgid "This recording was cut off before the camera finished saving it."
 msgstr "Esta grabación se cortó antes de que la cámara terminara de guardarla."
@@ -2256,14 +2598,23 @@ msgstr "datos de vídeo sin cabecera"
 msgid "videos"
 msgstr "vídeos"
 
+msgid "Videos that nobody may see?"
+msgstr "¿Vídeos que nadie debe ver?"
+
 msgid "View"
 msgstr "Visualización"
+
+msgid "Wait until the agent is finished before you use a repaired file: it can take a result back and try again."
+msgstr "Espera a que el agente termine antes de usar un archivo reparado: puede retirar un resultado e intentarlo de nuevo."
 
 msgid "Wait until the copy is finished, then try again."
 msgstr "Espera a que termine la copia e inténtalo de nuevo."
 
 msgid "Waiting"
 msgstr "En espera"
+
+msgid "Waiting for a repair"
+msgstr "Pendiente de reparar"
 
 msgid "Waiting to repair"
 msgstr "En espera de reparación"
@@ -2286,6 +2637,15 @@ msgstr "Recorrido"
 msgid "web browsers and screen recorders"
 msgstr "navegadores web y grabadores de pantalla"
 
+msgid "What FootageFix protects"
+msgstr "Qué protege FootageFix"
+
+msgid "What it cannot protect"
+msgstr "Qué no puede proteger"
+
+msgid "What the agent was told"
+msgstr "Lo que se le dijo al agente"
+
 msgid "What to do right now"
 msgstr "Qué hacer ahora mismo"
 
@@ -2294,6 +2654,9 @@ msgstr "Qué hacer con una tarjeta dañada…"
 
 msgid "What was checked"
 msgstr "Qué se comprobó"
+
+msgid "What you type there goes to the agent. Do not name or describe the videos, do not paste or drop files, and do not type ! or @."
+msgstr "Lo que escribas allí llega al agente. No nombres ni describas los vídeos, no pegues ni sueltes archivos y no escribas ! ni @."
 
 msgid "Where repaired files go"
 msgstr "Dónde se guardan los archivos reparados"
@@ -2316,6 +2679,9 @@ msgstr "Ventana"
 msgid "Windows apps and older cameras"
 msgstr "apps de Windows y cámaras antiguas"
 
+msgid "With its subfolders. FootageFix only reads it."
+msgstr "Con sus subcarpetas. FootageFix solo la lee."
+
 msgid "Won't open in {player} ({why})."
 msgstr "No se abre en {player} ({why})."
 
@@ -2328,11 +2694,17 @@ msgstr "No se reproduce en {player}: los datos están dañados ({detail})."
 msgid "Won't play in {player}: {why} (expected)."
 msgstr "No se reproducirá en {player}: {why} (previsto)."
 
+msgid "You allow only an agent that runs as another user and cannot open your folders. This one does not."
+msgstr "Solo permites un agente que se ejecute como otro usuario y no pueda abrir tus carpetas. Este no cumple esa condición."
+
 msgid "You can help: offer a broken file and a healthy clip from the same camera, so a later version can repair it."
 msgstr "Puedes ayudar: ofrece un archivo dañado y un clip sano de la misma cámara para que una versión futura pueda repararlo."
 
 msgid "You chose the frame rate. Is the sound in step now?"
 msgstr "Usted eligió la frecuencia de imagen. ¿Coincide ahora el sonido?"
+
+msgid "You moved or renamed the repaired file."
+msgstr "Has movido o renombrado el archivo reparado."
 
 msgid "Your display may still turn off."
 msgstr "La pantalla puede apagarse igualmente."
@@ -2460,6 +2832,9 @@ msgstr "{n} cámaras"
 msgid "{n} could not be repaired"
 msgstr "{n} no se pudieron reparar"
 
+msgid "{n} file"
+msgstr "{n} archivo"
+
 msgid "{n} file as a bar; use the arrow keys to move"
 msgstr "{n} archivo como barra; usa las flechas para moverte"
 
@@ -2468,6 +2843,9 @@ msgstr "{n} archivo de nuevo en cola"
 
 msgid "{n} file: a healthy clip helps"
 msgstr "{n} archivo: un clip sano ayuda"
+
+msgid "{n} files"
+msgstr "{n} archivos"
 
 msgid "{n} files as bars; use the arrow keys to move"
 msgstr "{n} archivos como barras; usa las flechas para moverte"
@@ -2484,11 +2862,17 @@ msgstr "{n} archivos: un clip sano ayuda"
 msgid "{n} folder"
 msgstr "{n} carpeta"
 
+msgid "{n} folder could not be opened."
+msgstr "{n} carpeta no se pudo abrir."
+
 msgid "{n} folders"
 msgstr "{n} carpetas"
 
 msgid "{n} folders could not be opened (no permission, or the drive did not answer), so their files are not in this job: {names}."
 msgstr "No se pudieron abrir {n} carpetas (sin permiso, o el disco no respondió), así que sus archivos no están en este trabajo: {names}."
+
+msgid "{n} folders could not be opened."
+msgstr "{n} carpetas no se pudieron abrir."
 
 msgid "{n} found"
 msgstr "{n} encontrados"
@@ -2498,6 +2882,12 @@ msgstr "{n} fotograma(s) en {time} están dañados o dependen de una imagen perd
 
 msgid "{n} had started; their partial files were deleted."
 msgstr "{n} ya habían empezado; se borraron sus archivos parciales."
+
+msgid "{n} message from the agent."
+msgstr "{n} mensaje del agente."
+
+msgid "{n} messages from the agent."
+msgstr "{n} mensajes del agente."
 
 msgid "{n} need a healthy clip"
 msgstr "{n} necesitan un clip sano"
@@ -2519,6 +2909,12 @@ msgstr "{n} por ciento"
 
 msgid "{n} recovered"
 msgstr "{n} recuperados"
+
+msgid "{n} repaired file is no longer in the folder. Its result stays."
+msgstr "{n} archivo reparado ya no está en la carpeta. Su resultado se conserva."
+
+msgid "{n} repaired files are no longer in the folder. Their results stay."
+msgstr "{n} archivos reparados ya no están en la carpeta. Sus resultados se conservan."
 
 msgid "{n} s of sound at {time} are lost; silence takes their place"
 msgstr "Se perdieron {n} s de sonido en {time}; en su lugar hay silencio"

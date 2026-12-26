@@ -12,7 +12,9 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 
 /** Chromium stands for WebView2 (Windows), WebKit for WKWebView (macOS). */
 export const engines = { chromium, webkit };
-export const LANGS = ["en", "es", "de", "ja"];
+/** Both checks can run in parts, side by side: ONLY=<regular expression of screens>, LANGS=de,ja. */
+export const LANGS = (process.env.LANGS || "en,es,de,ja").split(",");
+export const chosen = (scenarios) => Object.entries(scenarios).filter(([name]) => new RegExp(process.env.ONLY || "").test(name));
 
 export async function serve() {
   const server = createServer(async (req, res) => {
@@ -45,6 +47,7 @@ export async function draw(browser, url, scenario, { lang = "en", theme = "light
   await page.waitForTimeout(250);
   for (const step of (scenario.open || "").split(",").filter(Boolean)) {
     if (step === "settings") await page.click(".gear");
+    else if (step === "agent") await page.click(".advp + .advp .advl");
     else if (step === "list") await page.click(".seg button:nth-child(2)");
     else if (step.startsWith("row:")) await page.click(`#f${step.slice(4)}`, { position: { x: 60, y: 8 } });
     else await page.click(step);

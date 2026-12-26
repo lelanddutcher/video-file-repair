@@ -21,6 +21,9 @@ The script draws every main screen with invented files, in light and dark, and f
 - the player cannot be used without a mouse (play, jump to damage, compare, keep, close);
 - progress or the final result is not announced.
 
+Both checks can run in parts, side by side: `ONLY=agent` takes only the screens whose name fits, and
+`LANGS=de,ja` only these languages.
+
 `npm run check:languages` finds text that is cut off or lies over other text.
 
 ## Rules for new interface code

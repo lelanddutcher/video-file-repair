@@ -104,6 +104,16 @@ result. The build already has the `mpegts`, `mxf`, `matroska`, `avi` and `mov` d
 for every picture and sound format the repairs write. The check also uses the `-debug_ts` option,
 which every ffmpeg has.
 
+### What private agent mode needs
+
+Nothing new. To measure frozen, black, flat and silent parts, agent mode reads a tiny grey picture of each
+frame (`-c:v rawvideo`) and a mono sound track (`-c:a pcm_s16le`). Both encoders are in the build. The
+`rawvideo` and `s16le` **outputs** are not: with them this build writes nothing and the measures become
+`not_checked`. Agent mode therefore uses the `image2pipe` output, which the previews already need. It writes
+the packets one after the other with nothing around them, so for these two encoders the bytes are the same as
+with the other two outputs. The test `the_apps_ffmpeg_can_measure` in
+`crates/footagefix-agent/src/quality.rs` fails if the code asks for a part that `COMPONENTS` does not have.
+
 ### Adding a decoder
 
 Add it to `COMPONENTS` in the script and to the configure line in `THIRD_PARTY_NOTICES.md`.

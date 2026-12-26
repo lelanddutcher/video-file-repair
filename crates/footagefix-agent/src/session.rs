@@ -380,6 +380,8 @@ pub enum OpenError {
     Folders(&'static str),
     /// A session with another level is already in this output folder.
     OtherLevel(Level),
+    /// The session in this output folder is for other broken videos.
+    OtherInputs,
     /// Another broker runs on this output folder.
     InUse,
     /// The session was made by another version of FootageFix.
@@ -397,6 +399,9 @@ impl std::fmt::Display for OpenError {
                 "this output folder already has a session at the {} level. Use another output \
                  folder, or delete the old session with `footagefix agent forget`",
                 l.word()
+            ),
+            OpenError::OtherInputs => f.write_str(
+                "this output folder already has a session for other videos. Use another output folder",
             ),
             OpenError::InUse => f.write_str("agent mode already runs on this output folder"),
             OpenError::OtherVersion => f.write_str(
@@ -516,6 +521,7 @@ impl Session {
         roots: Vec<Root>,
         level: Level,
         limit: Option<u32>,
+        same_inputs: bool,
     ) -> Result<Session, OpenError> {
         let io = |what| move |e| OpenError::Io(what, e);
         let (out, full) = settle(out, roots)?;
@@ -525,6 +531,7 @@ impl Session {
         private_dir(&folder.join("attempts")).map_err(io("cannot make the session folder"))?;
         let mut s = match Session::load(&out) {
             Ok(s) if s.level != level => return Err(OpenError::OtherLevel(s.level)),
+            Ok(s) if same_inputs && !s.has_inputs(&full) => return Err(OpenError::OtherInputs),
             Ok(s) => s,
             Err(OpenError::Io(_, e)) if e.kind() == io::ErrorKind::NotFound => Session {
                 version: VERSION,
@@ -574,6 +581,17 @@ impl Session {
         s.save().map_err(io("cannot save the session"))?;
         s.sweep();
         Ok(s)
+    }
+
+    /// Whether the broken videos of this session are the ones in `roots`. (Healthy videos may be
+    /// added at any time.)
+    fn has_inputs(&self, roots: &[Root]) -> bool {
+        let inputs = |v: &[Root]| {
+            let v = v.iter().filter(|r| !r.clips_only);
+            v.map(|r| r.path().to_path_buf())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        inputs(&self.roots) == inputs(roots)
     }
 
     /// Deletes what an attempt that was cut short left behind.
@@ -720,9 +738,13 @@ impl Session {
         self.files.get(id).or_else(gone)
     }
 
-    /// The file is not there, and no other one took its place: it can come back.
+    /// The file is not there, and it can come back: no other one took its place, and its folder is
+    /// one of this start.
     pub(crate) fn is_away(&self, id: &Id) -> bool {
-        self.gone.get(id).is_some_and(|g| !g.replaced)
+        self.gone.get(id).is_some_and(|g| {
+            let p = g.path.path();
+            !g.replaced && self.roots.iter().any(|r| p.starts_with(r.path()))
+        })
     }
 
     /// Marks every file as gone.
@@ -763,7 +785,18 @@ impl Session {
         f.write_all(&serde_json::to_vec(self).map_err(io::Error::other)?)?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(tmp, self.folder.join("session.json"))
+        let to = self.folder.join("session.json");
+        // On some Windows drives this fails while the app reads the file: a moment later it works.
+        #[cfg(windows)]
+        for _ in 0..10 {
+            match std::fs::rename(&tmp, &to) {
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                r => return r,
+            }
+        }
+        std::fs::rename(tmp, to)
     }
 
     pub fn folder(&self) -> &Path {
@@ -812,13 +845,20 @@ impl Session {
         (self.roots.clone(), known)
     }
 
+    /// Whether a broker runs on the session in `out`. Ask before the session is loaded: a broker that
+    /// started later has not looked at the files that the loaded session tells of.
+    pub fn is_watched(out: &Path) -> bool {
+        is_running(&Session::folder_in(out))
+    }
+
     /// Finds the files as they are now, for a person who looks at a session that is not open. It
     /// saves nothing. A saved session still tells of the card that was there at its last use.
     ///
     /// The session can come from another computer and name any folder, and nobody typed these. So
     /// it does not look at network drives and whole system drives ([`Places`]); those files are
-    /// `unchecked`. While a broker runs, the session is its own, and the broker looks itself.
-    pub fn look_again(&mut self) {
+    /// `unchecked`. With `watched`, a broker looked at them itself: it ran before this session was
+    /// loaded ([`Session::is_watched`]).
+    pub fn look_again(&mut self, watched: bool) {
         let places = Places::new(self.out());
         let roots: Vec<bool> = self.roots.iter().map(|r| places.root(r.path())).collect();
         let (all, known) = self.known();
@@ -833,7 +873,7 @@ impl Session {
         self.new = (self.files.keys().filter(|i| !before.contains(i)))
             .cloned()
             .collect();
-        if !left.is_empty() && !is_running(&self.folder) {
+        if !watched {
             self.unchecked = left.keys().cloned().collect();
         }
         self.files.extend(left);
@@ -1029,6 +1069,12 @@ fn is_full(p: &Path) -> bool {
     p.is_absolute() && !hidden && !p.components().any(|c| c == Component::ParentDir)
 }
 
+/// Whether the result `p` is a file that is really in the output folder. A link in its place, or
+/// on the way to it, is not followed.
+pub fn is_result(out: &Path, p: &Path) -> bool {
+    really_under(p, out) && p.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
 /// Whether `p` lies in `root` without a link on the way.
 pub(crate) fn really_under(p: &Path, root: &Path) -> bool {
     let Ok(rest) = p.strip_prefix(root) else {
@@ -1052,6 +1098,10 @@ pub(crate) fn drive_of(p: &Path) -> Option<u64> {
 
 /// Whether a broker runs on the session in `folder`.
 fn is_running(folder: &Path) -> bool {
+    // A link in its place could lead to a server.
+    if !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
     let p = folder.join("lock");
     match own_file(&p, std::fs::OpenOptions::new().read(true)) {
         Ok(f) => !try_lock(&f),

@@ -30,11 +30,92 @@ msgstr "29.97pまたは30p"
 msgid "59.94p or 60p"
 msgstr "59.94pまたは60p"
 
+msgid "A new folder is closed to other users of this computer."
+msgstr "新しいフォルダは、このコンピュータのほかのユーザーからは開けません。"
+
+msgid "A repair runs now."
+msgstr "修復を実行中です。"
+
 msgid "About {time} from {at} was damaged in the file and was left out."
 msgstr "{at} から約 {time} はファイル内で破損していたため、除外しました。"
 
+msgid "Accept only an agent that the system keeps out"
+msgstr "システムが締め出しているエージェントだけを許可"
+
+msgid "Agent mode already runs on this folder, in another window or a terminal."
+msgstr "このフォルダでは、別のウインドウまたはターミナルでエージェントモードがすでに動作しています。"
+
+msgid "Agent mode is off"
+msgstr "エージェントモードはオフです"
+
+msgid "Agent mode is on"
+msgstr "エージェントモードはオンです"
+
+msgid "Agent mode stopped by itself. Start it again to go on."
+msgstr "エージェントモードが予期せず停止しました。続けるには、もう一度開始してください。"
+
+msgid "An agent is connected. FootageFix cannot check what it can open."
+msgstr "エージェントが接続しています。何を開けるのか、FootageFixでは確認できません。"
+
+msgid "An agent is connected. Only its own settings keep it out of your folders."
+msgstr "エージェントが接続しています。フォルダを開けないようにしているのは、エージェント自身の設定だけです。"
+
+msgid "An agent is connected. Other users can open your folders."
+msgstr "エージェントが接続しています。ほかのユーザーがフォルダを開けます。"
+
+msgid "An agent is connected. The system keeps it out of your folders."
+msgstr "エージェントが接続しています。システムがフォルダへのアクセスを防いでいます。"
+
+msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
+msgstr "AIエージェントがFootageFixを通じて動画を修復します。FootageFixが動画をエージェントに見せることはありません。修復したファイルは元の名前で受け取れます。"
+
+msgid "Another agent program"
+msgstr "ほかのエージェントプログラム"
+
+msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
+msgstr "MCPに対応したプログラムなら、この設定で接続できます。先に、コマンド実行、ファイル用ツール、ほかのサーバーをオフにしてください。FootageFixでは確認できません。"
+
+msgid "Ask, for example:"
+msgstr "たとえば、次のように頼みます:"
+
+msgid "At its last use:"
+msgstr "最後に使ったとき:"
+
 msgid "Blackmagic RAW pictures are not scanned yet"
 msgstr "Blackmagic RAW の映像はまだスキャンできません"
+
+msgid "Choose a folder with healthy videos from the same cameras"
+msgstr "同じカメラの正常な動画があるフォルダを選択"
+
+msgid "Choose the folder with the broken videos"
+msgstr "壊れた動画のフォルダを選択"
+
+msgid "Closed without a result"
+msgstr "結果なしで終了"
+
+msgid "Closed: a healthy video from the same camera is missing"
+msgstr "終了: 同じカメラの正常な動画がありません"
+
+msgid "Closed: it cannot be repaired"
+msgstr "終了: 修復できません"
+
+msgid "Closed: it is healthy"
+msgstr "終了: 正常なファイルです"
+
+msgid "Closed: it is not a video"
+msgstr "終了: 動画ではありません"
+
+msgid "Closed: the results were too damaged"
+msgstr "終了: 結果の損傷が大きすぎました"
+
+msgid "Commands for Claude Code"
+msgstr "Claude Code用のコマンド"
+
+msgid "Connect Claude Code, with no other tools"
+msgstr "Claude Codeを、ほかのツールなしで接続"
+
+msgid "Copied."
+msgstr "コピーしました。"
 
 msgid "Copy the card first."
 msgstr "まずカードをコピーしてください。"
@@ -42,8 +123,32 @@ msgstr "まずカードをコピーしてください。"
 msgid "a fragment in the middle is gone; the ones after it are kept"
 msgstr "途中のフラグメントが失われています。その後のフラグメントは残します"
 
+msgid "Copy these commands, all of them, and run them there. Claude Code must be installed."
+msgstr "次のコマンドをすべてコピーし、そこで実行します。Claude Codeのインストールが必要です。"
+
+msgid "Earlier session…"
+msgstr "以前のセッション…"
+
+msgid "Empty, unreadable or not a video"
+msgstr "空、読み取り不可、または動画以外"
+
+msgid "Every message, exactly as it was sent, newest first."
+msgstr "すべてのメッセージを、送信されたとおりに新しい順で表示します。"
+
 msgid "FFmpeg still prints errors when it decodes the start or the end: the data may be damaged."
 msgstr "それでも先頭または末尾のデコードで FFmpeg がエラーを出します。データが破損している可能性があります。"
+
+msgid "Files and log"
+msgstr "ファイルとログ"
+
+msgid "Files and results"
+msgstr "ファイルと結果"
+
+msgid "Folder for the repaired files"
+msgstr "修復したファイルの保存先"
+
+msgid "Folder with the broken videos"
+msgstr "壊れた動画のフォルダ"
 
 msgid "FootageFix can write what is left into a new file."
 msgstr "FootageFix は残っている内容を新しいファイルに書き出せます。"
@@ -52,10 +157,67 @@ msgid "FootageFix cannot rebuild Blackmagic RAW yet."
 msgstr "FootageFix はまだ Blackmagic RAW を再構築できません。"
 
 msgid "FootageFix cannot repair it: {reason}."
-msgstr "FootageFix では修復できません: {reason}。"
+msgstr "FootageFixでは修復できません: {reason}。"
+
+msgid "FootageFix cannot show the commands: the folder that the app is in has a hidden character or a line break in its name. Stop agent mode, move the app to another folder, and start it from there."
+msgstr "コマンドを表示できません。アプリが入っているフォルダの名前に、見えない文字または改行が含まれています。エージェントモードを停止し、アプリを別のフォルダに移して、そこから起動してください。"
+
+msgid "FootageFix controls only what its own tools send. An agent that can run commands or open files could open your folder itself. So connect it with the commands that FootageFix shows you: they start an agent without such tools."
+msgstr "FootageFixが管理できるのは、自身のツールが送る内容だけです。コマンドの実行やファイルを開くことができるエージェントは、フォルダを直接開くおそれがあります。FootageFixが表示するコマンドで接続してください。そうしたツールを持たないエージェントが起動します。"
+
+msgid "FootageFix has no permission to open or write to one of the folders."
+msgstr "いずれかのフォルダを開く、または書き込む権限がありません。"
 
 msgid "FootageFix needs a healthy clip from the same camera with the same settings."
 msgstr "FootageFix には、同じカメラ・同じ設定で撮影した正常なクリップが必要です。"
+
+msgid "FootageFix refused a connection"
+msgstr "FootageFixが接続を拒否しました"
+
+msgid "Forget the session"
+msgstr "セッションを消去"
+
+msgid "Forget the session…"
+msgstr "セッションを消去…"
+
+msgid "Forget this session?"
+msgstr "このセッションを消去しますか?"
+
+msgid "From the agent"
+msgstr "エージェントから"
+
+msgid "Go on"
+msgstr "続ける"
+
+msgid "Go on only if you started this session yourself. If somebody else gave you the folder or the drive, start a new one."
+msgstr "自分で始めたセッションの場合だけ続行してください。フォルダやドライブをほかの人から受け取った場合は、新しく始めてください。"
+
+msgid "Go on with this session"
+msgstr "このセッションを続ける"
+
+msgid "Healthy video, only lends its settings"
+msgstr "正常な動画 (設定の参照のみ)"
+
+msgid "Healthy videos from the same cameras (optional)"
+msgstr "同じカメラの正常な動画 (任意)"
+
+msgid "Id for the agent"
+msgstr "エージェント用ID"
+
+msgid "It connected as another user, who cannot enter your folders. Make sure that the agent itself runs as that user, too."
+msgstr "フォルダに入れない別のユーザーとして接続しました。エージェント自体もそのユーザーで動作していることを確認してください。"
+
+msgid "It is kept out of your files only if it has no tool that opens files. The commands on this screen start Claude Code without any."
+msgstr "ファイルを開くツールを持たない場合にかぎり、ファイルは守られます。この画面のコマンドは、そうしたツールなしでClaude Codeを起動します。"
+
+msgid "It must run as another user of this computer. The strongest protection, with more to set up: see the guide."
+msgstr "このコンピュータの別のユーザーとして動作している必要があります。最も強い保護ですが、準備が必要です。ガイドを参照してください。"
+
+msgid "It runs as another user, but the system does not keep that user out. The guide shows how to close the folders. Many external drives cannot be closed."
+msgstr "別のユーザーとして動作していますが、システムはそのユーザーを締め出していません。フォルダを閉じる方法はガイドにあります。外付けドライブの多くは閉じることができません。"
+
+msgid "It runs as you, so the system lets it open your files. The commands on this screen start Claude Code without any tool that could. FootageFix cannot check that."
+msgstr "あなたのユーザーとして動作しているため、システム上はファイルを開けます。この画面のコマンドは、それができるツールなしでClaude Codeを起動します。FootageFixでは確認できません。"
 
 msgid "Its picture does not decode cleanly in {n} place(s): the data there is damaged."
 msgstr "映像は {n} か所で正しくデコードできません。その部分のデータが破損しています。"
@@ -72,11 +234,155 @@ msgstr "先頭はデコードできますが、末尾は正しくデコードで
 msgid "Its start does not decode: the data is damaged."
 msgstr "先頭をデコードできません。データが破損しています。"
 
+msgid "Keep it inside your user folder, which Windows closes to other users."
+msgstr "ユーザーフォルダの中に置いてください。Windowsがほかのユーザーから保護します。"
+
 msgid "Keep the file: other services can, and a sample would help FootageFix learn it."
 msgstr "ファイルは保管してください。他のサービスなら修復できる場合があり、サンプルの提供は FootageFix の対応に役立ちます。"
 
+msgid "Many repairs need one. They only lend their settings."
+msgstr "多くの修復で必要です。設定を参照するだけです。"
+
 msgid "Move the picture and sound into a new file"
 msgstr "映像と音声を新しいファイルに移す"
+
+msgid "New, no id yet"
+msgstr "新しいファイル（IDはまだありません）"
+
+msgid "No agent has connected yet"
+msgstr "エージェントはまだ接続していません"
+
+msgid "No agent is connected now"
+msgstr "現在、接続しているエージェントはありません"
+
+msgid "No message yet."
+msgstr "メッセージはまだありません。"
+
+msgid "No repair runs now."
+msgstr "実行中の修復はありません。"
+
+msgid "Not checked. Start agent mode to look at this file."
+msgstr "未確認です。エージェントモードを開始すると、このファイルを確認します。"
+
+msgid "Not chosen"
+msgstr "未選択"
+
+msgid "Not read yet"
+msgstr "未読み取り"
+
+msgid "Off in this session"
+msgstr "このセッションではオフ"
+
+msgid "On in this session"
+msgstr "このセッションではオン"
+
+msgid "On Windows, FootageFix cannot check who can open your folders."
+msgstr "Windowsでは、フォルダを開けるユーザーをFootageFixで確認できません。"
+
+msgid "On. Keep FootageFix open while the agent works."
+msgstr "オン。エージェントの作業中は、FootageFixを開いたままにしてください。"
+
+msgid "Only you see this list. Do not paste it to the agent."
+msgstr "このリストはあなただけに表示されます。エージェントに貼り付けないでください。"
+
+msgid "Open a terminal window, not one inside an editor."
+msgstr "ターミナルのウインドウを開きます。エディタ内のターミナルは使わないでください。"
+
+msgid "Open PowerShell, not a terminal inside an editor."
+msgstr "PowerShellを開きます。エディタ内のターミナルは使わないでください。"
+
+msgid "Other users of this computer can enter your folders now. The guide shows how to close them."
+msgstr "現在、このコンピュータのほかのユーザーがフォルダに入れます。閉じる方法はガイドにあります。"
+
+msgid "Other users of this computer cannot enter your folders now."
+msgstr "現在、このコンピュータのほかのユーザーはフォルダに入れません。"
+
+msgid "Private agent mode"
+msgstr "プライベートエージェントモード"
+
+msgid "Private Agent Mode…"
+msgstr "プライベートエージェントモード…"
+
+msgid "Progress"
+msgstr "進行状況"
+
+msgid "Reading the files…"
+msgstr "ファイルを読み取り中…"
+
+msgid "Reading the list…"
+msgstr "リストを読み取り中…"
+
+msgid "Reading the log…"
+msgstr "ログを読み取り中…"
+
+msgid "Real name"
+msgstr "実際の名前"
+
+msgid "Refresh"
+msgstr "更新"
+
+msgid "Remove"
+msgstr "削除"
+
+msgid "Repair the broken videos in this FootageFix session. Accept the good results and tell me what is left."
+msgstr "このFootageFixセッションの壊れた動画を修復して。良い結果は採用し、残ったものを教えて。"
+
+msgid "Repaired"
+msgstr "修復済み"
+
+msgid "Repaired file"
+msgstr "修復したファイル"
+
+msgid "Rougher numbers, no camera maker, and 8 attempts for each file instead of 24."
+msgstr "数値をさらに大まかにし、カメラメーカーを伝えず、試行を1ファイル24回から8回に減らします。"
+
+msgid "Run the agent as another user of this computer, in a container or on another computer. Then it cannot open your folders, even if it can run commands."
+msgstr "エージェントを、このコンピュータの別のユーザー、コンテナ、または別のコンピュータで実行します。コマンドを実行できても、フォルダは開けません。"
+
+msgid "Sent to the agent"
+msgstr "エージェントへ送信"
+
+msgid "Settings for another agent program"
+msgstr "ほかのエージェントプログラム用の設定"
+
+msgid "Show more ({n} left)"
+msgstr "さらに表示 (残り{n}件)"
+
+msgid "Show older messages"
+msgstr "以前のメッセージを表示"
+
+msgid "Show the folder"
+msgstr "フォルダを表示"
+
+msgid "Something went wrong. Try again, or choose another folder."
+msgstr "問題が発生しました。もう一度試すか、別のフォルダを選択してください。"
+
+msgid "Start a new one"
+msgstr "新しく始める"
+
+msgid "Start agent mode"
+msgstr "エージェントモードを開始"
+
+msgid "Starting…"
+msgstr "開始中…"
+
+msgid "State"
+msgstr "状態"
+
+msgid "Stopping…"
+msgstr "停止中…"
+
+msgid "Stronger: let the system keep the agent out"
+msgstr "より強力: システムでエージェントを締め出す"
+
+msgid "Tell the agent less"
+msgstr "エージェントに伝える情報を減らす"
+
+msgid "The accepted repaired files and your originals stay."
+msgstr "採用された修復済みファイルと元のファイルは残ります。"
+
+msgid "The agent never gets a name, a folder, a date, a place, a picture or a sound from FootageFix. It gets random ids, fixed words and rounded numbers. You can read every message."
+msgstr "FootageFixがエージェントに、名前、フォルダ、日付、場所、映像、音声を渡すことはありません。渡すのは、ランダムなID、決まった単語、丸めた数値だけです。すべてのメッセージを確認できます。"
 
 msgid "The camera stopped before it made a video file of it; the picture and the sound are still there."
 msgstr "カメラが動画ファイルを作成する前に停止しましたが、映像と音声は残っています。"
@@ -86,6 +392,24 @@ msgstr "カメラがインデックスを書き込む前に停止しましたが
 
 msgid "The camera stopped before it wrote the index; the pictures are still there."
 msgstr "カメラがインデックスを書き込む前に停止しましたが、映像は残っています。"
+
+msgid "The drive for the repaired files is full."
+msgstr "修復したファイルの保存先ドライブがいっぱいです。"
+
+msgid "The first line holds the key to this session. Give it to nobody else."
+msgstr "1行目には、このセッションの鍵が含まれます。ほかの人に渡さないでください。"
+
+msgid "The folder for repaired files must not be inside the folder with the broken videos, or the other way round. Choose another one."
+msgstr "保存先と壊れた動画のフォルダは、一方が他方の中にあってはいけません。別のフォルダを選択してください。"
+
+msgid "The saved session in this folder cannot be read. Forget it, or choose another folder."
+msgstr "このフォルダに保存されたセッションを読み取れません。消去するか、別のフォルダを選択してください。"
+
+msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
+msgstr "このフォルダのセッションは別のバージョンのFootageFixで作られたため、続行できません。修復済みのファイルは残ります。セッションを削除するか、別のフォルダを選んでください。"
+
+msgid "The session is deleted."
+msgstr "セッションを消去しました。"
 
 msgid "Then put it back into the camera: it may offer to repair the recording."
 msgstr "その後カメラに戻すと、録画の修復を提案されることがあります。"
@@ -2061,6 +2385,9 @@ msgstr "テーマ"
 msgid "There are no .MP4 clips in {folder}."
 msgstr "{folder}に.MP4のクリップがありません。"
 
+msgid "There is already a session here"
+msgstr "ここにはすでにセッションがあります"
+
 msgid "there is no video track"
 msgstr "映像トラックがありません"
 
@@ -2081,6 +2408,9 @@ msgstr "このカメラの.DATはまだ修復できません"
 
 msgid "This computer's built-in player cannot show this format, so you see a small copy. The repaired file has the full quality."
 msgstr "このコンピューターの内蔵プレーヤーはこの形式を表示できないため、小さなコピーを表示しています。修復済みファイルは元の画質のままです。"
+
+msgid "This deletes the list of names and ids, the log, and every result that the agent did not accept. It cannot be undone."
+msgstr "名前とIDのリスト、ログ、エージェントが採用しなかったすべての結果を消去します。取り消せません。"
 
 msgid "This file already plays"
 msgstr "このファイルはすでに再生できます"
@@ -2118,8 +2448,17 @@ msgstr "ファイルは正常に見えますが、このコンピュータでは
 msgid "This file lost the part that says how the video was recorded. A short healthy clip from the same camera, recorded with the same settings, lets FootageFix fill it in."
 msgstr "このファイルでは、録画方法を示す部分が失われています。同じカメラ、同じ設定で録画した短い正常なクリップがあれば補えます。"
 
+msgid "This file or folder is no longer there."
+msgstr "このファイルまたはフォルダは、もうありません。"
+
 msgid "This file's structure is complete."
 msgstr "このファイルの構造は完全です。"
+
+msgid "This folder already has a session for other videos. Choose another folder for the repaired files."
+msgstr "このフォルダには、ほかの動画のセッションがあります。保存先に別のフォルダを選択してください。"
+
+msgid "This folder holds an earlier session. You can go on with it, look at it below, or forget it."
+msgstr "このフォルダには以前のセッションがあります。続ける、下で内容を見る、または消去することができます。"
 
 msgid "This iPhone recording has spatial audio. Spatial audio can't be rebuilt; the video and the normal sound can."
 msgstr "このiPhoneの録画には空間オーディオがあります。空間オーディオは作り直せませんが、映像と通常の音声は作り直せます。"
@@ -2147,6 +2486,9 @@ msgstr "これは動画ファイルではありません。"
 
 msgid "This isn't a Canon camera .DAT"
 msgstr "Canonのカメラの.DATではありません"
+
+msgid "This line of the log is damaged."
+msgstr "ログのこの行は壊れています。"
 
 msgid "This recording was cut off before the camera finished saving it."
 msgstr "この録画は、カメラが保存を終える前に途切れました。"
@@ -2256,14 +2598,23 @@ msgstr "先頭部分のない動画データ"
 msgid "videos"
 msgstr "本の動画"
 
+msgid "Videos that nobody may see?"
+msgstr "誰にも見せられない動画ですか?"
+
 msgid "View"
 msgstr "表示"
+
+msgid "Wait until the agent is finished before you use a repaired file: it can take a result back and try again."
+msgstr "修復したファイルは、エージェントの作業が終わってから使ってください。結果を取り下げてやり直すことがあります。"
 
 msgid "Wait until the copy is finished, then try again."
 msgstr "コピーが終わってから、もう一度試してください。"
 
 msgid "Waiting"
 msgstr "待機中"
+
+msgid "Waiting for a repair"
+msgstr "修復待ち"
 
 msgid "Waiting to repair"
 msgstr "修復待ち"
@@ -2286,6 +2637,15 @@ msgstr "ガイド"
 msgid "web browsers and screen recorders"
 msgstr "ウェブブラウザや画面録画アプリ"
 
+msgid "What FootageFix protects"
+msgstr "FootageFixが守るもの"
+
+msgid "What it cannot protect"
+msgstr "守れないもの"
+
+msgid "What the agent was told"
+msgstr "エージェントに伝えた内容"
+
 msgid "What to do right now"
 msgstr "今すぐすること"
 
@@ -2294,6 +2654,9 @@ msgstr "カードが壊れたときは…"
 
 msgid "What was checked"
 msgstr "確認した内容"
+
+msgid "What you type there goes to the agent. Do not name or describe the videos, do not paste or drop files, and do not type ! or @."
+msgstr "そこに入力した内容はエージェントに届きます。動画の名前や内容を書かず、ファイルを貼り付けたりドロップしたりせず、! や @ を入力しないでください。"
 
 msgid "Where repaired files go"
 msgstr "修復したファイルの保存先"
@@ -2316,6 +2679,9 @@ msgstr "ウインドウ"
 msgid "Windows apps and older cameras"
 msgstr "Windowsアプリや古いカメラ"
 
+msgid "With its subfolders. FootageFix only reads it."
+msgstr "サブフォルダも含みます。FootageFixは読み取るだけです。"
+
 msgid "Won't open in {player} ({why})."
 msgstr "{player}では開けません（{why}）。"
 
@@ -2328,11 +2694,17 @@ msgstr "{player}では再生できません: データが壊れています（{d
 msgid "Won't play in {player}: {why} (expected)."
 msgstr "{player}では再生できません: {why}（予想）。"
 
+msgid "You allow only an agent that runs as another user and cannot open your folders. This one does not."
+msgstr "別のユーザーとして動作し、フォルダを開けないエージェントだけを許可しています。このエージェントは条件を満たしていません。"
+
 msgid "You can help: offer a broken file and a healthy clip from the same camera, so a later version can repair it."
 msgstr "ご協力ください: 壊れたファイルと同じカメラの正常なクリップを提供いただければ、今後のバージョンで修復できるようになるかもしれません。"
 
 msgid "You chose the frame rate. Is the sound in step now?"
 msgstr "フレームレートを選びました。音は合っていますか？"
+
+msgid "You moved or renamed the repaired file."
+msgstr "修復したファイルは移動または名前変更されています。"
 
 msgid "Your display may still turn off."
 msgstr "画面は消えることがあります。"
@@ -2419,7 +2791,7 @@ msgid "{name} is a folder."
 msgstr "{name}はフォルダです。"
 
 msgid "{name} is an MXF video that FootageFix cannot check."
-msgstr "{name} は FootageFix では確認できない MXF 動画です。"
+msgstr "{name} は FootageFixでは確認できない MXF 動画です。"
 
 msgid "{name} is an MXF video."
 msgstr "{name} は MXF 動画です。"
@@ -2460,6 +2832,9 @@ msgstr "カメラ{n}台"
 msgid "{n} could not be repaired"
 msgstr "{n}件は修復できませんでした"
 
+msgid "{n} file"
+msgstr "{n}個のファイル"
+
 msgid "{n} file as a bar; use the arrow keys to move"
 msgstr "{n}件のファイルをバーで表示。矢印キーで移動します"
 
@@ -2468,6 +2843,9 @@ msgstr "{n}件をもう一度修復します"
 
 msgid "{n} file: a healthy clip helps"
 msgstr "{n}件: 正常なクリップがあると改善します"
+
+msgid "{n} files"
+msgstr "{n}個のファイル"
 
 msgid "{n} files as bars; use the arrow keys to move"
 msgstr "{n}件のファイルをバーで表示。矢印キーで移動します"
@@ -2484,11 +2862,17 @@ msgstr "{n}件: 正常なクリップがあると改善します"
 msgid "{n} folder"
 msgstr "{n}フォルダ"
 
+msgid "{n} folder could not be opened."
+msgstr "{n}個のフォルダを開けませんでした。"
+
 msgid "{n} folders"
 msgstr "{n}フォルダ"
 
 msgid "{n} folders could not be opened (no permission, or the drive did not answer), so their files are not in this job: {names}."
 msgstr "{n}個のフォルダを開けませんでした（権限がないか、ドライブが応答しません）。その中のファイルは含まれていません: {names}。"
+
+msgid "{n} folders could not be opened."
+msgstr "{n}個のフォルダを開けませんでした。"
 
 msgid "{n} found"
 msgstr "{n}件検出"
@@ -2498,6 +2882,12 @@ msgstr "{time}の{n}フレームは破損しているか、失われた映像を
 
 msgid "{n} had started; their partial files were deleted."
 msgstr "{n}件は途中だったため、作りかけのファイルを削除しました。"
+
+msgid "{n} message from the agent."
+msgstr "エージェントからのメッセージ: {n}件。"
+
+msgid "{n} messages from the agent."
+msgstr "エージェントからのメッセージ: {n}件。"
 
 msgid "{n} need a healthy clip"
 msgstr "{n}件に正常なクリップが必要"
@@ -2519,6 +2909,12 @@ msgstr "{n}パーセント"
 
 msgid "{n} recovered"
 msgstr "{n}件を復元"
+
+msgid "{n} repaired file is no longer in the folder. Its result stays."
+msgstr "修復した{n}件のファイルは、もうフォルダにありません。結果は残ります。"
+
+msgid "{n} repaired files are no longer in the folder. Their results stay."
+msgstr "修復した{n}件のファイルは、もうフォルダにありません。結果は残ります。"
 
 msgid "{n} s of sound at {time} are lost; silence takes their place"
 msgstr "{time}の音声{n}秒が失われ、無音になっています"

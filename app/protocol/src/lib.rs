@@ -13,6 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod agent;
 pub mod i18n;
 
 /// A file's number inside its job. Stable for the life of the job, also after a restart.

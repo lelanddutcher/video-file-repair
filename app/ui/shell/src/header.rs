@@ -27,6 +27,7 @@ pub fn TitleBar(mac: bool) -> impl IntoView {
                 <div class="ctx" data-tauri-drag-region="">{move || store.job.with(|j| j.title.clone())}</div>
             </Show>
             <div class="sp" data-tauri-drag-region=""></div>
+            <crate::agent::Pill/>
             <button class="gear" title=if mac { t!("Settings (⌘,)") } else { t!("Settings (Ctrl+,)") } aria-label=t!("Settings")
                 on:click=move |_| store.settings_open.update(|o| *o = !*o)>{icon(icons::GEAR, "")}</button>
             <div class="theme" role="group" aria-label=t!("Theme")>

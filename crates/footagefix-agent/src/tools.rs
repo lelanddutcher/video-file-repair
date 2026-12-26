@@ -820,6 +820,91 @@ fn done(b: &Broker, file: Id) -> Result<Val, Refusal> {
     ]))
 }
 
+/// Where one file is, for the person's screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Not read yet.
+    Unread,
+    /// Broken, and no decision yet.
+    Open,
+    /// The person has a repaired file.
+    Repaired,
+    /// Closed by the agent without a result.
+    Closed,
+    Healthy,
+    /// Empty, not a video, or not readable.
+    Other,
+    /// From a folder of healthy videos.
+    LendsOnly,
+    /// Nobody looked whether it is still the same file.
+    NotChecked,
+}
+
+pub(crate) fn place(s: &Session, f: &File) -> Place {
+    let verdict = f.facts.as_ref().map(|x| x.word("verdict"));
+    match (&f.decision, verdict) {
+        _ if s.roots[f.root].clips_only => Place::LendsOnly,
+        (Decision::Accepted { .. }, _) => Place::Repaired,
+        (Decision::Rejected { .. }, _) => Place::Closed,
+        (_, None) => Place::Unread,
+        _ if needs_repair(s, f) => Place::Open,
+        (_, Some(Some("healthy" | "healthy_but_hard"))) => Place::Healthy,
+        _ => Place::Other,
+    }
+}
+
+/// How many files are where, for the person's screen. Each file counts once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Counts {
+    /// All files to repair (not the healthy ones that only lend their settings).
+    pub files: usize,
+    /// Not read yet.
+    pub unread: usize,
+    /// Broken, and no decision yet.
+    pub open: usize,
+    /// The person has a repaired file.
+    pub repaired: usize,
+    /// Closed by the agent without a result.
+    pub closed: usize,
+    pub healthy: usize,
+    /// Empty, not a video, or not readable.
+    pub other: usize,
+    pub lend_only: usize,
+    /// Repaired files that are not there any more. Their results stay.
+    pub earlier: usize,
+    pub unreadable_folders: usize,
+    /// An attempt runs now.
+    pub working: bool,
+}
+
+/// Counts the files of a session, also one that no server has open.
+pub fn counts(s: &Session) -> Counts {
+    let mut c = Counts {
+        unreadable_folders: s.unreadable_folders,
+        earlier: (s.gone.values())
+            .filter(|g| matches!(g.file.decision, Decision::Accepted { .. }))
+            .count(),
+        working: (s.jobs.values()).any(|j| j.items.iter().any(|i| i.state == ItemState::Running)),
+        ..Counts::default()
+    };
+    for f in s.files.values() {
+        *match place(s, f) {
+            Place::LendsOnly => {
+                c.lend_only += 1;
+                continue;
+            }
+            Place::Unread | Place::NotChecked => &mut c.unread,
+            Place::Open => &mut c.open,
+            Place::Repaired => &mut c.repaired,
+            Place::Closed => &mut c.closed,
+            Place::Healthy => &mut c.healthy,
+            Place::Other => &mut c.other,
+        } += 1;
+        c.files += 1;
+    }
+    c
+}
+
 fn session_info(b: &Broker, _: &Args, protection: &'static str) -> Result<Val, Refusal> {
     let s = b.state();
     let count = |f: &dyn Fn(&File) -> bool| Val::exact(s.files.values().filter(|x| f(x)).count());

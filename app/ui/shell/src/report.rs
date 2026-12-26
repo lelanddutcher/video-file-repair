@@ -39,7 +39,7 @@ pub fn Button(id: FileId) -> impl IntoView {
     }
 }
 
-async fn copy(text: String) -> bool {
+pub(crate) async fn copy(text: String) -> bool {
     let Some(w) = web_sys::window() else {
         return false;
     };

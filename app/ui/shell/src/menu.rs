@@ -170,6 +170,7 @@ pub fn act(store: Store, layout: Memo<Layout>, id: &str) {
                 );
             }
         }
+        "agent" => crate::agent::open(store),
         "advice" => store.advice_open.set(true),
         "recent-missing" => store.say(t!("That folder or file is no longer there."), false),
         _ => {}

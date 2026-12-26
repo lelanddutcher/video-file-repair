@@ -148,6 +148,17 @@ pub fn run_until(
     run_with_input(cmd, None, timeout, cancel)
 }
 
+/// Keeps Windows from opening a console window for a program that the app starts. The app has no
+/// console of its own that the program could use.
+pub fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// [`run_until`] with bytes for the program's standard input.
 fn run_with_input(
     cmd: &mut Command,
@@ -155,7 +166,7 @@ fn run_with_input(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<Output, String> {
-    let mut child = cmd
+    let mut child = no_window(cmd)
         .stdin(match input {
             Some(_) => Stdio::piped(),
             None => Stdio::null(),

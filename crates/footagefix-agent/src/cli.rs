@@ -1,5 +1,9 @@
 //! `footagefix agent`: the person's side (`start`, `names`, `log`, `forget`) and the agent's side
-//! (`connect`) of agent mode. The work is in the `footagefix-agent` crate.
+//! (`connect`) of agent mode.
+//!
+//! Two programs run this code: the command-line tool, and the app's own program, which starts
+//! itself again as the server ([`crate::host`]) and is the program that an agent connects with. So
+//! there is one server and one way to connect.
 //!
 //! Standard error can end up in the agent's own log when an MCP client starts the program, so
 //! nothing printed there in `connect` or with `--stdio` holds a path.
@@ -9,17 +13,42 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::{Args, Subcommand};
-use footagefix_agent::{
-    Broker, Config, Contact, Level, MAX_ATTEMPTS, Rules, Ticket, audit, names_of, protect,
-    session::Session,
-};
+use clap::{Args, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 
+use crate::session::Session;
+use crate::{
+    Broker, Config, Contact, Level, MAX_ATTEMPTS, Rules, Ticket, audit, host, names_of, protect,
+};
+
 /// The ticket, for `connect`.
-const TICKET_ENV: &str = "FOOTAGEFIX_AGENT_TICKET";
+pub const TICKET_ENV: &str = "FOOTAGEFIX_AGENT_TICKET";
 /// The person's command, for the program that replaces it ([`hide_arguments`]).
 const START_ENV: &str = "FOOTAGEFIX_AGENT_START";
+
+/// The command line of a program that is something else without `agent`: the app.
+#[derive(Parser)]
+#[command(name = "footagefix")]
+struct Program {
+    #[command(subcommand)]
+    command: Only,
+}
+
+#[derive(Subcommand)]
+enum Only {
+    /// Let an AI agent repair a folder of videos without seeing names, paths or contents.
+    #[command(subcommand)]
+    Agent(AgentCommand),
+}
+
+/// Runs this program as `<program> agent …` when it was started so. `None`: it was not.
+pub fn run_if_asked() -> Option<ExitCode> {
+    if std::env::args_os().nth(1)? != "agent" {
+        return None;
+    }
+    let Only::Agent(c) = Program::parse().command;
+    Some(run(c))
+}
 
 #[derive(Subcommand)]
 pub enum AgentCommand {
@@ -52,36 +81,39 @@ pub enum AgentCommand {
     },
 }
 
-#[derive(Args, Serialize, Deserialize)]
+#[derive(Args, Default, Serialize, Deserialize)]
 pub struct StartArgs {
     /// The folder of broken videos, with its subfolders, or one file. It is only read. Only what
     /// you give at this start takes part.
     #[arg(required = true)]
-    input: Vec<PathBuf>,
+    pub(crate) input: Vec<PathBuf>,
     /// Where the repaired files go. It must not be inside the input folder.
     #[arg(short, long)]
-    out: PathBuf,
+    pub(crate) out: PathBuf,
     /// A folder of healthy videos from the same cameras. They only lend their settings.
     #[arg(long)]
-    healthy: Vec<PathBuf>,
+    pub(crate) healthy: Vec<PathBuf>,
     /// Coarser numbers, fewer attempts, and no camera maker.
     #[arg(long)]
-    strict: bool,
+    pub(crate) strict: bool,
     /// Repair attempts allowed for each file. Default: 24, or 8 with --strict.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=MAX_ATTEMPTS as i64))]
-    attempts: Option<u32>,
+    pub(crate) attempts: Option<u32>,
     /// Refuse every connection unless the agent runs as another user who cannot open your
     /// folders (macOS, Linux).
     #[arg(long, conflicts_with_all = ["tcp", "stdio"])]
-    require_separate_user: bool,
+    pub(crate) require_separate_user: bool,
     /// Listen on 127.0.0.1 and this port, for a container or an SSH tunnel. Without a number:
     /// any free port, the same one each time. Always used on Windows.
     #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "0")]
-    tcp: Option<u16>,
+    pub(crate) tcp: Option<u16>,
     /// Serve one client on standard input and output instead. The client that starts the
     /// program then knows this command line, and with it your folder.
     #[arg(long, conflicts_with = "tcp")]
-    stdio: bool,
+    pub(crate) stdio: bool,
+    /// Started by the app: see [`host`]. There is no option for it.
+    #[arg(skip)]
+    pub(crate) app: bool,
 }
 
 /// A command with folders in it.
@@ -98,10 +130,14 @@ impl Private {
         // `.` is a good way to name the folder: it says nothing in the process list.
         let full = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
         match self {
+            Private::Start(a) if a.app => {
+                host::serve(&a);
+                Ok(())
+            }
             Private::Start(a) => start(&a),
             Private::Names(out) => names(&full(out)),
             Private::Log(out) => log(&full(out)),
-            Private::Forget(out) => footagefix_agent::forget(&full(out))
+            Private::Forget(out) => crate::forget(&full(out))
                 .map(|()| println!("The session is deleted. Accepted files are still there."))
                 .map_err(|e| format!("cannot delete the session: {e}")),
         }
@@ -139,16 +175,28 @@ pub fn run(c: AgentCommand) -> ExitCode {
 fn hide_arguments(p: Private) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let exe = std::env::current_exe().map_err(|e| format!("cannot start: {e}"))?;
-    let text = serde_json::to_string(&p)
+    let mut c = hidden(&exe, &p)?;
+    Err(format!("cannot start: {}", c.exec()))
+}
+
+/// The command that runs `p` in `exe`, with no folder in its arguments.
+fn hidden(exe: &Path, p: &Private) -> Result<std::process::Command, String> {
+    let text = serde_json::to_string(p)
         .map_err(|_| "a folder's name is not valid Unicode text. Rename the folder first")?;
     let mut c = std::process::Command::new(exe);
     c.args(["agent", "hidden"]).env(START_ENV, text);
+    #[cfg(unix)]
     if matches!(p, Private::Start(_)) {
-        let temp = footagefix_agent::private_temp()
+        let temp = crate::private_temp()
             .map_err(|e| format!("cannot make a private temporary folder: {e}"))?;
         c.env("TMPDIR", temp);
     }
-    Err(format!("cannot start: {}", c.exec()))
+    Ok(c)
+}
+
+/// The command with which the app starts the server.
+pub(crate) fn start_command(exe: &Path, a: StartArgs) -> Result<std::process::Command, String> {
+    hidden(exe, &Private::Start(a))
 }
 
 /// Windows does not show arguments to other users, and its temporary folder is the user's own.
@@ -157,12 +205,21 @@ fn hide_arguments(p: Private) -> Result<(), String> {
     p.run()
 }
 
-fn start(a: &StartArgs) -> Result<(), String> {
-    if a.require_separate_user && cfg!(windows) {
-        return Err("--require-separate-user works only on macOS and Linux".into());
+/// Stops the two ways in which a name can get to standard error: a debug listing of the engine,
+/// and the text of a crash.
+pub fn no_names_on_stderr() -> Result<(), String> {
+    if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
+        return Err("unset FOOTAGEFIX_SETTINGS_DEBUG first: it prints file names".into());
     }
-    crate::private::no_names_on_stderr()?;
-    let broker = Broker::open(Config {
+    std::panic::set_hook(Box::new(|_| {
+        eprintln!("FootageFix: one step failed inside the program.");
+    }));
+    Ok(())
+}
+
+/// Opens the session that the person asked for.
+pub(crate) fn open(a: &StartArgs) -> Result<Broker, crate::session::OpenError> {
+    Broker::open(Config {
         inputs: a.input.clone(),
         healthy: a.healthy.clone(),
         out: a.out.clone(),
@@ -172,12 +229,22 @@ fn start(a: &StartArgs) -> Result<(), String> {
             Level::Standard
         },
         attempts: a.attempts,
+        same_inputs: a.app,
     })
-    .map_err(|e| {
-        // The folder that `hide_arguments` made for this run, when nothing used it. (This never
-        // deletes a folder that holds something.)
+    .inspect_err(|_| {
+        // The folder that `hidden` made for this run, when nothing used it. (This never deletes a
+        // folder that holds something.)
         #[cfg(unix)]
         let _ = std::fs::remove_dir(std::env::temp_dir());
+    })
+}
+
+fn start(a: &StartArgs) -> Result<(), String> {
+    if a.require_separate_user && cfg!(windows) {
+        return Err("--require-separate-user works only on macOS and Linux".into());
+    }
+    no_names_on_stderr()?;
+    let broker = open(a).map_err(|e| {
         if a.stdio {
             "agent mode cannot start on these folders. Run it without --stdio to see why".into()
         } else {
@@ -193,7 +260,7 @@ fn start(a: &StartArgs) -> Result<(), String> {
     let rules = Rules {
         require_separate_user: a.require_separate_user,
     };
-    let news: footagefix_agent::News = Arc::new(|c| {
+    let news: crate::News = Arc::new(|c| {
         println!();
         let (what, protection) = match c {
             Contact::Refused(p) => ("Refused a connection:", Some(p)),
@@ -221,11 +288,11 @@ fn start(a: &StartArgs) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn listen(
+pub(crate) fn listen(
     b: &Broker,
     a: &StartArgs,
     rules: Rules,
-    news: footagefix_agent::News,
+    news: crate::News,
 ) -> std::io::Result<Ticket> {
     match a.tcp {
         Some(port) => b.listen_tcp(port, rules, news),
@@ -234,11 +301,11 @@ fn listen(
 }
 
 #[cfg(not(unix))]
-fn listen(
+pub(crate) fn listen(
     b: &Broker,
     a: &StartArgs,
     rules: Rules,
-    news: footagefix_agent::News,
+    news: crate::News,
 ) -> std::io::Result<Ticket> {
     b.listen_tcp(a.tcp.unwrap_or(0), rules, news)
 }
@@ -263,29 +330,9 @@ fn print_start(b: &Broker, a: &StartArgs, ticket: &Ticket) {
     );
     println!("  What is in force is shown here when an agent connects.");
     println!();
-    const SERVER: &str =
-        r#"'{"mcpServers":{"footagefix":{"command":"footagefix","args":["agent","connect"]}}}'"#;
-    // `--restricted` leaves out the person's own instructions, hooks and settings, which can name
-    // folders. The folder is a neutral one: Claude Code tells the model where it runs, and a
-    // folder in the person's home shows the account's name. scripts/agent-recipe-test.py runs
-    // these lines as they are.
     println!("Connect Claude Code, with no other tools:");
-    if cfg!(windows) {
-        // PowerShell. Version 5 drops an empty argument and the quotes inside one, so the
-        // tools are turned off with `--tools=` and the server is named in a file.
-        println!("  $env:{TICKET_ENV} = {}", quoted(&ticket.to_string()));
-        println!("  {SERVER} | Set-Content -Encoding ascii $env:TEMP\\footagefix-mcp.json");
-        println!("  cd $env:PUBLIC");
-        println!(
-            "  claude --restricted --tools= --strict-mcp-config --allowedTools mcp__footagefix --mcp-config $env:TEMP\\footagefix-mcp.json"
-        );
-    } else {
-        println!("  export {TICKET_ENV}={}", quoted(&ticket.to_string()));
-        println!("  cd \"$(mktemp -d)\"");
-        println!(
-            "  claude --restricted --tools \"\" --strict-mcp-config --allowedTools \"mcp__footagefix\" --mcp-config \\"
-        );
-        println!("    {SERVER}");
+    for l in claude_code(ticket, &this_program()) {
+        println!("  {l}");
     }
     println!("  In Claude Code, do not type a command with ! and do not name your files.");
     println!("  Other set-ups: docs/user/agent.md");
@@ -298,6 +345,71 @@ fn print_start(b: &Broker, a: &StartArgs, ticket: &Ticket) {
     println!("  footagefix agent names .    which id is which file");
     println!("  footagefix agent log .      everything the agent was sent");
     let _ = std::io::stdout().flush();
+}
+
+/// What an MCP client starts to reach this server. The command-line tool is on the `PATH` under
+/// its name; the app's program is not, so it is named in full.
+pub fn this_program() -> String {
+    match std::env::current_exe() {
+        Ok(p) if p.file_stem().is_none_or(|n| n != "footagefix") => p.display().to_string(),
+        _ => "footagefix".into(),
+    }
+}
+
+/// `s` in JSON, in ASCII: Windows PowerShell 5 writes the file in ASCII, and a program's folder
+/// can have any name.
+fn ascii_json(s: &str) -> String {
+    let mut out = String::new();
+    for c in serde_json::Value::from(s).to_string().chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            for u in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        }
+    }
+    out
+}
+
+/// The lines that connect Claude Code with no other tools. `program` is what it starts: this tool,
+/// or the app's own program with its full path.
+///
+/// `--restricted` leaves out the person's own instructions, hooks and settings, which can name
+/// folders. The folder is a neutral one: Claude Code tells the model where it runs, and a
+/// folder in the person's home shows the account's name. scripts/agent-recipe-test.py runs
+/// these lines as they are.
+pub fn claude_code(ticket: &Ticket, program: &str) -> Vec<String> {
+    let program = ascii_json(program);
+    let server = format!(
+        r#"{{"mcpServers":{{"footagefix":{{"command":{program},"args":["agent","connect"]}}}}}}"#
+    );
+    if cfg!(windows) {
+        // PowerShell. Version 5 drops an empty argument and the quotes inside one, so the
+        // tools are turned off with `--tools=` and the server is named in a file.
+        vec![
+            format!("$env:{TICKET_ENV} = {}", quoted(&ticket.to_string())),
+            format!("{} | Set-Content -Encoding ascii $env:TEMP\\footagefix-mcp.json", quoted(&server)),
+            "cd $env:PUBLIC".into(),
+            "claude --restricted --tools= --strict-mcp-config --allowedTools mcp__footagefix --mcp-config $env:TEMP\\footagefix-mcp.json".into(),
+        ]
+    } else {
+        vec![
+            format!("export {TICKET_ENV}={}", quoted(&ticket.to_string())),
+            "cd \"$(mktemp -d)\"".into(),
+            "claude --restricted --tools \"\" --strict-mcp-config --allowedTools \"mcp__footagefix\" --mcp-config \\".into(),
+            format!("  {}", quoted(&server)),
+        ]
+    }
+}
+
+/// The settings of any other MCP client.
+pub fn other_client(ticket: &Ticket, program: &str) -> String {
+    let v = serde_json::json!({ "mcpServers": { "footagefix": {
+        "command": program, "args": ["agent", "connect"],
+        "env": { TICKET_ENV: ticket.to_string() }
+    }}});
+    serde_json::to_string_pretty(&v).unwrap_or_default()
 }
 
 /// Text that the shell takes as it is.
@@ -366,19 +478,19 @@ fn connect(ticket: Option<String>) -> Result<(), String> {
     let t = ticket
         .or_else(|| std::env::var(TICKET_ENV).ok())
         .ok_or(format!(
-            "set {TICKET_ENV} to the ticket that `footagefix agent start` printed"
+            "set {TICKET_ENV} to the ticket that FootageFix gave you"
         ))?;
-    let t = Ticket::parse(&t).ok_or("this is not a ticket from `footagefix agent start`")?;
-    footagefix_agent::relay(&t).map_err(|e| {
+    let t = Ticket::parse(&t).ok_or("this is not a ticket from FootageFix")?;
+    crate::relay(&t).map_err(|e| {
         match e.kind() {
             std::io::ErrorKind::PermissionDenied => {
                 "FootageFix refused the connection: an old ticket, or no separate user"
             }
             std::io::ErrorKind::InvalidInput => {
                 "another user listens at the address in this ticket, so it was not used. Start \
-                 `footagefix agent start` again and take the new ticket"
+                 agent mode again and take the new ticket"
             }
-            _ => "cannot reach FootageFix. Is `footagefix agent start` running?",
+            _ => "cannot reach FootageFix. Is agent mode on?",
         }
         .into()
     })
@@ -395,8 +507,9 @@ fn load(out: &Path) -> Result<Session, String> {
 }
 
 fn names(out: &Path) -> Result<(), String> {
+    let watched = Session::is_watched(out);
     let mut s = load(out)?;
-    s.look_again();
+    s.look_again(watched);
     let list = names_of(&s);
     let mut o = std::io::stdout().lock();
     let mut gone = false;
@@ -478,6 +591,26 @@ fn log(out: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program in a folder with a quote and a letter outside ASCII is still the same program.
+    #[test]
+    fn the_commands_name_any_program() {
+        let t = Ticket::parse(&format!("ffa1-{}-501@/tmp/x/s", "0".repeat(64))).unwrap();
+        let p = "/Users/zoë o'hara/Foot\"age 😀/app";
+        let all = claude_code(&t, p).join("\n");
+        assert!(all.is_ascii(), "{all}");
+        let quote = if cfg!(windows) { "''" } else { "'\\''" };
+        let from = all.find("'{\"mcp").unwrap() + 1;
+        let json = &all[from..from + all[from..].find("}}}").unwrap() + 3];
+        let v: serde_json::Value = serde_json::from_str(&json.replace(quote, "'")).unwrap();
+        assert_eq!(v["mcpServers"]["footagefix"]["command"], p);
+        let v: serde_json::Value = serde_json::from_str(&other_client(&t, p)).unwrap();
+        assert_eq!(v["mcpServers"]["footagefix"]["command"], p);
+        assert_eq!(
+            v["mcpServers"]["footagefix"]["env"][TICKET_ENV],
+            t.to_string()
+        );
+    }
 
     #[test]
     fn a_shell_takes_quoted_text_as_it_is() {

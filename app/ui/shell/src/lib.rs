@@ -11,11 +11,13 @@
 //! | [`inspector`] | Overview, Strategies and Log of the selected file |
 //! | [`footer`] | The state's actions: save place, progress, Pause, Stop, reports |
 //! | [`empty`] | The drop card |
+//! | [`agent`] | Private agent mode, in place of the job |
 //!
 //! [`model`] holds the logic with no web code (filter, sort, layout, formats); [`store`] holds
 //! the signals; [`tauri`] is the bridge to Rust commands.
 
 pub(crate) mod advice;
+pub(crate) mod agent;
 mod band;
 mod bulk;
 mod clipslot;
@@ -268,14 +270,19 @@ fn Shell(config: AppConfig) -> impl IntoView {
         tauri::on_file_drop(
             move |paths, at| {
                 store.drop_target.set(None);
+                #[derive(serde::Serialize)]
+                struct A {
+                    paths: Vec<String>,
+                }
+                // Never into the ordinary list: it makes previews and remembers the folder.
+                if store.agent_open.get_untracked() {
+                    tauri::fire("agent_drop", A { paths });
+                    return;
+                }
                 // One file dropped on a camera group's clip slot: check it and use it.
                 if let (Some(camera), [path]) = (clipslot::camera_at(at), paths.as_slice()) {
                     clipslot::use_clip(store, camera, path.clone());
                     return;
-                }
-                #[derive(serde::Serialize)]
-                struct A {
-                    paths: Vec<String>,
                 }
                 tauri::fire("job_add_paths", A { paths });
             },
@@ -287,6 +294,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
             },
             move |at| store.drop_target.set(clipslot::camera_at(Some(at))),
         );
+        agent::watch(store);
         dev::autorun(store, layout);
     }
 
@@ -332,7 +340,9 @@ fn Shell(config: AppConfig) -> impl IntoView {
         <div class="app" class:dropzone-on=move || store.dragging.get() && store.drop_target.get().is_none()>
             <header::TitleBar mac=mac/>
             {move || {
-                if empty.get() {
+                if store.agent_open.get() {
+                    view! { <agent::Screen/> }.into_any()
+                } else if empty.get() {
                     view! { <empty::Empty/> }.into_any()
                 } else if single.get() {
                     view! { <hero::Hero/> }.into_any()
@@ -515,6 +525,10 @@ fn keyboard(store: Store, layout: Memo<Layout>) {
             if done {
                 ev.prevent_default();
             }
+            return;
+        }
+        // The files are not on the screen: no key may act on them.
+        if store.agent_open.get_untracked() {
             return;
         }
         if key == "Escape" {
