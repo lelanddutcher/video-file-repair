@@ -29,6 +29,13 @@ pub fn sentence(word: &str) -> &'static str {
     }
 }
 
+/// The weakest of `words`, for several connections at once.
+pub fn weakest(words: impl IntoIterator<Item = &'static str>) -> Option<&'static str> {
+    const ORDER: [&str; 4] = ["none", "folder_open", "not_checked", "separate_user"];
+    let place = |w: &&str| ORDER.iter().position(|o| o == w);
+    words.into_iter().min_by_key(place)
+}
+
 /// The user at the other end of a connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Peer {
@@ -291,6 +298,20 @@ mod tests {
             assert_eq!(judge(other, &folders), "separate_user");
         }
     }
+    #[test]
+    fn the_weakest_connection_counts() {
+        assert_eq!(weakest([]), None);
+        assert_eq!(weakest(["separate_user", "none"]), Some("none"));
+        assert_eq!(
+            weakest(["separate_user", "not_checked"]),
+            Some("not_checked")
+        );
+        for w in PROTECTION {
+            assert_eq!(weakest([*w]), Some(*w));
+            assert_eq!(weakest([*w, "none"]), Some("none"));
+        }
+    }
+
     /// The process list must not show the folder.
     #[test]
     fn the_question_for_rules_names_no_folder() {

@@ -22,7 +22,7 @@
 //!     attempts: None,
 //! })?;
 //! broker.on_audit(Box::new(|entry| { /* show it to the person */ }));
-//! let ticket = broker.listen_tcp(0, Rules::default(), std::sync::Arc::new(|protection, refused| {}))?;
+//! let ticket = broker.listen_tcp(0, Rules::default(), std::sync::Arc::new(|contact| {}))?;
 //! // Show `ticket` and `broker.names()` to the person.
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -48,7 +48,7 @@ pub use links::BASE_ENV;
 #[cfg(unix)]
 pub use links::private_temp;
 pub use precision::Level;
-pub use transport::{Address, News, Rules, Ticket, relay};
+pub use transport::{Address, Contact, News, Rules, Ticket, relay};
 
 /// Deletes a session: the names, the log, the results that were not accepted. Accepted files
 /// stay. Refuses while a broker runs on it: that broker would go on without a log.

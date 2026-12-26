@@ -543,6 +543,36 @@ fn the_key_does_not_go_to_a_new_place() {
     assert!(!last.1.parent().unwrap().exists(), "forget leaves nothing");
 }
 
+/// The person sees when an agent is gone, and how the others are protected.
+#[cfg(unix)]
+#[test]
+fn the_end_of_a_connection_is_shown() {
+    let s = saved();
+    let (_p, ticket, lines) = s.listen();
+    let connect = || {
+        let mut c = s.command(&["agent", "connect"]);
+        c.env("FOOTAGEFIX_AGENT_TICKET", &ticket);
+        Client::new(c)
+    };
+    let (a, b) = (connect(), connect());
+    let wait_for = |what: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if let Ok(l) = lines.recv_timeout(Duration::from_millis(200))
+                && l.contains(what)
+            {
+                return;
+            }
+        }
+        panic!("not shown: {what}");
+    };
+    a.end();
+    wait_for("still connected");
+    wait_for("NO BOUNDARY");
+    b.end();
+    wait_for("No agent is connected now");
+}
+
 /// A crash or a full disk left half a line in the log.
 #[test]
 fn half_a_line_hides_nothing_in_the_log() {

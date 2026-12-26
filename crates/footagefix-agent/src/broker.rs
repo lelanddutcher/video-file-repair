@@ -1,7 +1,7 @@
 //! The broker: owns the session, reads files and runs jobs on one worker thread, and does what
 //! the tools ask.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -63,6 +63,8 @@ pub(crate) struct Inner {
     links: Links,
     pub(crate) audit: Audit,
     pub(crate) connections: AtomicU64,
+    /// The protection of each open connection.
+    pub(crate) open: Mutex<BTreeMap<u64, &'static str>>,
     /// A file is not the one that was read: look at the folders again.
     changed: AtomicBool,
     folders: Vec<PathBuf>,
@@ -181,6 +183,7 @@ impl Broker {
             links,
             audit,
             connections: AtomicU64::new(0),
+            open: Mutex::new(BTreeMap::new()),
             changed: AtomicBool::new(false),
             folders,
             _lock: lock,

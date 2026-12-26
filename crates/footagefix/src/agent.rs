@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use footagefix_agent::{
-    Broker, Config, Level, MAX_ATTEMPTS, Rules, Ticket, audit, names_of, protect, session::Session,
+    Broker, Config, Contact, Level, MAX_ATTEMPTS, Rules, Ticket, audit, names_of, protect,
+    session::Session,
 };
 use serde::{Deserialize, Serialize};
 
@@ -192,17 +193,23 @@ fn start(a: &StartArgs) -> Result<(), String> {
     let rules = Rules {
         require_separate_user: a.require_separate_user,
     };
-    let news: footagefix_agent::News = Arc::new(|protection, refused| {
+    let news: footagefix_agent::News = Arc::new(|c| {
         println!();
-        println!(
-            "{}",
-            if refused {
-                "Refused a connection:"
-            } else {
-                "An agent connected."
+        let (what, protection) = match c {
+            Contact::Refused(p) => ("Refused a connection:", Some(p)),
+            Contact::Opened(p) => ("An agent connected.", Some(p)),
+            Contact::Ended { weakest: None } => {
+                ("An agent disconnected. No agent is connected now.", None)
             }
-        );
-        println!("  {}", protect::sentence(protection));
+            Contact::Ended { weakest } => (
+                "An agent disconnected. For the others that are still connected:",
+                weakest,
+            ),
+        };
+        println!("{what}");
+        if let Some(p) = protection {
+            println!("  {}", protect::sentence(p));
+        }
     });
     let ticket =
         listen(&broker, a, rules, news).map_err(|e| format!("cannot listen for the agent: {e}"))?;
@@ -366,6 +373,10 @@ fn connect(ticket: Option<String>) -> Result<(), String> {
         match e.kind() {
             std::io::ErrorKind::PermissionDenied => {
                 "FootageFix refused the connection: an old ticket, or no separate user"
+            }
+            std::io::ErrorKind::InvalidInput => {
+                "another user listens at the address in this ticket, so it was not used. Start \
+                 `footagefix agent start` again and take the new ticket"
             }
             _ => "cannot reach FootageFix. Is `footagefix agent start` running?",
         }
