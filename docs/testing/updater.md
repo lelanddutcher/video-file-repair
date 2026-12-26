@@ -51,3 +51,13 @@ The published 0.1.1 updated itself to the 0.2.0 release files before 0.2.0 was p
 | 0.1.1 offers 0.2.0 | Pass | Pass |
 | Download, signature accepted | Pass | Pass |
 | Install and restart | Pass: 0.2.0, notarized, running | Pass: 0.2.0, running |
+
+## Real update, 0.2.0 to 0.2.1 (2026-12-25)
+
+The same test with the 0.2.1 release files. The Windows feed was published first; the Mac feed waited for its test.
+
+| Step | macOS | Windows (clean GitHub machine, `update-test` workflow) |
+|---|---|---|
+| 0.2.0 offers 0.2.1 | Pass | Pass |
+| Download, signature accepted | Pass | Pass |
+| Install and restart | Pass: 0.2.1, notarized, running | Pass: 0.2.1, running |
