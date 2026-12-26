@@ -497,6 +497,10 @@ impl Broker {
     fn seen(&self, id: &Id) -> Now {
         let known = {
             let s = self.state();
+            // Another file is at its path: it does not come back by waiting.
+            if !s.files.contains_key(id) && !s.is_away(id) {
+                return Now::Changed;
+            }
             s.files.get(id).map(|f| (s.path_of(f), f.stamp, f.print))
         };
         known.map_or(Now::Missing, |(p, was, print)| now_at(&p, was, print))

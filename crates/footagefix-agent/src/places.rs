@@ -48,24 +48,91 @@ fn is_system_drive(p: &Path) -> bool {
     cfg!(unix) || system.is_empty() || text.contains(&system.to_uppercase())
 }
 
-/// The mounted drives: where, and whether it is a drive of this computer.
+/// The mounted drives.
 #[cfg(unix)]
-struct Drives(Vec<(PathBuf, bool)>);
+struct Drives {
+    all: Vec<Drive>,
+    /// macOS: the system can find a folder also under a name in other letters. How it compares
+    /// letters outside ASCII is not known here, so those are always in doubt.
+    fold: bool,
+}
+
+#[cfg(unix)]
+struct Drive {
+    at: PathBuf,
+    /// A drive of this computer.
+    local: bool,
+}
+
+/// How sure it is that a path is on a drive.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Match {
+    Doubt,
+    Fold,
+    Exact,
+}
 
 #[cfg(unix)]
 impl Drives {
-    fn allow(&self, p: &Path, out: Option<&Path>) -> bool {
-        let here = self.of(p);
-        let same = || out.is_some_and(|o| self.of(o) == here);
-        let system = ["/dev", "/proc", "/sys", "/net"];
-        !system.iter().any(|s| p.starts_with(s)) && here.is_some_and(|n| self.0[n].1 || same())
+    fn new(all: impl Iterator<Item = (PathBuf, bool)>) -> Drives {
+        Drives {
+            all: all.map(|(at, local)| Drive { at, local }).collect(),
+            fold: cfg!(target_os = "macos"),
+        }
     }
 
-    /// The number of the drive that holds `p`.
-    fn of(&self, p: &Path) -> Option<usize> {
-        let holds = (0..self.0.len()).filter(|n| p.starts_with(&self.0[*n].0));
-        // The last one of two at the same place covers the other.
-        holds.max_by_key(|n| (self.0[*n].0.components().count(), *n))
+    fn allow(&self, p: &Path, out: Option<&Path>) -> bool {
+        // Devices, and folders that connect to a server when somebody opens them.
+        let mut system = vec!["/dev", "/proc", "/sys", "/net"];
+        if self.fold {
+            // Other ways to the same files, also to those on a server. No session has them.
+            system.push("/System/Volumes");
+            let first = p.components().nth(1);
+            if first.is_some_and(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+                return false;
+            }
+        }
+        if system.iter().any(|s| self.holds(Path::new(s), p).is_some()) {
+            return false;
+        }
+        let Some((n, sure)) = self.of(p) else {
+            return false;
+        };
+        let same = || out.and_then(|o| self.of(o)).is_some_and(|(o, _)| o == n);
+        self.all[n].local || (sure != Match::Doubt && same())
+    }
+
+    /// The number of the drive that holds `p`: the deepest one, and in doubt one that is not local.
+    fn of(&self, p: &Path) -> Option<(usize, Match)> {
+        let all = self.all.iter().enumerate();
+        all.filter_map(|(n, d)| Some((n, d, self.holds(&d.at, p)?)))
+            .filter(|(_, d, sure)| !d.local || *sure != Match::Doubt)
+            // The last one of two at the same place covers the other.
+            .max_by_key(|(n, d, sure)| (d.at.components().count(), *sure, !d.local, *n))
+            .map(|(n, _, sure)| (n, sure))
+    }
+
+    /// Whether `p` is `folder` or lies in it, from the names alone.
+    fn holds(&self, folder: &Path, p: &Path) -> Option<Match> {
+        if p.starts_with(folder) {
+            return Some(Match::Exact);
+        }
+        let mut rest = p.components();
+        let mut sure = Match::Fold;
+        for a in folder.components() {
+            let (a, b) = (a.as_os_str(), rest.next()?);
+            let b = b.as_os_str();
+            let lower = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+            if a == b || (self.fold && a.is_ascii() && b.is_ascii() && lower(a) == lower(b)) {
+                continue;
+            }
+            if !self.fold || (a.is_ascii() && b.is_ascii()) {
+                return None;
+            }
+            sure = Match::Doubt;
+        }
+        Some(sure)
     }
 
     #[cfg(target_os = "linux")]
@@ -88,7 +155,7 @@ impl Drives {
                 || (device.starts_with(b"/dev/") && !kind.starts_with(b"fuse."));
             Some((std::ffi::OsString::from_vec(at).into(), local))
         };
-        Drives(text.split(|b| *b == b'\n').filter_map(one).collect())
+        Drives::new(text.split(|b| *b == b'\n').filter_map(one))
     }
 
     #[cfg(target_os = "macos")]
@@ -117,12 +184,12 @@ impl Drives {
             let local = m.f_flags & libc::MNT_LOCAL as u32 != 0 && kind != c"autofs";
             (PathBuf::from(OsStr::from_bytes(at.to_bytes())), local)
         };
-        Drives(v.iter().map(one).collect())
+        Drives::new(v.iter().map(one))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn now() -> Drives {
-        Drives(Vec::new())
+        Drives::new(std::iter::empty())
     }
 }
 
@@ -221,6 +288,49 @@ mod tests {
             let (p, out) = (Path::new(p), Path::new(out));
             assert_eq!(d.allow(p, Some(out)), good, "{p:?} {out:?}");
         }
+    }
+
+    /// As on macOS.
+    #[cfg(unix)]
+    #[test]
+    fn other_letters_for_the_same_folder() {
+        let all = [
+            ("/", true),
+            ("/System/Volumes/Data", true),
+            ("/Volumes/NAS", false),
+            ("/Volumes/Caf\u{e9}", false),
+            ("/Volumes/CARD", true),
+            ("/Volumes/\u{c9}t\u{e9}", true),
+        ];
+        let mut d = Drives::new(all.into_iter().map(|(p, l)| (p.into(), l)));
+        d.fold = true;
+        let home = "/Users/x/out";
+        for (p, out, good) in [
+            ("/Users/x/Films", home, true),
+            ("/Volumes/CARD", home, true),
+            ("/volumes/card/DCIM", home, true),
+            ("/Volumes/\u{c9}t\u{e9}/DCIM", home, true),
+            ("/Users/x/\u{c9}t\u{e9}", home, true),
+            ("/Volumes/NAS/x", home, false),
+            ("/volumes/nas/x", home, false),
+            ("/volumes/nas/x", "/Volumes/NAS/out", true),
+            // Two forms of the same letter, and a letter that folds to an ASCII one.
+            ("/Volumes/Cafe\u{301}/x", home, false),
+            ("/Volumes/CAF\u{c9}/x", home, false),
+            ("/Volumes/NA\u{17f}/x", home, false),
+            ("/Volumes/NA\u{17f}/x", "/Volumes/NAS/out", false),
+            ("/System/Volumes/Data/Volumes/NAS/x", home, false),
+            ("/system/volumes/data/Users/x", home, false),
+            ("/NET/server", home, false),
+            ("/Dev/fd", home, false),
+            ("/.vol/1/2", home, false),
+            ("/.nofollow/Volumes/NAS", home, false),
+        ] {
+            let (p, out) = (Path::new(p), Path::new(out));
+            assert_eq!(d.allow(p, Some(out)), good, "{p:?} {out:?}");
+        }
+        d.fold = false;
+        assert!(d.allow(Path::new("/volumes/nas/x"), None));
     }
 
     #[cfg(windows)]

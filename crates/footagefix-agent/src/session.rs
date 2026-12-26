@@ -674,7 +674,7 @@ impl Session {
             && self.private_mark.as_deref().is_none_or(hex)
             && crate::links::is_socket_name(&self.link_name)
             && (1..=crate::MAX_ATTEMPTS).contains(&self.limit)
-            && self.roots.iter().all(|r| r.path().is_absolute())
+            && self.roots.iter().all(|r| is_full(r.path()))
             && self.groups.values().all(|g| g.is(IdKind::Group))
             && self
                 .files
@@ -683,7 +683,7 @@ impl Session {
             && self
                 .gone
                 .iter()
-                .all(|(id, g)| file(id, &g.file) && g.path.path().is_absolute())
+                .all(|(id, g)| file(id, &g.file) && is_full(g.path.path()))
             && self.files.keys().all(|i| !self.gone.contains_key(i))
             && self.attempts.iter().all(|(id, a)| {
                 id.is(IdKind::Attempt)
@@ -1051,6 +1051,11 @@ fn same_file(
     Ok(unread.map(|w| w.id.clone()))
 }
 
+/// A path from the top of a drive, without `..`.
+fn is_full(p: &Path) -> bool {
+    p.is_absolute() && !p.components().any(|c| c == Component::ParentDir)
+}
+
 /// Whether `p` lies in `root` without a link on the way.
 pub(crate) fn really_under(p: &Path, root: &Path) -> bool {
     let Ok(rest) = p.strip_prefix(root) else {
@@ -1178,20 +1183,22 @@ fn videos_under(root: &Path, may: &dyn Fn(&Path) -> bool) -> (Vec<PathBuf>, usiz
     let (mut out, mut failed) = (Vec::new(), 0);
     let mut todo = vec![root.to_path_buf()];
     while let Some(dir) = todo.pop() {
-        match pipeline::video_files_in(&dir) {
-            Ok(v) => out.extend(v.into_iter().filter(|p| !p.is_symlink())),
-            Err(_) => {
-                failed += 1;
-                continue;
-            }
-        }
         let Ok(list) = std::fs::read_dir(&dir) else {
+            failed += 1;
             continue;
         };
         for e in list.flatten() {
-            let hidden = e.file_name().to_string_lossy().starts_with('.');
-            if !hidden && may(&e.path()) && e.file_type().is_ok_and(|t| t.is_dir()) {
-                todo.push(e.path());
+            let p = e.path();
+            // The entry's own type: nothing here may follow a link, not even to look where it goes.
+            // On Windows, that would connect to the server of a link to a share.
+            let Ok(kind) = e.file_type() else { continue };
+            if e.file_name().to_string_lossy().starts_with('.') || kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() && may(&p) {
+                todo.push(p);
+            } else if kind.is_file() && pipeline::has_video_name(&p) {
+                out.push(p);
             }
         }
     }
