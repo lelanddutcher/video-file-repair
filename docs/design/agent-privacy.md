@@ -301,6 +301,10 @@ full disk cut is marked there, and the next one starts on a new line.
   device folders, the drive that the system is on as a whole, links, and a folder that holds the output folder. Files there
   are shown as "not checked", never as repaired. A camera card that is a whole drive is looked at. While a broker runs, `names` shows
   what that broker found.
+  On macOS the names of drives are compared without upper and lower case, and paths under `/System/Volumes` are
+  left out: they are a second way to the same drives. When a name with letters outside ASCII could be a network drive, it
+  counts as one.
+- **No link in a folder of videos is followed**, not even to see where it goes. The type comes from the folder's own list.
 - **A saved session is not trusted.** The output folder can come from another computer. A session is refused
   unless each name, key, path, id, word and number in it has the form that this program writes. Paths in it may only lead down
   from the folder they belong to. Facts that do not match the schema are read again. A session of another

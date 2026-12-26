@@ -419,6 +419,13 @@ pub fn fix(
     fix_with(input, opts, &strategies, events)
 }
 
+/// Whether the name ends like the name of a video.
+pub fn has_video_name(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// The video files directly in `dir` (not in subfolders), sorted. Hidden files are left out.
 /// `fix <folder>` repairs these.
 pub fn video_files_in(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -428,10 +435,7 @@ pub fn video_files_in(dir: &Path) -> Result<Vec<PathBuf>> {
         .filter(|p| p.is_file())
         .filter(|p| {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            !name.starts_with('.')
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+            !name.starts_with('.') && has_video_name(p)
         })
         .collect();
     files.sort();

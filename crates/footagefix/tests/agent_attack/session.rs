@@ -141,6 +141,13 @@ fn a_session_that_was_changed_is_refused() {
         ("key text", Box::new(|v| v["key"] = json!("'".repeat(64)))),
         ("root", Box::new(|v| file(v)["root"] = json!(7))),
         (
+            "folder with ..",
+            Box::new(|v| {
+                let p = v["roots"][0]["path"].as_str().unwrap();
+                v["roots"][0]["path"] = json!(format!("{p}/../Films"));
+            }),
+        ),
+        (
             "outside",
             Box::new(move |v| file(v)["rel"] = json!(elsewhere)),
         ),
@@ -918,4 +925,66 @@ fn a_file_that_is_being_copied_can_wait() {
     copy.join().unwrap();
     until(&mut c, "session_info", json!({}), |v| v["files_read"] == 2);
     c.end();
+}
+
+/// Another video takes the place of the healthy clip of a job. The job ends, and the next one
+/// starts.
+#[test]
+fn a_job_ends_when_its_healthy_clip_is_replaced() {
+    let Some(s) = small() else { return };
+    s.add_broken("SECRET_Second.MP4");
+    let other = s.tmp.path().join("other.mp4");
+    assert!(make_clip(&other, "3"));
+    let mut c = Client::new(s.start());
+    c.wait_until_read();
+    let clip = c.files(json!({ "can_lend_settings": true }))[0]["file"].clone();
+    let args = json!({ "settings": "clip", "clip": clip });
+    let job = c.ok("batch_repair", args)["job"].clone();
+    until(&mut c, "job_status", json!({ "job": job }), |v| {
+        v["state"] == "running"
+    });
+    fs::copy(&other, s.input.join("SECRET_Healthy.MP4")).unwrap();
+    let v = until(&mut c, "job_status", json!({ "job": job }), |v| {
+        v["state"] == "finished"
+    });
+    assert_eq!(v["items"][1]["state"], "skipped", "{v}");
+    let next = c.ok("batch_repair", json!({ "settings": "built_in" }))["job"].clone();
+    c.wait_for_job(&next);
+    c.end();
+}
+
+/// A link in the folder can lead to a server. `names` does not follow it, not even to see what is
+/// there. Whoever follows a link changes the time of its last use.
+#[cfg(unix)]
+#[test]
+fn names_follows_no_link_to_a_file() {
+    use std::os::unix::fs::MetadataExt;
+    let s = saved();
+    let target = s.tmp.path().join("target.mp4");
+    fs::write(&target, b"x").unwrap();
+    let link = |p: PathBuf| {
+        std::os::unix::fs::symlink(&target, &p).unwrap();
+        p
+    };
+    let used = |p: &Path| {
+        let m = fs::symlink_metadata(p).unwrap();
+        (m.atime(), m.atime_nsec())
+    };
+    let (control, planted) = (
+        link(s.tmp.path().join("control.mp4")),
+        link(s.films.join("clip.mp4")),
+    );
+    let before = (used(&control), used(&planted));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(control.is_file());
+    if used(&control) == before.0 {
+        eprintln!("this drive does not note the last use of a link; skipping");
+        return;
+    }
+    let names = s.names();
+    assert!(
+        names.contains("a.mp4") && !names.contains("clip.mp4"),
+        "{names}"
+    );
+    assert_eq!(used(&planted), before.1, "the link was followed");
 }
