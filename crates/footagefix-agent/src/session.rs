@@ -845,13 +845,20 @@ impl Session {
         (self.roots.clone(), known)
     }
 
+    /// Whether a broker runs on the session in `out`. Ask before the session is loaded: a broker that
+    /// started later has not looked at the files that the loaded session tells of.
+    pub fn is_watched(out: &Path) -> bool {
+        is_running(&Session::folder_in(out))
+    }
+
     /// Finds the files as they are now, for a person who looks at a session that is not open. It
     /// saves nothing. A saved session still tells of the card that was there at its last use.
     ///
     /// The session can come from another computer and name any folder, and nobody typed these. So
     /// it does not look at network drives and whole system drives ([`Places`]); those files are
-    /// `unchecked`. While a broker runs, the session is its own, and the broker looks itself.
-    pub fn look_again(&mut self) {
+    /// `unchecked`. With `watched`, a broker looked at them itself: it ran before this session was
+    /// loaded ([`Session::is_watched`]).
+    pub fn look_again(&mut self, watched: bool) {
         let places = Places::new(self.out());
         let roots: Vec<bool> = self.roots.iter().map(|r| places.root(r.path())).collect();
         let (all, known) = self.known();
@@ -866,7 +873,7 @@ impl Session {
         self.new = (self.files.keys().filter(|i| !before.contains(i)))
             .cloned()
             .collect();
-        if !left.is_empty() && !is_running(&self.folder) {
+        if !watched {
             self.unchecked = left.keys().cloned().collect();
         }
         self.files.extend(left);

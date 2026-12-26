@@ -507,8 +507,9 @@ fn load(out: &Path) -> Result<Session, String> {
 }
 
 fn names(out: &Path) -> Result<(), String> {
+    let watched = Session::is_watched(out);
     let mut s = load(out)?;
-    s.look_again();
+    s.look_again(watched);
     let list = names_of(&s);
     let mut o = std::io::stdout().lock();
     let mut gone = false;

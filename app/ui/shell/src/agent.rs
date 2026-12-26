@@ -23,9 +23,10 @@ use crate::tauri::{self, NoArgs};
 
 /// Rows of the file list drawn at first, and added by "Show more".
 const ROWS: usize = 200;
-/// How often the page asks for the files again while no server watches them. After a slow look it
-/// waits longer.
+/// The longest wait between two looks at the files while no server watches them.
 const LOOK_MS: f64 = 4000.0;
+/// How long the states of the files are shown after the start of the look that they come from.
+const FRESH_MS: f64 = 10_000.0;
 
 #[derive(serde::Serialize)]
 struct What {
@@ -535,10 +536,10 @@ fn Progress() -> impl IntoView {
     }
 }
 
-/// Milliseconds, from any start.
+/// Milliseconds by the clock. Not `performance.now()`: that one can stand still while the computer
+/// sleeps.
 fn now() -> f64 {
-    let p = web_sys::window().and_then(|w| w.performance());
-    p.map_or(0.0, |p| p.now())
+    js_sys::Date::now()
 }
 
 /// Loads the files again when a number changes, and every few seconds while no server runs.
@@ -562,8 +563,22 @@ fn Files() -> impl IntoView {
             )
         })
     });
-    // One look at a time. A request during a look starts another one after it, and the first
-    // result, which is then an old one, is not shown.
+    // Without a server nobody watches the files, so the card can be another one at any time.
+    let watched =
+        move || v.with_untracked(|v| matches!(v.phase, AgentPhase::On | AgentPhase::Stopping));
+    // The look that the list comes from: when it started, and whether a server ran then. The states
+    // of the files are shown only while they can be true.
+    let from = StoredValue::new((0.0, false));
+    let fresh = RwSignal::new(false);
+    let check = move || {
+        let (start, by_server) = from.get_value();
+        let age = now() - start;
+        let ok = (by_server && watched()) || (0.0..FRESH_MS).contains(&age);
+        if fresh.get_untracked() != ok {
+            fresh.set(ok);
+        }
+    };
+    // One look at a time. A request during a look starts one more after it.
     let (busy, again) = (StoredValue::new(false), StoredValue::new(false));
     let next = StoredValue::new(0.0);
     let load = move || {
@@ -573,49 +588,52 @@ fn Files() -> impl IntoView {
         busy.set_value(true);
         leptos::task::spawn_local(async move {
             loop {
-                again.try_set_value(false);
-                let start = now();
+                again.set_value(false);
+                let (start, by_server) = (now(), watched());
                 let r = tauri::invoke::<_, Vec<AgentFile>>("agent_files", &NoArgs {}).await;
                 // The screen can be closed by now.
                 let Some(more) = again.try_get_value() else {
                     return;
                 };
-                if more {
-                    continue;
-                }
-                next.try_set_value(now() + LOOK_MS.max((now() - start) * 10.0));
+                // Soon enough that the next look ends while this one still counts, if it can.
+                let took = now() - start;
+                next.set_value(now() + (FRESH_MS - 1000.0 - 2.0 * took).clamp(1000.0, LOOK_MS));
+                from.set_value((start, by_server));
                 // The same list is not drawn again: that would take the focus away.
-                let new = list.try_with_untracked(|l| l.as_ref() != Some(&r));
-                if new == Some(true) {
-                    list.try_set(Some(r));
+                if list.with_untracked(|l| l.as_ref() != Some(&r)) {
+                    // Never the new states with the old answer about their age, or the other way round.
+                    fresh.set(false);
+                    list.set(Some(r));
                 }
-                busy.try_set_value(false);
-                return;
+                check();
+                if !more {
+                    busy.set_value(false);
+                    return;
+                }
             }
         });
     };
-    // No server watches the files, so the card can be another one at any time.
-    let unwatched =
-        move || v.with_untracked(|v| matches!(v.phase, AgentPhase::Off | AgentPhase::Starting));
     let tick = set_interval_with_handle(
         move || {
-            // A hidden window lets a drive sleep.
-            if unwatched() && !document().hidden() && !busy.get_value() && now() >= next.get_value()
-            {
+            check();
+            // A hidden window lets a drive sleep. When the clock was set back, `next` is far away.
+            let wait = next.get_value() - now();
+            let due = !(0.0..=LOOK_MS).contains(&wait);
+            if !watched() && !document().hidden() && !busy.get_value() && due {
                 load();
             }
         },
         std::time::Duration::from_millis(500),
     );
     let focus = window_event_listener(leptos::ev::focus, move |_| {
-        if unwatched() {
+        check();
+        if !watched() {
             load();
         }
     });
     let shown = window_event_listener(leptos::ev::visibilitychange, move |_| {
-        if unwatched() && !document().hidden() {
-            // Nobody looked for a while.
-            list.set(None);
+        check();
+        if !watched() && !document().hidden() {
             load();
         }
     });
@@ -629,6 +647,7 @@ fn Files() -> impl IntoView {
     Effect::new(move |_| {
         // `get`, not `track`: a memo that nobody has read yet does not listen to anything.
         key.get();
+        check();
         load();
     });
     let reveal = move |id: Option<String>| {
@@ -645,10 +664,19 @@ fn Files() -> impl IntoView {
         Some(Err(e)) => view! { <p role="alert">{problem(&word(&e))}</p> }.into_any(),
         Some(Ok(all)) => {
             let left = all.len().saturating_sub(most.get());
+            // The names stay on the screen; what they stand for has to be looked up again.
+            let fresh = fresh.get();
             let rows = all
                 .into_iter()
                 .take(most.get())
                 .map(|f| {
+                    if !fresh {
+                        return view! {
+                            <tr><td><b>{f.name}</b><small>{f.folder}</small></td>
+                                <td class="wait">{t!("Reading the list…")}</td><td></td><td></td></tr>
+                        }
+                        .into_any();
+                    }
                     let state = match &f.reason {
                         Some(r) => reason(r),
                         None => place(f.place),
@@ -671,6 +699,7 @@ fn Files() -> impl IntoView {
                             <td class:good=f.place == AgentPlace::Repaired>{state}{gone.then(|| view! { <small>{t!("You moved or renamed the repaired file.")}</small> })}</td>
                             <td>{id}</td><td class="ares">{button}</td></tr>
                     }
+                    .into_any()
                 })
                 .collect_view();
             view! {

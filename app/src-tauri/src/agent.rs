@@ -461,7 +461,7 @@ impl Agent {
         let mut s = Session::load(&self.out()?).map_err(|e| host::why(&e))?;
         // Unless a server watches the files, another card can be there since.
         if !matches!(phase, AgentPhase::On | AgentPhase::Stopping) {
-            s.look_again();
+            s.look_again(false);
         }
         Ok(names_of(&s))
     }
@@ -583,6 +583,21 @@ fn tool(text: &str) -> Option<String> {
     (name.len() <= 40 && name.chars().all(ok)).then(|| name.to_string())
 }
 
+/// The blocks of the pictures that have a text form too.
+fn is_emoji(c: char) -> bool {
+    matches!(c, '©' | '®' | '\u{203c}' | '\u{2049}' | '\u{2122}' | '\u{2139}'
+        | '\u{2194}'..='\u{21aa}' | '\u{231a}'..='\u{23ff}' | '\u{24c2}'
+        | '\u{25aa}'..='\u{25fe}' | '\u{2600}'..='\u{27bf}' | '\u{2934}' | '\u{2935}'
+        | '\u{2b05}'..='\u{2b55}' | '\u{3030}' | '\u{303d}' | '\u{3297}' | '\u{3299}'
+        | '\u{1f000}'..='\u{1faff}')
+}
+
+/// The characters of Chinese and Japanese names.
+fn is_ideograph(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
+        | '\u{20000}'..='\u{3ffff}')
+}
+
 /// The exact text, with characters that would hide or reorder it written as codes.
 fn visible(s: &str) -> String {
     let hides = |c: char| {
@@ -593,13 +608,21 @@ fn visible(s: &str) -> String {
                 | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
                 | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
     };
+    // These choose the form of the character before them. They hide only after another one.
+    let belongs = |before: char, c: char| match c {
+        '\u{fe0e}' | '\u{fe0f}' => is_emoji(before),
+        '\u{e0100}'..='\u{e01ef}' => is_ideograph(before),
+        _ => false,
+    };
     let mut out = String::with_capacity(s.len());
+    let mut before = ' ';
     for c in s.chars() {
-        if hides(c) {
+        if hides(c) && !belongs(before, c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
         }
+        before = c;
     }
     out
 }
@@ -745,6 +768,19 @@ mod tests {
     fn nothing_in_a_name_is_hidden() {
         let plain = "Été 東京 (2) 'a'.MP4";
         assert_eq!(visible(plain), plain);
+        // An emoji and a rare form of a letter, as people type them.
+        for name in ["\u{2764}\u{fe0f} 1.MP4", "\u{845b}\u{e0100}\u{98fe}.MP4"] {
+            assert_eq!(visible(name), name);
+        }
+        for odd in [
+            "a\u{fe0f}",
+            "1\u{fe0f}",
+            "a\u{e0100}",
+            "\u{2764}\u{fe0f}\u{fe0f}",
+            "\u{2764}\u{e0100}",
+        ] {
+            assert!(visible(odd).contains("\\u{"), "{odd:?}");
+        }
         for c in [
             '\n',
             '\u{ad}',

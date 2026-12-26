@@ -637,6 +637,11 @@ fn a_file_that_nobody_looked_at_is_not_repaired() {
     let files = a.files().unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].place, AgentPlace::NotChecked);
+    // The same while a server that has not looked yet holds the session.
+    let lock = std::fs::File::open(out.join(".footagefix-agent/lock")).unwrap();
+    fs4::FileExt::try_lock(&lock).unwrap();
+    assert_eq!(a.files().unwrap()[0].place, AgentPlace::NotChecked);
+    drop(lock);
     assert_eq!((&files[0].reason, &files[0].output), (&None, &None));
     assert!(a.result(Some(&id)).is_err());
 }

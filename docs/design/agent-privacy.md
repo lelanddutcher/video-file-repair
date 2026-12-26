@@ -361,7 +361,8 @@ agent mode is off, the list of files is made from the folders as they are now, w
 card is not shown with the results of the one before. The numbers are shown only while agent mode is on: a saved "Repaired" could be of another
 card, and a person could erase a card because of it. While no server runs, or one only starts, the app
 looks at the files again at each question. The page asks when the window gets the focus and every few seconds, one
-look at a time, and not while the window is hidden.
+look at a time, and not while the window is hidden. A state such as "Repaired" is shown for 10 seconds from the start of the
+look that it comes from. After that the names stay and the states are read again, however slow the drive is.
 
 **What the app keeps to itself:**
 

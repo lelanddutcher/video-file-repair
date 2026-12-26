@@ -278,6 +278,54 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     await page.close();
   }
   {
+    // However slow the drive is, an old "Repaired" goes about 10 s after its look began. The names stay.
+    const old = async (name, slow, during) => {
+      const { page } = await draw(browser, site.url, scenarios.agentEarlier);
+      const good = () => page.locator(".afiles td.good").count();
+      const card = (place) =>
+        page.evaluate((p) => window.__files([{ id: "f_bcdfghjkmn", name: "C0001.MP4", folder: "", place: p, reason: null, output: null }]), place);
+      const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForSelector(".afiles");
+      await card("repaired");
+      await focus();
+      await page.waitForTimeout(200);
+      expect((await good()) === 1, `${name}: the first card is repaired`);
+      await page.evaluate((ms) => (window.__slow = ms), slow);
+      await focus();
+      await page.waitForTimeout(100);
+      await card("open");
+      const start = Date.now();
+      let step = 0;
+      while ((await good()) && Date.now() - start < 20000) {
+        await page.waitForTimeout(100);
+        await during?.(page, focus, step++);
+      }
+      const took = Date.now() - start;
+      // One look that began before the change can still be on its way.
+      expect(took < slow_limit(slow), `${name}: the old "Repaired" stayed ${(took / 1000).toFixed(1)} s`);
+      expect((await page.locator("text=C0001.MP4").count()) === 1, `${name}: the name stays`);
+      await page.close();
+    };
+    const slow_limit = (slow) => (slow < 1000 ? 7000 : 11000);
+    const steady = async () => {
+      // A look of 3 s on a card that nobody changes: the states do not come and go.
+      const { page } = await draw(browser, site.url, scenarios.agentEarlier);
+      await page.waitForSelector(".afiles td.good");
+      await page.evaluate(() => (window.__slow = 3000));
+      let gaps = 0;
+      for (const end = Date.now() + 20000; Date.now() < end; await page.waitForTimeout(100)) gaps += !(await page.locator(".afiles td.good").count());
+      expect(gaps === 0, `the states of a slow card went away ${gaps} times`);
+      await page.close();
+    };
+    await Promise.all([
+      old("a quick look", 50),
+      old("a look of 3 s", 3000),
+      old("a look of 3 s and many focus events", 3000, async (_, focus, n) => n % 15 === 0 && (await focus())),
+      old("a look that never ends", 1e8, async (page, _, n) => n === 30 && (await page.locator(".abar .btn").first().click())),
+      steady(),
+    ]);
+  }
+  {
     // A session that was found: nothing starts before the person has answered.
     for (const goOn of [false, true]) {
       const { page } = await draw(browser, site.url, scenarios.agentFound);

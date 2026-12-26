@@ -399,6 +399,7 @@ button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visi
 .afiles{width:100%;border-collapse:collapse;font-size:12.5px}
 .afiles th{text-align:left;font:600 11.5px var(--font);color:var(--tx3);padding:6px 10px 6px 0;border-bottom:1px solid var(--line2)}
 .afiles td{vertical-align:top;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.afiles td.wait{color:var(--tx3)}
 .afiles td b{font:500 12px var(--mono)}
 .afiles td code{white-space:nowrap}
 .afiles th{white-space:nowrap}
