@@ -942,6 +942,21 @@ msgstr "Nach Name, Ordner oder Kamera filtern"
 msgid "Find every frame and rebuild the file"
 msgstr "Jedes Bild suchen und die Datei neu aufbauen"
 
+msgid "Find every frame without the healthy clip"
+msgstr "Jedes Bild ohne den intakten Clip suchen"
+
+msgid "{settings} (the healthy clip you chose does not fit this recording)"
+msgstr "{settings} (der gewählte intakte Clip passt nicht zu dieser Aufnahme)"
+
+msgid "the healthy clip fits this recording"
+msgstr "der intakte Clip passt zu dieser Aufnahme"
+
+msgid "only for a file with a chosen healthy clip"
+msgstr "nur für eine Datei mit einem gewählten intakten Clip"
+
+msgid "tried when the healthy clip does not fit"
+msgstr "wird versucht, wenn der intakte Clip nicht passt"
+
 msgid "Find…"
 msgstr "Suchen…"
 

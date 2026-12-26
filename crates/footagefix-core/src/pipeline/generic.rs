@@ -238,6 +238,54 @@ fn unsupported_codec(codec: crate::FourCC, no_config: bool, detail: String) -> E
     ))
 }
 
+/// The same scan without the healthy clip a person chose: with the settings in the file itself or
+/// inside FootageFix. The runner uses it when the clip does not fit, so that a clip never makes the
+/// result worse.
+pub struct BuiltinScan;
+
+impl Strategy for BuiltinScan {
+    fn id(&self) -> StrategyId {
+        StrategyId::BuiltinScan
+    }
+
+    fn applies(&self, d: &Diagnosis, ctx: &Context) -> Applicability {
+        if !matches!(ctx.reference, ReferenceSource::File(_)) {
+            return Applicability::NotApplicable {
+                why: "only for a file with a chosen healthy clip".into(),
+            };
+        }
+        match GenericScan.applies(d, ctx) {
+            Applicability::Applicable { .. } => Applicability::Applicable {
+                why: "tried when the healthy clip does not fit".into(),
+            },
+            other => other,
+        }
+    }
+
+    fn run(
+        &self,
+        d: &Diagnosis,
+        ctx: &Context,
+        out: &Path,
+        events: &mut dyn FnMut(&PipelineEvent),
+    ) -> Result<Outcome> {
+        let ctx = Context {
+            reference: ReferenceSource::Builtin,
+            ..ctx.clone()
+        };
+        let mut o = GenericScan.rebuild(self.id(), d, &ctx, out, events)?;
+        if let Outcome::Candidate(c) = &mut o {
+            if let Some(s) = &mut c.settings {
+                s.description = format!(
+                    "{} (the healthy clip you chose does not fit this recording)",
+                    s.description
+                );
+            }
+        }
+        Ok(o)
+    }
+}
+
 /// Rebuilds the index of an MP4/MOV without one: scanner output + a healthy clip's settings.
 pub struct GenericScan;
 
@@ -318,12 +366,26 @@ impl Strategy for GenericScan {
         out: &Path,
         events: &mut dyn FnMut(&PipelineEvent),
     ) -> Result<Outcome> {
+        self.rebuild(self.id(), d, ctx, out, events)
+    }
+}
+
+impl GenericScan {
+    /// The scan, the settings and the new file, for both strategies.
+    fn rebuild(
+        &self,
+        id: StrategyId,
+        d: &Diagnosis,
+        ctx: &Context,
+        out: &Path,
+        events: &mut dyn FnMut(&PipelineEvent),
+    ) -> Result<Outcome> {
         let scanner = ctx
             .scanner
             .clone()
             .ok_or_else(|| Error::Unsupported("the frame scanner is not built yet".into()))?;
         events(&PipelineEvent::Phase {
-            strategy: self.id(),
+            strategy: id,
             message: "looking for the codec settings".into(),
         });
         let settings = super::settings::resolve(d, ctx, &scanner, events)?;
@@ -366,7 +428,7 @@ impl Strategy for GenericScan {
         };
         let end = payload_end.min(src.size().saturating_sub(tail)).max(start);
         events(&PipelineEvent::Phase {
-            strategy: self.id(),
+            strategy: id,
             message: format!(
                 "scanning {:.1} MB for frames with {}",
                 (end - start) as f64 / 1e6,
@@ -380,7 +442,6 @@ impl Strategy for GenericScan {
             nal_length_size: codec.as_ref().map_or(0, VideoCodec::length_size),
             reference: settings.learn_layout.then_some(&reference),
         };
-        let id = self.id();
         let scan = scanner.scan(
             &input,
             &mut |p| {
@@ -1024,6 +1085,7 @@ impl Strategy for GenericScan {
                 covered_bytes: Some(covered_bytes.min(media_bytes)),
                 bitrate_seconds,
                 raw_lengths: built.audio.raw.clone(),
+                clip_decodes: settings.clip_decodes,
                 ..Default::default()
             },
             losses,

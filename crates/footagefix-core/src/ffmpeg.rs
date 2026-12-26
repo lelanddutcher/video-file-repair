@@ -603,6 +603,9 @@ pub fn quick_errors(path: &Path, seconds: f64, timeout: Duration) -> Option<u32>
     })
 }
 
+/// Seconds that the check of a larger file plays: four pieces of 2 s.
+pub const SAMPLED_SECONDS: f64 = 8.0;
+
 /// Decodes a candidate: the whole file when it is at most [`FULL_DECODE_LIMIT`] bytes (or
 /// `full` is set), else samples. `duration` is the video duration in seconds (for sampling).
 /// `None` when ffmpeg is not installed.
