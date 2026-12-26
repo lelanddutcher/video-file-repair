@@ -9,7 +9,10 @@
   const looks = (window.__looks = { now: 0, most: 0 });
   const agent = scenario.agent || { view: { phase: "off", inputs: [], healthy: [], out: null, strict: false, separateUser: false, canCheckUser: true, session: false, commands: "", otherClient: "", foldersClosed: false, protection: null, refused: false, met: false, found: null, counts: null, requests: 0, failed: null } };
   window.__agent = (change) => {
+    const { phase, run } = agent.view;
     change(agent.view);
+    // Each start has its own number.
+    agent.view.run = (run || 0) + (phase !== "starting" && agent.view.phase === "starting");
     agentChannel.onmessage(agent.view);
   };
   const rows = () => Object.values(scenario.files).map((f) => f.row);

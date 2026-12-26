@@ -1098,6 +1098,10 @@ pub(crate) fn drive_of(p: &Path) -> Option<u64> {
 
 /// Whether a broker runs on the session in `folder`.
 fn is_running(folder: &Path) -> bool {
+    // A link in its place could lead to a server.
+    if !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
     let p = folder.join("lock");
     match own_file(&p, std::fs::OpenOptions::new().read(true)) {
         Ok(f) => !try_lock(&f),

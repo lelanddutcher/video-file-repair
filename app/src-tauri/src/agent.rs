@@ -143,6 +143,7 @@ impl Inner {
     fn clear_run(&mut self) {
         self.view = AgentView {
             phase: self.view.phase,
+            run: self.view.run,
             ..AgentView::default()
         };
     }
@@ -354,6 +355,7 @@ impl Agent {
             g.clear_run();
             g.refresh();
             g.run += 1;
+            g.view.run = g.run;
             let (run, me) = (g.run, self.clone());
             match Server::start(&self.0.program, &g.choice, move |l| me.heard(run, l)) {
                 Ok(s) => {

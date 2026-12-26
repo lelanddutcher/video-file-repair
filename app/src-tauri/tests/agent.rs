@@ -203,7 +203,9 @@ fn a_whole_session() {
         .iter()
         .find(|v| v.phase == AgentPhase::On)
         .map(ticket);
+    let before = a.view().run;
     assert_eq!(Some(ticket(&start(&a))), first);
+    assert_ne!(a.view().run, before, "each start has its own number");
     assert_eq!(a.files().unwrap().len(), files.len());
     a.stop();
 

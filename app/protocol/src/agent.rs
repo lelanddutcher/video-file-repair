@@ -63,6 +63,9 @@ pub struct AgentFound {
 #[serde(rename_all = "camelCase")]
 pub struct AgentView {
     pub phase: AgentPhase,
+    /// Another number for each start.
+    #[serde(default)]
+    pub run: u64,
     /// The folders, as the person knows them. Empty: not chosen yet.
     pub inputs: Vec<String>,
     pub healthy: Vec<String>,

@@ -1021,3 +1021,32 @@ fn a_job_ends_without_the_folder_of_its_clip() {
     assert_eq!(v["items"][1]["state"], "skipped", "{v}");
     c.end();
 }
+
+/// The session folder is a link. `names` says so, and does not look where it goes.
+#[cfg(unix)]
+#[test]
+fn names_follows_no_link_to_a_session() {
+    use std::os::unix::fs::MetadataExt;
+    let s = saved();
+    let real = s.tmp.path().join("real");
+    fs::rename(s.folder(), &real).unwrap();
+    let control = s.tmp.path().join("control");
+    for p in [&control, &s.folder()] {
+        std::os::unix::fs::symlink(&real, p).unwrap();
+    }
+    let used = |p: &Path| {
+        let m = fs::symlink_metadata(p).unwrap();
+        (m.atime(), m.atime_nsec())
+    };
+    let before = (used(&control), used(&s.folder()));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(control.is_dir());
+    let notes = used(&control) != before.0;
+    let mut c = s.command(&["agent", "names"]);
+    assert!(!c.arg(&s.out).output().unwrap().status.success());
+    // Some drives do not note the last use of a link.
+    assert!(
+        !notes || used(&s.folder()) == before.1,
+        "the link was followed"
+    );
+}

@@ -408,3 +408,5 @@ look that it comes from. After that the names stay and the states are read again
 
 - Card images: recordings found inside one image. They need ids for files that do not exist yet.
 - In the app: a higher number of attempts, and a broker that another machine can reach.
+- In the app: the states of the files on a very slow drive while agent mode is off. When each look takes more than 10 seconds,
+  only the names are shown. The states come when agent mode is on.

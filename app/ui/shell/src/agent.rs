@@ -554,7 +554,7 @@ fn Files() -> impl IntoView {
         v.with(|v| {
             let c = v.counts.unwrap_or_default();
             (
-                v.phase,
+                (v.phase, v.run),
                 v.out.clone(),
                 c.files,
                 c.unread,
@@ -564,16 +564,20 @@ fn Files() -> impl IntoView {
         })
     });
     // Without a server nobody watches the files, so the card can be another one at any time.
-    let watched =
-        move || v.with_untracked(|v| matches!(v.phase, AgentPhase::On | AgentPhase::Stopping));
-    // The look that the list comes from: when it started, and whether a server ran then. The states
-    // of the files are shown only while they can be true.
-    let from = StoredValue::new((0.0, false));
+    // This is the number of the server that does.
+    let watched = move || {
+        v.with_untracked(|v| {
+            matches!(v.phase, AgentPhase::On | AgentPhase::Stopping).then_some(v.run)
+        })
+    };
+    // The look that the list comes from: when it started, and which server ran then. The states of
+    // the files are shown only while they can be true: a later server says nothing about them.
+    let from = StoredValue::new((0.0, None));
     let fresh = RwSignal::new(false);
     let check = move || {
         let (start, by_server) = from.get_value();
         let age = now() - start;
-        let ok = (by_server && watched()) || (0.0..FRESH_MS).contains(&age);
+        let ok = (by_server.is_some() && by_server == watched()) || (0.0..FRESH_MS).contains(&age);
         if fresh.get_untracked() != ok {
             fresh.set(ok);
         }
@@ -619,7 +623,7 @@ fn Files() -> impl IntoView {
             // A hidden window lets a drive sleep. When the clock was set back, `next` is far away.
             let wait = next.get_value() - now();
             let due = !(0.0..=LOOK_MS).contains(&wait);
-            if !watched() && !document().hidden() && !busy.get_value() && due {
+            if watched().is_none() && !document().hidden() && !busy.get_value() && due {
                 load();
             }
         },
@@ -627,13 +631,13 @@ fn Files() -> impl IntoView {
     );
     let focus = window_event_listener(leptos::ev::focus, move |_| {
         check();
-        if !watched() {
+        if watched().is_none() {
             load();
         }
     });
     let shown = window_event_listener(leptos::ev::visibilitychange, move |_| {
         check();
-        if !watched() && !document().hidden() {
+        if watched().is_none() && !document().hidden() {
             load();
         }
     });

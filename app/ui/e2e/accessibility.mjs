@@ -317,7 +317,31 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
       expect(gaps === 0, `the states of a slow card went away ${gaps} times`);
       await page.close();
     };
+    const again = async () => {
+      // The list of an earlier server says nothing when a new one runs. The look between them hangs.
+      const { page } = await draw(browser, site.url, scenarios.agentEarlier);
+      const good = () => page.locator(".afiles td.good").count();
+      const phase = (p) => page.evaluate((p) => window.__agent((v) => (v.phase = p)), p);
+      await page.waitForSelector(".afiles");
+      await phase("starting");
+      await phase("on");
+      await page.waitForTimeout(12000);
+      expect((await good()) > 0, "a server that runs keeps the states on the screen");
+      await page.evaluate(() => (window.__slow = 1e8));
+      await phase("stopping");
+      await phase("off");
+      await page.waitForTimeout(100);
+      expect((await good()) === 0, "no old state after the stop");
+      await phase("starting");
+      await phase("on");
+      for (let i = 0; i < 10; i++) {
+        expect((await good()) === 0, "a new server does not bring the states of the earlier one back");
+        await page.waitForTimeout(100);
+      }
+      await page.close();
+    };
     await Promise.all([
+      again(),
       old("a quick look", 50),
       old("a look of 3 s", 3000),
       old("a look of 3 s and many focus events", 3000, async (_, focus, n) => n % 15 === 0 && (await focus())),
