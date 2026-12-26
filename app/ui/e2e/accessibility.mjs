@@ -179,9 +179,17 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     expect(!/GX0|DJI_|Harbour/.test(await page.title()), "the window's title names no file and no folder");
     await page.click(".afiles .ares .btn");
     expect(JSON.stringify(await calls("agent_reveal")) === '[{"id":"f_288pkhtx56"}]', "the page asks for a file by its id only");
-    await page.evaluate(() => window.__agent((v) => (v.connection = { protection: "separate_user", refused: false })));
+    await page.evaluate(() => window.__agent((v) => (v.protection = "separate_user")));
     await page.waitForTimeout(80);
     expect(/The system keeps it out/.test(await heard()), `a new protection is spoken (heard "${await heard()}")`);
+    // A weaker one connects too, then all leave: never better news than there is.
+    await page.evaluate(() => window.__agent((v) => (v.protection = "none")));
+    await page.waitForTimeout(80);
+    expect(/Only its own settings/.test(await heard()), "the weaker protection is spoken");
+    expect((await page.locator(".aconn.good").count()) === 0, "no good news with a weak connection");
+    await page.evaluate(() => window.__agent((v) => (v.protection = null)));
+    await page.waitForTimeout(80);
+    expect(/No agent is connected now/.test(await heard()), `the end of the last connection is spoken (heard "${await heard()}")`);
     expect((await calls("job_add_paths")).length === 0, "nothing went into the ordinary list");
     // The list of files follows the counts, each time.
     for (const repaired of [6, 7, 8]) {
@@ -205,6 +213,29 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     await page.click(".ahead .btn");
     expect(await page.isVisible(".dz"), "Back shows the first screen");
     await page.close();
+  }
+  {
+    // A session that was found: nothing starts before the person has answered.
+    for (const goOn of [false, true]) {
+      const { page } = await draw(browser, site.url, scenarios.agentFound);
+      const calls = (name) => page.evaluate((n) => window.__calls.filter((c) => c[0] === n).map((c) => c[1]), name);
+      const start = page.locator(".acard:not(.afound) .btn.pri");
+      expect(await start.isDisabled(), "it cannot start before the answer");
+      expect((await page.locator(".afiles").count()) === 0, "its files are not shown before the answer");
+      await page.focus(`.afound .btn:nth-of-type(${goOn ? 1 : 2})`);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(80);
+      expect(JSON.stringify(await calls("agent_answer")) === `[{"goOn":${goOn}}]`, "the answer is sent");
+      expect((await page.locator(".afound").count()) === 0, "the question is gone");
+      expect(await start.isEnabled(), "now it can start");
+      if (goOn) {
+        // The healthy folder of the session is on the screen, and can be taken away.
+        expect((await page.locator("text=Healthy clips").count()) > 0, "the healthy folder is shown");
+        await page.click("text=Remove");
+        expect((await calls("agent_no_healthy")).length === 1, "a healthy folder can be removed");
+      }
+      await page.close();
+    }
   }
   {
     // The player: play, jump to damage, compare, keep, close. No mouse needed.

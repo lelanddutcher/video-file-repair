@@ -26,6 +26,16 @@ Linux). Both use the same program parts and the same rules.
 open the folder itself. So give the agent one of the set-ups in [Keep the agent away from the
 files](#keep-the-agent-away-from-the-files). Both quick starts below use the first one.
 
+### When not to use agent mode
+
+**Do not use agent mode on a folder or drive that somebody else prepared if your FootageFix is version 0.2.1
+or older.** Update first (**Help → Check for Updates…**, or `footagefix --version`). In every version:
+
+- Do not go on with a session that you did not start yourself. Start a new one, with a folder for the repaired files
+  of your own.
+- Do not use it when you cannot start the agent in one of the ways below. An agent that already has a
+  shell on your account can open the folder.
+
 ## Quick start with the app
 
 You need FootageFix and [Claude Code](https://claude.com/claude-code). You download nothing else: the
@@ -37,8 +47,10 @@ app is also the program that Claude Code starts to reach it.
    Subfolders are included.
 3. FootageFix suggests a **folder for the repaired files**: a new folder beside yours, with
    "repaired" after its name. Choose another one if you like. It must be outside the first folder.
+   If there is already a session, FootageFix shows for which folders it is and asks. Click **Go on with this
+   session** only if you started it yourself, otherwise **Start a new one**.
 4. If you have **healthy videos from the same cameras** in another folder, choose that too. Many
-   repairs need one.
+   repairs need one. Only the folders on the screen are used.
 5. Click **Start agent mode**. The first reading of a large folder takes a while.
 6. Open a terminal window (on Windows: PowerShell), not one inside an editor: an editor can tell
    Claude Code which file you have open. In FootageFix, click **Copy** under **Connect Claude Code, with
@@ -51,7 +63,8 @@ app is also the program that Claude Code starts to reach it.
 Keep FootageFix open while the agent works. The screen shows:
 
 - **Progress**: how many files are repaired, wait for a repair, are healthy, or are closed without a
-  result. It also shows which [protection](#keep-the-agent-away-from-the-files) is in force.
+  result. It also shows which [protection](#keep-the-agent-away-from-the-files) is in force. With several agents,
+  that is the weakest one. It changes when an agent leaves.
 - **Files and results**: each file under its real name, its state, its id, and a button that shows the
   repaired file in Finder or Explorer. Only you see this list. Do not paste it to the agent.
 - **What the agent was told**: every message, exactly as it was sent.
@@ -60,7 +73,12 @@ You can use the other parts of FootageFix at the same time. **Agent mode is on**
 window brings you back.
 
 **Stop** ends agent mode. So does closing FootageFix. The session stays in the folder for the repaired files:
-choose the same folder again and click **Go on**. The commands stay the same.
+choose the same folder again, click **Go on with this session** and then **Go on**. The commands stay the same until the
+system cleans its temporary folder, for example at a restart of the computer. Then copy the new ones.
+
+If you use one card after another, FootageFix does not mix them up, even when folder and file names are the
+same. The second card's files are new files without a result. The results of the first card stay in the folder for
+the repaired files, and the screen says how many there are.
 
 **Forget the session…** deletes the list of names, the log and the results that were not accepted. The
 repaired files and your originals stay. See [Afterwards](#afterwards).
@@ -95,7 +113,8 @@ claude --restricted --tools "" --strict-mcp-config --allowedTools "mcp__footagef
 
 #### What the commands do
 
-- The **ticket** is the address and the key of your FootageFix. It stays the same for this output folder.
+- The **ticket** is the address and the key of your FootageFix. It stays the same for this output folder, until the
+  system cleans its temporary folder, for example at a restart of the computer. Then copy the new one.
 - `--tools ""` turns off Claude Code's own tools, so the model has no shell and cannot read files.
 - `--restricted` leaves out your own settings, hooks and instructions (`CLAUDE.md`). They can name
   your folders, and Claude Code sends them to the model. An old Claude Code does not know this
@@ -133,7 +152,12 @@ on the output drive. Wait until the agent is finished before you use the results
 accepted result back to try again. A file that you changed stays.
 
 You can stop FootageFix with Ctrl-C at any time. Start it again with the same command to go on; the
-agent can then resume its job.
+agent can then resume its job. Only the folders of the present command are used: give each `--healthy` folder
+again.
+
+If you use one card after another, FootageFix does not mix them up, even when folder and file names are the same. A file that
+changed is a new file, with a new id and without a result. `footagefix agent names .` shows earlier files at
+the end, with their results.
 
 ## Keep the agent away from the files
 
@@ -309,8 +333,10 @@ A repaired file can hold the recording's own details, such as its date. Remember
 
 | You see | Do this |
 |---|---|
+| `another user listens at the address in this ticket` | Start agent mode again and use the new commands. If you see this again, somebody on this computer tries to get your key. |
+| `made by another version of FootageFix` or `damaged or was changed` | The repaired files in the folder stay. Use another output folder, or delete the session: `footagefix agent forget`, or **Forget the session…** in the app. |
 | `cannot reach FootageFix` | Start agent mode again in the app, or `footagefix agent start`, and check that the ticket is complete. |
-| `FootageFix refused the connection` | The ticket is from another output folder, or `--require-separate-user` is on and the agent runs as you. |
+| `FootageFix refused the connection` | The ticket is old or from another output folder, or `--require-separate-user` is on and the agent runs as you. |
 | `agent mode already runs on this output folder`, or in the app **Agent mode already runs on this folder** | It is open in another window or a terminal. |
 | The app says **Agent mode stopped by itself** | Click **Go on**. The session and the results are still there. |
 | `NO BOUNDARY` although the agent runs as another user | Close the folders (step 4), move the files to the computer's own disk (step 3), or take the agent's user out of the administrators. |

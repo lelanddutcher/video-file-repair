@@ -37,6 +37,12 @@ struct Options {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    go_on: bool,
+}
+
+#[derive(serde::Serialize)]
 struct Before {
     before: Option<u64>,
 }
@@ -62,8 +68,7 @@ pub fn watch(store: Store) {
     tauri::subscribe::<AgentView>("agent_subscribe", "onEvent", move |v| store.agent.set(v));
     Effect::new(move |before: Option<(AgentPhase, Option<String>)>| {
         let now = store.agent.with(|v| {
-            let c = v.connection.as_ref();
-            let title = c.map(|c| connection(&c.protection, c.refused).0.to_string());
+            let title = (v.met || v.refused).then(|| connections(v)[0].0.to_string());
             (v.phase, title)
         });
         if let Some(b) = before {
@@ -125,6 +130,9 @@ fn problem(word: &str) -> &'static str {
         "damaged" => t!(
             "The saved session in this folder cannot be read. Forget it, or choose another folder."
         ),
+        "other_version" => t!(
+            "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
+        ),
         "not_found" => t!("This file or folder is no longer there."),
         "no_permission" => {
             t!("FootageFix has no permission to open or write to one of the folders.")
@@ -135,41 +143,54 @@ fn problem(word: &str) -> &'static str {
     }
 }
 
-/// The words for a connection: a title, what it means, and whether it is good news.
-fn connection(protection: &str, refused: bool) -> (&'static str, &'static str, bool) {
-    if refused {
-        return (
-            t!("FootageFix refused a connection"),
-            t!(
-                "You allow only an agent that runs as another user and cannot open your folders. This one does not."
-            ),
-            false,
-        );
+/// What the person sees about the agents that are connected.
+fn connections(v: &AgentView) -> Vec<(&'static str, &'static str, bool)> {
+    let refused = (
+        t!("FootageFix refused a connection"),
+        t!(
+            "You allow only an agent that runs as another user and cannot open your folders. This one does not."
+        ),
+        false,
+    );
+    let now = match v.protection.as_deref() {
+        Some(p) => connection(p),
+        None if v.met => (t!("No agent is connected now"), "", false),
+        None => (t!("No agent has connected yet"), "", false),
+    };
+    if v.refused {
+        vec![refused, now]
+    } else {
+        vec![now]
     }
+}
+
+/// The words for the weakest protection of the connections: a title, what it means, and whether it
+/// is good news.
+fn connection(protection: &str) -> (&'static str, &'static str, bool) {
     match protection {
         "separate_user" => (
-            t!("An agent connected. The system keeps it out of your folders."),
+            t!("An agent is connected. The system keeps it out of your folders."),
             t!(
                 "It connected as another user, who cannot enter your folders. Make sure that the agent itself runs as that user, too."
             ),
             true,
         ),
         "folder_open" => (
-            t!("An agent connected. Other users can open your folders."),
+            t!("An agent is connected. Other users can open your folders."),
             t!(
                 "It runs as another user, but the system does not keep that user out. The guide shows how to close the folders. Many external drives cannot be closed."
             ),
             false,
         ),
         "none" => (
-            t!("An agent connected. Only its own settings keep it out of your folders."),
+            t!("An agent is connected. Only its own settings keep it out of your folders."),
             t!(
                 "It runs as you, so the system lets it open your files. The commands on this screen start Claude Code without any tool that could. FootageFix cannot check that."
             ),
             false,
         ),
         _ => (
-            t!("An agent connected. FootageFix cannot check what it can open."),
+            t!("An agent is connected. FootageFix cannot check what it can open."),
             t!(
                 "It is kept out of your files only if it has no tool that opens files. The commands on this screen start Claude Code without any."
             ),
@@ -256,6 +277,50 @@ fn Promise() -> impl IntoView {
     }
 }
 
+/// A session is already in a folder that would take the results. The person decides.
+#[component]
+fn Found() -> impl IntoView {
+    let v = expect_context::<Store>().agent;
+    let answer = |go_on: bool| tauri::fire("agent_answer", Answer { go_on });
+    let list = |v: Vec<String>| {
+        v.into_iter()
+            .map(|p| view! { <code>{p}</code> })
+            .collect_view()
+    };
+    let facts = move || {
+        v.with(|v| v.found.clone()).map(|f| {
+            let healthy = (!f.healthy.is_empty()).then(|| {
+                view! { <dt>{t!("Healthy videos from the same cameras (optional)")}</dt><dd>{list(f.healthy)}</dd> }
+            });
+            view! {
+                <dl class="apath">
+                    <dt>{t!("Folder with the broken videos")}</dt><dd>{list(f.inputs)}</dd>
+                    <dt>{t!("Folder for the repaired files")}</dt><dd><code>{f.out}</code></dd>
+                    {healthy}
+                </dl>
+                <p>{t!("At its last use:")}" "<b>{tn!(f.counts.files, "{n} file", "{n} files")}", "{tf!("{n} repaired", n = count(f.counts.repaired))}</b></p>
+            }
+        })
+    };
+    view! {
+        <section class="acard afound" aria-labelledby="ag-found">
+            <h2 id="ag-found">{icon(icons::INFO, "")}{t!("There is already a session here")}</h2>
+            {facts}
+            <p>{t!("Go on only if you started this session yourself. If somebody else gave you the folder or the drive, start a new one.")}</p>
+            <div class="aact"><span class="sp"></span>
+                <button class="btn" on:click=move |_| answer(true)>{t!("Go on with this session")}</button>
+                <button class="btn pri" on:click=move |_| answer(false)>{t!("Start a new one")}</button></div>
+        </section>
+    }
+}
+
+/// Results of files that are not there any more, for example of the card before this one.
+fn earlier(n: usize) -> Option<impl IntoView> {
+    (n > 0).then(|| {
+        view! { <p class="anow">{tn!(n, "{n} repaired file is no longer in the folder. Its result stays.", "{n} repaired files are no longer in the folder. Their results stay.")}</p> }
+    })
+}
+
 #[component]
 fn Setup() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -284,6 +349,7 @@ fn Setup() -> impl IntoView {
     let session = move || v.with(|v| v.session);
     view! {
         <Promise/>
+        <Show when=move || v.with(|v| v.found.is_some())><Found/></Show>
         <div class="acard">
             <Folder id="ag-in" label=t!("Folder with the broken videos") what=AgentFolder::Input paths=inputs
                 note=t!("With its subfolders. FootageFix only reads it.")>""</Folder>
@@ -291,7 +357,7 @@ fn Setup() -> impl IntoView {
                 note=closed_note>""</Folder>
             <Folder id="ag-ok" label=t!("Healthy videos from the same cameras (optional)") what=AgentFolder::Healthy paths=healthy
                 note=t!("Many repairs need one. They only lend their settings.")>
-                <Show when=move || !healthy.with(|h| h.is_empty()) && !session()>
+                <Show when=move || !healthy.with(|h| h.is_empty())>
                     <button class="btn" on:click=move |_| tauri::fire("agent_no_healthy", NoArgs {})>{t!("Remove")}</button>
                 </Show>
             </Folder>
@@ -405,21 +471,20 @@ fn Progress() -> impl IntoView {
     let store = expect_context::<Store>();
     let v = store.agent;
     let news = move || {
-        let c = v.with(|v| v.connection.clone());
-        match c {
-            None => view! {
-                <p class="aconn wait">{icon(icons::QUEUED, "")}<span><b>{t!("No agent has connected yet")}</b></span></p>
-            }
-            .into_any(),
-            Some(c) => {
-                let (title, text, good) = connection(&c.protection, c.refused);
-                let ic = if good { icons::SHIELD } else { icons::INFO };
+        v.with(connections)
+            .into_iter()
+            .map(|(title, text, good)| {
+                let wait = text.is_empty();
+                let ic = match (good, wait) {
+                    (true, _) => icons::SHIELD,
+                    (_, true) => icons::QUEUED,
+                    _ => icons::INFO,
+                };
                 view! {
-                    <p class="aconn" class:good=good>{icon(ic, "")}<span><b>{title}</b>{text}</span></p>
+                    <p class="aconn" class:good=good class:wait=wait>{icon(ic, "")}<span><b>{title}</b>{text}</span></p>
                 }
-                .into_any()
-            }
-        }
+            })
+            .collect_view()
     };
     let on = move || v.with(|v| v.phase == AgentPhase::On);
     let counts = move || {
@@ -441,6 +506,7 @@ fn Progress() -> impl IntoView {
                 <dl class="atiles">{list}</dl>
                 <p class="anow">{now}" "{tn!(asked, "{n} message from the agent.", "{n} messages from the agent.")}
                     {(c.unreadable_folders > 0).then(|| view! { " "{tn!(c.unreadable_folders, "{n} folder could not be opened.", "{n} folders could not be opened.")} })}</p>
+                {earlier(c.earlier)}
             }
         })
     };
@@ -448,6 +514,7 @@ fn Progress() -> impl IntoView {
         <section class="acard" aria-labelledby="ag-pro">
             <h2 id="ag-pro">{t!("Progress")}</h2>
             <Show when=on>{news}</Show>
+            <Show when=move || !on()><p class="anow">{t!("As it was when agent mode was last on.")}</p></Show>
             {counts}
         </section>
     }
@@ -464,16 +531,20 @@ fn Files() -> impl IntoView {
     let key = Memo::new(move |_| {
         v.with(|v| {
             let c = v.counts.unwrap_or_default();
-            (v.out.clone(), c.files, c.unread, c.repaired, c.closed)
+            let on = v.phase == AgentPhase::On;
+            (on, v.out.clone(), c.files, c.unread, c.repaired, c.closed)
         })
     });
-    Effect::new(move |_| {
-        // `get`, not `track`: a memo that nobody has read yet does not listen to anything.
-        key.get();
+    let load = move || {
         leptos::task::spawn_local(async move {
             let r = tauri::invoke::<_, Vec<AgentFile>>("agent_files", &NoArgs {}).await;
             let _ = list.try_set(Some(r));
         });
+    };
+    Effect::new(move |_| {
+        // `get`, not `track`: a memo that nobody has read yet does not listen to anything.
+        key.get();
+        load();
     });
     let reveal = move |id: Option<String>| {
         leptos::task::spawn_local(async move {
@@ -526,6 +597,8 @@ fn Files() -> impl IntoView {
     };
     view! {
         <div class="abar"><p>{icon(icons::LOCK, "")}{t!("Only you see this list. Do not paste it to the agent.")}</p>
+            <Show when=move || v.with(|v| v.phase == AgentPhase::Off)>
+                <button class="btn" on:click=move |_| load()>{icon(icons::RETRY, "")}{t!("Refresh")}</button></Show>
             <button class="btn" on:click=move |_| reveal(None)>{icon(icons::FOLDER, "")}{t!("Show the folder")}</button></div>
         {rows}
         <Show when=move || v.with(|v| v.phase == AgentPhase::On)>
@@ -564,6 +637,10 @@ fn Log() -> impl IntoView {
                 .into_iter()
                 .map(|m| {
                     let n = m.n;
+                    if m.damaged {
+                        return view! { <li class="bad"><p>{t!("This line of the log is damaged.")}</p></li> }
+                            .into_any();
+                    }
                     let is_open = move || open.with(|o| o.contains(&n));
                     let turn = move |_| {
                         open.update(|o| {
@@ -586,6 +663,7 @@ fn Log() -> impl IntoView {
                             <Show when=is_open><pre tabindex="0" aria-label=way>{text.get_value()}</pre></Show>
                         </li>
                     }
+                    .into_any()
                 })
                 .collect_view();
             view! {
@@ -661,7 +739,7 @@ pub fn Screen() -> impl IntoView {
     // A folder with a session: the lists start again when it changes.
     let out = Memo::new(move |_| v.with(|v| v.out.clone()));
     let connected =
-        Memo::new(move |_| v.with(|v| v.phase == AgentPhase::On && v.connection.is_some()));
+        Memo::new(move |_| v.with(|v| v.phase == AgentPhase::On && (v.met || v.refused)));
     let counted = Memo::new(move |_| v.with(|v| v.counts.is_some() || v.phase == AgentPhase::On));
     let state = move || match phase.get() {
         AgentPhase::Off => "",

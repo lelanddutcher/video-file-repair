@@ -6,7 +6,7 @@
   const calls = (window.__calls = []);
   let channel = null;
   let agentChannel = null;
-  const agent = scenario.agent || { view: { phase: "off", inputs: [], healthy: [], out: null, strict: false, separateUser: false, canCheckUser: true, session: false, commands: "", otherClient: "", foldersClosed: false, connection: null, counts: null, requests: 0, failed: null } };
+  const agent = scenario.agent || { view: { phase: "off", inputs: [], healthy: [], out: null, strict: false, separateUser: false, canCheckUser: true, session: false, commands: "", otherClient: "", foldersClosed: false, protection: null, refused: false, met: false, found: null, counts: null, requests: 0, failed: null } };
   window.__agent = (change) => {
     change(agent.view);
     agentChannel.onmessage(agent.view);
@@ -106,6 +106,17 @@
     },
     agent_options: (a) => {
       window.__agent((v) => Object.assign(v, a));
+      return null;
+    },
+    agent_answer: (a) => {
+      window.__agent((v) => {
+        const f = v.found;
+        Object.assign(v, a.goOn ? { inputs: f.inputs, healthy: f.healthy, out: f.out, session: true, found: null } : { out: f.out + " 2", found: null });
+      });
+      return null;
+    },
+    agent_no_healthy: () => {
+      window.__agent((v) => Object.assign(v, { healthy: [] }));
       return null;
     },
     agent_stop: () => {

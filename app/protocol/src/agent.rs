@@ -38,18 +38,23 @@ pub struct AgentCounts {
     /// Empty, not a video, or not readable.
     pub other: usize,
     pub unreadable_folders: usize,
+    /// Repaired files that are not there any more. Their results stay.
+    #[serde(default)]
+    pub earlier: usize,
     /// A repair runs now.
     pub working: bool,
 }
 
-/// The last connection.
+/// A session that is already in the output folder. The person decides whether to go on with it:
+/// somebody else could have put it there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentConnection {
-    /// `none`, `folder_open`, `separate_user` or `not_checked`.
-    pub protection: String,
-    /// It was turned away: only a separate user may connect.
-    pub refused: bool,
+pub struct AgentFound {
+    pub out: String,
+    /// The folders of the session.
+    pub inputs: Vec<String>,
+    pub healthy: Vec<String>,
+    pub counts: AgentCounts,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,7 +77,15 @@ pub struct AgentView {
     pub other_client: String,
     /// Other users of the computer cannot enter the folders.
     pub folders_closed: bool,
-    pub connection: Option<AgentConnection>,
+    /// The weakest protection of all agents that are connected now: `none`, `folder_open`,
+    /// `separate_user` or `not_checked`.
+    pub protection: Option<String>,
+    /// The last connection that came was turned away: only a separate user may connect.
+    pub refused: bool,
+    /// An agent was connected since the start.
+    pub met: bool,
+    /// The person has to answer first ([`AgentFound`]). `out` is not chosen until then.
+    pub found: Option<AgentFound>,
     pub counts: Option<AgentCounts>,
     /// Messages from the agent since the start.
     pub requests: u64,
@@ -118,6 +131,9 @@ pub struct AgentMessage {
     /// The tool that was asked for, when there is one.
     pub tool: Option<String>,
     pub text: String,
+    /// This line of the log is cut or was changed. There is no text.
+    #[serde(default)]
+    pub damaged: bool,
 }
 
 /// A part of the log, newest first.

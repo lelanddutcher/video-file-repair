@@ -18,8 +18,8 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::cli::{self, StartArgs};
 use crate::session::OpenError;
 use crate::tools::{Counts, counts};
-use crate::{Broker, Rules};
+use crate::{Broker, Contact, Rules};
 
 /// How long the running attempt may take to stop.
 const STOP: Duration = Duration::from_secs(10);
@@ -56,9 +56,12 @@ pub enum Line {
     },
     /// It did not start. A word from [`why`]: a system message could hold a path.
     Failed(String),
-    Connected {
-        /// One of [`crate::protect::PROTECTION`].
-        protection: String,
+    /// A connection opened, ended or was refused.
+    Connections {
+        /// The weakest protection of all open connections, one of
+        /// [`crate::protect::PROTECTION`]. `None` when none is open.
+        weakest: Option<String>,
+        /// The last one that came was refused.
         refused: bool,
     },
     Counts {
@@ -75,6 +78,7 @@ pub fn why(e: &OpenError) -> &'static str {
         OpenError::OtherLevel(_) => "other_level",
         OpenError::OtherInputs => "other_inputs",
         OpenError::InUse => "in_use",
+        OpenError::OtherVersion => "other_version",
         OpenError::Damaged => "damaged",
         OpenError::Io(_, e) => io_word(e),
     }
@@ -112,10 +116,19 @@ pub(crate) fn serve(a: &StartArgs) {
     let rules = Rules {
         require_separate_user: a.require_separate_user,
     };
-    let news: crate::News = Arc::new(|protection, refused| {
-        say(&Line::Connected {
-            protection: protection.into(),
-            refused,
+    let b = broker.clone();
+    let refused = Mutex::new(false);
+    let news: crate::News = Arc::new(move |c| {
+        // Read and sent under one lock: the last line is always true.
+        let mut refused = refused.lock().unwrap_or_else(|e| e.into_inner());
+        match c {
+            Contact::Opened(_) => *refused = false,
+            Contact::Refused(_) => *refused = true,
+            Contact::Ended { .. } => {}
+        }
+        say(&Line::Connections {
+            weakest: b.protection().map(str::to_string),
+            refused: *refused,
         });
     });
     // Before the first connection.

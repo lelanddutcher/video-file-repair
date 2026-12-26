@@ -259,7 +259,7 @@ const playing = (native) => {
 
 // Private agent mode. The ids and the key are made up; so is the program's place.
 const SIXTY_FOUR = "0123456789abcdef".repeat(4);
-const TICKET = `ffa1-${SIXTY_FOUR}@/tmp/footagefix-agent-1f2e3d4c5b/s`;
+const TICKET = `ffa1-${SIXTY_FOUR}-501@/tmp/footagefix-agent-tt8sjqn9w0/s`;
 const APP = "/Applications/FootageFix.app/Contents/MacOS/footagefix-app";
 const agentView = (more) => ({
   phase: "off",
@@ -273,7 +273,10 @@ const agentView = (more) => ({
   commands: "",
   otherClient: "",
   foldersClosed: false,
-  connection: null,
+  protection: null,
+  refused: false,
+  met: false,
+  found: null,
   counts: null,
   requests: 0,
   failed: null,
@@ -290,7 +293,7 @@ const agentOn = {
   ].join("\n"),
   otherClient: JSON.stringify({ mcpServers: { footagefix: { command: APP, args: ["agent", "connect"], env: { FOOTAGEFIX_AGENT_TICKET: TICKET } } } }, null, 2),
 };
-const agentCounts = { files: 9, unread: 0, open: 3, repaired: 4, closed: 1, healthy: 1, other: 0, unreadableFolders: 0, working: true };
+const agentCounts = { files: 9, unread: 0, open: 3, repaired: 4, closed: 1, healthy: 1, other: 0, unreadableFolders: 0, earlier: 0, working: true };
 const agentFile = (id, name, place, more = {}) => ({ id, name, folder: "Card A/DCIM/100MEDIA", place, reason: null, output: null, ...more });
 const agentFiles = [
   agentFile("f_tw5xxwc8bg", "GX010019.MP4", "healthy"),
@@ -310,9 +313,9 @@ const agentLog = [
   [false, "diagnose", '{"id":6,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"file":"f_288pkhtx56"},"name":"diagnose"}}'],
   [true, null, '{"id":5,"jsonrpc":"2.0","result":{}}'],
   [false, "ping", '{"id":5,"jsonrpc":"2.0","method":"ping"}'],
-].map(([toAgent, tool, text], i, all) => ({ n: all.length - i, time: `2026-12-22T18:04:0${8 - i}Z`, toAgent, tool, text }));
+].map(([toAgent, tool, text], i, all) => ({ n: all.length - i, time: `2026-12-22T18:04:0${8 - i}Z`, toAgent, tool, text, damaged: false }));
 const agentScene = (view, more = {}) => ({ ...scenario("empty", [], { clips: [] }), agent: clone({ view: agentView(view), files: agentFiles, log: agentLog, ...more }) });
-const connected = (protection, refused = false) => ({ connection: { protection, refused }, counts: agentCounts, requests: 1284 });
+const connected = (protection, refused = false) => ({ protection: refused ? null : protection, refused, met: !refused, counts: agentCounts, requests: 1284 });
 
 /** Scenario name -> data, and what to do once it is drawn. */
 export const scenarios = {
@@ -397,6 +400,21 @@ export const scenarios = {
   agentLog: { data: () => agentScene({ ...agentOn, ...connected("separate_user"), foldersClosed: true }), open: "agent,.agent [role=tab]:nth-child(2),.alog li:nth-child(3) button" },
   agentRefused: { data: () => agentScene({ ...agentOn, ...connected("folder_open", true), separateUser: true }), open: "agent" },
   agentEarlier: { data: () => agentScene({ session: true, counts: { ...agentCounts, working: false } }), open: "agent" },
+  // A session that the person did not choose: here for the same folder, with results of a card before.
+  agentFound: {
+    data: () =>
+      agentScene({ out: null, found: { out: "/Volumes/Work/Harbour film repaired", inputs: ["/Volumes/Work/Harbour film"], healthy: ["/Volumes/Work/Healthy clips"], counts: { ...agentCounts, earlier: 2, working: false } } }),
+    open: "agent",
+  },
+  // The agent has left, one line of the log is cut, and two repaired files are of an earlier card.
+  agentGone: {
+    data: () => {
+      const s = agentScene({ ...agentOn, met: true, counts: { ...agentCounts, earlier: 2, working: false }, requests: 1284 });
+      Object.assign(s.agent.log[2], { damaged: true, time: "", tool: null, text: "" });
+      return s;
+    },
+    open: "agent,.agent [role=tab]:nth-child(2)",
+  },
   agentForget: { data: () => agentScene({ session: true }), open: "agent,.aearly .btn" },
   agentPill: { data: () => agentScene({ ...agentOn, ...connected("none") }) },
   hero: { data: () => scenario("done", [partly]) },

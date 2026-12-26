@@ -98,10 +98,10 @@ fn a_whole_session() {
     let info = c.wait_until_read();
     assert_eq!(info["level"], "standard");
     let v = until(&a, "a connection", |v| {
-        v.connection.is_some() && v.counts.is_some_and(|c| c.unread == 0)
+        v.protection.is_some() && v.counts.is_some_and(|c| c.unread == 0)
     });
     // The same user, or Windows: the screen must not say more than the system knows.
-    let protection = v.connection.unwrap().protection;
+    let protection = v.protection.unwrap();
     let honest = if cfg!(unix) { "none" } else { "not_checked" };
     assert_eq!(protection, honest);
     assert!(v.requests > 0);
@@ -229,6 +229,7 @@ fn two_folders_do_not_mix() {
     // A second app, or the command-line tool, on the same results.
     let (b, _) = agent(t.path());
     b.set_out(out.clone());
+    b.answer(true);
     assert_eq!(
         b.view().inputs,
         [films
@@ -255,8 +256,12 @@ fn two_folders_do_not_mix() {
     // The first one again: its own session, with its own folder.
     a.set_inputs(vec![films.clone()]);
     let v = a.view();
+    assert!(!v.session && v.out.is_none());
+    assert_eq!(v.found.unwrap().out, out.display().to_string());
+    a.answer(true);
+    let v = a.view();
     assert!(v.session);
-    assert_eq!(v.out.unwrap(), out.display().to_string());
+    assert_eq!(v.out.unwrap(), shown(&out));
 
     // The server itself refuses, whatever the screen allowed.
     let choice = footagefix_agent::host::Choice {
@@ -279,6 +284,255 @@ fn two_folders_do_not_mix() {
     assert_eq!(said.lock().unwrap().first(), Some(&Some(failed)));
     let session = std::fs::read_to_string(out.join(".footagefix-agent/session.json")).unwrap();
     assert!(!session.contains("Other"));
+}
+
+/// As the screen shows a folder that a session has.
+fn shown(p: &Path) -> String {
+    let p = p.canonicalize().unwrap().display().to_string();
+    p.trim_start_matches(r"\\?\").to_string()
+}
+
+/// A folder "Films" with one file that is no video.
+fn films(t: &Path) -> PathBuf {
+    let films = folder(t.join("Films"));
+    std::fs::write(films.join("a.mp4"), b"original bytes, not a video").unwrap();
+    films
+}
+
+fn read(a: &Agent, files: usize) -> AgentView {
+    until(a, "read", |v| {
+        v.counts.is_some_and(|c| c.unread == 0 && c.files == files)
+    })
+}
+
+/// Somebody else can have put a session beside the folder. It is shown, and used only after the
+/// person said so.
+#[test]
+fn a_session_that_is_found_waits_for_an_answer() {
+    let t = tempfile::tempdir().unwrap();
+    let input = films(t.path());
+    let healthy = folder(t.path().join("One"));
+    let first = {
+        let (a, _) = agent(t.path());
+        a.set_inputs(vec![input.clone()]);
+        a.set_healthy(Some(healthy.clone()));
+        start(&a);
+        read(&a, 1);
+        a.stop();
+        a.view().out.unwrap()
+    };
+    for by_hand in [false, true] {
+        let (b, _) = agent(t.path());
+        if by_hand {
+            b.set_out(first.clone().into());
+        } else {
+            b.set_inputs(vec![input.clone()]);
+        }
+        let v = b.view();
+        assert!(v.out.is_none() && !v.session, "{v:?}");
+        let f = v.found.unwrap();
+        assert_eq!(
+            (f.inputs, f.healthy),
+            (vec![shown(&input)], vec![shown(&healthy)])
+        );
+        assert_eq!((&f.out, f.counts.files), (&first, 1));
+        // Nothing of it is used yet.
+        b.start();
+        assert_eq!(b.view().phase, AgentPhase::Off);
+        assert!(b.files().is_err() && b.log(None).is_err() && b.forget().is_err());
+        assert!(b.result(None).is_err());
+
+        b.set_inputs(vec![input.clone()]);
+        b.answer(false);
+        let v = b.view();
+        assert!(v.found.is_none() && !v.session);
+        let new = v.out.unwrap();
+        assert_eq!(new, format!("{first} 2"));
+        assert!(!Path::new(&new).exists());
+        assert!(v.healthy.is_empty(), "a folder of the old session is used");
+
+        b.set_inputs(vec![input.clone()]);
+        b.answer(true);
+        let v = b.view();
+        assert!(v.found.is_none() && v.session);
+        assert_eq!(
+            (v.out, v.healthy),
+            (Some(first.clone()), vec![shown(&healthy)])
+        );
+    }
+}
+
+/// A session whose file was changed offers nothing, runs nothing and deletes nothing.
+#[test]
+fn a_changed_session_is_not_offered() {
+    let t = tempfile::tempdir().unwrap();
+    let input = films(t.path());
+    let (a, _) = agent(t.path());
+    a.set_inputs(vec![input.clone()]);
+    let out = PathBuf::from(a.view().out.unwrap());
+    start(&a);
+    a.stop();
+    let p = out.join(".footagefix-agent/session.json");
+    let good: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    for name in ["x'; echo; '", input.to_str().unwrap()] {
+        let mut v = good.clone();
+        v["link_name"] = json!(name);
+        std::fs::write(&p, v.to_string()).unwrap();
+        let (b, _) = agent(t.path());
+        b.set_inputs(vec![input.clone()]);
+        let v = b.view();
+        assert!(v.found.is_none() && v.out.unwrap().ends_with("Films repaired 2"));
+        b.set_out(out.clone());
+        assert_eq!(b.view().failed.as_deref(), Some("damaged"));
+        b.start();
+        let v = until(&b, "refused", |v| v.phase == AgentPhase::Off);
+        assert!(v.commands.is_empty());
+        assert_eq!(v.failed.as_deref(), Some("damaged"));
+        b.forget().unwrap();
+        assert!(input.join("a.mp4").is_file());
+        std::fs::create_dir(p.parent().unwrap()).unwrap();
+    }
+}
+
+/// The server uses the healthy folders on the screen, and no other.
+#[test]
+fn the_healthy_folders_are_the_ones_on_the_screen() {
+    let t = tempfile::tempdir().unwrap();
+    let input = films(t.path());
+    let healthy = |n: &str| {
+        let d = folder(t.path().join(n));
+        std::fs::write(d.join(format!("{n}.mp4")), n).unwrap();
+        d
+    };
+    let (one, two) = (healthy("One"), healthy("Two"));
+    let (a, _) = agent(t.path());
+    a.set_inputs(vec![input]);
+    for (folder, name) in [
+        (Some(one), Some("One")),
+        (Some(two), Some("Two")),
+        (None, None),
+    ] {
+        a.set_healthy(folder);
+        let v = start(&a);
+        assert_eq!(v.healthy.len(), usize::from(name.is_some()));
+        read(&a, 1);
+        let lend = until_files(&a, 1 + v.healthy.len());
+        let lend: Vec<_> = lend
+            .into_iter()
+            .filter(|f| f.place == AgentPlace::LendsOnly)
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(
+            lend,
+            name.map(|n| format!("{n}.mp4"))
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        a.stop();
+    }
+}
+
+fn until_files(a: &Agent, n: usize) -> Vec<job_protocol::agent::AgentFile> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let f = a.files().unwrap();
+        if f.len() == n && f.iter().all(|f| f.place != AgentPlace::Unread) {
+            return f;
+        }
+        assert!(Instant::now() < end, "{f:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A second card at the same place, with the same names, has no result yet.
+#[test]
+fn a_second_card_is_not_shown_as_repaired() {
+    let Some(f) = cli::files() else { return };
+    let (a, _) = agent(f.tmp.path());
+    let card = folder(f.tmp.path().join("Card"));
+    let on_card = card.join("C0001.MP4");
+    std::fs::copy(f.input.join("SECRET_Wedding_Smith_0002.MP4"), &on_card).unwrap();
+    a.set_inputs(vec![card.clone()]);
+    a.set_healthy(Some(f.input.clone()));
+    let v = start(&a);
+    let mut c = cli::Client::new(client(&v));
+    c.wait_until_read();
+    let j = c.ok("batch_repair", json!({ "check": "quick" }));
+    c.wait_for_job(&j["job"]);
+    c.ok("accept_best", json!({ "min_score": 100 }));
+    until(&a, "repaired", |v| {
+        v.counts.is_some_and(|c| c.repaired == 1)
+    });
+    assert_eq!(
+        a.files().unwrap()[0].output.as_deref(),
+        Some("C0001_repaired.MP4")
+    );
+    let old = a.files().unwrap()[0].id.clone();
+    drop(c);
+    a.stop();
+
+    let first = std::fs::read(&on_card).unwrap();
+    std::fs::write(&on_card, &first[..first.len() - 5000]).unwrap();
+    let (b, _) = agent(f.tmp.path());
+    b.set_inputs(vec![card]);
+    b.answer(true);
+    // Before the start, too, nobody is told that this file is repaired.
+    let x = b.files().unwrap();
+    let x = x.iter().find(|x| x.name == "C0001.MP4").unwrap();
+    assert!(x.place != AgentPlace::Repaired && x.output.is_none() && x.id != old);
+    start(&b);
+    let n = read(&b, 1).counts.unwrap();
+    assert_eq!((n.open, n.repaired, n.earlier), (1, 0, 1));
+    let files = b.files().unwrap();
+    let x = files.iter().find(|x| x.name == "C0001.MP4").unwrap();
+    assert_eq!((x.place, &x.output), (AgentPlace::Open, &None));
+    assert!(files.iter().all(|x| x.id != old) && b.result(Some(&old)).is_err());
+    b.stop();
+    let out = PathBuf::from(b.view().out.unwrap());
+    assert!(out.join("C0001_repaired.MP4").is_file());
+}
+
+/// The screen shows the weakest protection of all connections, and when they end.
+#[test]
+fn the_screen_follows_the_connections() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, _) = agent(t.path());
+    a.set_inputs(vec![films(t.path())]);
+    let v = start(&a);
+    assert_eq!((&v.protection, v.met), (&None, false));
+    let honest = Some(if cfg!(unix) { "none" } else { "not_checked" });
+    let one = cli::Client::new(client(&v));
+    let two = cli::Client::new(client(&v));
+    until(&a, "connected", |v| {
+        v.protection.as_deref() == honest && v.met
+    });
+    one.end();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(a.view().protection.as_deref(), honest);
+    two.end();
+    until(&a, "all gone", |v| v.protection.is_none() && v.met);
+    a.stop();
+}
+
+/// Half a line in the log hides nothing else.
+#[test]
+fn a_cut_log_is_still_shown() {
+    let t = tempfile::tempdir().unwrap();
+    let (a, _) = agent(t.path());
+    a.set_inputs(vec![films(t.path())]);
+    let v = start(&a);
+    cli::Client::new(client(&v)).end();
+    a.stop();
+    let p = Path::new(&a.view().out.unwrap()).join(".footagefix-agent/audit.jsonl");
+    let mut text = std::fs::read(&p).unwrap();
+    text.extend(b"{\"n\":1,\"time\":");
+    std::fs::write(&p, text).unwrap();
+    let v = start(&a);
+    cli::Client::new(client(&v)).end();
+    a.stop();
+    let l = a.log(None).unwrap().messages;
+    assert_eq!(l.iter().filter(|m| m.damaged).count(), 1);
+    assert!(!l[0].damaged && !l[l.len() - 1].damaged && l.len() > 3);
 }
 
 /// The results may not go into the originals, and an existing folder is never taken over.

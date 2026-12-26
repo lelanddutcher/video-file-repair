@@ -8,6 +8,8 @@
 
 use super::*;
 
+mod session;
+
 /// One recording without an index, and the healthy clip that repairs it.
 struct Small {
     tmp: tempfile::TempDir,

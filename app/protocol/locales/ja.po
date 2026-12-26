@@ -54,17 +54,17 @@ msgstr "エージェントモードはオンです"
 msgid "Agent mode stopped by itself. Start it again to go on."
 msgstr "エージェントモードが予期せず停止しました。続けるには、もう一度開始してください。"
 
-msgid "An agent connected. FootageFix cannot check what it can open."
-msgstr "エージェントが接続しました。何を開けるかは、FootageFixでは確認できません。"
+msgid "An agent is connected. FootageFix cannot check what it can open."
+msgstr "エージェントが接続しています。何を開けるのか、FootageFixでは確認できません。"
 
-msgid "An agent connected. Only its own settings keep it out of your folders."
-msgstr "エージェントが接続しました。フォルダを守っているのは、エージェント自身の設定だけです。"
+msgid "An agent is connected. Only its own settings keep it out of your folders."
+msgstr "エージェントが接続しています。フォルダを開けないようにしているのは、エージェント自身の設定だけです。"
 
-msgid "An agent connected. Other users can open your folders."
-msgstr "エージェントが接続しました。ほかのユーザーがフォルダを開けます。"
+msgid "An agent is connected. Other users can open your folders."
+msgstr "エージェントが接続しています。ほかのユーザーがフォルダを開けます。"
 
-msgid "An agent connected. The system keeps it out of your folders."
-msgstr "エージェントが接続しました。システムがフォルダへのアクセスを防いでいます。"
+msgid "An agent is connected. The system keeps it out of your folders."
+msgstr "エージェントが接続しています。システムがフォルダへのアクセスを防いでいます。"
 
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "AIエージェントがFootageFixを通じて動画を修復します。FootageFixが動画をエージェントに見せることはありません。修復したファイルは元の名前で受け取れます。"
@@ -75,8 +75,14 @@ msgstr "ほかのエージェントプログラム"
 msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
 msgstr "MCPに対応したプログラムなら、この設定で接続できます。先に、コマンド実行、ファイル用ツール、ほかのサーバーをオフにしてください。FootageFixでは確認できません。"
 
+msgid "As it was when agent mode was last on."
+msgstr "エージェントモードが最後にオンだったときの状態です。"
+
 msgid "Ask, for example:"
 msgstr "たとえば、次のように頼みます:"
+
+msgid "At its last use:"
+msgstr "最後に使ったとき:"
 
 msgid "Blackmagic RAW pictures are not scanned yet"
 msgstr "Blackmagic RAW の映像はまだスキャンできません"
@@ -154,7 +160,7 @@ msgid "FootageFix cannot rebuild Blackmagic RAW yet."
 msgstr "FootageFix はまだ Blackmagic RAW を再構築できません。"
 
 msgid "FootageFix cannot repair it: {reason}."
-msgstr "FootageFix では修復できません: {reason}。"
+msgstr "FootageFixでは修復できません: {reason}。"
 
 msgid "FootageFix controls only what its own tools send. An agent that can run commands or open files could open your folder itself. So connect it with the commands that FootageFix shows you: they start an agent without such tools."
 msgstr "FootageFixが管理できるのは、自身のツールが送る内容だけです。コマンドの実行やファイルを開くことができるエージェントは、フォルダを直接開くおそれがあります。FootageFixが表示するコマンドで接続してください。そうしたツールを持たないエージェントが起動します。"
@@ -182,6 +188,12 @@ msgstr "エージェントから"
 
 msgid "Go on"
 msgstr "続ける"
+
+msgid "Go on only if you started this session yourself. If somebody else gave you the folder or the drive, start a new one."
+msgstr "自分で始めたセッションの場合だけ続行してください。フォルダやドライブをほかの人から受け取った場合は、新しく始めてください。"
+
+msgid "Go on with this session"
+msgstr "このセッションを続ける"
 
 msgid "Healthy video, only lends its settings"
 msgstr "正常な動画 (設定の参照のみ)"
@@ -236,6 +248,9 @@ msgstr "映像と音声を新しいファイルに移す"
 
 msgid "No agent has connected yet"
 msgstr "エージェントはまだ接続していません"
+
+msgid "No agent is connected now"
+msgstr "現在、接続しているエージェントはありません"
 
 msgid "No message yet."
 msgstr "メッセージはまだありません。"
@@ -330,6 +345,9 @@ msgstr "フォルダを表示"
 msgid "Something went wrong. Try again, or choose another folder."
 msgstr "問題が発生しました。もう一度試すか、別のフォルダを選択してください。"
 
+msgid "Start a new one"
+msgstr "新しく始める"
+
 msgid "Start agent mode"
 msgstr "エージェントモードを開始"
 
@@ -374,6 +392,9 @@ msgstr "保存先と壊れた動画のフォルダは、一方が他方の中に
 
 msgid "The saved session in this folder cannot be read. Forget it, or choose another folder."
 msgstr "このフォルダに保存されたセッションを読み取れません。消去するか、別のフォルダを選択してください。"
+
+msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
+msgstr "このフォルダのセッションは別のバージョンのFootageFixで作られたため、続行できません。修復済みのファイルは残ります。セッションを削除するか、別のフォルダを選んでください。"
 
 msgid "The session is deleted."
 msgstr "セッションを消去しました。"
@@ -2352,6 +2373,9 @@ msgstr "テーマ"
 msgid "There are no .MP4 clips in {folder}."
 msgstr "{folder}に.MP4のクリップがありません。"
 
+msgid "There is already a session here"
+msgstr "ここにはすでにセッションがあります"
+
 msgid "there is no video track"
 msgstr "映像トラックがありません"
 
@@ -2450,6 +2474,9 @@ msgstr "これは動画ファイルではありません。"
 
 msgid "This isn't a Canon camera .DAT"
 msgstr "Canonのカメラの.DATではありません"
+
+msgid "This line of the log is damaged."
+msgstr "ログのこの行は壊れています。"
 
 msgid "This recording was cut off before the camera finished saving it."
 msgstr "この録画は、カメラが保存を終える前に途切れました。"
@@ -2752,7 +2779,7 @@ msgid "{name} is a folder."
 msgstr "{name}はフォルダです。"
 
 msgid "{name} is an MXF video that FootageFix cannot check."
-msgstr "{name} は FootageFix では確認できない MXF 動画です。"
+msgstr "{name} は FootageFixでは確認できない MXF 動画です。"
 
 msgid "{name} is an MXF video."
 msgstr "{name} は MXF 動画です。"
@@ -2870,6 +2897,15 @@ msgstr "{n}パーセント"
 
 msgid "{n} recovered"
 msgstr "{n}件を復元"
+
+msgid "{n} repaired"
+msgstr "{n}件修復済み"
+
+msgid "{n} repaired file is no longer in the folder. Its result stays."
+msgstr "修復した{n}件のファイルは、もうフォルダにありません。結果は残ります。"
+
+msgid "{n} repaired files are no longer in the folder. Their results stay."
+msgstr "修復した{n}件のファイルは、もうフォルダにありません。結果は残ります。"
 
 msgid "{n} s of sound at {time} are lost; silence takes their place"
 msgstr "{time}の音声{n}秒が失われ、無音になっています"

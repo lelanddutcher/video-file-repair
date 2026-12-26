@@ -54,16 +54,16 @@ msgstr "Der Agentenmodus ist an"
 msgid "Agent mode stopped by itself. Start it again to go on."
 msgstr "Der Agentenmodus wurde unerwartet beendet. Starten Sie ihn erneut, um fortzufahren."
 
-msgid "An agent connected. FootageFix cannot check what it can open."
+msgid "An agent is connected. FootageFix cannot check what it can open."
 msgstr "Ein Agent ist verbunden. FootageFix kann nicht prüfen, was er öffnen kann."
 
-msgid "An agent connected. Only its own settings keep it out of your folders."
+msgid "An agent is connected. Only its own settings keep it out of your folders."
 msgstr "Ein Agent ist verbunden. Nur seine eigenen Einstellungen halten ihn von Ihren Ordnern fern."
 
-msgid "An agent connected. Other users can open your folders."
+msgid "An agent is connected. Other users can open your folders."
 msgstr "Ein Agent ist verbunden. Andere Benutzer können Ihre Ordner öffnen."
 
-msgid "An agent connected. The system keeps it out of your folders."
+msgid "An agent is connected. The system keeps it out of your folders."
 msgstr "Ein Agent ist verbunden. Das System hält ihn von Ihren Ordnern fern."
 
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
@@ -75,8 +75,14 @@ msgstr "Ein anderes Agentenprogramm"
 msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
 msgstr "Jedes Programm, das MCP beherrscht, kann sich mit diesen Einstellungen verbinden. Schalten Sie vorher seine Befehle, seine Dateiwerkzeuge und seine anderen Server ab. FootageFix kann das nicht prüfen."
 
+msgid "As it was when agent mode was last on."
+msgstr "Stand, als der Agentenmodus zuletzt an war."
+
 msgid "Ask, for example:"
 msgstr "Bitten Sie zum Beispiel:"
+
+msgid "At its last use:"
+msgstr "Bei der letzten Verwendung:"
 
 msgid "Blackmagic RAW pictures are not scanned yet"
 msgstr "Blackmagic-RAW-Bilder werden noch nicht durchsucht"
@@ -183,6 +189,12 @@ msgstr "Vom Agenten"
 msgid "Go on"
 msgstr "Fortfahren"
 
+msgid "Go on only if you started this session yourself. If somebody else gave you the folder or the drive, start a new one."
+msgstr "Fahren Sie nur fort, wenn Sie diese Sitzung selbst gestartet haben. Wenn Sie den Ordner oder das Laufwerk von jemand anderem haben, beginnen Sie eine neue."
+
+msgid "Go on with this session"
+msgstr "Mit dieser Sitzung fortfahren"
+
 msgid "Healthy video, only lends its settings"
 msgstr "Intaktes Video, liefert nur seine Einstellungen"
 
@@ -236,6 +248,9 @@ msgstr "Bild und Ton in eine neue Datei übernehmen"
 
 msgid "No agent has connected yet"
 msgstr "Noch hat sich kein Agent verbunden"
+
+msgid "No agent is connected now"
+msgstr "Zurzeit ist kein Agent verbunden"
 
 msgid "No message yet."
 msgstr "Noch keine Nachricht."
@@ -330,6 +345,9 @@ msgstr "Ordner anzeigen"
 msgid "Something went wrong. Try again, or choose another folder."
 msgstr "Etwas ist schiefgegangen. Versuchen Sie es erneut oder wählen Sie einen anderen Ordner."
 
+msgid "Start a new one"
+msgstr "Neue beginnen"
+
 msgid "Start agent mode"
 msgstr "Agentenmodus starten"
 
@@ -374,6 +392,9 @@ msgstr "Der Ordner für die reparierten Dateien darf nicht im Ordner mit den def
 
 msgid "The saved session in this folder cannot be read. Forget it, or choose another folder."
 msgstr "Die gespeicherte Sitzung in diesem Ordner lässt sich nicht lesen. Löschen Sie sie oder wählen Sie einen anderen Ordner."
+
+msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
+msgstr "Die Sitzung in diesem Ordner stammt von einer anderen Version von FootageFix und kann nicht fortgesetzt werden. Die reparierten Dateien bleiben. Löschen Sie die Sitzung oder wählen Sie einen anderen Ordner."
 
 msgid "The session is deleted."
 msgstr "Die Sitzung wurde gelöscht."
@@ -2352,6 +2373,9 @@ msgstr "Design"
 msgid "There are no .MP4 clips in {folder}."
 msgstr "In {folder} gibt es keine .MP4-Clips."
 
+msgid "There is already a session here"
+msgstr "Hier gibt es schon eine Sitzung"
+
 msgid "there is no video track"
 msgstr "es gibt keine Videospur"
 
@@ -2450,6 +2474,9 @@ msgstr "Das ist keine Videodatei."
 
 msgid "This isn't a Canon camera .DAT"
 msgstr "Das ist keine .DAT einer Canon-Kamera"
+
+msgid "This line of the log is damaged."
+msgstr "Diese Zeile des Protokolls ist beschädigt."
 
 msgid "This recording was cut off before the camera finished saving it."
 msgstr "Diese Aufnahme brach ab, bevor die Kamera sie fertig gespeichert hatte."
@@ -2870,6 +2897,15 @@ msgstr "{n} Prozent"
 
 msgid "{n} recovered"
 msgstr "{n} gerettet"
+
+msgid "{n} repaired"
+msgstr "{n} repariert"
+
+msgid "{n} repaired file is no longer in the folder. Its result stays."
+msgstr "{n} reparierte Datei ist nicht mehr im Ordner. Ihr Ergebnis bleibt."
+
+msgid "{n} repaired files are no longer in the folder. Their results stay."
+msgstr "{n} reparierte Dateien sind nicht mehr im Ordner. Ihre Ergebnisse bleiben."
 
 msgid "{n} s of sound at {time} are lost; silence takes their place"
 msgstr "{n} s Ton bei {time} sind verloren; dort ist Stille"

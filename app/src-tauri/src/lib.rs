@@ -246,6 +246,7 @@ pub fn run() {
             agent::agent_subscribe,
             agent::agent_choose,
             agent::agent_drop,
+            agent::agent_answer,
             agent::agent_no_healthy,
             agent::agent_options,
             agent::agent_start,

@@ -148,7 +148,6 @@ pub fn run_until(
     run_with_input(cmd, None, timeout, cancel)
 }
 
-/// [`run_until`] with bytes for the program's standard input.
 /// Keeps Windows from opening a console window for a program that the app starts. The app has no
 /// console of its own that the program could use.
 pub fn no_window(cmd: &mut Command) -> &mut Command {
@@ -160,6 +159,7 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// [`run_until`] with bytes for the program's standard input.
 fn run_with_input(
     cmd: &mut Command,
     input: Option<Vec<u8>>,

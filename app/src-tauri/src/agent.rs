@@ -14,12 +14,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use footagefix_agent::audit::Audit;
+use footagefix_agent::audit::{Audit, Entry};
 use footagefix_agent::host::{self, Choice, Line, Server};
 use footagefix_agent::session::Session;
 use footagefix_agent::{Counts, Level, Named, Place, Ticket, cli, names_of};
 use job_protocol::agent::{
-    AgentConnection, AgentCounts, AgentFile, AgentFolder, AgentLog, AgentMessage, AgentPhase,
+    AgentCounts, AgentFile, AgentFolder, AgentFound, AgentLog, AgentMessage, AgentPhase,
     AgentPlace, AgentView,
 };
 use job_protocol::t;
@@ -56,6 +56,8 @@ struct Inner {
     choice: Choice,
     /// The person chose the output folder: do not suggest another.
     out_chosen: bool,
+    /// A session in a folder that would take the results. It is used only when the person says so.
+    found: Option<(PathBuf, Session)>,
     view: AgentView,
     server: Option<Server>,
     /// Counts the starts: a line of an earlier server is ignored.
@@ -64,7 +66,7 @@ struct Inner {
 }
 
 fn shown(p: &Path) -> String {
-    let s = p.display().to_string();
+    let s = visible(&p.display().to_string());
     if cfg!(windows) { without_prefix(&s) } else { s }
 }
 
@@ -94,6 +96,24 @@ impl Inner {
         (v.strict, v.separate_user) = (c.strict, c.require_separate_user);
         v.can_check_user = cfg!(unix);
         v.session = v.out.is_some() && has_session(&c.out);
+        v.found = self.found.as_ref().map(|(out, s)| {
+            let roots = |lend: bool| {
+                let v = s.roots.iter().filter(|r| r.clips_only == lend);
+                v.map(|r| shown(r.path())).collect()
+            };
+            AgentFound {
+                out: shown(out),
+                inputs: roots(false),
+                healthy: roots(true),
+                counts: counts(&footagefix_agent::counts(s)),
+            }
+        });
+    }
+
+    /// Asks the person about the session in `out`. Nothing can start before the answer.
+    fn ask(&mut self, out: PathBuf, s: Session) {
+        self.choice.out = PathBuf::new();
+        self.found = Some((out, s));
     }
 
     /// Goes on with the session in `out`: its folders and its level.
@@ -118,8 +138,9 @@ impl Inner {
 
 /// `…/Films` gives `…/Films repaired`: beside the input folder, or in `fallback` when that is a
 /// card, the top of a drive, or a place that takes no files. The folder is not made here: the
-/// server makes it, closed to other users. A folder that has this input's session is used again.
-fn suggest(inputs: &[PathBuf], fallback: &Path) -> Option<(PathBuf, Option<Session>)> {
+/// server makes it, closed to other users. With `old`, a folder that has this input's session is
+/// found too.
+fn suggest(inputs: &[PathBuf], fallback: &Path, old: bool) -> Option<(PathBuf, Option<Session>)> {
     let first = inputs.first()?;
     let folder = match inputs {
         [one] if one.is_dir() => one.as_path(),
@@ -142,6 +163,9 @@ fn suggest(inputs: &[PathBuf], fallback: &Path) -> Option<(PathBuf, Option<Sessi
         let out = base.join(format!("{name} repaired{more}"));
         if out.symlink_metadata().is_err() {
             return Some((out, None));
+        }
+        if !old {
+            return None;
         }
         let s = Session::load(&out).ok()?;
         let same = {
@@ -167,6 +191,7 @@ fn counts(c: &Counts) -> AgentCounts {
         healthy: c.healthy,
         other: c.other,
         unreadable_folders: c.unreadable_folders,
+        earlier: c.earlier,
         working: c.working,
     }
 }
@@ -236,7 +261,8 @@ impl Agent {
         let fallback = self.0.fallback.clone();
         self.change(|g| {
             // A session belongs to its own videos: other videos get another folder.
-            let keep = g.out_chosen && !has_session(&g.choice.out);
+            let keep = g.out_chosen && g.found.is_none() && !has_session(&g.choice.out);
+            g.found = None;
             if has_session(&g.choice.out) {
                 g.choice.healthy.clear();
             }
@@ -245,8 +271,8 @@ impl Agent {
                 return;
             }
             g.out_chosen = false;
-            match suggest(&g.choice.inputs, &fallback) {
-                Some((out, Some(s))) => g.adopt(out, &s),
+            match suggest(&g.choice.inputs, &fallback, true) {
+                Some((out, Some(s))) => g.ask(out, s),
                 Some((out, None)) => g.choice.out = out,
                 None => g.choice.out = PathBuf::new(),
             }
@@ -257,16 +283,36 @@ impl Agent {
         self.change(|g| g.choice.healthy = path.into_iter().collect());
     }
 
-    /// Sets the output folder. One that holds a session brings that session's videos with it.
+    /// The answer to a found session: go on with it and its folders, or leave it alone and take a
+    /// new folder.
+    pub fn answer(&self, go_on: bool) {
+        let fallback = self.0.fallback.clone();
+        self.change(|g| {
+            let Some((out, s)) = g.found.take() else {
+                return;
+            };
+            if go_on {
+                g.out_chosen = true;
+                g.adopt(out, &s);
+            } else {
+                g.out_chosen = false;
+                let new = suggest(&g.choice.inputs, &fallback, false);
+                g.choice.out = new.map(|x| x.0).unwrap_or_default();
+            }
+        });
+    }
+
+    /// Sets the output folder. When it holds a session, the person is asked first.
     pub fn set_out(&self, out: PathBuf) {
         self.change(|g| {
             g.out_chosen = true;
+            g.found = None;
             if !has_session(&out) {
                 g.choice.out = out;
                 return;
             }
             match Session::load(&out) {
-                Ok(s) => g.adopt(out, &s),
+                Ok(s) => g.ask(out, s),
                 Err(e) => {
                     g.choice.out = out;
                     g.view.failed = Some(host::why(&e).into());
@@ -331,14 +377,9 @@ impl Agent {
                     g.view.session = true;
                 }
                 Some(Line::Failed(w)) => g.view.failed = Some(w),
-                Some(Line::Connected {
-                    protection,
-                    refused,
-                }) => {
-                    g.view.connection = Some(AgentConnection {
-                        protection,
-                        refused,
-                    });
+                Some(Line::Connections { weakest, refused }) => {
+                    g.view.met |= weakest.is_some();
+                    (g.view.protection, g.view.refused) = (weakest, refused);
                 }
                 Some(Line::Counts {
                     counts: c,
@@ -400,14 +441,21 @@ impl Agent {
     }
 
     fn named(&self) -> Result<Vec<Named>, Word> {
-        let s = Session::load(&self.out()?).map_err(|e| host::why(&e))?;
+        let mut s = Session::load(&self.out()?).map_err(|e| host::why(&e))?;
+        // Nothing watches the files now: another card can be there since.
+        if !self.runs() {
+            s.look_again();
+        }
         Ok(names_of(&s))
     }
 
     /// Every file under its real name.
     pub fn files(&self) -> Result<Vec<AgentFile>, Word> {
         let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into();
-        let v = self.named()?.into_iter().map(|n| AgentFile {
+        // A file that is gone is not in the list, so its result cannot be taken for the result of
+        // the file that has its name now.
+        let here = self.named()?.into_iter().filter(|n| !n.gone);
+        let v = here.map(|n| AgentFile {
             name: name(&n.path),
             folder: n.inside.parent().map(shown).unwrap_or_default(),
             place: match n.place {
@@ -432,7 +480,7 @@ impl Agent {
             None => self.out()?,
             Some(id) => {
                 let mut all = self.named()?.into_iter();
-                all.find(|n| n.id.as_str() == id)
+                all.find(|n| !n.gone && n.id.as_str() == id)
                     .and_then(|n| n.output)
                     .ok_or("not_found")?
             }
@@ -446,7 +494,8 @@ impl Agent {
         // The server may be writing the last line right now.
         let mut all = Audit::read(&folder);
         for _ in 0..5 {
-            if all.is_ok() {
+            let whole = |v: &Vec<Entry>| v.last().is_none_or(|e| !e.damaged);
+            if all.as_ref().is_ok_and(whole) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -464,6 +513,7 @@ impl Agent {
                     to_agent: e.to_agent,
                     tool: tool(&e.text).filter(|_| !e.to_agent),
                     text: visible(&e.text),
+                    damaged: e.damaged,
                 })
                 .collect(),
         })
@@ -489,6 +539,7 @@ impl Inner {
     fn off(&mut self) {
         self.awake = None;
         self.view.phase = AgentPhase::Off;
+        (self.view.protection, self.view.refused) = (None, false);
         // A ticket opens nothing now.
         self.view.commands.clear();
         self.view.other_client.clear();
@@ -574,6 +625,17 @@ pub async fn agent_drop(agent: State<'_, Agent>, paths: Vec<PathBuf>) -> Result<
     let agent = agent.inner().clone();
     wait(move || {
         agent.set_inputs(paths);
+        Ok(())
+    })
+    .await
+}
+
+/// Whether to go on with the session that was found.
+#[tauri::command]
+pub async fn agent_answer(agent: State<'_, Agent>, go_on: bool) -> Result<(), Word> {
+    let agent = agent.inner().clone();
+    wait(move || {
+        agent.answer(go_on);
         Ok(())
     })
     .await

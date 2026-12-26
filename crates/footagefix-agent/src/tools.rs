@@ -19,6 +19,7 @@ pub enum Refusal {
     UnknownTool,
     BadArgument,
     UnknownId,
+    FileChanged,
     NotReadYet,
     CannotRead,
     NoAttemptsLeft,
@@ -46,6 +47,10 @@ impl Refusal {
             Refusal::UnknownId => (
                 "unknown_id",
                 "Use an id from list_files, compare_attempts or session_info.",
+            ),
+            Refusal::FileChanged => (
+                "file_changed",
+                "Another file is at this place now. Use list_files again.",
             ),
             Refusal::NotReadYet => (
                 "not_read_yet",
@@ -228,7 +233,7 @@ const COUNT: Kind = Kind::Num(Grid::Exact(MAX_EXACT));
 const FILE_STATES: &[&str] = &["open", "accepted", "rejected", "clip_only"];
 const JOB_STATES: &[&str] = &["waiting", "running", "finished", "stopped"];
 const ITEM_STATES: &[&str] = &["waiting", "running", "done", "skipped"];
-const REASONS: &[&str] = &[
+pub(crate) const REASONS: &[&str] = &[
     "not_repairable",
     "no_healthy_clip",
     "result_too_damaged",
@@ -753,7 +758,12 @@ pub(crate) fn call(
     if !ok {
         return Err(Refusal::BadArgument);
     }
-    let val = (t.run)(b, &Args(given), protection)?;
+    let found = b.found_files(Duration::from_secs(5));
+    let val = (t.run)(b, &Args(given), protection).map_err(|r| match r {
+        // The id may be of a file that is not found yet.
+        Refusal::UnknownId if !found => Refusal::NotReadYet,
+        r => r,
+    })?;
     let s = b.state();
     t.out.seal(val, level, &*s).map_err(|_| Refusal::Blocked)
 }
@@ -858,14 +868,20 @@ pub struct Counts {
     /// Empty, not a video, or not readable.
     pub other: usize,
     pub lend_only: usize,
+    /// Repaired files that are not there any more. Their results stay.
+    pub earlier: usize,
     pub unreadable_folders: usize,
     /// An attempt runs now.
     pub working: bool,
 }
 
-pub(crate) fn counts(s: &Session) -> Counts {
+/// Counts the files of a session, also one that no server has open.
+pub fn counts(s: &Session) -> Counts {
     let mut c = Counts {
         unreadable_folders: s.unreadable_folders,
+        earlier: (s.gone.values())
+            .filter(|g| matches!(g.file.decision, Decision::Accepted { .. }))
+            .count(),
         working: (s.jobs.values()).any(|j| j.items.iter().any(|i| i.state == ItemState::Running)),
         ..Counts::default()
     };

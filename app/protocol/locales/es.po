@@ -54,17 +54,17 @@ msgstr "El modo agente está activo"
 msgid "Agent mode stopped by itself. Start it again to go on."
 msgstr "El modo agente se detuvo solo. Inícialo de nuevo para continuar."
 
-msgid "An agent connected. FootageFix cannot check what it can open."
-msgstr "Se conectó un agente. FootageFix no puede comprobar qué puede abrir."
+msgid "An agent is connected. FootageFix cannot check what it can open."
+msgstr "Hay un agente conectado. FootageFix no puede comprobar qué puede abrir."
 
-msgid "An agent connected. Only its own settings keep it out of your folders."
-msgstr "Se conectó un agente. Solo su propia configuración le impide abrir tus carpetas."
+msgid "An agent is connected. Only its own settings keep it out of your folders."
+msgstr "Hay un agente conectado. Solo su propia configuración le impide entrar en tus carpetas."
 
-msgid "An agent connected. Other users can open your folders."
-msgstr "Se conectó un agente. Otros usuarios pueden abrir tus carpetas."
+msgid "An agent is connected. Other users can open your folders."
+msgstr "Hay un agente conectado. Otros usuarios pueden abrir tus carpetas."
 
-msgid "An agent connected. The system keeps it out of your folders."
-msgstr "Se conectó un agente. El sistema le impide abrir tus carpetas."
+msgid "An agent is connected. The system keeps it out of your folders."
+msgstr "Hay un agente conectado. El sistema no le deja entrar en tus carpetas."
 
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "Un agente de IA repara tus vídeos a través de FootageFix, que nunca se los muestra. Recibes los archivos reparados con sus nombres reales."
@@ -75,8 +75,14 @@ msgstr "Otro programa de agente"
 msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
 msgstr "Cualquier programa compatible con MCP puede conectarse con estos ajustes. Antes desactiva sus comandos, sus herramientas de archivos y sus otros servidores. FootageFix no puede comprobarlo."
 
+msgid "As it was when agent mode was last on."
+msgstr "Así estaba la última vez que el modo agente estuvo activo."
+
 msgid "Ask, for example:"
 msgstr "Pide, por ejemplo:"
+
+msgid "At its last use:"
+msgstr "La última vez que se usó:"
 
 msgid "Blackmagic RAW pictures are not scanned yet"
 msgstr "Las imágenes Blackmagic RAW aún no se analizan"
@@ -183,6 +189,12 @@ msgstr "Del agente"
 msgid "Go on"
 msgstr "Continuar"
 
+msgid "Go on only if you started this session yourself. If somebody else gave you the folder or the drive, start a new one."
+msgstr "Continúa solo si tú iniciaste esta sesión. Si otra persona te dio la carpeta o la unidad, empieza una nueva."
+
+msgid "Go on with this session"
+msgstr "Continuar con esta sesión"
+
 msgid "Healthy video, only lends its settings"
 msgstr "Vídeo sano, solo presta sus ajustes"
 
@@ -236,6 +248,9 @@ msgstr "Pasar la imagen y el sonido a un archivo nuevo"
 
 msgid "No agent has connected yet"
 msgstr "Aún no se ha conectado ningún agente"
+
+msgid "No agent is connected now"
+msgstr "Ahora no hay ningún agente conectado"
 
 msgid "No message yet."
 msgstr "Aún no hay mensajes."
@@ -330,6 +345,9 @@ msgstr "Mostrar la carpeta"
 msgid "Something went wrong. Try again, or choose another folder."
 msgstr "Algo salió mal. Inténtalo de nuevo o elige otra carpeta."
 
+msgid "Start a new one"
+msgstr "Empezar una nueva"
+
 msgid "Start agent mode"
 msgstr "Iniciar modo agente"
 
@@ -374,6 +392,9 @@ msgstr "La carpeta para los archivos reparados no puede estar dentro de la carpe
 
 msgid "The saved session in this folder cannot be read. Forget it, or choose another folder."
 msgstr "No se puede leer la sesión guardada en esta carpeta. Olvídala o elige otra carpeta."
+
+msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
+msgstr "La sesión de esta carpeta se creó con otra versión de FootageFix y no puede continuar. Los archivos reparados se conservan. Olvídala o elige otra carpeta."
 
 msgid "The session is deleted."
 msgstr "La sesión se ha eliminado."
@@ -2352,6 +2373,9 @@ msgstr "Tema"
 msgid "There are no .MP4 clips in {folder}."
 msgstr "No hay clips .MP4 en {folder}."
 
+msgid "There is already a session here"
+msgstr "Aquí ya hay una sesión"
+
 msgid "there is no video track"
 msgstr "no hay pista de vídeo"
 
@@ -2450,6 +2474,9 @@ msgstr "Esto no es un archivo de vídeo."
 
 msgid "This isn't a Canon camera .DAT"
 msgstr "Esto no es un .DAT de cámara Canon"
+
+msgid "This line of the log is damaged."
+msgstr "Esta línea del registro está dañada."
 
 msgid "This recording was cut off before the camera finished saving it."
 msgstr "Esta grabación se cortó antes de que la cámara terminara de guardarla."
@@ -2870,6 +2897,15 @@ msgstr "{n} por ciento"
 
 msgid "{n} recovered"
 msgstr "{n} recuperados"
+
+msgid "{n} repaired"
+msgstr "{n} reparados"
+
+msgid "{n} repaired file is no longer in the folder. Its result stays."
+msgstr "{n} archivo reparado ya no está en la carpeta. Su resultado se conserva."
+
+msgid "{n} repaired files are no longer in the folder. Their results stay."
+msgstr "{n} archivos reparados ya no están en la carpeta. Sus resultados se conservan."
 
 msgid "{n} s of sound at {time} are lost; silence takes their place"
 msgstr "Se perdieron {n} s de sonido en {time}; en su lugar hay silencio"
