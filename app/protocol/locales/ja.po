@@ -942,6 +942,21 @@ msgstr "名前、フォルダ、カメラで絞り込む"
 msgid "Find every frame and rebuild the file"
 msgstr "すべてのコマを探してファイルを作り直す"
 
+msgid "Find every frame without the healthy clip"
+msgstr "正常なクリップを使わずにすべてのコマを探す"
+
+msgid "{settings} (the healthy clip you chose does not fit this recording)"
+msgstr "{settings}（選んだ正常なクリップはこの録画に合いません）"
+
+msgid "the healthy clip fits this recording"
+msgstr "正常なクリップはこの録画に合っています"
+
+msgid "only for a file with a chosen healthy clip"
+msgstr "正常なクリップを選んだファイルだけに使います"
+
+msgid "tried when the healthy clip does not fit"
+msgstr "正常なクリップが合わないときに試します"
+
 msgid "Find…"
 msgstr "検索…"
 

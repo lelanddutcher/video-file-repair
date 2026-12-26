@@ -241,15 +241,25 @@ Order (least invasive first):
 | 2 | `canon_repi` | Canon `repi` index found. | Existing engine, `ReferenceSource` from the user (`File`, `Dir`) or `Auto`. |
 | 3 | `builtin_profile` | Canon `repi` found and a built-in profile may fit. | Existing engine, `ReferenceSource::Builtin`. |
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
-| 5 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
-| 6 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
-| 7 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 5. | Pure Rust (§4.4): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
+| 5 | `builtin_scan` | A person chose a healthy clip and `generic_scan` applies. Runs only when the clip is in doubt (below). | `generic_scan` without the clip: settings from the stream or a built-in profile. |
+| 6 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
+| 7 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
+| 8 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 6. | Pure Rust (§4.4): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
 Damage inside one picture leaves the packets or the index in order, and the diagnosis decodes only
 the start and the end. So before `fix` calls any file healthy, it plays all of it (up to 2 GB, or
 with `--full-decode`; samples otherwise). Errors turn the verdict into `DamagedData`, and `rewrap`
 runs for its containers; there, errors in the first second do not count. `diagnose` alone does not
 do this.
+
+**A clip never makes the result worse.** A chosen clip can be of another camera or mode. Before the scan,
+its picture settings decode the first pictures of the recording (`Expectation::clip_decodes`, up to 40).
+`builtin_scan` runs when the scan with the clip gave no result or one that no picture can be shown of;
+when the clip does not decode the first pictures and the result has errors; when many pictures are
+broken; or when less than 80 % of the data found a place. Errors alone are no reason: damaged data has them with
+the right clip too. Its result wins only when it shows clearly more pictures without an error (over 1 %,
+`pipeline::beats_the_clip`): the clip knows the speed, the sound and the orientation better. The settings line of the
+report then says that the clip does not fit. Canon files with a recovery index have `builtin_profile` for the same.
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
@@ -264,12 +274,12 @@ configuration, the frame rate) only in the index, so a recording cut off before 
 written needed a healthy clip from the same camera. `settings::resolve` now finds the
 settings itself, in this order:
 
-1. **The user's clip** (`--reference`): used as given.
-2. **The file's own provisional header.** iPhones (and other AVFoundation writers) put a full
+1. **The file's own provisional header.** It wins over a clip, except with "Use this clip anyway". iPhones (and other AVFoundation writers) put a full
    `moov` into the media data as a `hoov` box about 10 s into a recording. It describes this
    recording: settings, sample layout, rotation, creation date and place. The output keeps its
    metadata (`keep_reference_metadata`), its creation time, and its frame rate snapped to the
    nearest standard rate within 1 % (the header covers the first seconds only).
+2. **The user's clip** (`--reference`): used as given, and checked (§4, `builtin_scan`).
 3. **A healthy clip nearby** (automatic mode only): the input's folder, its sibling folders,
    and the card root (the folder above `DCIM`, `PRIVATE`, `M4ROOT`, `AVCHD`, ...), at most 400
    clips, one per distinct set of sample entries. Never the input, hidden files, or a

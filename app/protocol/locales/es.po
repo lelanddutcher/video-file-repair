@@ -942,6 +942,21 @@ msgstr "Filtrar por nombre, carpeta o cámara"
 msgid "Find every frame and rebuild the file"
 msgstr "Buscar cada fotograma y reconstruir el archivo"
 
+msgid "Find every frame without the healthy clip"
+msgstr "Buscar cada fotograma sin el clip sano"
+
+msgid "{settings} (the healthy clip you chose does not fit this recording)"
+msgstr "{settings} (el clip sano que elegiste no encaja con esta grabación)"
+
+msgid "the healthy clip fits this recording"
+msgstr "el clip sano encaja con esta grabación"
+
+msgid "only for a file with a chosen healthy clip"
+msgstr "solo para un archivo con un clip sano elegido"
+
+msgid "tried when the healthy clip does not fit"
+msgstr "se prueba cuando el clip sano no encaja"
+
 msgid "Find…"
 msgstr "Buscar…"
 

@@ -455,6 +455,7 @@ pub fn method_label(s: StrategyId) -> &'static str {
         StrategyId::CanonRepi => "Rebuild from Canon's backup index",
         StrategyId::BuiltinProfile => "Rebuild with built-in Canon camera settings",
         StrategyId::GenericScan => "Find every frame and rebuild the file",
+        StrategyId::BuiltinScan => "Find every frame without the healthy clip",
         StrategyId::CardCarve => "Search the card image for recordings",
         StrategyId::Salvage => "Keep the parts that play",
         StrategyId::Rewrap => "Move the picture and sound into a new file",
