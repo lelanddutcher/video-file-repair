@@ -279,7 +279,12 @@ settings itself, in this order:
    recording: settings, sample layout, rotation, creation date and place. The output keeps its
    metadata (`keep_reference_metadata`), its creation time, and its frame rate snapped to the
    nearest standard rate within 1 % (the header covers the first seconds only).
-2. **The user's clip** (`--reference`): used as given, and checked (§4, `builtin_scan`).
+2. **The user's clip** (`--reference`): used as given, and checked (§4, `builtin_scan`). A clip that decodes the recording is
+   also compared with the built-in settings of the same picture size (`settings::with_right_tones`, by the rules
+   of "Which tones are right" below), because two cameras can differ only in tables that a decoder does not check. When
+   others fit better, they replace the clip's picture settings; its sound, speed and orientation stay.
+   In that case, and when recording and clip name different cameras in their data, the report has a loss of kind `tones`,
+   so the app never says "Fully recovered". "Use this clip anyway" replaces nothing.
 3. **A healthy clip nearby** (automatic mode only): the input's folder, its sibling folders,
    and the card root (the folder above `DCIM`, `PRIVATE`, `M4ROOT`, `AVCHD`, ...), at most 400
    clips, one per distinct set of sample entries. Never the input, hidden files, or a
@@ -349,7 +354,7 @@ recording came out wrong in every picture with the table of an iPhone XS. When s
    decoder take the wrong ones, without an error and too shortly for a jump. Room for more than needed never changed a picture
    (x264 with 1 to 5 references). So of two sets that differ in nothing else and give different pictures, the one with less room is out.
 3. Of sets that tie, those of the camera that the recording names: Sony and DJI write the model beside every picture.
-4. Else it is a guess: a nearby clip first, then the set that most camera models share. The report has a loss of kind `tones`
+4. Else it is a guess: a chosen or nearby clip first, then the set that most camera models share. The report has a loss of kind `tones`
    and the app says "Recovered (the tones may be a little off)", never "Fully recovered".
 
 Tones say little about the frame rate and the sound. Those stay with the first candidate that decodes and has room for enough references, unless the recording
