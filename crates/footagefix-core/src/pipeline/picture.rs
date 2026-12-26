@@ -182,6 +182,23 @@ impl Picture {
         self.sps == o.sps && self.pps == o.pps
     }
 
+    /// H.264: whether these settings are those of `o`, but let a picture build on fewer others. The decoder
+    /// then drops pictures that are still needed and takes the wrong ones, without an error. Room for more than
+    /// needed does no harm: of two such settings that give different pictures, these are wrong.
+    pub fn too_few_references(&self, o: &Picture) -> bool {
+        let read = |p: &Picture| Sps::read(p.sps.first()?, p.hevc);
+        let (Some(a), Some(b)) = (read(self), read(o)) else {
+            return false;
+        };
+        let (Some(few), Some(more)) = (a.references(), b.references()) else {
+            return false;
+        };
+        few < more
+            && self.pps == o.pps
+            && (a.coded, &a.flags) == (b.coded, &b.flags)
+            && a.before_references() == b.before_references()
+    }
+
     /// The settings with `frames` as a raw stream for ffmpeg.
     fn stream(&self, frames: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(frames.len() + 1024);
@@ -405,6 +422,8 @@ struct Sps {
     frame_mbs_only: bool,
     flags: Vec<bool>,
     after: Vec<bool>,
+    /// H.264: where `max_num_ref_frames` starts and ends in `before`, and its value.
+    references: Option<(usize, usize, u32)>,
 }
 
 fn skip_scaling_list(r: &mut BitReader, size: usize) -> Result<(), String> {
@@ -453,6 +472,7 @@ impl Sps {
             frame_mbs_only: true,
             flags: Vec::new(),
             after: Vec::new(),
+            references: None,
         };
         let at;
         if hevc {
@@ -512,7 +532,8 @@ impl Sps {
                 }
                 _ => {}
             }
-            r.ue()?;
+            let (from, n) = (r.bit_pos(), r.ue()?);
+            s.references = Some((from, r.bit_pos(), n));
             r.skip(1)?;
             at = r.bit_pos();
             let (w, h) = (r.ue()? + 1, r.ue()? + 1);
@@ -606,6 +627,22 @@ impl Sps {
             before[level..level + 8].fill(false);
         }
         (before, self.flags.clone(), self.after.clone())
+    }
+
+    /// How many other pictures one may build on (H.264).
+    fn references(&self) -> Option<u32> {
+        self.references.map(|r| r.2)
+    }
+
+    /// H.264: the part before the picture size without the level, the notes next to it that change nothing
+    /// for a decoder, and the number of references.
+    fn before_references(&self) -> Vec<bool> {
+        let mut b = self.family().0;
+        b[16..24].fill(false);
+        if let Some((from, to, _)) = self.references {
+            b.drain(from..to);
+        }
+        b
     }
 
     /// The coded size grid the encoder uses: a cropped height that is a multiple of 16 says 16.
@@ -975,6 +1012,8 @@ pub struct Verdict {
     /// The settings that may be right, by their number: all of them give the same picture, or the
     /// pictures cannot be told apart. In groups of equal pictures, the best first.
     pub left: Vec<Vec<usize>>,
+    /// How each of the settings says to show its pictures.
+    pub shown: Vec<ffmpeg::Shown>,
 }
 
 /// This many times more change at the keyframes shows wrong settings. On 31 recordings of 5 makers no
@@ -994,6 +1033,7 @@ const SHORT_GROUP: usize = 4;
 pub fn tell_apart(cands: &[&Picture], run: &Run, cancel: &AtomicBool) -> Option<Verdict> {
     let mut size = (0, 0);
     let mut looks: Vec<Look> = Vec::new();
+    let mut shown = vec![ffmpeg::Shown::default(); cands.len()];
     // Equal settings give equal pictures.
     let mut kinds: Vec<Vec<usize>> = Vec::new();
     for (i, p) in cands.iter().enumerate() {
@@ -1010,13 +1050,17 @@ pub fn tell_apart(cands: &[&Picture], run: &Run, cancel: &AtomicBool) -> Option<
     if small.len() < kinds.len() {
         return None;
     }
-    for (k, _, (s, raw)) in small {
-        size = s;
+    for (k, _, small) in small {
+        size = small.size;
+        let raw = small.raw;
+        for &i in &kinds[k] {
+            shown[i] = small.shown;
+        }
         match looks.iter_mut().find(|l| l.raw == raw) {
             Some(l) => l.of.extend(&kinds[k]),
             None => looks.push(Look {
                 of: kinds[k].clone(),
-                jumps: jumps(&raw, s, &run.keys),
+                jumps: jumps(&raw, size, &run.keys),
                 raw,
             }),
         }
@@ -1047,6 +1091,7 @@ pub fn tell_apart(cands: &[&Picture], run: &Run, cancel: &AtomicBool) -> Option<
     }
     Some(Verdict {
         left: order.into_iter().map(|i| looks[i].of.clone()).collect(),
+        shown,
     })
 }
 
@@ -1163,5 +1208,29 @@ mod tests {
             let back = Sps::read(&nal, false).unwrap();
             assert_eq!(back.family(), s.family());
         }
+    }
+
+    #[test]
+    fn settings_with_fewer_references_are_told_from_other_settings() {
+        // `max_num_ref_frames` of AVC is 4: 00101. The same with 5 (00110), and with other PPS.
+        let s = Sps::read(&AVC, false).unwrap();
+        let (from, to, n) = s.references.unwrap();
+        assert_eq!((to - from, n), (5, 4));
+        let mut more = s.clone();
+        more.before[from..to].copy_from_slice(&[false, false, true, true, false]);
+        let of = |sps: Vec<u8>, pps: u8| Picture {
+            entry: Vec::new(),
+            hevc: false,
+            length_size: 4,
+            vps: Vec::new(),
+            sps: vec![sps],
+            pps: vec![vec![0x68, pps]],
+        };
+        let few = of(AVC.to_vec(), 0xee);
+        let more = |pps| of(more.write((1920, 1080), 16).unwrap(), pps);
+        assert!(few.too_few_references(&more(0xee)));
+        assert!(!more(0xee).too_few_references(&few));
+        assert!(!few.too_few_references(&few));
+        assert!(!few.too_few_references(&more(0xef)));
     }
 }

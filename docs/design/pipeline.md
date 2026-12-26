@@ -350,9 +350,15 @@ recording came out wrong in every picture with the table of an iPhone XS. When s
    3 to 13 tables, no wrong table won clearly. Tables that differ much jumped 1.3 to 11 times more, but for
    three recordings (fast motion, little contrast) without a clear answer. Tables of one maker can be nearly equal (one step of 255 apart): these tie. The strength of block
    edges was tried too and does not tell them apart.
+   A set that lets a picture build on fewer others than the recording does (H.264, `max_num_ref_frames`) makes the
+   decoder take the wrong ones, without an error and too shortly for a jump. Room for more than needed never changed a picture
+   (x264 with 1 to 5 references). So of two sets that differ in nothing else and give different pictures, the one with less room is out.
 3. Of sets that tie, those of the camera that the recording names: Sony and DJI write the model beside every picture.
 4. Else it is a guess: a chosen or nearby clip first, then the set that most camera models share. The report has a loss of kind `tones`
    and the app says "Recovered (the tones may be a little off)", never "Fully recovered".
+
+Sets with equal pictures can still say to show them differently: black at 0 or at 16, or HDR. Nothing in the pictures
+tells which is right, so 3 and 4 decide there too. In the bank this concerns 64 of the 141 H.264 profiles.
 
 **How a size is found.** An H.264 keyframe says how wide it is: decoded into a picture 8192 points wide, its
 first row is read as it was written up to the true width, and there the decoder loses its place, at once or up to five
