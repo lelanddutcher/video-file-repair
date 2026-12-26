@@ -948,6 +948,12 @@ msgstr "Recuperado (los tonos pueden variar un poco)"
 msgid "The settings of several cameras fit this recording, and each gives slightly different tones. Compare the picture with another clip from this camera."
 msgstr "Los ajustes de varias cámaras encajan con esta grabación y cada uno da tonos algo distintos. Compara la imagen con otro clip de esta cámara."
 
+msgid "The healthy clip is from another camera than this recording. Their picture settings can differ, so the tones may be a little off."
+msgstr "El clip sano es de otra cámara que esta grabación. Los ajustes de imagen pueden ser distintos, así que los tonos pueden variar un poco."
+
+msgid "The picture settings of the healthy clip are not those of this recording. Those of {camera} fit better and were used. Compare the picture with another clip from this camera."
+msgstr "Los ajustes de imagen del clip sano no son los de esta grabación. Los de {camera} encajan mejor y se usaron. Compara la imagen con otro clip de esta cámara."
+
 msgid "Find every frame without the healthy clip"
 msgstr "Buscar cada fotograma sin el clip sano"
 
