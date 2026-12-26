@@ -738,9 +738,13 @@ impl Session {
         self.files.get(id).or_else(gone)
     }
 
-    /// The file is not there, and no other one took its place: it can come back.
+    /// The file is not there, and it can come back: no other one took its place, and its folder is
+    /// one of this start.
     pub(crate) fn is_away(&self, id: &Id) -> bool {
-        self.gone.get(id).is_some_and(|g| !g.replaced)
+        self.gone.get(id).is_some_and(|g| {
+            let p = g.path.path();
+            !g.replaced && self.roots.iter().any(|r| p.starts_with(r.path()))
+        })
     }
 
     /// Marks every file as gone.
@@ -1054,6 +1058,12 @@ fn same_file(
 /// A path from the top of a drive, without `..`.
 fn is_full(p: &Path) -> bool {
     p.is_absolute() && !p.components().any(|c| c == Component::ParentDir)
+}
+
+/// Whether the result `p` is a file that is really in the output folder. A link in its place, or
+/// on the way to it, is not followed.
+pub fn is_result(out: &Path, p: &Path) -> bool {
+    really_under(p, out) && p.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
 /// Whether `p` lies in `root` without a link on the way.

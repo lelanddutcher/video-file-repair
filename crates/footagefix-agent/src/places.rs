@@ -152,7 +152,7 @@ impl Drives {
             let mut words = words.skip_while(|w| *w != b"-").skip(1);
             let (kind, device) = (words.next()?, words.next()?);
             let local = LOCAL.contains(&kind)
-                || (device.starts_with(b"/dev/") && !kind.starts_with(b"fuse."));
+                || (device.starts_with(b"/dev/") && kind != b"fuse" && !kind.starts_with(b"fuse."));
             Some((std::ffi::OsString::from_vec(at).into(), local))
         };
         Drives::new(text.split(|b| *b == b'\n').filter_map(one))
@@ -269,6 +269,8 @@ mod tests {
               3 1 0:9 / /mnt/nas rw shared:2 master:1 - nfs4 server:/films rw\n\
               4 1 0:9 / /mnt/smb rw - cifs //server/films rw\n\
               5 1 0:9 / /mnt/ssh rw - fuse.sshfs /dev/fake rw\n\
+              8 1 0:9 / /mnt/own rw - fuse /dev/fuse rw\n\
+              9 1 8:3 / /media/ntfs rw - fuseblk /dev/sdc1 rw\n\
               6 1 0:9 / /auto rw - autofs auto_net rw\n\
               7 1 0:9 / /run rw - tmpfs tmpfs rw\n",
         );
@@ -280,6 +282,8 @@ mod tests {
             ("/mnt/nas/a", "/mnt/nas/out", true),
             ("/mnt/smb/a", "/mnt/nas/out", false),
             ("/mnt/ssh", "/home/x/out", false),
+            ("/mnt/own/x", "/home/x/out", false),
+            ("/media/ntfs/x", "/home/x/out", true),
             ("/auto/server", "/home/x/out", false),
             ("/net/server", "/home/x/out", false),
             ("/proc/1", "/home/x/out", false),

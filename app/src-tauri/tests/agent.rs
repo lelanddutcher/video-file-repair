@@ -639,3 +639,45 @@ fn a_file_that_nobody_looked_at_is_not_repaired() {
     assert_eq!((&files[0].reason, &files[0].output), (&None, &None));
     assert!(a.result(Some(&id)).is_err());
 }
+
+/// On a drive that somebody else prepared, a link can lead to a server. The app does not look
+/// where it goes: not beside the folder, and not in the place of a result.
+#[cfg(unix)]
+#[test]
+fn links_beside_the_folder_and_in_a_result_are_not_followed() {
+    let Some(f) = cli::files() else { return };
+    let (a, _) = agent(f.tmp.path());
+    a.set_inputs(vec![f.input.clone()]);
+    let v = start(&a);
+    let mut c = cli::Client::new(client(&v));
+    c.wait_until_read();
+    let j = c.ok("batch_repair", json!({ "check": "quick" }));
+    c.wait_for_job(&j["job"]);
+    c.ok("accept_best", json!({ "min_score": 100 }));
+    c.end();
+    a.stop();
+    let has = |a: &Agent| {
+        let mut all = a.files().unwrap().into_iter();
+        all.find(|x| x.output.is_some())
+    };
+    let x = has(&a).unwrap();
+    let p = a.result(Some(&x.id)).unwrap();
+    let real = f.tmp.path().join("elsewhere.mp4");
+    std::fs::rename(&p, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &p).unwrap();
+    assert!(a.result(Some(&x.id)).is_err());
+    let files = a.files().unwrap();
+    let now = files.iter().find(|y| y.id == x.id).unwrap();
+    assert_eq!(now.output, None);
+
+    // The suggested folder is a link to the session.
+    let out = PathBuf::from(v.out.unwrap());
+    let moved = f.tmp.path().join("moved");
+    std::fs::rename(&out, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &out).unwrap();
+    let (b, _) = agent(f.tmp.path());
+    b.set_inputs(vec![f.input.clone()]);
+    let v = b.view();
+    assert!(v.found.is_none(), "the link was followed");
+    assert_eq!(v.out, Some(format!("{} 2", out.display())));
+}

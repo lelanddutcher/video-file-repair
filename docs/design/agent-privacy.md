@@ -135,7 +135,8 @@ and combine the answers. Three things prevent that:
    window is cut into fewer bands, one for each 5 % (10 %) of the file, so windows do not
    sharpen the picture.
 3. **Attempts are counted.** Each file has a limit: 24 attempts (`strict`: 8). The person can raise
-   it (`--attempts`). A cancelled attempt counts too. The count is saved before the attempt
+   it (`--attempts`). A cancelled attempt counts too. One that ended because its
+   file or the healthy clip was gone does not, although its progress was shown: an agent cannot cause that. The count is saved before the attempt
    starts, so a restart or a crash does not give it back.
 
 So there is a hard ceiling. Each leaf has a known number of possible values, so each answer has

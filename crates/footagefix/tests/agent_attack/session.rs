@@ -988,3 +988,32 @@ fn names_follows_no_link_to_a_file() {
     );
     assert_eq!(used(&planted), before.1, "the link was followed");
 }
+
+/// A job names a healthy clip in a folder that the next start does not have. That file cannot
+/// come back by itself, so the job ends.
+#[test]
+fn a_job_ends_without_the_folder_of_its_clip() {
+    let Some(s) = small() else { return };
+    let folder = s.tmp.path().join("Healthy");
+    fs::create_dir(&folder).unwrap();
+    let clip = folder.join("clip.mp4");
+    fs::rename(s.input.join("SECRET_Healthy.MP4"), clip).unwrap();
+    s.add_broken("SECRET_Second.MP4");
+    let mut start = s.start();
+    let mut c = Client::new({
+        start.arg("--healthy").arg(&folder);
+        start
+    });
+    c.wait_until_read();
+    let clip = c.files(json!({ "can_lend_settings": true }))[0]["file"].clone();
+    let args = json!({ "settings": "clip", "clip": clip });
+    let job = c.ok("batch_repair", args)["job"].clone();
+    c.ok("cancel_job", json!({ "job": job }));
+    c.end();
+    let mut c = Client::new(s.start());
+    c.wait_until_read();
+    c.ok("resume_job", json!({ "job": job }));
+    let v = c.wait_for_job(&job);
+    assert_eq!(v["items"][1]["state"], "skipped", "{v}");
+    c.end();
+}

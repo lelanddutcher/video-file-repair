@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use footagefix_agent::audit::{Audit, Entry};
 use footagefix_agent::host::{self, Choice, Line, Server};
-use footagefix_agent::session::Session;
+use footagefix_agent::session::{Session, is_result};
 use footagefix_agent::{Counts, Level, Named, Place, Ticket, cli, names_of};
 use job_protocol::agent::{
     AgentCounts, AgentFile, AgentFolder, AgentFound, AgentLog, AgentMessage, AgentPhase,
@@ -164,7 +164,8 @@ fn suggest(inputs: &[PathBuf], fallback: &Path, old: bool) -> Option<(PathBuf, O
         if out.symlink_metadata().is_err() {
             return Some((out, None));
         }
-        if !old {
+        // A link could lead to a server, so nothing looks where it goes.
+        if !old || out.is_symlink() {
             return None;
         }
         let s = Session::load(&out).ok()?;
@@ -455,6 +456,7 @@ impl Agent {
         // A file that is gone is not in the list, so its result cannot be taken for the result of
         // the file that has its name now.
         let here = self.named()?.into_iter().filter(|n| !n.gone);
+        let out = self.out()?;
         let v = here.map(|n| AgentFile {
             name: name(&n.path),
             folder: n.inside.parent().map(shown).unwrap_or_default(),
@@ -469,7 +471,7 @@ impl Agent {
                 Place::NotChecked => AgentPlace::NotChecked,
             },
             reason: n.reason.filter(|_| !n.unchecked),
-            output: (n.output.filter(|p| !n.unchecked && p.is_file())).map(|p| name(&p)),
+            output: (n.output.filter(|p| !n.unchecked && is_result(&out, p))).map(|p| name(&p)),
             id: if n.new {
                 String::new()
             } else {
@@ -481,12 +483,14 @@ impl Agent {
 
     /// What to show in Finder or Explorer: the repaired file of `id`, or the output folder.
     pub fn result(&self, id: Option<&str>) -> Result<PathBuf, Word> {
+        let out = self.out()?;
         let p = match id {
-            None => self.out()?,
+            None => out,
             Some(id) => {
                 let mut all = self.named()?.into_iter();
                 all.find(|n| !n.gone && !n.unchecked && n.id.as_str() == id)
                     .and_then(|n| n.output)
+                    .filter(|p| is_result(&out, p))
                     .ok_or("not_found")?
             }
         };
