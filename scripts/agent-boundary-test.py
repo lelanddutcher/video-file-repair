@@ -164,6 +164,35 @@ while time.time() < end:
 print('\n'.join(sorted(found)))
 """
 
+# Only the process list, as often as possible.
+SPY_ON_PROGRAMS = r"""
+import subprocess, sys, time
+end, secret, found = time.time() + float(sys.argv[1]), sys.argv[2], set()
+print('watching', flush=True)
+while time.time() < end:
+    t = subprocess.run(['ps', '-axww', '-o', 'command'], capture_output=True, text=True).stdout
+    found.update('ps ' + l for l in t.splitlines() if secret in l and 'sys.argv' not in l and 'watching' not in l)
+print('\n'.join(sorted(found)))
+"""
+
+# Another user makes the socket's folder and prints what a connection sends.
+LISTEN = r"""
+import os, socket, sys
+os.umask(0)
+os.mkdir(sys.argv[1], 0o711)
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1] + '/s')
+s.listen()
+s.settimeout(6)
+print('listening', flush=True)
+try:
+    c, _ = s.accept()
+    c.settimeout(3)
+    print(c.recv(200))
+except OSError:
+    print('nothing')
+"""
+
 
 def main():
     source = pathlib.Path(sys.argv[1]).resolve()
@@ -215,6 +244,44 @@ def main():
     ls = as_user(AGENT, "ls", os.path.dirname(socket))
     check(ls.returncode != 0, "the agent's user cannot list the socket's folder")
     b.stop()
+
+    print("\n== The process list while an agent connects again and again")
+    # FootageFix looks at the folders' permissions for each connection.
+    b = Broker(exe, films, out, "--require-separate-user")
+    spy = subprocess.Popen(["sudo", "-n", "-H", "-u", AGENT, "python3", "-I", "-c", SPY_ON_PROGRAMS, "12", SECRET],
+                           cwd="/", stdout=subprocess.PIPE, text=True)
+    spy.stdout.readline()
+    n = 0
+    while spy.poll() is None:
+        c = Client(AGENT, exe, b.ticket)
+        c.call("session_info")
+        c.end()
+        n += 1
+    spied = [l for l in spy.stdout.read().splitlines() if l]
+    check(n > 10 and not spied, f"no real path in {n} connections: {spied[:3]}")
+
+    print("\n== The key after the end")
+    b.stop()
+    place = os.path.dirname(b.ticket.split("@")[1])
+    check(as_user(ADMIN, "rmdir", place).returncode != 0 and as_user(ADMIN, "mkdir", place).returncode != 0,
+          "another user cannot take the socket's place")
+    # The system cleans /tmp. Then another user can make the folder, and listen there.
+    shutil.rmtree(place)
+    thief = subprocess.Popen(["sudo", "-n", "-H", "-u", ADMIN, "python3", "-I", "-c", LISTEN, place],
+                             cwd="/", stdout=subprocess.PIPE, text=True)
+    thief.stdout.readline()
+    r = as_user(AGENT, "env", "FOOTAGEFIX_AGENT_TICKET=" + b.ticket, exe, "agent", "connect")
+    got = thief.communicate()[0]
+    check(r.returncode != 0 and "ffa1" not in got and b.ticket[5:69] not in got, f"another user gets no key: {got!r}")
+    old, b = b.ticket, Broker(exe, films, out, "--require-separate-user")
+    check(b.ticket[5:69] != old[5:69] and b.ticket.split("@")[1] != old.split("@")[1], "a new place has a new key")
+    c = Client(AGENT, exe, b.ticket)
+    i = c.call("session_info")
+    check(bool(i) and i["protection"] == "separate_user", "and the agent's user can connect there")
+    c.end()
+    check("No agent is connected now" in b.screen(), "the person sees that the agent is gone")
+    b.stop()
+    must("sudo", "-n", "rm", "-rf", place)
 
     print("\n== The person's own user, and an administrator")
     me = os.environ.get("USER") or must("id", "-un").strip()
