@@ -352,7 +352,7 @@ recording came out wrong in every picture with the table of an iPhone XS. When s
 4. Else it is a guess: a nearby clip first, then the set that most camera models share. The report has a loss of kind `tones`
    and the app says "Recovered (the tones may be a little off)", never "Fully recovered".
 
-Tones say little about the frame rate and the sound. Those stay with the first candidate that decodes, unless the recording
+Tones say little about the frame rate and the sound. Those stay with the first candidate that decodes and has room for enough references, unless the recording
 names the camera or one clip is the only one that fits.
 
 Sets with equal pictures can still say to show them differently: black at 0 or at 16, or HDR. Nothing in the pictures

@@ -586,7 +586,7 @@ fn fit_picture(
         unsure = t.unsure;
         // The tones say little about the frame rate and the sound: those stay with the likeliest
         // candidate, unless the camera is known or a clip is the only one that fits.
-        let first = found.rivals[0].0;
+        let first = found.rivals[t.possible].0;
         (found.from, found.picture) = found.rivals.swap_remove(t.best);
         let clip = cands[found.from].settings.source.kind != SettingsKind::BuiltinProfile;
         base = if t.of_camera || (clip && !unsure) {
@@ -651,6 +651,8 @@ fn fit_picture(
 struct RightTones {
     /// The candidate, by its place among the rivals.
     best: usize,
+    /// The likeliest candidate that is not proven wrong.
+    possible: usize,
     /// It stays a guess.
     unsure: bool,
     /// The settings are the recording's own, or of the camera that it names.
@@ -679,6 +681,7 @@ fn right_tones(
 ) -> RightTones {
     let certain = |best, of_camera| RightTones {
         best,
+        possible: best,
         unsure: false,
         of_camera,
     };
@@ -712,7 +715,12 @@ fn right_tones(
         .filter(|a| !left.iter().any(|b| too_few(a, b)))
         .cloned()
         .collect();
+    let mut possible = 0;
     if !enough.is_empty() {
+        let has = |all: &[Vec<usize>], k| all.iter().any(|g| g.contains(&k));
+        if has(&left, 0) && !has(&enough, 0) {
+            possible = enough.iter().flatten().copied().min().unwrap_or(0);
+        }
         left = enough;
     }
     let model = |i: usize| cand(i).model.as_deref();
@@ -761,6 +769,7 @@ fn right_tones(
     }
     RightTones {
         best,
+        possible,
         unsure,
         of_camera: own.is_some(),
     }
