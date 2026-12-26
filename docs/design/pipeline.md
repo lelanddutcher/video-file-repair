@@ -328,11 +328,30 @@ decode without an error. The keyframe must therefore fill the picture down to it
 no block was written, both colour planes are still zero, which no camera writes. This needs the
 `rawvideo` encoder in ffmpeg; without it, HEVC sizes are not replaced.
 
-The first set without an error wins; when the run itself is damaged, the one with the fewest.
-Six frames decide first and the longer run confirms: a wrong HEVC size passes six frames now and
+Without an error more than one set can fit, because a decoder does not notice every wrong setting; when
+the run itself is damaged, the sets with the fewest errors fit. Six frames decide first and the longer run confirms: a wrong HEVC size passes six frames now and
 then. If the winner is not the first candidate, the first candidate keeps its sound, layout and
-timing and takes the winner's sample entry. The report names both sources and warns that a decoder
-cannot notice slightly wrong colours (a chroma offset or colour description of another model).
+timing and takes the winner's sample entry. The report names both sources.
+
+**Which tones are right** (`settings::right_tones`). A wrong table for the picture detail (scaling list) or
+a wrong colour offset gives no error, only wrong tones, up to 30 of 255 steps. An iPhone 11 Pro
+recording came out wrong in every picture with the table of an iPhone XS. When several sets fit:
+
+1. Settings from the stream itself are the recording's own.
+2. `picture::tell_apart` decodes the frames from one keyframe to a little after the next ones (at most 100,
+   two keyframes) into small pictures. Between two keyframes each picture builds on the last one, so with wrong settings the error grows,
+   and the next keyframe starts afresh: the picture jumps there. The set with the smallest jump, against the contrast, wins
+   when every other one has 1.2 times as much. On 31 camera recordings of 5 makers, each with
+   3 to 13 tables, no wrong table won clearly. Tables that differ much jumped 1.3 to 11 times more, but for
+   three recordings (fast motion, little contrast) without a clear answer. Tables of one maker can be nearly equal (one step of 255 apart): these tie. The strength of block
+   edges was tried too and does not tell them apart.
+3. Of sets that tie, those of the camera that the recording names: Sony and DJI write the model beside every picture.
+4. Else it is a guess: a nearby clip first, then the set that most camera models share. The report has a loss of kind `tones`
+   and the app says "Recovered (the tones may be a little off)", never "Fully recovered".
+
+The search for a picture size ends after a number of tries, never after a time: a busy computer gives
+the same result as an idle one.
+
 Without ffmpeg, the first candidate is used as it is. ProRes and AV1 carry their own picture
 settings: there the candidate with the fewest errors in a small rebuilt file wins.
 

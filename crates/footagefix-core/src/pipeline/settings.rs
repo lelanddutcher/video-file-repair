@@ -47,7 +47,7 @@ use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
 
 use super::generic::{self, ScanInput, ScanOutput, ScannedSample, TrackTemplate, UnindexedScanner};
-use super::picture::{self, Frames, Picture, VideoEntry};
+use super::picture::{self, Frames, Picture, Run, VideoEntry};
 use super::{Context, PipelineEvent, StrategyId};
 
 /// Where the codec settings of a rebuild came from.
@@ -109,6 +109,9 @@ pub struct Settings {
     /// Whether the picture settings of the clip a person chose decode the first pictures without an
     /// error. `None`: not a chosen clip, or nothing could tell.
     pub clip_decodes: Option<bool>,
+    /// Other settings decode the pictures as well and give other tones, and nothing says which are
+    /// right.
+    pub tones_unsure: bool,
     pub notes: Vec<String>,
 }
 
@@ -128,6 +131,11 @@ const MAX_TIED: usize = 48;
 const DECODE_FRAMES: usize = 6;
 /// Frames that settings put together from several profiles must decode.
 const LONG_RUN: usize = 40;
+/// Most frames decoded to compare the pictures of settings that all fit, how many keyframes they go
+/// over, and how far they are looked for.
+const COMPARED_FRAMES: usize = 100;
+const COMPARED_KEYS: usize = 2;
+const PROBE_COMPARED: u64 = 64 << 20;
 /// How far into the payload the provisional header is searched for.
 const HEADER_SEARCH: u64 = 160 << 20;
 /// Most clips looked at when searching nearby folders.
@@ -246,11 +254,14 @@ pub fn resolve(
                 varies: p.varies,
                 assumed_aac: false,
                 clip_decodes: None,
+                tones_unsure: false,
                 notes: Vec::new(),
             },
             2,
         ));
-        cands.last_mut().unwrap().mean_frame = Some(p.mean_frame_bytes);
+        let c = cands.last_mut().unwrap();
+        c.mean_frame = Some(p.mean_frame_bytes);
+        c.model = Some(p.model.replace('_', " "));
     }
     if cands.is_empty() {
         return Err(no_settings());
@@ -564,9 +575,18 @@ fn fit_picture(
     let Some(frames) = frames else {
         return Ok(None);
     };
-    let Some(found) = picture::search(&pictures, &frames, &ctx.cancel) else {
+    let Some(mut found) = picture::search(&pictures, &frames, &ctx.cancel) else {
         return Ok(None);
     };
+    let mut unsure = false;
+    if !found.resized {
+        (found.from, unsure) =
+            right_tones(src, start, cands, &pictures, &found.rivals, scanner, ctx);
+        found.picture = pictures[found.from].clone();
+    }
+    if ctx.cancelled() {
+        return Err(Error::Cancelled);
+    }
     let as_good = |c: &Cand| {
         let less = cands[0].video_bytes.saturating_sub(c.video_bytes);
         (c.in_blocks() || !cands[0].in_blocks())
@@ -574,7 +594,9 @@ fn fit_picture(
             && c.sound_bytes as f64 >= cands[0].sound_bytes as f64 * 0.95
     };
     if !found.resized && as_good(&cands[found.from]) {
-        return Ok(Some(cands.swap_remove(found.from)));
+        let mut c = cands.swap_remove(found.from);
+        c.settings.tones_unsure = unsure;
+        return Ok(Some(c));
     }
     // The first candidate keeps its sound, its layout and its timing.
     let donor = cands[found.from].settings.source.clone();
@@ -588,6 +610,7 @@ fn fit_picture(
         return Ok(Some(c));
     };
     c.settings.reference = reference;
+    c.settings.tones_unsure = unsure;
     let s = &mut c.settings.source;
     let (sound, picture) = (&s.description, &donor.description);
     s.description = if found.resized {
@@ -605,6 +628,119 @@ fn fit_picture(
     let end = start.saturating_add(c.probed).min(src.size());
     c.probe(src, start..end, scanner, ctx);
     Ok(Some(c))
+}
+
+/// Of candidates whose picture settings all decode the first frames, the one that most likely gives the
+/// right tones, and whether that stays a guess. A decoder does not notice a wrong table for the picture
+/// detail; cameras of one maker have different ones.
+///
+/// 1. Settings from the stream itself are the recording's own.
+/// 2. The pictures decide when one kind is clearly better ([`picture::tell_apart`]).
+/// 3. Else the camera that the recording names, when a profile is of that model.
+/// 4. Else it is a guess: a healthy clip nearby, then the settings that most profiles share.
+fn right_tones(
+    src: &FileSource,
+    start: u64,
+    cands: &[Cand],
+    pictures: &[Picture],
+    rivals: &[usize],
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> (usize, bool) {
+    let first = rivals[0];
+    if (rivals.iter()).all(|&i| pictures[i].same_settings(&pictures[first])) {
+        return (first, false);
+    }
+    let kind = |i: usize| cands[i].settings.source.kind;
+    if let Some(&own) = rivals.iter().find(|&&i| kind(i) == SettingsKind::InBand) {
+        return (own, false);
+    }
+    let compared: Vec<&Picture> = rivals.iter().map(|&i| &pictures[i]).collect();
+    let verdict = cands[first]
+        .run_over_keyframes(src, start, pictures[first].length_size, scanner, ctx)
+        .and_then(|run| picture::tell_apart(&compared, &run, &ctx.cancel));
+    let mut left: Vec<Vec<usize>> = match verdict {
+        Some(v) => (v.left.into_iter())
+            .map(|g| g.into_iter().map(|k| rivals[k]).collect())
+            .collect(),
+        // Nothing could be compared: each kind of settings is a group.
+        None => {
+            let mut g: Vec<Vec<usize>> = Vec::new();
+            for &i in rivals {
+                match (g.iter_mut()).find(|g| pictures[g[0]].same_settings(&pictures[i])) {
+                    Some(g) => g.push(i),
+                    None => g.push(vec![i]),
+                }
+            }
+            g
+        }
+    };
+    for g in &mut left {
+        g.sort_unstable();
+    }
+    if left.len() > 1 {
+        let model = |i: usize| cands[i].model.as_deref();
+        let named = models_named(src, start, rivals.iter().filter_map(|&i| model(i)));
+        let of_camera = |g: &Vec<usize>| {
+            g.iter()
+                .any(|&i| model(i).is_some_and(|m| named.contains(&m)))
+        };
+        if left.iter().any(of_camera) {
+            left.retain(of_camera);
+        }
+    }
+    let clip = |g: &Vec<usize>| g.iter().any(|&i| kind(i) != SettingsKind::BuiltinProfile);
+    let models = |g: &Vec<usize>| {
+        let m: std::collections::HashSet<_> =
+            g.iter().map(|&i| cands[i].model.as_deref()).collect();
+        m.len()
+    };
+    let unsure = left.len() > 1;
+    // `max_by_key` takes the last of equals; the first is the likeliest.
+    let best = (left.iter().rev())
+        .max_by_key(|g| (clip(g), models(g)))
+        .map_or(first, |g| g[0]);
+    if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
+        eprintln!(
+            "settings: {} of {} candidates fit, {} kind(s) of tones left; taken: {}",
+            rivals.len(),
+            cands.len(),
+            left.len(),
+            cands[best].settings.source.detail
+        );
+    }
+    (best, unsure)
+}
+
+/// Which of the camera models the recording names in its own data: Sony and DJI write the model with
+/// every picture, and Sony also after the media data.
+fn models_named<'a>(
+    src: &FileSource,
+    start: u64,
+    models: impl Iterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let read = |from: u64, n: u64| {
+        let n = n.min(src.size().saturating_sub(from)) as usize;
+        src.read_vec(from, n).unwrap_or_default()
+    };
+    let head = read(start, PROBE_FULL);
+    let tail = read(src.size().saturating_sub(1 << 20), 1 << 20);
+    let mut out: Vec<&str> = Vec::new();
+    for m in models {
+        if !out.contains(&m) && (names(&head, m) || names(&tail, m)) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// Whether `data` holds the model name `m` as a whole: "ILCE-7M4" is not in "ILCE-7M4A".
+fn names(data: &[u8], m: &str) -> bool {
+    m.len() >= 6
+        && memchr::memmem::find_iter(data, m.as_bytes()).any(|at| {
+            let rest = &data[at + m.len()..];
+            !rest.first().is_some_and(u8::is_ascii_alphanumeric) && !rest.starts_with(b" Mark")
+        })
 }
 
 /// The candidate with the fewest errors in a small rebuilt file; the first of equals. For
@@ -654,6 +790,7 @@ fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Setti
         varies: false,
         assumed_aac: false,
         clip_decodes: None,
+        tones_unsure: false,
         notes: Vec::new(),
     }
 }
@@ -672,6 +809,8 @@ struct Cand {
     frames: usize,
     mean_seen: f64,
     mean_frame: Option<f64>,
+    /// The camera model of a built-in profile, as the camera writes it.
+    model: Option<String>,
     scan: Option<(ScanOutput, Vec<TrackTemplate>)>,
 }
 
@@ -688,6 +827,7 @@ impl Cand {
             frames: 0,
             mean_seen: 0.0,
             mean_frame: None,
+            model: None,
             scan: None,
         }
     }
@@ -813,17 +953,7 @@ impl Cand {
             .skip_while(|s| !s.keyframe)
             .take(LONG_RUN);
         for (i, s) in run.enumerate() {
-            let b = src.read_vec(s.offset, s.size as usize).ok()?;
-            let mut at = 0;
-            while at + length_size < b.len() {
-                let n = b[at..at + length_size]
-                    .iter()
-                    .fold(0usize, |n, &x| n << 8 | x as usize);
-                at += length_size;
-                out.stream.extend_from_slice(&[0, 0, 0, 1]);
-                out.stream.extend_from_slice(b.get(at..at + n)?);
-                at += n;
-            }
+            push_raw(src, s, length_size, &mut out.stream)?;
             if i == 0 {
                 out.key = out.stream.len();
             }
@@ -832,6 +962,48 @@ impl Cand {
             }
         }
         (out.key > 0).then_some(out)
+    }
+
+    /// The frames from the first keyframe to a little after the next ones ([`COMPARED_KEYS`]). `None`
+    /// when no other keyframe is near.
+    fn run_over_keyframes(
+        &self,
+        src: &FileSource,
+        start: u64,
+        length_size: usize,
+        scanner: &Arc<dyn UnindexedScanner>,
+        ctx: &Context,
+    ) -> Option<Run> {
+        let mut c = Cand::new(self.settings.clone(), self.order);
+        for size in [PROBE_FULL, PROBE_COMPARED] {
+            let end = start.saturating_add(size).min(src.size());
+            c.probe(src, start..end, scanner, ctx);
+            let (scan, templates) = c.scan.as_ref()?;
+            let video: Vec<&ScannedSample> = (scan.samples.iter())
+                .filter(|s| templates[s.track].handler.0 == *b"vide")
+                .skip_while(|s| !s.keyframe)
+                .take(COMPARED_FRAMES)
+                .collect();
+            let mut keys: Vec<usize> = (1..video.len()).filter(|&i| video[i].keyframe).collect();
+            // A little after the last one, for pictures shown in another order than stored.
+            keys.retain(|&k| k + 3 < video.len());
+            keys.truncate(COMPARED_KEYS);
+            let Some(&last) = keys.last() else {
+                if end == src.size() || video.len() == COMPARED_FRAMES {
+                    return None;
+                }
+                continue;
+            };
+            let mut run = Run {
+                keys,
+                ..Run::default()
+            };
+            for s in &video[..last + 4] {
+                push_raw(src, s, length_size, &mut run.stream)?;
+            }
+            return Some(run);
+        }
+        None
     }
 
     /// Errors ffmpeg reports on a small file rebuilt from the probe; `u32::MAX` when it does
@@ -868,7 +1040,7 @@ impl Cand {
         );
         let t0 = std::time::Instant::now();
         let errors = match res {
-            Ok(_) => crate::ffmpeg::quick_errors(path, 2.0, std::time::Duration::from_secs(10))
+            Ok(_) => crate::ffmpeg::quick_errors(path, 2.0, std::time::Duration::from_secs(60))
                 .unwrap_or(0),
             Err(_) => u32::MAX,
         };
@@ -883,6 +1055,27 @@ impl Cand {
         let _ = std::fs::remove_file(path);
         errors
     }
+}
+
+/// Adds a frame to a raw stream: a start code in place of each length.
+fn push_raw(
+    src: &FileSource,
+    s: &ScannedSample,
+    length_size: usize,
+    out: &mut Vec<u8>,
+) -> Option<()> {
+    let b = src.read_vec(s.offset, s.size as usize).ok()?;
+    let mut at = 0;
+    while at + length_size < b.len() {
+        let n = b[at..at + length_size]
+            .iter()
+            .fold(0usize, |n, &x| n << 8 | x as usize);
+        at += length_size;
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(b.get(at..at + n)?);
+        at += n;
+    }
+    Some(())
 }
 
 /// One key per distinct set of sample entries (codec settings) of a clip.
@@ -1075,6 +1268,7 @@ fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Optio
         varies: false,
         assumed_aac: false,
         clip_decodes: None,
+        tones_unsure: false,
         notes: vec![format!(
             "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
              and date are used"
@@ -1745,6 +1939,7 @@ fn inband_candidates(
                 varies: false,
                 assumed_aac: false,
                 clip_decodes: None,
+                tones_unsure: false,
                 notes: Vec::new(),
             },
             1,
