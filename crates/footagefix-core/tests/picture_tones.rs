@@ -41,6 +41,9 @@ fn hevc(table: &str, group: u32) -> Vec<String> {
         "libx265",
         "-preset",
         "ultrafast",
+        // Strong compression, as in a small file: the two tables then differ clearly.
+        "-crf",
+        "36",
         "-tag:v",
         "hvc1",
         "-x265-params",
