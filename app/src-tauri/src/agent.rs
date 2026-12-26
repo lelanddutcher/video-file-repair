@@ -64,7 +64,19 @@ struct Inner {
 }
 
 fn shown(p: &Path) -> String {
-    p.display().to_string()
+    let s = p.display().to_string();
+    if cfg!(windows) { without_prefix(&s) } else { s }
+}
+
+/// A session holds resolved paths. On Windows those start with `\\?\`, which nobody types.
+fn without_prefix(s: &str) -> String {
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.into(),
+        },
+        None => s.into(),
+    }
 }
 
 fn has_session(out: &Path) -> bool {
@@ -630,4 +642,16 @@ pub async fn agent_reveal(
 pub async fn agent_forget(agent: State<'_, Agent>) -> Result<(), Word> {
     let agent = agent.inner().clone();
     wait(move || agent.forget()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_prefix;
+
+    #[test]
+    fn windows_paths_look_as_people_know_them() {
+        assert_eq!(without_prefix(r"\\?\C:\Films"), r"C:\Films");
+        assert_eq!(without_prefix(r"\\?\UNC\nas\Films"), r"\\nas\Films");
+        assert_eq!(without_prefix(r"C:\Films"), r"C:\Films");
+    }
 }

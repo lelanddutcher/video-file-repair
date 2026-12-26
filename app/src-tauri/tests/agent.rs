@@ -138,7 +138,7 @@ fn a_whole_session() {
         .collect();
     assert_eq!(done.len(), n.repaired);
     for x in done {
-        let p = a.result(Some(&x.id)).unwrap();
+        let p = a.result(Some(&x.id)).unwrap().canonicalize().unwrap();
         assert!(
             p.starts_with(f.out.canonicalize().unwrap()),
             "{}",
@@ -231,7 +231,12 @@ fn two_folders_do_not_mix() {
     b.set_out(out.clone());
     assert_eq!(
         b.view().inputs,
-        [films.canonicalize().unwrap().display().to_string()]
+        [films
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string()
+            .trim_start_matches(r"\\?\")]
     );
     b.start();
     let v = until(&b, "refused", |v| {
