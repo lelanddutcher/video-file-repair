@@ -235,6 +235,8 @@ pub enum OpenError {
     Folders(&'static str),
     /// A session with another level is already in this output folder.
     OtherLevel(Level),
+    /// The session in this output folder is for other broken videos.
+    OtherInputs,
     /// Another broker runs on this output folder.
     InUse,
     Damaged,
@@ -250,6 +252,9 @@ impl std::fmt::Display for OpenError {
                 "this output folder already has a session at the {} level. Use another output \
                  folder, or delete the old session with `footagefix agent forget`",
                 l.word()
+            ),
+            OpenError::OtherInputs => f.write_str(
+                "this output folder already has a session for other videos. Use another output folder",
             ),
             OpenError::InUse => f.write_str("agent mode already runs on this output folder"),
             OpenError::Damaged => f.write_str(
@@ -362,6 +367,7 @@ impl Session {
         roots: Vec<Root>,
         level: Level,
         limit: Option<u32>,
+        same_inputs: bool,
     ) -> Result<Session, OpenError> {
         let io = |what| move |e| OpenError::Io(what, e);
         let (out, full) = settle(out, roots)?;
@@ -371,6 +377,7 @@ impl Session {
         private_dir(&folder.join("attempts")).map_err(io("cannot make the session folder"))?;
         let mut s = match Session::load(&out) {
             Ok(s) if s.level != level => return Err(OpenError::OtherLevel(s.level)),
+            Ok(s) if same_inputs && !s.has_inputs(&full) => return Err(OpenError::OtherInputs),
             Ok(s) => s,
             Err(OpenError::Io(_, e)) if e.kind() == io::ErrorKind::NotFound => Session {
                 version: VERSION,
@@ -412,6 +419,17 @@ impl Session {
         Ok(s)
     }
 
+    /// Whether the broken videos of this session are the ones in `roots`. (Healthy videos may be
+    /// added at any time.)
+    fn has_inputs(&self, roots: &[Root]) -> bool {
+        let inputs = |v: &[Root]| {
+            let v = v.iter().filter(|r| !r.clips_only);
+            v.map(|r| r.path().to_path_buf())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        inputs(&self.roots) == inputs(roots)
+    }
+
     /// Deletes what an attempt that was cut short left behind.
     fn sweep(&self) {
         let Ok(list) = std::fs::read_dir(self.folder.join("attempts")) else {
@@ -450,7 +468,18 @@ impl Session {
         f.write_all(&serde_json::to_vec(self).map_err(io::Error::other)?)?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(tmp, self.folder.join("session.json"))
+        let to = self.folder.join("session.json");
+        // On some Windows drives this fails while the app reads the file: a moment later it works.
+        #[cfg(windows)]
+        for _ in 0..10 {
+            match std::fs::rename(&tmp, &to) {
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                r => return r,
+            }
+        }
+        std::fs::rename(tmp, to)
     }
 
     pub fn folder(&self) -> &Path {

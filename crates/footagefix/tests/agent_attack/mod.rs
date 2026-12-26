@@ -34,7 +34,7 @@ fn small() -> Option<Small> {
 
 impl Small {
     fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_footagefix"));
+        let mut c = Command::new(PROGRAM);
         c.args(args)
             .env("FOOTAGEFIX_AGENT_TMP", self.tmp.path())
             .current_dir(&self.input);

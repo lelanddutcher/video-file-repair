@@ -11,6 +11,8 @@
 //! - `updater.rs` checks for new versions (Sparkle on macOS, WinSparkle on Windows).
 //! - `job/` holds the job model behind the main screen: the files of one drop, the walk,
 //!   diagnose and repair workers, the event stream and the saved job (`job/mod.rs`).
+//! - `agent.rs` holds private agent mode: it starts the server in a process of its own and shows
+//!   what it says (docs/design/agent-privacy.md).
 //! - `run()` below builds the window and wires everything together.
 //!
 //! The app's name lives in one place: `productName` in `tauri.conf.json`. The window title and
@@ -20,6 +22,7 @@
 // and end up as JSON for the UI; boxing them would only add noise.
 #![allow(clippy::result_large_err)]
 
+pub mod agent;
 pub mod commands;
 pub mod engine;
 pub mod job;
@@ -83,6 +86,7 @@ pub fn run() {
             let job_dir = std::env::var_os("FOOTAGEFIX_DEV_JOB_DIR")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| data.join("job"));
+            let agent_folder = fallback.clone();
             let job = JobHandle::start(job_dir, config.join("settings.json"), fallback);
             // Previews: in the cache folder; one worker only while repairs run.
             let cache = std::env::var_os("FOOTAGEFIX_DEV_CACHE_DIR")
@@ -105,6 +109,12 @@ pub fn run() {
             // The menu bar (after the updater, which decides whether "Check for Updates" works).
             app.manage(menu::Menus::new(&config));
             menu::install(app.handle())?;
+            // Private agent mode. Nothing of it is saved in the app's own folders.
+            let settings = job.clone();
+            let program = std::env::current_exe().unwrap_or_default();
+            app.manage(agent::Agent::new(program, agent_folder, move || {
+                settings.settings().keep_awake
+            }));
             // Dock or taskbar progress, keep awake, the notification at the end.
             job.set_os_hook(os::hook(app.handle().clone()));
             app.manage(job);
@@ -143,7 +153,8 @@ pub fn run() {
                 window.state::<Media>().shutdown();
                 let job = window.state::<JobHandle>().inner().clone();
                 window.state::<job::player::Player>().stop();
-                if state.running() == 0 && job.busy() == 0 {
+                let agent = window.state::<agent::Agent>().inner().clone();
+                if state.running() == 0 && job.busy() == 0 && !agent.runs() {
                     job.shutdown(Duration::ZERO);
                     return;
                 }
@@ -151,7 +162,9 @@ pub fn run() {
                 state.cancel_all();
                 let app = window.app_handle().clone();
                 std::thread::spawn(move || {
+                    let server = std::thread::spawn(move || agent.stop());
                     job.shutdown(Duration::from_secs(15));
+                    let _ = server.join();
                     let state = app.state::<AppState>();
                     let deadline = Instant::now() + Duration::from_secs(15);
                     while state.running() > 0 && Instant::now() < deadline {
@@ -230,6 +243,17 @@ pub fn run() {
             commands::update_available,
             commands::update_check,
             menu::menu_state,
+            agent::agent_subscribe,
+            agent::agent_choose,
+            agent::agent_drop,
+            agent::agent_no_healthy,
+            agent::agent_options,
+            agent::agent_start,
+            agent::agent_stop,
+            agent::agent_files,
+            agent::agent_log,
+            agent::agent_reveal,
+            agent::agent_forget,
         ])
         .on_menu_event(|app, event| menu::handle(app, event.id().as_ref()))
         .build(tauri::generate_context!())

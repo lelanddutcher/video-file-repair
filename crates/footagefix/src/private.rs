@@ -26,24 +26,12 @@ struct Entry {
     repair: Option<PrivateRepair>,
 }
 
-/// Stops the two ways in which a name can get to standard error: a debug listing of the engine,
-/// and the text of a crash.
-pub fn no_names_on_stderr() -> Result<(), String> {
-    if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
-        return Err("unset FOOTAGEFIX_SETTINGS_DEBUG first: it prints file names".into());
-    }
-    std::panic::set_hook(Box::new(|_| {
-        eprintln!("FootageFix: one step failed inside the program.");
-    }));
-    Ok(())
-}
-
 /// Runs the private diagnosis (and repair). Returns `false` when an input could not be read
 /// or a repair failed.
 pub fn run(args: &DiagnoseArgs, json: bool) -> bool {
     // First, before anything can look for ffmpeg.
     footagefix_core::ffmpeg::disable();
-    if let Err(e) = no_names_on_stderr() {
+    if let Err(e) = footagefix_agent::cli::no_names_on_stderr() {
         eprintln!("error: {e}");
         return false;
     }

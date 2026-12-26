@@ -1,6 +1,7 @@
 # Agent mode: repair without showing the files
 
-Status: built, 2026-12-22. The code is `crates/footagefix-agent` and `footagefix agent`.
+Status: built, 2026-12-22; in the app since 2026-12-26 (§12). The code is `crates/footagefix-agent`. The
+`footagefix` command and the app both use it.
 The user guide is `docs/user/agent.md`.
 
 ## 1. The problem
@@ -28,7 +29,7 @@ and offsets, and it does nothing about an agent that can open the files itself.
                  (id → name, audit log, attempts)|
 ```
 
-- **Broker**: `footagefix agent start <folder> --out <folder>`. The person runs it. It holds the
+- **Broker**: `footagefix agent start <folder> --out <folder>`, or the app (§12). The person runs it. It holds the
   real paths, runs the engine and ffmpeg, and answers requests.
 - **Agent**: any MCP client. MCP (Model Context Protocol) is the standard way to give an AI agent
   tools. The agent sees only the broker's answers.
@@ -262,13 +263,58 @@ cannot be written, or was deleted, nothing is sent. `footagefix agent log <out>`
 - Links are not followed in the output folder, and the session folder may not be a link. So no
   result can land among the originals.
 - The output folder may not be inside the input folder, nor the other way round.
+- One session belongs to one output folder, and a lock lets one broker at a time work in it, whether the app or
+  the command line started it. The command line can add a folder to a session, because the person typed it.
+  The app cannot: it refuses to start when the folders on the screen are not the session's folders (§12).
 
-## 12. For the app
+## 12. In the app
 
-The crate is a library; the CLI is a thin layer over it. The app needs `Broker::open(Config)`,
-`Broker::listen`, `Broker::names` (id → path, for the person's screen) and `Broker::on_audit`, a callback
-for each logged message. The bundled ffmpeg needs the `rawvideo` encoder and muxer
-(`scripts/build-ffmpeg.sh`) for the frozen, black and flat measures. Without them these measures are `not_checked`.
+The app has a screen for agent mode (`app/ui/shell/src/agent.rs`, `app/src-tauri/src/agent.rs`). It adds no
+second broker and no second set of rules.
+
+```text
+ app window ──stdin/stdout── broker process ◄──socket── relay process ──stdio── MCP client
+ FootageFix                   FootageFix agent hidden     FootageFix agent connect
+ (same program file in all three)
+```
+
+**The app starts itself again.** The crate holds the whole command line of agent mode (`cli.rs`). `footagefix`
+and the app's program both call it first when their first argument is `agent`. So:
+
+- The broker is a **separate process**, the same as in a terminal. It needs one: the private temporary folder
+  and the silent crash text apply to a whole process, and the ordinary part of the app must not share them. If the
+  broker crashes, the window stays, and the other way round.
+- The **relay** is the app's own program too. A person needs no download, and the bundle has no new program to sign.
+- The broker in the app listens on the local socket only (Windows: 127.0.0.1), as is the default on the command line. The
+  app has no switch for `--tcp`, `--stdio` or `--attempts`.
+
+**Between the window and the broker** (`host.rs`): the folders go into the broker's environment, not its
+arguments. On its standard output the broker writes one JSON line for each event: ready (with the ticket),
+connected (with a protection word), and the counts. No line has a name or a path. The app keeps the broker's
+standard input open and sends nothing. When it closes (Stop, the window closes, or the app dies in any way),
+the broker cancels its work, saves, and ends. An error is one word from a list; the page has a sentence for each.
+
+**Two folders cannot mix.** The app sets `Config::same_inputs`. If the output folder has a session for other
+input folders, `open` fails with `OtherInputs`, before it reads or changes anything. When a person chooses an
+output folder that has a session, the screen takes the folders of that session. The suggested output folder is a new one,
+or one whose session has exactly the chosen folders. The ids, the ticket and the counts belong to one session.
+
+**What the app keeps to itself:**
+
+- It saves nothing about agent mode: no settings, no **Open Recent**, no job file. After a restart the person
+  chooses the folder again, and the session in it is found.
+- It writes no name, path or ticket to a log, an error text, the window title, a notification or the "Report this" text.
+- The page gets real names only for the list on the screen. It asks for a file by its id, and the
+  back-end looks up the path.
+- **Copy** copies the commands: the ticket and the path of the FootageFix app, no folder of the person.
+- There is a button to show a result in Finder or Explorer, and none to play it. On macOS a player
+  started with `open` would have the name in the process list.
+- The window for choosing a folder is the system's, which can remember the last folder for the person who uses the computer.
+- The screen says first what is protected and what is not. The first set-up on it is an agent with no other tools; the
+  stronger ones (§8) come after it, with a link to the guide.
+
+**The bundled ffmpeg** has everything the measures of §7 need. They use the `image2pipe` output, not `rawvideo` and
+`s16le`, which that build does not have (`docs/dev/ffmpeg-bundling.md`).
 
 ## 13. Tests
 
@@ -284,8 +330,13 @@ for each logged message. The bundled ffmpeg needs the `rawvideo` encoder and mux
   review found.
 - **A second user** (`scripts/agent-boundary-test.py`) and **the printed commands**
   (`scripts/agent-recipe-test.py`), on real machines in CI.
+- **The app** (`app/src-tauri/tests/agent.rs`): all the tests of the command line again, with the app's program as
+  broker and relay. Also a whole session through the app's back-end, two folders that must not mix, and
+  a broker that must end when the app dies. The two scripts above run with the app's program too.
+- **The screen** (`app/ui/e2e`): the focus, what is spoken, what **Copy** copies, that the page asks by id only, and that no name
+  is in the title; in four languages.
 
 ## 14. Not in the first version
 
 - Card images: recordings found inside one image. They need ids for files that do not exist yet.
-- The app button.
+- In the app: a higher number of attempts, and a broker that another machine can reach.

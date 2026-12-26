@@ -23,6 +23,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 footagefix-core.workspace = true
+# Private agent mode: the server and the program that an agent connects with (agent.rs, main.rs).
+footagefix-agent.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # `protocol-asset`: the player gives the web view a repaired file to play (job/player.rs).

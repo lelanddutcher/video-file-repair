@@ -24,7 +24,7 @@ use crate::session::{
     Attempt, Decision, File, Item, ItemState, Job, OpenError, PathText, Request, Root, Session,
     Settings, settle, stamp,
 };
-use crate::tools::Refusal;
+use crate::tools::{Place, Refusal, place};
 use crate::wire::{Checked, Id, IdKind, Val};
 
 /// Attempts whose video is kept for each file until one is accepted.
@@ -42,6 +42,9 @@ pub struct Config {
     pub level: Level,
     /// Attempts per file, instead of the level's own limit.
     pub attempts: Option<u32>,
+    /// Refuse an output folder whose session has other broken videos, instead of adding these to
+    /// it. Two folders then never share a session.
+    pub same_inputs: bool,
 }
 
 /// The largest `attempts`.
@@ -61,6 +64,7 @@ pub(crate) struct Inner {
     pub(crate) audit: Audit,
     pub(crate) connections: AtomicU64,
     folders: Vec<PathBuf>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     _lock: std::fs::File,
 }
 
@@ -110,6 +114,11 @@ pub struct Broker(pub(crate) Arc<Inner>);
 pub struct Named {
     pub id: Id,
     pub path: PathBuf,
+    /// Inside the folder that the person gave; empty for a single file.
+    pub inside: PathBuf,
+    pub place: Place,
+    /// Why the agent closed it: one of the words that `reject` takes.
+    pub reason: Option<String>,
     /// The accepted result.
     pub output: Option<PathBuf>,
     pub rejected: bool,
@@ -124,6 +133,12 @@ pub fn names_of(s: &Session) -> Vec<Named> {
         .map(|(id, f)| Named {
             id: id.clone(),
             path: s.path_of(f),
+            inside: f.rel.path().to_path_buf(),
+            place: place(s, f),
+            reason: match &f.decision {
+                Decision::Rejected { reason } => Some(reason.clone()),
+                _ => None,
+            },
             output: match &f.decision {
                 Decision::Accepted { output, .. } => Some(s.out().join(output.path())),
                 _ => None,
@@ -151,7 +166,7 @@ impl Broker {
             .map_err(|e| OpenError::Io("cannot make the session folder", e))?;
         let lock = lock(&folder.join("lock"))?;
         let limit = config.attempts.map(|n| n.clamp(1, MAX_ATTEMPTS));
-        let mut s = Session::open(&out, roots, config.level, limit)?;
+        let mut s = Session::open(&out, roots, config.level, limit, config.same_inputs)?;
         let links = Links::make(&mut s)
             .map_err(|e| OpenError::Io("cannot make a private temporary folder", e))?;
         let io = |e| OpenError::Io("cannot save the session", e);
@@ -171,10 +186,12 @@ impl Broker {
             audit,
             connections: AtomicU64::new(0),
             folders,
+            worker: Mutex::new(None),
             _lock: lock,
         }));
         let w = b.clone();
-        std::thread::spawn(move || w.work());
+        let worker = std::thread::spawn(move || w.work());
+        *b.0.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(worker);
         Ok(b)
     }
 
@@ -218,6 +235,24 @@ impl Broker {
 
     fn progress(&self) -> MutexGuard<'_, Progress> {
         self.0.percent.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Like [`Broker::close`], but first lets the worker end, for at most `most`: ffmpeg and the
+    /// scratch files of the running attempt are then gone too.
+    pub fn finish(&self, most: Duration) {
+        let end = Instant::now() + most;
+        self.0.closing.store(true, Ordering::Relaxed);
+        self.0.moved.notify_all();
+        let ended = || {
+            let w = self.0.worker.lock().unwrap_or_else(|e| e.into_inner());
+            w.as_ref().is_none_or(|w| w.is_finished())
+        };
+        while !ended() && Instant::now() < end {
+            // Again each time: the worker may have been between two attempts.
+            self.stop_running();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.close();
     }
 
     /// Stops the running attempt and the worker, and removes the links. Unfinished jobs can be

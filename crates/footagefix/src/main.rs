@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-mod agent;
 mod fix;
 mod private;
 mod scan;
@@ -103,7 +102,7 @@ enum Command {
     },
     /// Let an AI agent repair a folder of videos without seeing names, paths or contents.
     #[command(subcommand)]
-    Agent(agent::AgentCommand),
+    Agent(footagefix_agent::cli::AgentCommand),
     /// Find recordings on a card image or device: 0-byte, deleted or missing .DAT files whose
     /// data is still on the card. Reads only; image the card first (see `docs/format/card-carving.md`).
     Scan(scan::ScanArgs),
@@ -170,7 +169,7 @@ fn main() -> ExitCode {
             Ok(false) => return ExitCode::FAILURE,
             other => other.map(|_| ()),
         },
-        Command::Agent(c) => return agent::run(c),
+        Command::Agent(c) => return footagefix_agent::cli::run(c),
         Command::Diagnose(args) if args.private => {
             // Errors are reported inside, without paths.
             return if private::run(&args, json) {

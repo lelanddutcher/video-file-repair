@@ -105,7 +105,7 @@ pub fn card_root(dir: &Path) -> Option<PathBuf> {
 }
 
 /// True when `dir` is the top folder of a drive.
-fn is_drive_root(dir: &Path) -> bool {
+pub fn is_drive_root(dir: &Path) -> bool {
     let Some(parent) = dir.parent() else {
         return true; // `E:\` or `/`
     };

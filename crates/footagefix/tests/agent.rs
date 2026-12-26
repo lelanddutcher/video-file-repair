@@ -20,6 +20,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+/// The command-line tool. `app/src-tauri/tests/agent.rs` runs this file too, with the app's own
+/// program, which is the server and the connection of agent mode in the app.
+const PROGRAM: &str = match option_env!("CARGO_BIN_EXE_footagefix") {
+    Some(p) => p,
+    None => match option_env!("CARGO_BIN_EXE_footagefix-app") {
+        Some(p) => p,
+        None => panic!("no program to test"),
+    },
+};
+
 const FOLDER: &str = "Private-Folder-Qx7";
 const SUB: &str = "Sub-Secret-Day2";
 const CLOSED: &str = "Closed-Secret-Dir";
@@ -132,10 +142,10 @@ fn frames(p: &Path) -> Vec<(usize, usize, bool)> {
         .collect()
 }
 
-struct Files {
-    tmp: tempfile::TempDir,
-    input: PathBuf,
-    out: PathBuf,
+pub(crate) struct Files {
+    pub(crate) tmp: tempfile::TempDir,
+    pub(crate) input: PathBuf,
+    pub(crate) out: PathBuf,
     before: BTreeMap<PathBuf, Vec<u8>>,
     /// The frames that are intact in each damaged copy, counted in the source.
     truth: Vec<(String, u64)>,
@@ -153,7 +163,7 @@ impl Drop for Files {
 }
 
 /// `None` when this computer has no ffmpeg with libx264.
-fn files() -> Option<Files> {
+pub(crate) fn files() -> Option<Files> {
     let tmp = tempfile::tempdir().unwrap();
     let input = tmp.path().join(FOLDER);
     let sub = input.join(SUB);
@@ -250,8 +260,8 @@ fn files() -> Option<Files> {
 }
 
 impl Files {
-    fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_footagefix"));
+    pub(crate) fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(PROGRAM);
         c.args(args)
             .env("FOOTAGEFIX_AGENT_TMP", self.tmp.path())
             .env("SOME_VARIABLE", "MarkerInEnv")
@@ -288,7 +298,7 @@ impl Files {
         v
     }
 
-    fn assert_clean(&self, seen: &str) {
+    pub(crate) fn assert_clean(&self, seen: &str) {
         let low = seen.to_lowercase();
         for s in self.secrets() {
             if let Some(at) = low.find(&s.to_lowercase()) {
@@ -298,7 +308,7 @@ impl Files {
         }
     }
 
-    fn assert_originals_unchanged(&self) {
+    pub(crate) fn assert_originals_unchanged(&self) {
         for (p, b) in &self.before {
             if let Ok(now) = std::fs::read(p) {
                 assert!(now == *b, "{} changed", p.display());
@@ -313,7 +323,7 @@ impl Files {
 }
 
 /// An MCP client that keeps every byte it gets.
-struct Client {
+pub(crate) struct Client {
     child: Child,
     to: ChildStdin,
     from: Receiver<String>,
@@ -333,7 +343,7 @@ fn keep(from: impl Read + Send + 'static, seen: Arc<Mutex<String>>) -> Receiver<
 }
 
 impl Client {
-    fn new(mut c: Command) -> Client {
+    pub(crate) fn new(mut c: Command) -> Client {
         let mut child = c
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -386,7 +396,7 @@ impl Client {
         v
     }
 
-    fn call(&mut self, tool: &str, args: Value) -> Result<Value, String> {
+    pub(crate) fn call(&mut self, tool: &str, args: Value) -> Result<Value, String> {
         let v = self.request("tools/call", json!({ "name": tool, "arguments": args }));
         let r = &v["result"];
         let text: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -397,12 +407,12 @@ impl Client {
         Ok(text)
     }
 
-    fn ok(&mut self, tool: &str, args: Value) -> Value {
+    pub(crate) fn ok(&mut self, tool: &str, args: Value) -> Value {
         self.call(tool, args.clone())
             .unwrap_or_else(|e| panic!("{tool} {args}: {e}"))
     }
 
-    fn wait_until_read(&mut self) -> Value {
+    pub(crate) fn wait_until_read(&mut self) -> Value {
         for _ in 0..600 {
             let i = self.ok("session_info", json!({}));
             if i["reading_files"] == false {
@@ -413,14 +423,14 @@ impl Client {
         panic!("the files were never read");
     }
 
-    fn files(&mut self, filter: Value) -> Vec<Value> {
+    pub(crate) fn files(&mut self, filter: Value) -> Vec<Value> {
         self.ok("list_files", filter)["files"]
             .as_array()
             .unwrap()
             .clone()
     }
 
-    fn wait_for_job(&mut self, job: &Value) -> Value {
+    pub(crate) fn wait_for_job(&mut self, job: &Value) -> Value {
         for _ in 0..100 {
             let s = self.ok("job_status", json!({ "job": job, "wait_seconds": 10 }));
             if s["state"] == "finished" {
@@ -435,7 +445,7 @@ impl Client {
     }
 
     /// Ends the program and returns everything it ever printed.
-    fn end(mut self) -> String {
+    pub(crate) fn end(mut self) -> String {
         drop(self.to);
         let end = Instant::now() + Duration::from_secs(20);
         while self.child.try_wait().unwrap().is_none() {
@@ -553,7 +563,7 @@ fn nothing_private_reaches_the_agent() {
     }
 }
 
-fn count_frames(p: &Path) -> u64 {
+pub(crate) fn count_frames(p: &Path) -> u64 {
     let o = Command::new("ffprobe")
         .args(["-v", "error", "-count_frames", "-select_streams", "v:0"])
         .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
@@ -844,7 +854,7 @@ fn the_output_folder_stays_apart() {
     let input = t.path().join("in");
     std::fs::create_dir(&input).unwrap();
     for out in [input.join("out"), t.path().to_path_buf(), input.clone()] {
-        let o = Command::new(env!("CARGO_BIN_EXE_footagefix"))
+        let o = Command::new(PROGRAM)
             .args(["agent", "start", "--stdio"])
             .arg(&input)
             .arg("--out")

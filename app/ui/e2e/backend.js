@@ -5,6 +5,12 @@
 (function (scenario) {
   const calls = (window.__calls = []);
   let channel = null;
+  let agentChannel = null;
+  const agent = scenario.agent || { view: { phase: "off", inputs: [], healthy: [], out: null, strict: false, separateUser: false, canCheckUser: true, session: false, commands: "", otherClient: "", foldersClosed: false, connection: null, counts: null, requests: 0, failed: null } };
+  window.__agent = (change) => {
+    change(agent.view);
+    agentChannel.onmessage(agent.view);
+  };
   const rows = () => Object.values(scenario.files).map((f) => f.row);
   const send = (type) => channel && channel.onmessage({ type, job: scenario.job, files: rows() });
   window.__emit = (change) => {
@@ -92,6 +98,26 @@
     previews_cache_info: () => ({ bytes: 48300000, files: 212 }),
     previews_clear: () => ({ bytes: 0, files: 0 }),
     update_available: () => true,
+    // Private agent mode. The page may only ask; it never gets to name a path.
+    agent_subscribe: (a) => {
+      agentChannel = a.onEvent;
+      setTimeout(() => agentChannel.onmessage(agent.view), 0);
+      return null;
+    },
+    agent_options: (a) => {
+      window.__agent((v) => Object.assign(v, a));
+      return null;
+    },
+    agent_stop: () => {
+      window.__agent((v) => Object.assign(v, { phase: "off", commands: "", otherClient: "" }));
+      return null;
+    },
+    agent_forget: () => {
+      window.__agent((v) => Object.assign(v, { session: false, counts: null }));
+      return null;
+    },
+    agent_files: () => agent.files || [],
+    agent_log: (a) => ({ total: agent.log.length, messages: agent.log.filter((m) => !a.before || m.n < a.before).slice(0, 4) }),
     dev_autorun: () => null,
     job_retry: (a) => (a.ids || []).length,
     job_action: () => true,

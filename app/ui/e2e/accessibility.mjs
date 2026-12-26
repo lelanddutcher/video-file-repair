@@ -10,7 +10,7 @@
 // and NVDA: docs/testing/accessibility.md.
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { draw, launch, serve } from "./harness.mjs";
+import { chosen, draw, launch, serve } from "./harness.mjs";
 import { scenarios } from "./fixtures.mjs";
 
 const axe = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
@@ -46,7 +46,7 @@ function focused() {
 
 for (const engine of (process.env.ENGINES || "chromium").split(",")) {
   const browser = await launch(engine);
-  for (const [name, sc] of Object.entries(scenarios)) {
+  for (const [name, sc] of chosen(scenarios)) {
     for (const theme of ["light", "dark"]) {
       const { page, errors } = await draw(browser, site.url, sc, { theme });
       const at = `${name} ${theme}`;
@@ -71,7 +71,7 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
       const seen = new Set();
       const controls = await page.evaluate(() => {
         const inside = document.querySelector("[aria-modal=true]") || document;
-        return [...inside.querySelectorAll("button,input,select,summary,[tabindex='0']")].filter((e) => !e.disabled && e.tabIndex >= 0 && e.getClientRects().length && !e.closest("[aria-hidden=true]")).length;
+        return [...inside.querySelectorAll("button,input,select,summary,[tabindex='0']")].filter((e) => !e.disabled && e.tabIndex >= 0 && e.getClientRects().length && !e.closest("[aria-hidden=true]") && (e.matches("summary") || !e.closest("details:not([open])"))).length;
       });
       for (let i = 0; i < 200; i++) {
         await page.keyboard.press("Tab");
@@ -160,6 +160,50 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     const [copied, sent] = await page.evaluate(() => [window.__copied, window.__calls.filter((c) => c[0] === "open_report_form")]);
     expect(copied === shown, "the copied text is the shown text");
     expect(sent.length === 1 && Object.keys(sent[0][1]).join() === "form", "the form opens once, without the report in its address");
+    await page.close();
+  }
+  {
+    // Private agent mode: the way in and out, what is copied, a drop, and what is asked for.
+    const { page } = await draw(browser, site.url, scenarios.agentWorking, {
+      answers: "navigator.clipboard && Object.defineProperty(navigator.clipboard, 'writeText', { value: async (t) => { window.__copied = t; } })",
+    });
+    const calls = (name) => page.evaluate((n) => window.__calls.filter((c) => c[0] === n).map((c) => c[1]), name);
+    const heard = () => page.textContent("[aria-live=polite].sr-only");
+    expect(await page.evaluate(() => document.activeElement.matches(".agent h1")), "opening agent mode moves the focus to its heading");
+    const shown = await page.textContent(".acmd");
+    await page.focus(".acopy .btn");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(80);
+    expect((await page.evaluate(() => window.__copied)) === shown, "the copied commands are the shown commands");
+    expect(!/GX0|DJI_|Harbour/.test(shown), "the commands name no file and no folder");
+    expect(!/GX0|DJI_|Harbour/.test(await page.title()), "the window's title names no file and no folder");
+    await page.click(".afiles .ares .btn");
+    expect(JSON.stringify(await calls("agent_reveal")) === '[{"id":"f_288pkhtx56"}]', "the page asks for a file by its id only");
+    await page.evaluate(() => window.__agent((v) => (v.connection = { protection: "separate_user", refused: false })));
+    await page.waitForTimeout(80);
+    expect(/The system keeps it out/.test(await heard()), `a new protection is spoken (heard "${await heard()}")`);
+    expect((await calls("job_add_paths")).length === 0, "nothing went into the ordinary list");
+    // The list of files follows the counts, each time.
+    for (const repaired of [6, 7, 8]) {
+      const before = (await calls("agent_files")).length;
+      await page.evaluate((n) => window.__agent((v) => (v.counts = { ...v.counts, repaired: n })), repaired);
+      await page.waitForTimeout(80);
+      expect((await calls("agent_files")).length > before, `the list of files is read again at ${repaired} repaired`);
+    }
+    await page.click(".ahead .btn:last-child");
+    await page.waitForTimeout(80);
+    expect(/off/.test(await heard()), "the end is spoken");
+    expect((await page.locator(".acmd").count()) === 0, "the key is gone from the screen after Stop");
+    // Deleting asks first, and gives the focus back.
+    await page.focus(".aearly .btn");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".sheet");
+    expect((await calls("agent_forget")).length === 0, "Forget asks first");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    expect(await page.evaluate(() => document.activeElement.matches(".aearly .btn")), "Esc keeps the session and gives the focus back");
+    await page.click(".ahead .btn");
+    expect(await page.isVisible(".dz"), "Back shows the first screen");
     await page.close();
   }
   {

@@ -1,0 +1,633 @@
+//! Private agent mode on the app's side (docs/design/agent-privacy.md, "The app").
+//!
+//! The server and all privacy rules are in the `footagefix-agent` crate. This module starts the
+//! server in a process of its own ([`Server`]), keeps what it says for the page ([`AgentView`]),
+//! and reads the names and the log from the session folder for the person's screen.
+//!
+//! Rules:
+//!
+//! - Nothing here is saved: no folder goes into Open Recent, the settings or the saved job.
+//! - An error is a word from a list. A system message can hold a path, and the page writes errors
+//!   to the web view's log.
+//! - The page names a file by its id. It cannot ask for a path.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use footagefix_agent::audit::Audit;
+use footagefix_agent::host::{self, Choice, Line, Server};
+use footagefix_agent::session::Session;
+use footagefix_agent::{Counts, Level, Named, Place, Ticket, cli, names_of};
+use job_protocol::agent::{
+    AgentConnection, AgentCounts, AgentFile, AgentFolder, AgentLog, AgentMessage, AgentPhase,
+    AgentPlace, AgentView,
+};
+use job_protocol::t;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::engine::output;
+use crate::os::Awake;
+
+/// Messages in one part of the log.
+const LOG_PAGE: usize = 100;
+
+type Word = &'static str;
+type Listener = Box<dyn Fn(&AgentView) + Send>;
+
+/// Private agent mode. Clones share it.
+#[derive(Clone)]
+pub struct Agent(Arc<Shared>);
+
+struct Shared {
+    /// This app's own program.
+    program: PathBuf,
+    /// Where results go when they cannot go beside the input folder.
+    fallback: PathBuf,
+    keep_awake: Box<dyn Fn() -> bool + Send + Sync>,
+    state: Mutex<Inner>,
+    send: Mutex<Option<Listener>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    choice: Choice,
+    /// The person chose the output folder: do not suggest another.
+    out_chosen: bool,
+    view: AgentView,
+    server: Option<Server>,
+    /// Counts the starts: a line of an earlier server is ignored.
+    run: u64,
+    awake: Option<Awake>,
+}
+
+fn shown(p: &Path) -> String {
+    p.display().to_string()
+}
+
+fn has_session(out: &Path) -> bool {
+    Session::folder_in(out).join("session.json").is_file()
+}
+
+impl Inner {
+    /// Brings the view in line with the choice.
+    fn refresh(&mut self) {
+        let c = &self.choice;
+        let all = |v: &[PathBuf]| v.iter().map(|p| shown(p)).collect();
+        let v = &mut self.view;
+        (v.inputs, v.healthy) = (all(&c.inputs), all(&c.healthy));
+        v.out = (!c.out.as_os_str().is_empty()).then(|| shown(&c.out));
+        (v.strict, v.separate_user) = (c.strict, c.require_separate_user);
+        v.can_check_user = cfg!(unix);
+        v.session = v.out.is_some() && has_session(&c.out);
+    }
+
+    /// Goes on with the session in `out`: its folders and its level.
+    fn adopt(&mut self, out: PathBuf, s: &Session) {
+        let roots = |lend: bool| {
+            let v = s.roots.iter().filter(|r| r.clips_only == lend);
+            v.map(|r| r.path().to_path_buf()).collect()
+        };
+        (self.choice.inputs, self.choice.healthy) = (roots(false), roots(true));
+        self.choice.strict = s.level == Level::Strict;
+        self.choice.out = out;
+    }
+
+    /// Forgets what an earlier run showed.
+    fn clear_run(&mut self) {
+        self.view = AgentView {
+            phase: self.view.phase,
+            ..AgentView::default()
+        };
+    }
+}
+
+/// `…/Films` gives `…/Films repaired`: beside the input folder, or in `fallback` when that is a
+/// card, the top of a drive, or a place that takes no files. The folder is not made here: the
+/// server makes it, closed to other users. A folder that has this input's session is used again.
+fn suggest(inputs: &[PathBuf], fallback: &Path) -> Option<(PathBuf, Option<Session>)> {
+    let first = inputs.first()?;
+    let folder = match inputs {
+        [one] if one.is_dir() => one.as_path(),
+        _ => first.parent()?,
+    };
+    let beside = folder.parent().filter(|p| {
+        !output::is_drive_root(folder)
+            && output::card_root(folder).is_none()
+            && output::dir_facts(p).writable
+    });
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let name = if name.is_empty() { "Videos" } else { &*name };
+    let base = beside.unwrap_or(fallback);
+    (1..1000).find_map(|n| {
+        let more = if n == 1 {
+            String::new()
+        } else {
+            format!(" {n}")
+        };
+        let out = base.join(format!("{name} repaired{more}"));
+        if out.symlink_metadata().is_err() {
+            return Some((out, None));
+        }
+        let s = Session::load(&out).ok()?;
+        let same = {
+            let roots = s.roots.iter().filter(|r| !r.clips_only);
+            let real = |p: &PathBuf| p.canonicalize().ok();
+            let mut a: Vec<_> = roots.map(|r| Some(r.path().to_path_buf())).collect();
+            let mut b: Vec<_> = inputs.iter().map(real).collect();
+            a.sort();
+            b.sort();
+            a == b
+        };
+        same.then_some((out, Some(s)))
+    })
+}
+
+fn counts(c: &Counts) -> AgentCounts {
+    AgentCounts {
+        files: c.files,
+        unread: c.unread,
+        open: c.open,
+        repaired: c.repaired,
+        closed: c.closed,
+        healthy: c.healthy,
+        other: c.other,
+        unreadable_folders: c.unreadable_folders,
+        working: c.working,
+    }
+}
+
+impl Agent {
+    pub fn new(
+        program: PathBuf,
+        fallback: PathBuf,
+        keep_awake: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Agent {
+        let mut inner = Inner::default();
+        inner.refresh();
+        Agent(Arc::new(Shared {
+            program,
+            fallback,
+            keep_awake: Box::new(keep_awake),
+            state: Mutex::new(inner),
+            send: Mutex::new(None),
+        }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn view(&self) -> AgentView {
+        self.lock().view.clone()
+    }
+
+    /// A server runs, starts or stops.
+    pub fn runs(&self) -> bool {
+        self.view().phase != AgentPhase::Off
+    }
+
+    pub fn subscribe(&self, send: impl Fn(&AgentView) + Send + 'static) {
+        *self.0.send.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(send));
+        self.push();
+    }
+
+    /// Sends the view to the page. The view is read while `send` is held, so the page never gets
+    /// an old one after a new one.
+    fn push(&self) {
+        let s = self.0.send.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = &*s {
+            f(&self.view());
+        }
+    }
+
+    /// Changes the choice. Only while nothing runs.
+    fn change(&self, f: impl FnOnce(&mut Inner)) {
+        {
+            let mut g = self.lock();
+            if g.view.phase != AgentPhase::Off {
+                return;
+            }
+            g.clear_run();
+            f(&mut g);
+            g.refresh();
+        }
+        self.push();
+    }
+
+    pub fn set_inputs(&self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let fallback = self.0.fallback.clone();
+        self.change(|g| {
+            // A session belongs to its own videos: other videos get another folder.
+            let keep = g.out_chosen && !has_session(&g.choice.out);
+            if has_session(&g.choice.out) {
+                g.choice.healthy.clear();
+            }
+            g.choice.inputs = paths;
+            if keep {
+                return;
+            }
+            g.out_chosen = false;
+            match suggest(&g.choice.inputs, &fallback) {
+                Some((out, Some(s))) => g.adopt(out, &s),
+                Some((out, None)) => g.choice.out = out,
+                None => g.choice.out = PathBuf::new(),
+            }
+        });
+    }
+
+    pub fn set_healthy(&self, path: Option<PathBuf>) {
+        self.change(|g| g.choice.healthy = path.into_iter().collect());
+    }
+
+    /// Sets the output folder. One that holds a session brings that session's videos with it.
+    pub fn set_out(&self, out: PathBuf) {
+        self.change(|g| {
+            g.out_chosen = true;
+            if !has_session(&out) {
+                g.choice.out = out;
+                return;
+            }
+            match Session::load(&out) {
+                Ok(s) => g.adopt(out, &s),
+                Err(e) => {
+                    g.choice.out = out;
+                    g.view.failed = Some(host::why(&e).into());
+                }
+            }
+        });
+    }
+
+    pub fn set_options(&self, strict: bool, separate_user: bool) {
+        self.change(|g| {
+            g.choice.strict = strict;
+            g.choice.require_separate_user = separate_user && cfg!(unix);
+        });
+    }
+
+    /// Starts the server on the chosen folders.
+    pub fn start(&self) {
+        {
+            let mut g = self.lock();
+            if g.view.phase != AgentPhase::Off
+                || g.choice.inputs.is_empty()
+                || g.choice.out.as_os_str().is_empty()
+            {
+                return;
+            }
+            g.clear_run();
+            g.refresh();
+            g.run += 1;
+            let (run, me) = (g.run, self.clone());
+            match Server::start(&self.0.program, &g.choice, move |l| me.heard(run, l)) {
+                Ok(s) => {
+                    g.server = Some(s);
+                    g.view.phase = AgentPhase::Starting;
+                }
+                Err(w) => g.view.failed = Some(w.into()),
+            }
+        }
+        self.push();
+    }
+
+    /// One line from the server of run `run`, or its end.
+    fn heard(&self, run: u64, l: Option<Line>) {
+        let mut ended = None;
+        {
+            let mut g = self.lock();
+            if g.run != run {
+                return;
+            }
+            match l {
+                Some(Line::Ready {
+                    ticket,
+                    folders_closed,
+                }) => {
+                    if let (Some(t), AgentPhase::Starting) = (Ticket::parse(&ticket), g.view.phase)
+                    {
+                        let program = shown(&self.0.program);
+                        g.view.commands = cli::claude_code(&t, &program).join("\n");
+                        g.view.other_client = cli::other_client(&t, &program);
+                        g.view.phase = AgentPhase::On;
+                    }
+                    g.view.folders_closed = folders_closed;
+                    g.view.session = true;
+                }
+                Some(Line::Failed(w)) => g.view.failed = Some(w),
+                Some(Line::Connected {
+                    protection,
+                    refused,
+                }) => {
+                    g.view.connection = Some(AgentConnection {
+                        protection,
+                        refused,
+                    });
+                }
+                Some(Line::Counts {
+                    counts: c,
+                    requests,
+                }) => {
+                    g.view.counts = Some(counts(&c));
+                    g.view.requests = requests;
+                    let hold = c.working && (self.0.keep_awake)();
+                    match (hold, g.awake.is_some()) {
+                        (true, false) => g.awake = Awake::hold(),
+                        (false, true) => g.awake = None,
+                        _ => {}
+                    }
+                }
+                None if g.view.phase == AgentPhase::Stopping => return,
+                None => {
+                    if g.view.failed.is_none() {
+                        g.view.failed = Some("ended".into());
+                    }
+                    ended = g.server.take();
+                    g.off();
+                }
+            }
+        }
+        // Waits for the process, so not while the state is held.
+        drop(ended);
+        self.push();
+    }
+
+    /// Stops the server and waits until it has ended.
+    pub fn stop(&self) {
+        let server = {
+            let mut g = self.lock();
+            let s = g.server.take();
+            if s.is_some() {
+                g.view.phase = AgentPhase::Stopping;
+            }
+            s
+        };
+        let Some(mut server) = server else { return };
+        self.push();
+        server.stop();
+        {
+            let mut g = self.lock();
+            // The end of its output may still be on the way: it is no news.
+            g.run += 1;
+            g.off();
+        }
+        self.push();
+    }
+
+    fn out(&self) -> Result<PathBuf, Word> {
+        let g = self.lock();
+        if g.view.session {
+            Ok(g.choice.out.clone())
+        } else {
+            Err("not_found")
+        }
+    }
+
+    fn named(&self) -> Result<Vec<Named>, Word> {
+        let s = Session::load(&self.out()?).map_err(|e| host::why(&e))?;
+        Ok(names_of(&s))
+    }
+
+    /// Every file under its real name.
+    pub fn files(&self) -> Result<Vec<AgentFile>, Word> {
+        let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into();
+        let v = self.named()?.into_iter().map(|n| AgentFile {
+            name: name(&n.path),
+            folder: n.inside.parent().map(shown).unwrap_or_default(),
+            place: match n.place {
+                Place::Unread => AgentPlace::Unread,
+                Place::Open => AgentPlace::Open,
+                Place::Repaired => AgentPlace::Repaired,
+                Place::Closed => AgentPlace::Closed,
+                Place::Healthy => AgentPlace::Healthy,
+                Place::Other => AgentPlace::Other,
+                Place::LendsOnly => AgentPlace::LendsOnly,
+            },
+            reason: n.reason,
+            output: n.output.filter(|p| p.is_file()).map(|p| name(&p)),
+            id: n.id.to_string(),
+        });
+        Ok(v.collect())
+    }
+
+    /// What to show in Finder or Explorer: the repaired file of `id`, or the output folder.
+    pub fn result(&self, id: Option<&str>) -> Result<PathBuf, Word> {
+        let p = match id {
+            None => self.out()?,
+            Some(id) => {
+                let mut all = self.named()?.into_iter();
+                all.find(|n| n.id.as_str() == id)
+                    .and_then(|n| n.output)
+                    .ok_or("not_found")?
+            }
+        };
+        if p.exists() { Ok(p) } else { Err("not_found") }
+    }
+
+    /// The messages before number `before` (the newest ones without it), newest first.
+    pub fn log(&self, before: Option<u64>) -> Result<AgentLog, Word> {
+        let folder = Session::folder_in(&self.out()?);
+        // The server may be writing the last line right now.
+        let mut all = Audit::read(&folder);
+        for _ in 0..5 {
+            if all.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            all = Audit::read(&folder);
+        }
+        let all = all.map_err(|e| host::io_word(&e))?;
+        Ok(AgentLog {
+            total: all.len(),
+            messages: (all.iter().rev())
+                .filter(|e| before.is_none_or(|b| e.n < b))
+                .take(LOG_PAGE)
+                .map(|e| AgentMessage {
+                    n: e.n,
+                    time: e.time.clone(),
+                    to_agent: e.to_agent,
+                    tool: tool(&e.text).filter(|_| !e.to_agent),
+                    text: visible(&e.text),
+                })
+                .collect(),
+        })
+    }
+
+    /// Deletes the names, the log and the results that were not accepted.
+    pub fn forget(&self) -> Result<(), Word> {
+        let out = self.out()?;
+        if self.runs() {
+            return Err("in_use");
+        }
+        let r = footagefix_agent::forget(&out).map_err(|e| match e.kind() {
+            std::io::ErrorKind::Other => "in_use",
+            _ => host::io_word(&e),
+        });
+        self.change(|_| {});
+        r
+    }
+}
+
+impl Inner {
+    /// The server has ended.
+    fn off(&mut self) {
+        self.awake = None;
+        self.view.phase = AgentPhase::Off;
+        // A ticket opens nothing now.
+        self.view.commands.clear();
+        self.view.other_client.clear();
+        if let Some(c) = &mut self.view.counts {
+            c.working = false;
+        }
+        self.refresh();
+    }
+}
+
+/// The tool that a message asks for. The agent chooses this text.
+fn tool(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let name = v["params"]["name"].as_str().or(v["method"].as_str())?;
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '-');
+    (name.len() <= 40 && name.chars().all(ok)).then(|| name.to_string())
+}
+
+/// The exact text, with characters that would hide or reorder it written as codes.
+fn visible(s: &str) -> String {
+    let hides = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if hides(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// ---- The commands the page calls ----------------------------------------------------------------
+
+/// Runs work that waits on a thread of its own.
+async fn wait<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, Word> + Send + 'static,
+) -> Result<T, Word> {
+    let r = tauri::async_runtime::spawn_blocking(f).await;
+    r.unwrap_or(Err("other"))
+}
+
+#[tauri::command]
+pub fn agent_subscribe(agent: State<'_, Agent>, on_event: Channel<AgentView>) {
+    agent.subscribe(move |v| {
+        let _ = on_event.send(v.clone());
+    });
+}
+
+/// Opens the system's folder window. The choice does not go into File → Open Recent.
+#[tauri::command]
+pub async fn agent_choose(
+    app: AppHandle,
+    agent: State<'_, Agent>,
+    what: AgentFolder,
+) -> Result<(), Word> {
+    let agent = agent.inner().clone();
+    wait(move || {
+        let title = match what {
+            AgentFolder::Input => t!("Choose the folder with the broken videos"),
+            AgentFolder::Healthy => t!("Choose a folder with healthy videos from the same cameras"),
+            AgentFolder::Out => t!("Choose a folder for repaired files"),
+        };
+        let picked = app.dialog().file().set_title(title).blocking_pick_folder();
+        if let Some(p) = picked.and_then(|p| p.into_path().ok()) {
+            match what {
+                AgentFolder::Input => agent.set_inputs(vec![p]),
+                AgentFolder::Healthy => agent.set_healthy(Some(p)),
+                AgentFolder::Out => agent.set_out(p),
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Folders or files dropped on the agent screen: the videos to repair.
+#[tauri::command]
+pub async fn agent_drop(agent: State<'_, Agent>, paths: Vec<PathBuf>) -> Result<(), Word> {
+    let agent = agent.inner().clone();
+    wait(move || {
+        agent.set_inputs(paths);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn agent_no_healthy(agent: State<'_, Agent>) {
+    agent.set_healthy(None);
+}
+
+#[tauri::command]
+pub fn agent_options(agent: State<'_, Agent>, strict: bool, separate_user: bool) {
+    agent.set_options(strict, separate_user);
+}
+
+#[tauri::command]
+pub async fn agent_start(agent: State<'_, Agent>) -> Result<(), Word> {
+    let agent = agent.inner().clone();
+    wait(move || {
+        agent.start();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_stop(agent: State<'_, Agent>) -> Result<(), Word> {
+    let agent = agent.inner().clone();
+    wait(move || {
+        agent.stop();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_files(agent: State<'_, Agent>) -> Result<Vec<AgentFile>, Word> {
+    let agent = agent.inner().clone();
+    wait(move || agent.files()).await
+}
+
+#[tauri::command]
+pub async fn agent_log(agent: State<'_, Agent>, before: Option<u64>) -> Result<AgentLog, Word> {
+    let agent = agent.inner().clone();
+    wait(move || agent.log(before)).await
+}
+
+/// Shows a repaired file, or the output folder, in Finder or Explorer. There is no "open": macOS
+/// starts a program for that, with the file's name in the process list, where the agent's user
+/// could read it.
+#[tauri::command]
+pub async fn agent_reveal(
+    app: AppHandle,
+    agent: State<'_, Agent>,
+    id: Option<String>,
+) -> Result<(), Word> {
+    let agent = agent.inner().clone();
+    wait(move || {
+        let p = agent.result(id.as_deref())?;
+        app.opener().reveal_item_in_dir(p).map_err(|_| "other")
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_forget(agent: State<'_, Agent>) -> Result<(), Word> {
+    let agent = agent.inner().clone();
+    wait(move || agent.forget()).await
+}
