@@ -948,12 +948,6 @@ msgstr "復元しました（色調が少し違う可能性があります）"
 msgid "The settings of several cameras fit this recording, and each gives slightly different tones. Compare the picture with another clip from this camera."
 msgstr "複数のカメラの設定がこの録画に合い、それぞれ色調が少し異なります。このカメラの別のクリップと映像を比べてください。"
 
-msgid "The healthy clip is from another camera than this recording. Their picture settings can differ, so the tones may be a little off."
-msgstr "正常なクリップはこの録画とは別のカメラのものです。映像の設定が異なることがあるため、色調が少し違う可能性があります。"
-
-msgid "The picture settings of the healthy clip are not those of this recording. Those of {camera} fit better and were used. Compare the picture with another clip from this camera."
-msgstr "正常なクリップの映像設定はこの録画のものではありません。{camera}の設定のほうが合うため、それを使いました。このカメラの別のクリップと映像を比べてください。"
-
 msgid "Find every frame without the healthy clip"
 msgstr "正常なクリップを使わずにすべてのコマを探す"
 
