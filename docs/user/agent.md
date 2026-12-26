@@ -50,7 +50,8 @@ claude --restricted --tools "" --strict-mcp-config --allowedTools "mcp__footagef
   '{"mcpServers":{"footagefix":{"command":"footagefix","args":["agent","connect"]}}}'
 ```
 
-- The **ticket** is the address and the key of your FootageFix. It stays the same for this output folder.
+- The **ticket** is the address and the key of your FootageFix. It stays the same for this output folder, until the
+  system cleans its temporary folder, for example at a restart of the computer. Then copy the new one.
 - `--tools ""` turns off Claude Code's own tools, so the model has no shell and cannot read files.
 - `--restricted` leaves out your own settings, hooks and instructions (`CLAUDE.md`). They can name
   your folders, and Claude Code sends them to the model. An old Claude Code does not know this
@@ -83,7 +84,15 @@ on the output drive. Wait until the agent is finished before you use the results
 accepted result back to try again. A file that you changed stays.
 
 You can stop FootageFix with Ctrl-C at any time. Start it again with the same command to go on; the
-agent can then resume its job.
+agent can then resume its job. Only the folders of the present command are used: give each `--healthy` folder
+again.
+
+If you use one card after another, FootageFix does not mix them up, even when folder and file names are the same. A file that
+changed is a new file, with a new id and without a result. `footagefix agent names .` shows earlier files at
+the end, with their results.
+
+**Do not use an output folder that somebody else prepared**, for example on a drive or in an archive that you were
+given. Use a new folder of your own.
 
 ## Keep the agent away from the files
 
@@ -248,10 +257,14 @@ A repaired file can hold the recording's own details, such as its date. Remember
 
 | You see | Do this |
 |---|---|
+| `another user listens at the address in this ticket` | Start `footagefix agent start` again and use the new ticket. If you see this again, somebody on this computer tries to get your key. |
+| `made by another version of FootageFix` or `damaged or was changed` | The repaired files in the folder stay. Use another output folder, or delete the session with `footagefix agent forget`. |
 | `cannot reach FootageFix` | Start `footagefix agent start` again, and check that the ticket is complete. |
-| `FootageFix refused the connection` | The ticket is from another output folder, or `--require-separate-user` is on and the agent runs as you. |
+| `FootageFix refused the connection` | The ticket is old or from another output folder, or `--require-separate-user` is on and the agent runs as you. |
 | `agent mode already runs on this output folder` | It is open in another window. |
 | `NO BOUNDARY` although the agent runs as another user | Close the folders (step 4), move the files to the computer's own disk (step 3), or take the agent's user out of the administrators. |
+| A file is `file_missing` | It cannot be read now. Is the drive connected? The work goes on by itself when it is back. No attempt is lost. |
+| `names` says `not checked` | It does not open a network drive or a whole system drive only because the saved session names it. Start agent mode with the same folders: then FootageFix looks. |
 | Each repair is `skipped`, after days of work | The system cleaned `/tmp`. Stop FootageFix and start it again. |
 | `already has a session at the standard level` | Use another output folder, or `footagefix agent forget`. |
 | The agent says `no_attempts_left` | Start again with a higher `--attempts`. |

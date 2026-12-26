@@ -38,6 +38,8 @@ and offsets, and it does nothing about an agent that can open the files itself.
 - **Session folder**: `<out>/.footagefix-agent`, readable by the person only (on Windows: as open as `<out>`). It holds the map from
   ids to names, the audit log, unfinished jobs and the attempts' video files.
 
+A session takes part only with the folders of the present start. What an earlier start had is not opened.
+
 ## 3. What is protected, and from whom
 
 **Protected:** names, paths, folder structure, dates, location, device serials, titles and other
@@ -88,8 +90,11 @@ More rules that follow from this:
   user. So each run gets a new temporary folder that only the person can open, and the broker
   refuses to work with an open one. The links are in it too. A run that is stopped with Ctrl-C
   leaves the folder behind, still closed; the next `start`, or `forget`, deletes it.
+- **Other programs.** The one other program that the broker starts, `/bin/ls` on macOS (§8), gets the folder as its
+  working directory, which other users cannot see.
 - **Socket folder.** It holds the socket and nothing else, because a container gets this folder and
-  its administrator can open everything in it.
+  its administrator can open everything in it. It stays when the broker ends, and only `forget` deletes it. So
+  nobody else can listen at the address that an agent has in its settings.
 
 ## 5. Rule 2: numbers are coarse
 
@@ -140,7 +145,7 @@ is the facts, plus the clip checks, plus the limit times one attempt. The progra
 those bits are spent on facts that say nothing about content.
 
 The ceiling is for one file in one session. These things start a new count, and only the person
-can do them: `forget`, another output folder, and a file that was changed, renamed or copied. An
+can do them: `forget`, another output folder, and a file that was changed, renamed or copied (§11). An
 agent that keeps its notes can add the two counts together. A healthy clip lends its settings to
 the repairs of other files, so their results also say a little about those settings.
 
@@ -194,7 +199,8 @@ The check has limits:
 
 - It sees the user of the program that connected. If only `agent connect` runs as another user, and
   the agent itself runs as the person, the check is satisfied and the boundary does not exist.
-- It is made once, when the agent connects.
+- It is made once, when the agent connects. The person sees when a connection ends, and the weakest protection of
+  the ones that are still open.
 - A drive must keep to its permissions. macOS ignores ownership on external drives and disk
   images by default: on APFS and exFAT every user then counts as the owner, and can open a folder
   with mode 700. FUSE and Windows network drives make
@@ -219,7 +225,13 @@ Four ways to make the boundary real, from the simplest:
    through an SSH tunnel, and has no login on the person's computer.
 
 The broker listens only on a local socket or on 127.0.0.1, never on the network. A connection
-needs a 256-bit key.
+needs a 256-bit key. The socket and the port have a key each, and a new address gets a new key: when the
+socket's folder was deleted (some systems clean `/tmp`), or the port was taken, somebody else could have
+listened at the old one.
+
+For a socket, the ticket also has the number of the person's user. Before the relay sends the key, it checks that
+the folder, the socket and the program that listens belong to that user. In a container with user numbers of its own, it
+converts the number first. When the container has no number for that user, it accepts only a user without a number.
 
 ## 9. What an agent can still learn
 
@@ -238,8 +250,9 @@ Outside this design:
 - What the person types to the agent. If they write "the wedding files", the agent knows.
 - What the agent program tells the model on its own (see §8).
 - On a shared computer, what every user can see: account names, and command lines of other programs.
-- With `--tcp`: another user of the computer who takes the port while the broker is stopped. The
-  relay would send that program the key. It opens the tools, not the files.
+- On 127.0.0.1 (always on Windows, elsewhere with `--tcp`): another user of the computer who takes the port while
+  the broker is stopped. The relay cannot see who listens there, and would send that program the key. It opens the
+  tools, not the files.
 - On Windows, the permissions of the output folder. The names and the log are as open as that folder.
 - A repaired file that the person then shares. It keeps the recording's own metadata.
 - A fault in the operating system, or a person's account that the agent can log in to.
@@ -248,7 +261,8 @@ Outside this design:
 
 `<out>/.footagefix-agent/audit.jsonl` has one line for each message, in both directions, with
 the time and the exact text. All sending goes through one function, which writes the log first. If the log
-cannot be written, or was deleted, nothing is sent. `footagefix agent log <out>` prints it.
+cannot be written, or was deleted, nothing is sent. `footagefix agent log <out>` prints it. A line that a crash or a
+full disk cut is marked there, and the next one starts on a new line.
 `forget` refuses while a broker runs, because that broker would go on without a log.
 
 ## 11. Data safety
@@ -262,6 +276,44 @@ cannot be written, or was deleted, nothing is sent. `footagefix agent log <out>`
 - Links are not followed in the output folder, and the session folder may not be a link. So no
   result can land among the originals.
 - The output folder may not be inside the input folder, nor the other way round.
+- **A changed file is a new file.** A file keeps its id, its facts and its results only while its size and its time
+  stay the same, and samples of its contents too. The number of the file on the drive does not decide: a drive can get another one
+  when it is connected again, and two cards can have the same one. Otherwise it gets a new id, and starts without
+  attempts and without a decision. Two camera cards often have the same folder and the same names: a result of the
+  first card never counts for the second one. The samples are the whole first megabyte and 32 pieces of 4 KB from the
+  rest. Two files that have the same size, the same time and the same samples count as one.
+- **A harmless change costs nothing.** New permissions, a tag, or another number on the drive do not make a file a new one.
+- **A file that cannot be read now is away, not changed**, for example because its drive is not connected. It keeps its id. Its items in
+  a job have the state `file_missing`, no attempt is counted, and they go on by themselves when it is back. A
+  video that was finished before the drive went is kept: the broker compares the samples when the method has read the
+  original, before the result is tested.
+- **A file that is still being written** is read when its size and its time stay the same for about 5 seconds. Until then it is
+  listed without facts and does not hold up the others.
+- A file that is gone is in no list, no count and no answer. `names` looks into the folders itself, and shows it to the
+  person apart from the others. Its
+  result stays in the output folder. When the same file comes back, it has its id and its result again.
+- The broker compares the samples at each start, before each attempt, when the original was read, and before a result is
+  accepted. Every few seconds it compares only what the system says about each file (size, times, number), and
+  looks whether a file or a drive came back.
+- **`names` opens no folder only because a saved session names it.** A folder on a server would make the system connect
+  there, and Windows can send a proof of the person's password. So `names` decides from the path and the list of
+  mounted drives, before it opens anything. It leaves out network drives (unless the output folder is on the same one),
+  device folders, the drive that the system is on as a whole, links, and a folder that holds the output folder. Files there
+  are shown as "not checked", never as repaired. A camera card that is a whole drive is looked at. While a broker runs, `names` shows
+  what that broker found.
+  On macOS the names of drives are compared without upper and lower case, and paths under `/System/Volumes` are
+  left out: they are a second way to the same drives. When a name with letters outside ASCII could be a network drive, it
+  counts as one.
+- **No link in a folder of videos is followed**, not even to see where it goes. The type comes from the folder's own list.
+- **A saved session is not trusted.** The output folder can come from another computer. A session is refused
+  unless each name, key, path, id, word and number in it has the form that this program writes. Paths in it may only lead down
+  from the folder they belong to. Facts that do not match the schema are read again. A session of another
+  version is refused. `forget` can delete it, and the results stay.
+- The program follows no link in the session folder, and unlinks what is in the way of a new file instead of
+  writing to it. It deletes a folder outside the output folder only when its name has the generated form, it is a real folder
+  of this user, and only the program's own files are in it. It knows its private folder by a random mark that is in the folder
+  and in the session, so `forget` also works after the output folder was moved. While a broker uses that folder, nobody
+  else deletes it.
 
 ## 12. For the app
 
@@ -282,6 +334,8 @@ for each logged message. The bundled ffmpeg needs the `rawvideo` encoder and mux
   tools. The originals' checksums must not change.
 - **Attacks** (`crates/footagefix/tests/agent_attack`): one test for each way around these rules that a
   review found.
+- **Sessions and files** (`agent_attack/session.rs`): sessions that were changed, links, two cards with the same names, the
+  key after the end.
 - **A second user** (`scripts/agent-boundary-test.py`) and **the printed commands**
   (`scripts/agent-recipe-test.py`), on real machines in CI.
 
