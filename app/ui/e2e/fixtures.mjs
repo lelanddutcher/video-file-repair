@@ -399,7 +399,21 @@ export const scenarios = {
   agentWorking: { data: () => agentScene({ ...agentOn, ...connected("none") }), open: "agent" },
   agentLog: { data: () => agentScene({ ...agentOn, ...connected("separate_user"), foldersClosed: true }), open: "agent,.agent [role=tab]:nth-child(2),.alog li:nth-child(3) button" },
   agentRefused: { data: () => agentScene({ ...agentOn, ...connected("folder_open", true), separateUser: true }), open: "agent" },
-  agentEarlier: { data: () => agentScene({ session: true, counts: { ...agentCounts, working: false } }), open: "agent" },
+  // The last two: on a network drive that nobody opened, and new since the last start.
+  agentEarlier: {
+    data: () =>
+      agentScene(
+        { session: true, counts: { ...agentCounts, working: false } },
+        {
+          files: [
+            ...agentFiles.slice(0, -1),
+            agentFile("f_pbqpwgqt5j", "DJI_0095.MP4", "notChecked", { folder: "Drone" }),
+            agentFile("", "DJI_0096.MP4", "unread", { folder: "Drone" }),
+          ],
+        },
+      ),
+    open: "agent",
+  },
   // A session that the person did not choose: here for the same folder, with results of a card before.
   agentFound: {
     data: () =>

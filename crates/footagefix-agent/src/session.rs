@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use footagefix_core::pipeline;
 use serde::{Deserialize, Serialize};
 
+use crate::places::Places;
 use crate::precision::Level;
 use crate::schema;
 use crate::wire::{Checked, Id, IdKind, KnownIds};
@@ -118,8 +119,11 @@ pub struct Stamp {
 impl Stamp {
     /// Of the file at `p`, or `None` when there is none.
     pub(crate) fn of(p: &Path) -> Option<Stamp> {
-        let m = std::fs::metadata(p).ok()?;
-        let (size, modified) = stamp(&m);
+        Stamp::from(&std::fs::metadata(p).ok()?)
+    }
+
+    fn from(m: &std::fs::Metadata) -> Option<Stamp> {
+        let (size, modified) = stamp(m);
         #[cfg(unix)]
         let (place, changed) = {
             use std::os::unix::fs::MetadataExt;
@@ -139,39 +143,74 @@ impl Stamp {
             changed,
         })
     }
+
+    /// The same size and modification time. The rest also changes when somebody sets the file's
+    /// permissions or gives it a tag, or when its drive is connected again.
+    pub(crate) fn like(&self, other: &Stamp) -> bool {
+        (self.size, self.modified) == (other.size, other.modified)
+    }
+
+    /// Whether the file was written to in the last half minute.
+    pub(crate) fn is_fresh(&self) -> bool {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        now.is_ok_and(|n| (n.as_nanos() as u64).abs_diff(self.modified) < 30_000_000_000)
+    }
 }
 
-/// A number made from parts of the contents: it finds the same file again after the drive was
-/// connected again, and tells two files with the same size and time apart. It is no secret and no
-/// proof; it never leaves the session.
+/// What is at a file's path now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Now {
+    Same,
+    /// Another file, or other contents.
+    Changed,
+    /// Nothing, or a file that cannot be read: perhaps the drive is not connected.
+    Missing,
+}
+
+/// Compares the file at `p` with the one that had this stamp and these samples. Without samples
+/// every part of the stamp must be the same.
+pub(crate) fn now_at(p: &Path, was: Stamp, print: Option<u64>) -> Now {
+    let Ok(m) = std::fs::metadata(p) else {
+        return Now::Missing;
+    };
+    match (Stamp::from(&m), print) {
+        (Some(now), None) if now == was => Now::Same,
+        (Some(now), Some(print)) if now.like(&was) => match fingerprint(p) {
+            Ok(x) if x == print => Now::Same,
+            Ok(_) => Now::Changed,
+            Err(_) => Now::Missing,
+        },
+        _ => Now::Changed,
+    }
+}
+
+/// A number made from the first megabyte and from small parts of the rest: it finds the same file
+/// again after the drive was connected again, and tells two files with the same size and time
+/// apart. The start says the most: a camera that makes the file in full size first writes there.
+/// It is no secret and no proof; it never leaves the session.
 pub(crate) fn fingerprint(p: &Path) -> io::Result<u64> {
     use std::io::{Seek, SeekFrom};
-    const PARTS: u64 = 8;
-    const PART: u64 = 16 << 10;
+    const START: u64 = 1 << 20;
+    const PARTS: u64 = 32;
+    const PART: u64 = 4 << 10;
     let mut f = std::fs::File::open(p)?;
     let size = f.metadata()?.len();
-    let (mut h, mut b) = (0xcbf2_9ce4_8422_2325u64, Vec::new());
-    for n in 0..PARTS {
-        if size > PARTS * PART {
-            f.seek(SeekFrom::Start((size - PART) / (PARTS - 1) * n))?;
-        }
-        b.clear();
-        Read::by_ref(&mut f).take(PART).read_to_end(&mut b)?;
-        // FNV-1a.
-        for x in &b {
-            h = (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    if size > PARTS * PART {
-        // The division above can leave out the last bytes.
-        f.seek(SeekFrom::Start(size - PART))?;
-        b.clear();
-        f.take(PART).read_to_end(&mut b)?;
-        for x in &b {
-            h = (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3);
+    let mut b = Vec::new();
+    if size <= START + PARTS * PART {
+        f.read_to_end(&mut b)?;
+    } else {
+        Read::by_ref(&mut f).take(START).read_to_end(&mut b)?;
+        // The last part ends at the end of the file.
+        for n in 1..=PARTS {
+            let at = START + (size - START - PART) * n / PARTS;
+            f.seek(SeekFrom::Start(at))?;
+            Read::by_ref(&mut f).take(PART).read_to_end(&mut b)?;
         }
     }
-    Ok(h)
+    // FNV-1a.
+    Ok(b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| {
+        (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3)
+    }))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -198,6 +237,8 @@ pub struct File {
 pub(crate) struct Gone {
     pub path: PathText,
     pub file: File,
+    /// Another file is at its path now.
+    pub replaced: bool,
 }
 
 /// What an agent asked an attempt to do. Every field is a choice from a short list.
@@ -306,6 +347,8 @@ pub struct Session {
     /// The private folder of the last run: links and scratch files.
     #[serde(default)]
     pub private_dir: Option<PathText>,
+    /// What is written in a file of that folder, so that the session knows it again.
+    pub(crate) private_mark: Option<String>,
     /// Port of the TCP listener, once one was used.
     pub port: Option<u16>,
     /// The group id of each settings key ([`crate::facts::group_key`]).
@@ -321,6 +364,12 @@ pub struct Session {
     pub unreadable_folders: usize,
     #[serde(skip)]
     folder: PathBuf,
+    /// Set by [`Session::look_again`]: files that it did not look at.
+    #[serde(skip)]
+    pub(crate) unchecked: BTreeSet<Id>,
+    /// Set by [`Session::look_again`]: files whose id nobody has seen, because it is not saved.
+    #[serde(skip)]
+    pub(crate) new: BTreeSet<Id>,
 }
 
 /// Why a session cannot be opened. For the person, never for the agent.
@@ -404,7 +453,7 @@ pub(crate) fn settle(out: &Path, roots: Vec<Root>) -> Result<(PathBuf, Vec<Root>
 
 /// Whether `p` is `folder` or lies in it, also when one folder has two paths (a second mount, or
 /// `/System/Volumes/Data` on macOS). The end of `p` may not exist yet.
-fn inside(p: &Path, folder: &Path) -> bool {
+pub(crate) fn inside(p: &Path, folder: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -494,6 +543,7 @@ impl Session {
                 socket_made: false,
                 port_key: random_hex(),
                 private_dir: None,
+                private_mark: None,
                 port: None,
                 groups: BTreeMap::new(),
                 files: BTreeMap::new(),
@@ -502,6 +552,8 @@ impl Session {
                 jobs: BTreeMap::new(),
                 unreadable_folders: 0,
                 folder,
+                unchecked: BTreeSet::new(),
+                new: BTreeSet::new(),
             },
             Err(e) => return Err(e),
         };
@@ -619,6 +671,7 @@ impl Session {
         };
         let good = hex(&self.key)
             && hex(&self.port_key)
+            && self.private_mark.as_deref().is_none_or(hex)
             && crate::links::is_socket_name(&self.link_name)
             && (1..=crate::MAX_ATTEMPTS).contains(&self.limit)
             && self.roots.iter().all(|r| r.path().is_absolute())
@@ -676,14 +729,33 @@ impl Session {
 
     /// Whether the session ever gave out this file's id.
     fn has(&self, file: &Id) -> bool {
-        self.files.contains_key(file) || self.gone.contains_key(file)
+        self.file(file).is_some()
+    }
+
+    /// A file, also one that is gone.
+    pub(crate) fn file(&self, id: &Id) -> Option<&File> {
+        let gone = || self.gone.get(id).map(|g| &g.file);
+        self.files.get(id).or_else(gone)
+    }
+
+    /// The file is not there, and no other one took its place: it can come back.
+    pub(crate) fn is_away(&self, id: &Id) -> bool {
+        self.gone.get(id).is_some_and(|g| !g.replaced)
     }
 
     /// Marks every file as gone.
     fn put_away(&mut self) {
         for (id, file) in std::mem::take(&mut self.files) {
             let path = PathText::new(&self.path_of(&file));
-            self.gone.insert(id, Gone { path, file });
+            let replaced = false;
+            self.gone.insert(
+                id,
+                Gone {
+                    path,
+                    file,
+                    replaced,
+                },
+            );
         }
     }
 
@@ -771,9 +843,29 @@ impl Session {
 
     /// Finds the files as they are now, for a person who looks at a session that is not open. It
     /// saves nothing. A saved session still tells of the card that was there at its last use.
+    ///
+    /// The session can come from another computer and name any folder, and nobody typed these. So
+    /// it does not look at network drives and whole system drives ([`Places`]); those files are
+    /// `unchecked`. While a broker runs, the session is its own, and the broker looks itself.
     pub fn look_again(&mut self) {
-        let (roots, known) = self.known();
-        self.take(look(&roots, &known));
+        let places = Places::new(self.out());
+        let roots: Vec<bool> = self.roots.iter().map(|r| places.root(r.path())).collect();
+        let (all, known) = self.known();
+        let seen = look_at(&all, &known, &|n| roots[n], &|p| places.allows(p));
+        let before: BTreeSet<Id> = self.files.keys().chain(self.gone.keys()).cloned().collect();
+        let files = std::mem::take(&mut self.files);
+        let (here, left): (BTreeMap<_, _>, BTreeMap<_, _>) = files
+            .into_iter()
+            .partition(|(_, f)| roots[f.root] && places.allows(&self.path_of(f)));
+        self.files = here;
+        self.take(seen);
+        self.new = (self.files.keys().filter(|i| !before.contains(i)))
+            .cloned()
+            .collect();
+        if !left.is_empty() && !is_running(&self.folder) {
+            self.unchecked = left.keys().cloned().collect();
+        }
+        self.files.extend(left);
     }
 
     /// Takes over what [`look`] found. A file keeps its id, its facts and its results only while it
@@ -786,10 +878,14 @@ impl Session {
             let same = x.same.and_then(|id| self.gone.remove_entry(&id));
             let (id, f) = match same {
                 Some((id, Gone { file: mut f, .. })) => {
-                    // A file that could not be read is tried again.
+                    // A file that could not be read is tried again, and so is one that changed
+                    // before it was read.
                     let unread = |c: &Checked| c.word("verdict") == Some("unreadable");
-                    if f.facts.as_ref().is_some_and(unread) {
+                    if f.facts.as_ref().is_some_and(unread)
+                        || (f.print.is_none() && f.stamp != x.stamp)
+                    {
                         (f.facts, f.map, f.clips) = (None, None, None);
+                        (f.group, f.lends) = (None, false);
                     }
                     (f.root, f.rel, f.stamp) = (x.root, rel, x.stamp);
                     (id, f)
@@ -812,6 +908,19 @@ impl Session {
                 ),
             };
             self.files.insert(id, f);
+        }
+        // A file that was never read, and that nothing refers to, is not worth remembering.
+        let mut named: BTreeSet<&Id> = self.attempts.values().map(|a| &a.file).collect();
+        for j in self.jobs.values() {
+            named.extend(j.items.iter().map(|i| &i.file).chain(&j.request.clip));
+        }
+        self.gone.retain(|id, g| {
+            let f = &g.file;
+            f.print.is_some() || f.used > 0 || f.decision != Decision::Open || named.contains(id)
+        });
+        let paths: BTreeSet<PathBuf> = self.files.values().map(|f| self.path_of(f)).collect();
+        for g in self.gone.values_mut() {
+            g.replaced = paths.contains(g.path.path());
         }
     }
 
@@ -872,13 +981,23 @@ struct SeenFile {
 /// Looks into the folders. It reads samples of the files that were read before, which can take
 /// long on a slow drive: call it without the session's lock.
 pub(crate) fn look(roots: &[Root], known: &Known) -> Seen {
+    look_at(roots, known, &|_| true, &|_| true)
+}
+
+/// [`look`] in the roots with these numbers, and in the subfolders, that may be opened.
+fn look_at(
+    roots: &[Root],
+    known: &Known,
+    root_ok: &dyn Fn(usize) -> bool,
+    folder_ok: &dyn Fn(&Path) -> bool,
+) -> Seen {
     let mut seen = Seen {
         files: Vec::new(),
         failed: 0,
     };
     let mut paths = BTreeSet::new();
-    for (root, r) in roots.iter().enumerate() {
-        let (found, failed) = videos_under(r.path());
+    for (root, r) in roots.iter().enumerate().filter(|(n, _)| root_ok(*n)) {
+        let (found, failed) = videos_under(r.path(), folder_ok);
         seen.failed += failed;
         for p in found {
             let Some(stamp) = Stamp::of(&p) else {
@@ -888,11 +1007,16 @@ pub(crate) fn look(roots: &[Root], known: &Known) -> Seen {
                 continue;
             }
             let was = known.get(&p).map_or(&[][..], |v| v);
+            // One that was read before and cannot be read now is away, as with a drive that is
+            // not connected.
+            let Ok(same) = same_file(was, stamp, || fingerprint(&p).ok()) else {
+                continue;
+            };
             seen.files.push(SeenFile {
                 root,
                 rel: p.strip_prefix(r.path()).unwrap_or(Path::new("")).into(),
                 stamp,
-                same: same_file(was, stamp, || fingerprint(&p).ok()),
+                same,
             });
         }
     }
@@ -900,22 +1024,76 @@ pub(crate) fn look(roots: &[Root], known: &Known) -> Seen {
 }
 
 /// Which of the earlier files at a path is there now. `print` reads samples of its contents.
+/// `Err` when it could be one of them but cannot be read.
 ///
 /// The stamp alone does not tell: two cameras that were started together give their first files
 /// the same name, size, time and place on the card, and the system can give the second card the
 /// first one's number. A file that was read is the same one only with the same samples. The number
 /// may differ, because a drive can get another one when it is connected again.
-fn same_file(was: &[Was], now: Stamp, print: impl FnOnce() -> Option<u64>) -> Option<Id> {
-    let like = |w: &&Was| (w.stamp.size, w.stamp.modified) == (now.size, now.modified);
-    if was.iter().filter(like).any(|w| w.print.is_some())
-        && let Some(print) = print()
-        && let Some(w) = was.iter().filter(like).find(|w| w.print == Some(print))
-    {
-        return Some(w.id.clone());
+fn same_file(
+    was: &[Was],
+    now: Stamp,
+    print: impl FnOnce() -> Option<u64>,
+) -> Result<Option<Id>, ()> {
+    let mut like = was
+        .iter()
+        .filter(|w| w.print.is_some() && w.stamp.like(&now))
+        .peekable();
+    if like.peek().is_some() {
+        let print = print().ok_or(())?;
+        if let Some(w) = like.find(|w| w.print == Some(print)) {
+            return Ok(Some(w.id.clone()));
+        }
     }
-    // One that could not be read has no results and no decision that could be mixed up.
-    let unread = was.iter().find(|w| w.print.is_none() && w.stamp == now);
-    unread.map(|w| w.id.clone())
+    // One that was not read yet has no results and no decision that could be mixed up: its id is
+    // for whatever is at this path.
+    let unread = was.iter().find(|w| w.print.is_none());
+    Ok(unread.map(|w| w.id.clone()))
+}
+
+/// Whether `p` lies in `root` without a link on the way.
+pub(crate) fn really_under(p: &Path, root: &Path) -> bool {
+    let Ok(rest) = p.strip_prefix(root) else {
+        return false;
+    };
+    let mut at = root.to_path_buf();
+    rest.components().all(|c| {
+        at.push(c);
+        matches!(c, Component::Normal(_)) && !at.is_symlink()
+    })
+}
+
+/// The drive that `p` is on, or `None` when `p` is not there.
+pub(crate) fn drive_of(p: &Path) -> Option<u64> {
+    let m = std::fs::metadata(p).ok()?;
+    #[cfg(unix)]
+    return Some(std::os::unix::fs::MetadataExt::dev(&m));
+    #[cfg(not(unix))]
+    Some(stamp(&m).0)
+}
+
+/// Whether a broker runs on the session in `folder`.
+fn is_running(folder: &Path) -> bool {
+    let p = folder.join("lock");
+    match own_file(&p, std::fs::OpenOptions::new().read(true)) {
+        Ok(f) => !try_lock(&f),
+        // Windows: the broker shares it with nobody.
+        Err(_) => cfg!(windows) && p.exists(),
+    }
+}
+
+/// Takes the file's lock without waiting. It lasts until the file is closed.
+#[cfg(unix)]
+pub(crate) fn try_lock(f: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `f` is an open file.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// On Windows an open file is the lock.
+#[cfg(not(unix))]
+fn try_lock(_: &std::fs::File) -> bool {
+    true
 }
 
 impl KnownIds for Session {
@@ -983,7 +1161,7 @@ pub(crate) fn read_own(folder: &Path) -> io::Result<Vec<u8>> {
     Ok(text)
 }
 
-fn random_hex() -> String {
+pub(crate) fn random_hex() -> String {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).expect("the system has a random source");
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -992,7 +1170,7 @@ fn random_hex() -> String {
 /// Every video under `root`, and how many folders could not be read. Hidden folders and links are
 /// left out: a link can lead to a file in an open folder, which the check of the permissions
 /// ([`crate::protect`]) does not see.
-fn videos_under(root: &Path) -> (Vec<PathBuf>, usize) {
+fn videos_under(root: &Path, may: &dyn Fn(&Path) -> bool) -> (Vec<PathBuf>, usize) {
     if !root.is_dir() {
         // One file, or a drive that is not there now.
         return (vec![root.to_path_buf()], usize::from(!root.exists()));
@@ -1012,7 +1190,7 @@ fn videos_under(root: &Path) -> (Vec<PathBuf>, usize) {
         };
         for e in list.flatten() {
             let hidden = e.file_name().to_string_lossy().starts_with('.');
-            if !hidden && e.file_type().is_ok_and(|t| t.is_dir()) {
+            if !hidden && may(&e.path()) && e.file_type().is_ok_and(|t| t.is_dir()) {
                 todo.push(e.path());
             }
         }
@@ -1041,10 +1219,11 @@ mod tests {
             changed: 7,
         };
         let old = [was(stamp, Some(11))];
-        let id = Some(old[0].id.clone());
+        let id = Ok(Some(old[0].id.clone()));
         assert_eq!(same_file(&old, stamp, || Some(11)), id);
-        assert_eq!(same_file(&old, stamp, || Some(12)), None, "another card");
-        assert_eq!(same_file(&old, stamp, || None), None, "it cannot be read");
+        let other = same_file(&old, stamp, || Some(12));
+        assert_eq!(other, Ok(None), "another card");
+        assert_eq!(same_file(&old, stamp, || None), Err(()), "cannot be read");
         // The drive has another number now.
         let again = Stamp {
             place: (9, 9),
@@ -1052,22 +1231,50 @@ mod tests {
         };
         assert_eq!(same_file(&old, again, || Some(11)), id);
         let longer = Stamp { size: 1, ..stamp };
-        assert_eq!(same_file(&old, longer, || Some(11)), None);
+        assert_eq!(same_file(&old, longer, || unreachable!()), Ok(None));
         // Two cards were here before.
         let two = [was(stamp, Some(11)), was(stamp, Some(12))];
-        let second = Some(two[1].id.clone());
+        let second = Ok(Some(two[1].id.clone()));
         assert_eq!(same_file(&two, stamp, || Some(12)), second);
+        // A file that grows before it was read keeps its id.
         let new = [was(stamp, None)];
-        let id = Some(new[0].id.clone());
+        let id = Ok(Some(new[0].id.clone()));
         assert_eq!(same_file(&new, stamp, || unreachable!()), id);
-        assert_eq!(same_file(&new, again, || unreachable!()), None);
+        assert_eq!(same_file(&new, longer, || unreachable!()), id);
+    }
+
+    /// A camera can make a file in its full size first. The recording is at its start.
+    #[test]
+    fn samples_see_every_byte_of_the_first_megabyte() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a");
+        let size = 24 << 20;
+        let print = |at: Option<usize>| {
+            let mut b = vec![0u8; size];
+            if let Some(at) = at {
+                b[at] = 1;
+            }
+            std::fs::write(&p, b).unwrap();
+            fingerprint(&p).unwrap()
+        };
+        let empty = print(None);
+        for at in [100_000, 700_001, (1 << 20) - 1, size - 1] {
+            assert_ne!(print(Some(at)), empty, "{at}");
+        }
+        // A block of 1 MB has a sample everywhere.
+        for at in (1 << 20..size - (1 << 20)).step_by(3 << 20) {
+            let mut b = vec![0u8; size];
+            b[at..at + (1 << 20)].fill(1);
+            std::fs::write(&p, b).unwrap();
+            assert_ne!(fingerprint(&p).unwrap(), empty, "{at}");
+        }
     }
 
     #[test]
     fn samples_see_the_start_the_middle_and_the_end() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("a");
-        for size in [0usize, 100, 200_000, 1_000_003] {
+        for size in [0usize, 100, 1_000_003, 1_300_007] {
             let b = vec![7u8; size];
             std::fs::write(&p, &b).unwrap();
             let first = fingerprint(&p).unwrap();

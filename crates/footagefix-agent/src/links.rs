@@ -13,6 +13,7 @@
 //!   s                               the socket, and nothing else. It stays until the session is
 //!                                   deleted: nobody else can then listen there
 //! /tmp/footagefix-agent-9c8b7a-p/   only this user; a new one at each start; TMPDIR
+//!   mark                            tells the session that this folder is its own
 //!   in/f_….mp4  -> the original
 //!   healthy/f_….mp4 -> a healthy original
 //!   out -> <out>/.footagefix-agent/attempts
@@ -20,8 +21,12 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::Mutex;
 
 use crate::session::{PathText, Session};
+#[cfg(unix)]
+use crate::session::{own_file, try_lock};
 use crate::wire::{Id, IdKind};
 
 /// Names the folder that holds these folders, instead of `/tmp`.
@@ -89,16 +94,39 @@ fn remove_socket_folder(dir: &Path) {
     }
 }
 
-/// Deletes a private folder that belongs to the session with this folder of attempts. The link
-/// in it says so. An empty one is deleted too: a start that was cut short.
+/// The file in a private folder with the random text that only its session has too. The broker
+/// that uses the folder holds a lock on it.
 #[cfg(unix)]
-fn remove_private(dir: &Path, attempts: &Path) {
+const MARK: &str = "mark";
+
+/// The file of the mark, when `dir` is a private folder with this mark.
+#[cfg(unix)]
+fn marked(dir: &Path, mark: &str) -> Option<std::fs::File> {
+    use std::io::Read;
+    if !is_private_temp(dir) || !is_mine(dir) {
+        return None;
+    }
+    let f = own_file(&dir.join(MARK), std::fs::OpenOptions::new().read(true)).ok()?;
+    let mut text = String::new();
+    (&f).take(100).read_to_string(&mut text).ok()?;
+    (text.len() == 64 && text == mark).then_some(f)
+}
+
+/// Deletes a private folder that belongs to this session: it has the session's mark, wherever the
+/// output folder is now. A session of version 1 has no mark; there the link to the folder of
+/// attempts must fit. An empty folder is deleted too: a start that was cut short.
+#[cfg(unix)]
+fn remove_private(dir: &Path, mark: Option<&str>, attempts: &Path) {
     if !is_private_temp(dir) || !is_mine(dir) {
         return;
     }
     let real = |p: &Path| p.canonicalize().ok();
-    let ours = std::fs::read_link(dir.join("out"))
-        .is_ok_and(|to| to == attempts || (real(&to).is_some() && real(&to) == real(attempts)));
+    let ours = match mark {
+        // Not while another broker uses it: that one has a copy of this session.
+        Some(m) => marked(dir, m).is_some_and(|f| try_lock(&f)),
+        None => std::fs::read_link(dir.join("out"))
+            .is_ok_and(|to| to == attempts || (real(&to).is_some() && real(&to) == real(attempts))),
+    };
     let _ = if ours {
         std::fs::remove_dir_all(dir)
     } else {
@@ -135,6 +163,11 @@ pub struct Links {
     /// The folder of the links. `None` on Windows.
     private: Option<PathBuf>,
     #[cfg_attr(not(unix), allow(dead_code))]
+    mark: Option<String>,
+    /// The file of the mark, locked while the folder is in use.
+    #[cfg(unix)]
+    held: Mutex<Option<std::fs::File>>,
+    #[cfg_attr(not(unix), allow(dead_code))]
     attempts: PathBuf,
 }
 
@@ -145,7 +178,18 @@ impl Links {
         use std::os::unix::fs::MetadataExt;
         // What a run that was killed left behind. The socket's folder stays: a container may
         // have it open.
-        Links::left_by(s.folder(), &s.link_name, s.private_dir.as_ref()).close();
+        let left = Links::left_by(
+            s.folder(),
+            &s.link_name,
+            s.private_dir.as_ref(),
+            s.private_mark.clone(),
+        );
+        if left.in_use() {
+            // By a broker on another copy of the output folder. That one keeps its place.
+            s.move_socket();
+        } else {
+            left.close();
+        }
         let temp = std::env::temp_dir();
         // The tests of this crate run in one process, without the program that sets the folder.
         #[cfg(test)]
@@ -168,7 +212,11 @@ impl Links {
             private_in(&temp)?
         };
         s.private_dir = Some(PathText::new(&private));
-        Links::fill(&private, s)?;
+        let mark = crate::session::random_hex();
+        s.private_mark = Some(mark.clone());
+        // First saved, so that `forget` finds the folder after a crash too.
+        s.save()?;
+        let held = Links::fill(&private, s, &mark)?;
         let mut base = None;
         for _ in 0..3 {
             let dir = std::path::absolute(above())?.join(&s.link_name);
@@ -184,6 +232,8 @@ impl Links {
         Ok(Links {
             base,
             private: Some(private),
+            mark: Some(mark),
+            held: Mutex::new(Some(held)),
             attempts: s.folder().join("attempts"),
         })
     }
@@ -193,6 +243,7 @@ impl Links {
         Ok(Links {
             base: None,
             private: None,
+            mark: None,
             attempts: s.folder().join("attempts"),
         })
     }
@@ -211,10 +262,15 @@ impl Links {
     }
 
     #[cfg(unix)]
-    fn fill(p: &Path, s: &Session) -> io::Result<()> {
+    fn fill(p: &Path, s: &Session, mark: &str) -> io::Result<std::fs::File> {
+        use std::io::Write;
+        let mut held = crate::session::new_file(&p.join(MARK))?;
+        try_lock(&held);
+        held.write_all(mark.as_bytes())?;
         std::fs::create_dir(p.join("in"))?;
         std::fs::create_dir(p.join("healthy"))?;
-        std::os::unix::fs::symlink(s.folder().join("attempts"), p.join("out"))
+        std::os::unix::fs::symlink(s.folder().join("attempts"), p.join("out"))?;
+        Ok(held)
     }
 
     /// Where the socket goes.
@@ -275,8 +331,9 @@ impl Links {
     pub fn close(&self) {
         #[cfg(unix)]
         {
+            drop(self.held.lock().unwrap_or_else(|e| e.into_inner()).take());
             if let Some(p) = &self.private {
-                remove_private(p, &self.attempts);
+                remove_private(p, self.mark.as_deref(), &self.attempts);
             }
             if let Some(b) = self.base.as_ref().filter(|b| is_socket_folder(b)) {
                 let _ = std::fs::remove_file(b.join("s"));
@@ -303,14 +360,29 @@ impl Links {
         }
     }
 
+    /// Whether a broker uses the private folder now.
+    #[cfg(unix)]
+    fn in_use(&self) -> bool {
+        let file = (self.private.as_ref()).and_then(|p| marked(p, self.mark.as_ref()?));
+        file.is_some_and(|f| !try_lock(&f))
+    }
+
     /// The folders that the session in `folder` used last.
-    fn left_by(folder: &Path, link_name: &str, private: Option<&PathText>) -> Links {
+    fn left_by(
+        folder: &Path,
+        link_name: &str,
+        private: Option<&PathText>,
+        mark: Option<String>,
+    ) -> Links {
         let named = is_socket_name(link_name) || is_old_socket_name(link_name);
         Links {
             base: Some(above().join(link_name)).filter(|b| named && is_mine(b)),
             private: private
                 .map(|p| p.path().to_path_buf())
                 .filter(|p| *p != std::env::temp_dir()),
+            mark,
+            #[cfg(unix)]
+            held: Mutex::new(None),
             attempts: folder.join("attempts"),
         }
     }
@@ -322,9 +394,15 @@ impl Links {
         struct Left {
             link_name: String,
             private_dir: Option<PathText>,
+            private_mark: Option<String>,
         }
         let l: Left = serde_json::from_slice(&crate::session::read_own(folder).ok()?).ok()?;
-        Some(Links::left_by(folder, &l.link_name, l.private_dir.as_ref()))
+        let links = Links::left_by(folder, &l.link_name, l.private_dir.as_ref(), l.private_mark);
+        #[cfg(unix)]
+        if links.in_use() {
+            return None;
+        }
+        Some(links)
     }
 }
 
@@ -361,8 +439,35 @@ mod tests {
         // A private folder that is not of this session.
         let p = t.path().join(random_name() + "-p");
         std::fs::create_dir_all(p.join("deep")).unwrap();
-        remove_private(&p, t.path());
+        let mark = "a".repeat(64);
+        remove_private(&p, None, t.path());
+        remove_private(&p, Some(&mark), t.path());
+        for other in ["".into(), "b".repeat(64), "a".repeat(65)] {
+            std::fs::write(p.join(MARK), &other).unwrap();
+            remove_private(&p, Some(&mark), t.path());
+            assert!(p.join("deep").is_dir(), "{other}");
+        }
+        // The right mark, but in a link, in use, or in a folder with another name.
+        let elsewhere = t.path().join("mark");
+        std::fs::write(&elsewhere, &mark).unwrap();
+        std::fs::remove_file(p.join(MARK)).ok();
+        std::os::unix::fs::symlink(&elsewhere, p.join(MARK)).unwrap();
+        remove_private(&p, Some(&mark), t.path());
         assert!(p.join("deep").is_dir());
+        std::fs::remove_file(p.join(MARK)).unwrap();
+        std::fs::write(p.join(MARK), &mark).unwrap();
+        let held = std::fs::File::open(p.join(MARK)).unwrap();
+        assert!(try_lock(&held));
+        remove_private(&p, Some(&mark), t.path());
+        assert!(p.join("deep").is_dir());
+        drop(held);
+        let films = t.path().join("Films-p");
+        std::fs::rename(&p, &films).unwrap();
+        remove_private(&films, Some(&mark), t.path());
+        assert!(films.join("deep").is_dir());
+        std::fs::rename(&films, &p).unwrap();
+        remove_private(&p, Some(&mark), t.path());
+        assert!(!p.exists());
         // A link to a folder.
         let real = t.path().join("real");
         std::fs::create_dir(&real).unwrap();

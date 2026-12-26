@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::broker::{Broker, open_for_repair, rank};
+use crate::broker::{Broker, is_away, open_for_repair, rank};
 use crate::facts::Fields;
 use crate::precision::{Grid, Level};
 use crate::protect::PROTECTION;
@@ -232,7 +232,7 @@ const MAX_WAIT: i64 = 25;
 const COUNT: Kind = Kind::Num(Grid::Exact(MAX_EXACT));
 const FILE_STATES: &[&str] = &["open", "accepted", "rejected", "clip_only"];
 const JOB_STATES: &[&str] = &["waiting", "running", "finished", "stopped"];
-const ITEM_STATES: &[&str] = &["waiting", "running", "done", "skipped"];
+const ITEM_STATES: &[&str] = &["waiting", "file_missing", "running", "done", "skipped"];
 pub(crate) const REASONS: &[&str] = &[
     "not_repairable",
     "no_healthy_clip",
@@ -517,7 +517,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "job_status",
         title: "Job status",
-        about: "How far a job is. With wait_seconds, returns as soon as another file is done.",
+        about: "How far a job is. With wait_seconds, returns as soon as another file is done. A file with the state file_missing cannot be read now, for example because its drive is not connected. It goes on by itself when it is back: tell the person, and do not wait for it.",
         args: &[
             need("job", JOB, ""),
             may(
@@ -836,6 +836,8 @@ pub enum Place {
     Other,
     /// From a folder of healthy videos.
     LendsOnly,
+    /// Nobody looked whether it is still the same file.
+    NotChecked,
 }
 
 pub(crate) fn place(s: &Session, f: &File) -> Place {
@@ -891,7 +893,7 @@ pub fn counts(s: &Session) -> Counts {
                 c.lend_only += 1;
                 continue;
             }
-            Place::Unread => &mut c.unread,
+            Place::Unread | Place::NotChecked => &mut c.unread,
             Place::Open => &mut c.open,
             Place::Repaired => &mut c.repaired,
             Place::Closed => &mut c.closed,
@@ -1134,6 +1136,7 @@ fn job_status(b: &Broker, a: &Args, _: &'static str) -> Result<Val, Refusal> {
             .put(
                 "state",
                 Val::Word(match i.state {
+                    ItemState::Waiting if is_away(&s, j, i) => "file_missing",
                     ItemState::Waiting => "waiting",
                     ItemState::Running => "running",
                     ItemState::Done => "done",

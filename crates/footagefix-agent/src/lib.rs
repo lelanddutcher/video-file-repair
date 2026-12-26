@@ -37,6 +37,7 @@ pub mod facts;
 pub mod host;
 mod links;
 mod mcp;
+mod places;
 pub mod precision;
 pub mod protect;
 mod quality;

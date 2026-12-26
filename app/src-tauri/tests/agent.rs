@@ -604,3 +604,38 @@ fn the_server_ends_with_the_app() {
     assert!(!temp.exists(), "the private folder is still there");
     footagefix_agent::forget(&out).unwrap();
 }
+
+/// The app does not open just any folder that a saved session names, and says nothing about the
+/// files there. A new file has no id before the start.
+#[cfg(unix)]
+#[test]
+fn a_file_that_nobody_looked_at_is_not_repaired() {
+    let t = tempfile::tempdir().unwrap();
+    let top = t.path().canonicalize().unwrap();
+    let films = folder(top.join("Films"));
+    std::fs::write(films.join("a.mp4"), b"no video").unwrap();
+    let (a, _) = agent(&top);
+    a.set_inputs(vec![films.clone()]);
+    let v = start(&a);
+    read(&a, 1);
+    a.stop();
+    let out = PathBuf::from(v.out.unwrap());
+    let id = a.files().unwrap()[0].id.clone();
+    std::fs::write(films.join("b.mp4"), b"new").unwrap();
+    let files = a.files().unwrap();
+    assert_eq!(
+        (files[0].id.as_str(), files[1].id.as_str()),
+        (id.as_str(), "")
+    );
+
+    let p = out.join(".footagefix-agent/session.json");
+    let mut s: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    s["roots"][0]["path"] = json!("/");
+    s["files"][&id]["decision"] = json!({ "state": "rejected", "reason": "not_repairable" });
+    std::fs::write(&p, s.to_string()).unwrap();
+    let files = a.files().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].place, AgentPlace::NotChecked);
+    assert_eq!((&files[0].reason, &files[0].output), (&None, &None));
+    assert!(a.result(Some(&id)).is_err());
+}

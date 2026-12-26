@@ -103,12 +103,15 @@ pub enum AgentPlace {
     Healthy,
     Other,
     LendsOnly,
+    /// On a network drive or a system drive that only the saved session names: nobody looked.
+    NotChecked,
 }
 
 /// One file with its real name and the id that the agent knows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentFile {
+    /// Empty for a new file that the agent does not know yet.
     pub id: String,
     pub name: String,
     /// The subfolder, or empty.

@@ -246,6 +246,9 @@ msgstr "多くの修復で必要です。設定を参照するだけです。"
 msgid "Move the picture and sound into a new file"
 msgstr "映像と音声を新しいファイルに移す"
 
+msgid "New, no id yet"
+msgstr "新しいファイル（IDはまだありません）"
+
 msgid "No agent has connected yet"
 msgstr "エージェントはまだ接続していません"
 
@@ -257,6 +260,9 @@ msgstr "メッセージはまだありません。"
 
 msgid "No repair runs now."
 msgstr "実行中の修復はありません。"
+
+msgid "Not checked. Start agent mode to look at this file."
+msgstr "未確認です。エージェントモードを開始すると、このファイルを確認します。"
 
 msgid "Not chosen"
 msgstr "未選択"

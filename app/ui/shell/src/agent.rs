@@ -208,6 +208,7 @@ fn place(p: AgentPlace) -> &'static str {
         AgentPlace::Healthy => t!("Healthy"),
         AgentPlace::Other => t!("Empty, unreadable or not a video"),
         AgentPlace::LendsOnly => t!("Healthy video, only lends its settings"),
+        AgentPlace::NotChecked => t!("Not checked. Start agent mode to look at this file."),
     }
 }
 
@@ -569,6 +570,11 @@ fn Files() -> impl IntoView {
                         None => place(f.place),
                     };
                     let gone = f.place == AgentPlace::Repaired && f.output.is_none();
+                    let id = if f.id.is_empty() {
+                        view! { <small>{t!("New, no id yet")}</small> }.into_any()
+                    } else {
+                        view! { <code>{f.id.clone()}</code> }.into_any()
+                    };
                     let button = f.output.clone().map(|o| {
                         let id = f.id.clone();
                         view! {
@@ -579,7 +585,7 @@ fn Files() -> impl IntoView {
                     view! {
                         <tr><td><b>{f.name}</b><small>{f.folder}</small></td>
                             <td class:good=f.place == AgentPlace::Repaired>{state}{gone.then(|| view! { <small>{t!("You moved or renamed the repaired file.")}</small> })}</td>
-                            <td><code>{f.id}</code></td><td class="ares">{button}</td></tr>
+                            <td>{id}</td><td class="ares">{button}</td></tr>
                     }
                 })
                 .collect_view();
@@ -810,10 +816,9 @@ mod tests {
     #[test]
     fn the_screen_does_not_promise_too_much() {
         for p in ["none", "folder_open", "not_checked", "something new"] {
-            assert!(!connection(p, false).2, "{p}");
+            assert!(!connection(p).2, "{p}");
         }
-        assert!(connection("separate_user", false).2);
-        assert!(!connection("separate_user", true).2);
+        assert!(connection("separate_user").2);
     }
 
     #[test]

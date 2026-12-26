@@ -246,6 +246,9 @@ msgstr "Viele Reparaturen brauchen eines. Sie liefern nur ihre Einstellungen."
 msgid "Move the picture and sound into a new file"
 msgstr "Bild und Ton in eine neue Datei übernehmen"
 
+msgid "New, no id yet"
+msgstr "Neu, noch keine ID"
+
 msgid "No agent has connected yet"
 msgstr "Noch hat sich kein Agent verbunden"
 
@@ -257,6 +260,9 @@ msgstr "Noch keine Nachricht."
 
 msgid "No repair runs now."
 msgstr "Gerade läuft keine Reparatur."
+
+msgid "Not checked. Start agent mode to look at this file."
+msgstr "Nicht geprüft. Starten Sie den Agentenmodus, um diese Datei anzusehen."
 
 msgid "Not chosen"
 msgstr "Nicht gewählt"

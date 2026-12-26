@@ -466,10 +466,15 @@ impl Agent {
                 Place::Healthy => AgentPlace::Healthy,
                 Place::Other => AgentPlace::Other,
                 Place::LendsOnly => AgentPlace::LendsOnly,
+                Place::NotChecked => AgentPlace::NotChecked,
             },
-            reason: n.reason,
-            output: n.output.filter(|p| p.is_file()).map(|p| name(&p)),
-            id: n.id.to_string(),
+            reason: n.reason.filter(|_| !n.unchecked),
+            output: (n.output.filter(|p| !n.unchecked && p.is_file())).map(|p| name(&p)),
+            id: if n.new {
+                String::new()
+            } else {
+                n.id.to_string()
+            },
         });
         Ok(v.collect())
     }
@@ -480,7 +485,7 @@ impl Agent {
             None => self.out()?,
             Some(id) => {
                 let mut all = self.named()?.into_iter();
-                all.find(|n| !n.gone && n.id.as_str() == id)
+                all.find(|n| !n.gone && !n.unchecked && n.id.as_str() == id)
                     .and_then(|n| n.output)
                     .ok_or("not_found")?
             }

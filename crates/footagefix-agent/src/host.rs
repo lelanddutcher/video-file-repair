@@ -29,6 +29,9 @@ use crate::session::OpenError;
 use crate::tools::{Counts, counts};
 use crate::{Broker, Contact, Rules};
 
+/// How long the start waits for the first look into the folders.
+const FIRST_LOOK: Duration = Duration::from_secs(3);
+
 /// How long the running attempt may take to stop.
 const STOP: Duration = Duration::from_secs(10);
 /// How often the session is saved for the app while files are read.
@@ -139,6 +142,10 @@ pub(crate) fn serve(a: &StartArgs) {
             n.fetch_add(1, Ordering::Relaxed);
         }
     }));
+    // Before the first look no file is known, and the screen would show an empty list.
+    if broker.found_files(FIRST_LOOK) {
+        let _ = broker.state().save();
+    }
     match cli::listen(&broker, a, rules, news) {
         Ok(ticket) => say(&Line::Ready {
             ticket: ticket.to_string(),
@@ -163,6 +170,7 @@ pub(crate) fn serve(a: &StartArgs) {
 /// The app reads the names from the saved session when it hears new counts, so the session is
 /// saved first. While a large folder is read, that happens every few seconds only.
 fn tell_counts(b: &Broker, requests: &AtomicU64) {
+    while !b.found_files(Duration::from_secs(60)) {}
     let mut last: Option<(Counts, u64)> = None;
     let mut saved = Instant::now();
     loop {
