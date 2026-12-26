@@ -549,6 +549,42 @@ pub fn picture_check(
     Some(c)
 }
 
+/// Where the decoder first loses its place in the first picture, from [`first_break`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Break {
+    /// Column and row of the block of 16 by 16 points.
+    At(u32, u32),
+    /// It says nothing.
+    Nowhere,
+    /// The picture cannot be read at all.
+    Unreadable,
+}
+
+/// Decodes the first picture of a raw H.264 stream and says where it breaks.
+pub fn first_break(stream: Vec<u8>, timeout: Duration, cancel: &AtomicBool) -> Break {
+    let Some(ffmpeg) = ffmpeg_path() else {
+        return Break::Unreadable;
+    };
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-v", "error", "-threads", "1"])
+        .args(["-f", "h264", "-i", "pipe:0", "-map", "0:v:0"])
+        .args(["-frames:v", "1", "-f", "null", "-"]);
+    let Ok(out) = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)) else {
+        return Break::Unreadable;
+    };
+    let text = String::from_utf8_lossy(&out.stderr);
+    // "error while decoding MB 45 0, bytestream 1234"
+    let place = text.split("error while decoding MB ").nth(1).and_then(|r| {
+        let mut n = r.split([' ', ',']);
+        Some((n.next()?.parse().ok()?, n.next()?.parse().ok()?))
+    });
+    match place {
+        Some((x, y)) => Break::At(x, y),
+        None if text.trim().is_empty() && out.status.success() => Break::Nowhere,
+        None => Break::Unreadable,
+    }
+}
+
 /// The first picture of a raw stream, from [`first_picture`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FirstPicture {

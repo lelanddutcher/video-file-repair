@@ -349,8 +349,11 @@ recording came out wrong in every picture with the table of an iPhone XS. When s
 4. Else it is a guess: a nearby clip first, then the set that most camera models share. The report has a loss of kind `tones`
    and the app says "Recovered (the tones may be a little off)", never "Fully recovered".
 
-The search for a picture size ends after a number of tries, never after a time: a busy computer gives
-the same result as an idle one.
+**How a size is found.** An H.264 keyframe says how wide it is: decoded into a picture 8192 points wide, its
+first row is read as it was written up to the true width, and there the decoder loses its place, at once or up to three
+blocks later. Settings of another encoder break after a few blocks. So one decode for each encoder gives
+the width, for any size (`picture::widths`). The search ends after a number of tries, never after a time: a busy
+computer gives the same result as an idle one.
 
 Without ffmpeg, the first candidate is used as it is. ProRes and AV1 carry their own picture
 settings: there the candidate with the fewest errors in a small rebuilt file wins.
