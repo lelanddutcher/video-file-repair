@@ -873,13 +873,13 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
 }
 
 /// How many blocks past the right edge a decoder can go on before it notices.
-const PAST_THE_EDGE: u32 = 3;
+const PAST_THE_EDGE: u32 = 10;
 
 /// The widths an H.264 keyframe can have with these settings, the likeliest first. Decoded into a picture
 /// far too wide, its first row is read as it was written, up to the true width; there the decoder loses its
 /// place, at once or a few blocks later. With settings of another encoder that happens after a few
-/// blocks. On recordings of 16 cameras the break was never before the edge and at most three blocks
-/// behind it. Empty: these settings do not fit at any width. `None`: the decoder does not say.
+/// blocks. On recordings of 16 cameras and 27 clips of x264 the break was never before the edge and at
+/// most five blocks behind it. Empty: these settings do not fit at any width. `None`: the decoder does not say.
 fn widths(p: &Picture, key: &[u8], cancel: &AtomicBool) -> Option<Vec<u32>> {
     let wide = p.resized((8192, 512), 16)?;
     match ffmpeg::first_break(wide.stream(key), DECODE_LIMIT, cancel) {
