@@ -584,6 +584,31 @@ pub fn first_picture(
     }
 }
 
+/// Width of the pictures [`small_pictures`] gives.
+pub const SMALL_WIDTH: u32 = 320;
+
+/// Decodes a raw H.264 or HEVC stream into small pictures, in display order: one byte for each
+/// point, the brightness plane and then the two colour planes at half size. `size` is the size of the
+/// recording's pictures. Also gives the small size. `None` when this ffmpeg cannot do it.
+pub fn small_pictures(
+    hevc: bool,
+    stream: Vec<u8>,
+    size: (u32, u32),
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Option<((usize, usize), Vec<u8>)> {
+    let w = SMALL_WIDTH.min(size.0) & !1;
+    let h = ((size.1 as u64 * w as u64 / size.0.max(1) as u64) as u32).max(2) & !1;
+    let mut cmd = Command::new(ffmpeg_path()?);
+    cmd.args(["-hide_banner", "-v", "error", "-threads", "1"])
+        .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
+        .args(["-map", "0:v:0", "-fps_mode", "passthrough"])
+        .args(["-vf", &format!("scale={w}:{h}:flags=area,format=yuv420p")])
+        .args(["-c:v", "rawvideo", "-f", "image2pipe", "-"]);
+    let out = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)).ok()?;
+    (!out.stdout.is_empty()).then_some(((w as usize, h as usize), out.stdout))
+}
+
 /// Errors while decoding the first `seconds` of a small file, for choosing between codec
 /// settings. Gives up after `timeout` (a wrong setting can make the decoder crawl): then, or
 /// when the file does not open, `Some(u32::MAX)`. `None` without ffmpeg.

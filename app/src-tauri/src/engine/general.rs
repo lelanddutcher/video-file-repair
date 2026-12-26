@@ -1464,6 +1464,8 @@ fn unproven(r: &FixReport) -> Option<Quality> {
 /// - **Recovered, ends early**: the recording stopped before the camera (or the copy) saved its
 ///   end. Everything the file holds came back; the end was never in it. The row shows a note
 ///   ("ends early · last 3.3 s never saved").
+/// - **Recovered, the tones may be a little off**: everything is there, and more than one kind of
+///   picture settings fits.
 /// - **Partly recovered**: recorded data inside the file is lost: a damaged stretch, a track
 ///   left out, data no track claimed, frames that do not decode, frame lengths nobody knows, or a
 ///   low score.
@@ -1521,6 +1523,16 @@ pub fn quality(
         .filter(|l| !l.audio_only)
         .filter_map(|l| l.seconds)
         .sum();
+    // Every picture is there, and its brightness and colours may differ a little from what the camera
+    // saw: more than "partly", and never "fully".
+    let only_tones = !inside.is_empty() && inside.iter().all(|l| l.kind == LossKind::Tones);
+    if only_tones && left_out.is_empty() && errors == 0 && whole && total >= 800 {
+        return Quality {
+            level: "mostly",
+            label: "Recovered (the tones may be a little off)".into(),
+            note: (cutoff > 0.0).then(|| format!("also ends {} early", short_clock(cutoff))),
+        };
+    }
     let held = inside.iter().any(|l| l.held);
     let broken =
         (lost.iter()).any(|l| l.message == footagefix_core::pipeline::report::MANY_BROKEN_MESSAGE);
@@ -1542,7 +1554,7 @@ pub fn quality(
         "sound lost at the start".into()
     } else if errors > 0 {
         "a few frames may show glitches".into()
-    } else if inside.iter().any(|l| l.kind != LossKind::Timing) {
+    } else if (inside.iter()).any(|l| !matches!(l.kind, LossKind::Timing | LossKind::Tones)) {
         "some data could not be placed".into()
     } else if !inside.is_empty() {
         "the picture may be out of step with the sound".into()
@@ -2045,6 +2057,11 @@ mod tests {
             q.label
         );
         assert_eq!(q.note.as_deref(), Some("also ends 3.3 s early"));
+        // Every picture is there, but nothing says which of two sets of tones is right.
+        let mut tones = lost(0.0, false);
+        (tones.seconds, tones.kind) = (None, LossKind::Tones);
+        let q = quality(18.0, Some(18.0), &[tones], &[], Some(0), Some(&s));
+        assert_eq!(q.level, "mostly", "{}", q.label);
         // Nothing missing, a full score: fully recovered.
         let q = quality(18.0, Some(18.0), &[], &[], Some(0), Some(&s));
         assert_eq!((q.level, q.note), ("full", None));

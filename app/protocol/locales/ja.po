@@ -942,6 +942,12 @@ msgstr "名前、フォルダ、カメラで絞り込む"
 msgid "Find every frame and rebuild the file"
 msgstr "すべてのコマを探してファイルを作り直す"
 
+msgid "Recovered (the tones may be a little off)"
+msgstr "復元しました（色調が少し違う可能性があります）"
+
+msgid "The settings of several cameras fit this recording, and each gives slightly different tones. Compare the picture with another clip from this camera."
+msgstr "複数のカメラの設定がこの録画に合い、それぞれ色調が少し異なります。このカメラの別のクリップと映像を比べてください。"
+
 msgid "Find every frame without the healthy clip"
 msgstr "正常なクリップを使わずにすべてのコマを探す"
 

@@ -31,9 +31,6 @@ None of the 337 cases since #110 (50 on the first run).
 6. **Six flipped bits in the index** stop the repair of 6 of 23 files. `h264-pcm16-25.mov` gets 181 broken pictures.
 7. **MKV and AVI with a zeroed start** fail, also with a clip.
 
-8. **The search for picture settings stops after 120 s of clock time** (`pipeline/picture.rs`). On a busy or slow computer the right
-    settings may not be reached, so the same file can come out clean or broken. Files whose encoder is in no profile use all of it.
-
 ## Since the first run
 
 - #110 (with #97, #99, #103, #104 and #107): a cut index no longer hides the rest of the recording;
@@ -54,5 +51,5 @@ None of the 337 cases since #110 (50 on the first run).
 
 ## Found beside the matrix
 
-9. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
+8. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
     room for padding" (`plan_trim`). A run that lists only sizes gets 4 bytes shorter, and a padding box needs 8.

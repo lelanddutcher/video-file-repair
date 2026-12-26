@@ -18,19 +18,21 @@
 //! the picture to its last row ([`Picture::filled`]), and only known sizes are tried: the widths
 //! from the most to the least common, and the tallest picture of each width first.
 //!
-//! What a decoder cannot notice stays a guess: a chroma offset or the colour description of
-//! another model changes colours without an error. The caller reports where settings came from.
+//! A decoder does not notice a wrong table for the picture detail (scaling lists) or a wrong colour
+//! offset: the pictures come out in wrong tones without an error. [`tell_apart`] compares the pictures
+//! that such settings give. What is left stays a guess, and the caller says so.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::codec::bits::{BitReader, unescape};
 use crate::ffmpeg::{self, PictureCheck};
 use crate::mp4::atom::Atom;
 use crate::mp4::reference::Reference;
 
-/// Time for the whole search. A recording that needs longer keeps the best profile.
-const BUDGET: Duration = Duration::from_secs(120);
+/// Most settings tried in the search for a picture size. A count and not a time: a busy computer must
+/// not give another result than an idle one. An idle Mac needs about two minutes for all.
+const MAX_TRIES: usize = 2400;
 /// One decode of a few frames; a wrong setting can make the decoder crawl. Settings that run out of
 /// time count as wrong, so this has to be long enough for the right ones on a slow or busy
 /// computer: 32 frames of 4K 4:2:2 take 3.4 s of one fast core.
@@ -661,6 +663,9 @@ pub struct Found {
     pub from: usize,
     /// The candidate's picture size was replaced.
     pub resized: bool,
+    /// Every candidate whose own settings decode the frames as well, [`Found::from`] first. Of equal
+    /// settings each one is listed.
+    pub rivals: Vec<usize>,
 }
 
 /// The start of a recording as a raw stream: a keyframe and the frames after it.
@@ -728,7 +733,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
         Some(c.errors + (c.missing_blocks > 0) as u32 + left_out as u32)
     };
     let debug = std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some();
-    if let Some((k, picture)) = fewest(&own, cancel, None, |(i, p)| {
+    let all = |(i, p): &(usize, &Picture)| {
         if debug {
             let (a, b) = (p.check(few, cancel), p.check(&frames.stream, cancel));
             eprintln!(
@@ -736,12 +741,26 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
                 p.size()
             );
         }
-        judge(p, false).map(|e| (e, (*p).clone()))
-    }) {
+        judge(p, false).map(|e| (e, ()))
+    };
+    // All of them, not only the first that fits: a decoder does not notice every wrong setting.
+    let fits = passing(&own, cancel, false, all);
+    if let Some(least) = fits.iter().map(|f| f.1).min() {
+        let mut equal: Vec<&Picture> = (fits.iter())
+            .filter(|f| f.1 == least)
+            .map(|f| own[f.0].1)
+            .collect();
+        let size = equal[0].size();
+        equal.retain(|p| p.size() == size);
+        let rivals: Vec<usize> = (cands.iter().enumerate())
+            .filter(|(_, p)| equal.iter().any(|q| q.same_settings(p)))
+            .map(|(i, _)| i)
+            .collect();
         return Some(Found {
-            picture,
-            from: own[k].0,
+            picture: cands[rivals[0]].clone(),
+            from: rivals[0],
             resized: false,
+            rivals,
         });
     }
     // One candidate per encoder: settings that differ only in picture size are one.
@@ -763,7 +782,6 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             sizes.push(p.size());
         }
     }
-    let until = Some(Instant::now() + BUDGET);
     let (from, picture) = if families.first()?.1.hevc {
         // A picture that is cut too short decodes without an error and is full: of the sizes
         // of one width, the tallest that fits is right.
@@ -782,7 +800,8 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
                 }
             }
         }
-        let (k, q) = fewest(&tries, cancel, until, |&(f, size, grid)| {
+        tries.truncate(MAX_TRIES);
+        let (k, q) = fewest(&tries, cancel, |&(f, size, grid)| {
             let q = families[f].1.resized(size, grid)?;
             judge(&q, true).map(|e| (e, q))
         })?;
@@ -803,7 +822,8 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
         // Screen recordings have any size: every other width, with the likeliest settings.
         let rest = (15..=320).map(|n| n * 16).filter(|w| !widths.contains(w));
         tries.extend(rest.flat_map(|w| (0..families.len().min(2)).map(move |f| (f, w))));
-        let (k, q) = fewest(&tries, cancel, until, |&(f, w)| {
+        tries.truncate(MAX_TRIES);
+        let (k, q) = fewest(&tries, cancel, |&(f, w)| {
             let p = families[f].1;
             let h = avc_height(p, w, &few[..frames.key], cancel)?;
             let size = sizes.iter().find(|s| coded(s) == (w, h)).copied();
@@ -822,6 +842,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
         picture,
         from: families[from].0,
         resized: true,
+        rivals: Vec::new(),
     })
 }
 
@@ -838,17 +859,30 @@ fn avc_height(p: &Picture, w: u32, key: &[u8], cancel: &AtomicBool) -> Option<u3
 
 /// Tests the items a few at a time, in order. `test` gives an error count for an item that
 /// passes. The first item without errors ends the search; otherwise the one with the fewest wins.
-/// `None` when no item passes before the time is up.
+/// `None` when no item passes.
 fn fewest<T: Sync, R: Send>(
     items: &[T],
     cancel: &AtomicBool,
-    until: Option<Instant>,
     test: impl Fn(&T) -> Option<(u32, R)> + Sync,
 ) -> Option<(usize, R)> {
+    // The first of equals.
+    let best =
+        (passing(items, cancel, true, test).into_iter()).min_by_key(|(i, errors, _)| (*errors, *i));
+    best.map(|(i, _, r)| (i, r))
+}
+
+/// Tests the items a few at a time, in order: the place, the error count and the result of each one that
+/// passes. `first`: stops after an item without errors.
+fn passing<T: Sync, R: Send>(
+    items: &[T],
+    cancel: &AtomicBool,
+    first: bool,
+    test: impl Fn(&T) -> Option<(u32, R)> + Sync,
+) -> Vec<(usize, u32, R)> {
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 6));
-    let mut best: Option<(u32, usize, R)> = None;
+    let mut out: Vec<(usize, u32, R)> = Vec::new();
     for (at, batch) in items.chunks(workers).enumerate() {
-        if cancel.load(Ordering::Relaxed) || until.is_some_and(|t| Instant::now() > t) {
+        if cancel.load(Ordering::Relaxed) {
             break;
         }
         let test = &test;
@@ -858,16 +892,175 @@ fn fewest<T: Sync, R: Send>(
         });
         for (i, r) in results.into_iter().enumerate() {
             if let Some((errors, r)) = r {
-                if best.as_ref().is_none_or(|b| errors < b.0) {
-                    best = Some((errors, at * workers + i, r));
-                }
+                out.push((at * workers + i, errors, r));
             }
         }
-        if best.as_ref().is_some_and(|b| b.0 == 0) {
+        if first && out.iter().any(|x| x.1 == 0) {
             break;
         }
     }
-    best.map(|(_, i, r)| (i, r))
+    out
+}
+
+/// A piece of a recording as a raw stream, over at least one more keyframe.
+#[derive(Clone, Debug, Default)]
+pub struct Run {
+    pub stream: Vec<u8>,
+    /// Which frames after the first are keyframes, by their number in the stream.
+    pub keys: Vec<usize>,
+}
+
+/// One kind of picture that some of the compared settings give.
+struct Look {
+    /// The settings that give it, by their number.
+    of: Vec<usize>,
+    raw: Vec<u8>,
+    /// For the brightness and the two colour planes: how much the picture changes at the keyframes,
+    /// against its contrast. `None` when it cannot be measured.
+    jumps: Option<[f64; 3]>,
+}
+
+/// The settings that [`tell_apart`] prefers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    /// The settings that may be right, by their number: all of them give the same picture, or the
+    /// pictures cannot be told apart. In groups of equal pictures, the best first.
+    pub left: Vec<Vec<usize>>,
+}
+
+/// This many times more change at the keyframes shows wrong settings. On 31 recordings of 5 makers no
+/// wrong table was below the right one by more than 2 %.
+const CLEAR: f64 = 1.2;
+/// Fewer frames than this between two keyframes hold no error that could grow.
+const SHORT_GROUP: usize = 4;
+
+/// Compares the pictures that several settings give for the same frames; all of them decode without an
+/// error.
+///
+/// Between two keyframes each picture builds on the last one, so with wrong settings the error grows,
+/// and the next keyframe starts afresh. With the right ones both the last picture and the keyframe are
+/// what the camera saw, and the picture goes on without a jump.
+///
+/// `None` when nothing can be compared (ffmpeg cannot do it).
+pub fn tell_apart(cands: &[&Picture], run: &Run, cancel: &AtomicBool) -> Option<Verdict> {
+    let mut size = (0, 0);
+    let mut looks: Vec<Look> = Vec::new();
+    // Equal settings give equal pictures.
+    let mut kinds: Vec<Vec<usize>> = Vec::new();
+    for (i, p) in cands.iter().enumerate() {
+        match kinds.iter_mut().find(|k| cands[k[0]].same_settings(p)) {
+            Some(k) => k.push(i),
+            None => kinds.push(vec![i]),
+        }
+    }
+    let small = passing(&kinds, cancel, false, |k| {
+        let p = cands[k[0]];
+        let stream = p.stream(&run.stream);
+        ffmpeg::small_pictures(p.hevc, stream, p.size(), DECODE_LIMIT, cancel).map(|r| (0, r))
+    });
+    if small.len() < kinds.len() {
+        return None;
+    }
+    for (k, _, (s, raw)) in small {
+        size = s;
+        match looks.iter_mut().find(|l| l.raw == raw) {
+            Some(l) => l.of.extend(&kinds[k]),
+            None => looks.push(Look {
+                of: kinds[k].clone(),
+                jumps: jumps(&raw, s, &run.keys),
+                raw,
+            }),
+        }
+    }
+    if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
+        for l in &looks {
+            eprintln!("picture: settings {:?} change by {:?}", l.of, l.jumps);
+        }
+    }
+    let mut order: Vec<usize> = (0..looks.len()).collect();
+    // The least change first; the sort is stable, so equals keep their order.
+    let less = |a: usize, b: usize| times_more(&looks[b], &looks[a], size);
+    if looks.iter().all(|l| l.jumps.is_some()) {
+        order.sort_by(|&a, &b| {
+            let of = |i: usize| looks[i].jumps.map_or(0.0, |j| j[0]);
+            of(a).total_cmp(&of(b))
+        });
+        // Settings with the same brightness differ in a colour.
+        let mut best = 0;
+        for k in 1..order.len() {
+            if less(order[best], order[k]) < 1.0 {
+                best = k;
+            }
+        }
+        let first = order.remove(best);
+        order.insert(0, first);
+        order.retain(|&i| i == first || less(first, i) < CLEAR);
+    }
+    Some(Verdict {
+        left: order.into_iter().map(|i| looks[i].of.clone()).collect(),
+    })
+}
+
+/// How many times more the pictures of `a` change at the keyframes than those of `b`, in the planes
+/// that differ. 1 when it cannot be said.
+fn times_more(a: &Look, b: &Look, size: (usize, usize)) -> f64 {
+    let (Some(x), Some(y)) = (a.jumps, b.jumps) else {
+        return 1.0;
+    };
+    let brightness = |l: &Look| -> Vec<u8> {
+        let (one, all) = (size.0 * size.1, size.0 * size.1 * 3 / 2);
+        (l.raw.chunks_exact(all))
+            .flat_map(|p| p[..one].iter().copied())
+            .collect()
+    };
+    let (x, y) = if brightness(a) != brightness(b) {
+        (x[0], y[0])
+    } else {
+        (x[1] + x[2], y[1] + y[2])
+    };
+    // A picture that does not change at all is no proof.
+    (x + 1e-3) / (y + 1e-3)
+}
+
+/// The change at the keyframes against the contrast, for each plane; the mean over the keyframes.
+fn jumps(raw: &[u8], size: (usize, usize), keys: &[usize]) -> Option<[f64; 3]> {
+    let one = size.0 * size.1;
+    let planes = [0..one, one..one + one / 4, one + one / 4..one + one / 2];
+    let pictures: Vec<&[u8]> = raw.chunks_exact(one * 3 / 2).collect();
+    let mut sum = [0.0; 3];
+    let mut n = 0;
+    let mut last = 0;
+    for &k in keys {
+        let long = k - last >= SHORT_GROUP;
+        last = k;
+        if !long || k + 1 >= pictures.len() {
+            continue;
+        }
+        n += 1;
+        for (plane, total) in planes.iter().zip(&mut sum) {
+            // Pictures come in display order, so the keyframe can be a few places off.
+            let from = k.saturating_sub(3);
+            let to = (k + 3).min(pictures.len() - 1);
+            let jump = (from..to)
+                .map(|i| change(&pictures[i][plane.clone()], &pictures[i + 1][plane.clone()]))
+                .fold(0.0, f64::max);
+            *total += jump / (contrast(&pictures[k][plane.clone()]) + 1.0);
+        }
+    }
+    (n > 0).then(|| sum.map(|s| s / n as f64))
+}
+
+/// Mean difference of two planes.
+fn change(a: &[u8], b: &[u8]) -> f64 {
+    let sum: u64 = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as u64).sum();
+    sum as f64 / a.len().max(1) as f64
+}
+
+/// Standard deviation of a plane.
+fn contrast(a: &[u8]) -> f64 {
+    let n = a.len().max(1) as f64;
+    let mean = a.iter().map(|&x| x as f64).sum::<f64>() / n;
+    (a.iter().map(|&x| (x as f64 - mean).powi(2)).sum::<f64>() / n).sqrt()
 }
 
 #[cfg(test)]
