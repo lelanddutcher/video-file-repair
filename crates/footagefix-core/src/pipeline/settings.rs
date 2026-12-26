@@ -768,8 +768,7 @@ fn right_tones(
     let model = |i: usize| cand(i).model.as_deref();
     let named = models_named(src, start);
     let of_camera = |g: &Vec<usize>| {
-        !named.is_empty()
-            && (g.iter()).any(|&i| cand(i).models().iter().any(|m| named.contains(m)))
+        !named.is_empty() && (g.iter()).any(|&i| cand(i).models().iter().any(|m| named.contains(m)))
     };
     let clip = |g: &Vec<usize>| g.iter().any(|&i| kind(i) != SettingsKind::BuiltinProfile);
     let models = |g: &Vec<usize>| {
