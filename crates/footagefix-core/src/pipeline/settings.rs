@@ -424,8 +424,11 @@ fn with_right_tones(
         }
     }
     let found = picture::search(&pictures, frames, &ctx.cancel);
-    let (best, unsure) = match found.filter(|f| f.rivals.first() == Some(&0)) {
-        Some(f) => right_tones(src, start, &cands, &pictures, &f.rivals, scanner, ctx),
+    let (best, unsure) = match found.filter(|f| !f.resized && f.from == 0) {
+        Some(f) => {
+            let (k, unsure) = right_tones(src, start, &cands, &f.rivals, scanner, ctx);
+            (f.rivals[k].0, unsure)
+        }
         None => (0, false),
     };
     let other_camera = cands[0].of_another_camera(src, start);
@@ -658,10 +661,10 @@ fn fit_picture(
         return Ok(None);
     };
     let mut unsure = false;
-    if !found.resized {
-        (found.from, unsure) =
-            right_tones(src, start, cands, &pictures, &found.rivals, scanner, ctx);
-        found.picture = pictures[found.from].clone();
+    if !found.rivals.is_empty() {
+        let best;
+        (best, unsure) = right_tones(src, start, cands, &found.rivals, scanner, ctx);
+        (found.from, found.picture) = found.rivals.swap_remove(best);
     }
     if ctx.cancelled() {
         return Err(Error::Cancelled);
@@ -710,7 +713,7 @@ fn fit_picture(
 }
 
 /// Of candidates whose picture settings all decode the first frames, the one that most likely gives the
-/// right tones, and whether that stays a guess. A decoder does not notice a wrong table for the picture
+/// right tones (its place in `rivals`), and whether that stays a guess. A decoder does not notice a wrong table for the picture
 /// detail; cameras of one maker have different ones.
 ///
 /// 1. Settings from the stream itself are the recording's own.
@@ -721,34 +724,33 @@ fn right_tones(
     src: &FileSource,
     start: u64,
     cands: &[Cand],
-    pictures: &[Picture],
-    rivals: &[usize],
+    rivals: &[(usize, Picture)],
     scanner: &Arc<dyn UnindexedScanner>,
     ctx: &Context,
 ) -> (usize, bool) {
-    let first = rivals[0];
-    if (rivals.iter()).all(|&i| pictures[i].same_settings(&pictures[first])) {
-        return (first, false);
+    // From here on a candidate is its place in `rivals`.
+    let same = |a: usize, b: usize| rivals[a].1.same_settings(&rivals[b].1);
+    let cand = |k: usize| &cands[rivals[k].0];
+    if (1..rivals.len()).all(|k| same(k, 0)) {
+        return (0, false);
     }
-    let kind = |i: usize| cands[i].settings.source.kind;
-    if let Some(&own) = rivals.iter().find(|&&i| kind(i) == SettingsKind::InBand) {
+    let kind = |k: usize| cand(k).settings.source.kind;
+    if let Some(own) = (0..rivals.len()).find(|&k| kind(k) == SettingsKind::InBand) {
         return (own, false);
     }
-    let compared: Vec<&Picture> = rivals.iter().map(|&i| &pictures[i]).collect();
-    let verdict = cands[first]
-        .run_over_keyframes(src, start, pictures[first].length_size, scanner, ctx)
+    let compared: Vec<&Picture> = rivals.iter().map(|r| &r.1).collect();
+    let verdict = cand(0)
+        .run_over_keyframes(src, start, rivals[0].1.length_size, scanner, ctx)
         .and_then(|run| picture::tell_apart(&compared, &run, &ctx.cancel));
     let mut left: Vec<Vec<usize>> = match verdict {
-        Some(v) => (v.left.into_iter())
-            .map(|g| g.into_iter().map(|k| rivals[k]).collect())
-            .collect(),
+        Some(v) => v.left,
         // Nothing could be compared: each kind of settings is a group.
         None => {
             let mut g: Vec<Vec<usize>> = Vec::new();
-            for &i in rivals {
-                match (g.iter_mut()).find(|g| pictures[g[0]].same_settings(&pictures[i])) {
-                    Some(g) => g.push(i),
-                    None => g.push(vec![i]),
+            for k in 0..rivals.len() {
+                match g.iter_mut().find(|g| same(g[0], k)) {
+                    Some(g) => g.push(k),
+                    None => g.push(vec![k]),
                 }
             }
             g
@@ -761,7 +763,7 @@ fn right_tones(
         let named = models_named(src, start);
         let of_camera = |g: &Vec<usize>| {
             !named.is_empty()
-                && (g.iter()).any(|&i| cands[i].models().iter().any(|m| named.contains(m)))
+                && (g.iter()).any(|&i| cand(i).models().iter().any(|m| named.contains(m)))
         };
         if left.iter().any(of_camera) {
             left.retain(of_camera);
@@ -769,22 +771,21 @@ fn right_tones(
     }
     let clip = |g: &Vec<usize>| g.iter().any(|&i| kind(i) != SettingsKind::BuiltinProfile);
     let models = |g: &Vec<usize>| {
-        let m: std::collections::HashSet<_> =
-            g.iter().map(|&i| cands[i].model.as_deref()).collect();
+        let m: std::collections::HashSet<_> = g.iter().map(|&i| cand(i).model.as_deref()).collect();
         m.len()
     };
     let unsure = left.len() > 1;
     // `max_by_key` takes the last of equals; the first is the likeliest.
     let best = (left.iter().rev())
         .max_by_key(|g| (clip(g), models(g)))
-        .map_or(first, |g| g[0]);
+        .map_or(0, |g| g[0]);
     if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
         eprintln!(
             "settings: {} of {} candidates fit, {} kind(s) of tones left; taken: {}",
             rivals.len(),
             cands.len(),
             left.len(),
-            cands[best].settings.source.detail
+            cand(best).settings.source.detail
         );
     }
     (best, unsure)

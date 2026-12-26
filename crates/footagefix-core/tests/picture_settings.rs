@@ -81,7 +81,7 @@ fn settings(clip: &Path) -> Picture {
 fn a_picture_size_no_clip_has_is_worked_out_from_the_frames() {
     let dir = tempfile::tempdir().unwrap();
     for (name, codec, sizes) in [
-        ("avc", AVC, &["1280x720", "1008x576"][..]),
+        ("avc", AVC, &["1280x720", "1008x576", "624x1120"][..]),
         ("hevc", HEVC, &["1280x720", "848x480"]),
     ] {
         let other = make(dir.path(), &format!("{name}.mp4"), codec, "1920x1080", "2");
