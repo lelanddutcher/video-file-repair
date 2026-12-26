@@ -623,26 +623,62 @@ pub fn first_picture(
 /// Width of the pictures [`small_pictures`] gives.
 pub const SMALL_WIDTH: u32 = 320;
 
-/// Decodes a raw H.264 or HEVC stream into small pictures, in display order: one byte for each
-/// point, the brightness plane and then the two colour planes at half size. `size` is the size of the
-/// recording's pictures. Also gives the small size. `None` when this ffmpeg cannot do it.
+/// How a player shows the numbers in a picture, as the settings say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// Black is 0 and white 255, not 16 and 235.
+    pub full_range: bool,
+    /// An HDR brightness curve: PQ or HLG.
+    pub pq: bool,
+    pub hlg: bool,
+}
+
+impl Shown {
+    /// From the line with which ffmpeg describes a video stream.
+    fn read(line: &str) -> Shown {
+        Shown {
+            full_range: line.contains("(pc"),
+            pq: line.contains("smpte2084"),
+            hlg: line.contains("arib-std-b67"),
+        }
+    }
+}
+
+/// What [`small_pictures`] gives.
+pub struct Small {
+    pub size: (usize, usize),
+    /// One byte for each point: the brightness plane and then the two colour planes at half size, picture
+    /// after picture.
+    pub raw: Vec<u8>,
+    pub shown: Shown,
+}
+
+/// Decodes a raw H.264 or HEVC stream into small pictures, in display order. `size` is the size of the
+/// recording's pictures. `None` when this ffmpeg cannot do it.
 pub fn small_pictures(
     hevc: bool,
     stream: Vec<u8>,
     size: (u32, u32),
     timeout: Duration,
     cancel: &AtomicBool,
-) -> Option<((usize, usize), Vec<u8>)> {
+) -> Option<Small> {
     let w = SMALL_WIDTH.min(size.0) & !1;
     let h = ((size.1 as u64 * w as u64 / size.0.max(1) as u64) as u32).max(2) & !1;
     let mut cmd = Command::new(ffmpeg_path()?);
-    cmd.args(["-hide_banner", "-v", "error", "-threads", "1"])
+    cmd.args(["-hide_banner", "-nostats", "-v", "info", "-threads", "1"])
         .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
         .args(["-map", "0:v:0", "-fps_mode", "passthrough"])
         .args(["-vf", &format!("scale={w}:{h}:flags=area,format=yuv420p")])
         .args(["-c:v", "rawvideo", "-f", "image2pipe", "-"]);
     let out = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)).ok()?;
-    (!out.stdout.is_empty()).then_some(((w as usize, h as usize), out.stdout))
+    // The first such line describes the input, the next one the output.
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = text.lines().find(|l| l.contains(" Video: ")).unwrap_or("");
+    (!out.stdout.is_empty()).then(|| Small {
+        size: (w as usize, h as usize),
+        shown: Shown::read(line),
+        raw: out.stdout,
+    })
 }
 
 /// Errors while decoding the first `seconds` of a small file, for choosing between codec

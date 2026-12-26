@@ -635,9 +635,13 @@ fn fit_picture(
 /// detail; cameras of one maker have different ones.
 ///
 /// 1. Settings from the stream itself are the recording's own.
-/// 2. The pictures decide when one kind is clearly better ([`picture::tell_apart`]).
+/// 2. The pictures decide when one kind is clearly better ([`picture::tell_apart`]). Settings with room for
+///    too few references are out ([`Picture::too_few_references`]).
 /// 3. Else the camera that the recording names, when a profile is of that model.
 /// 4. Else it is a guess: a healthy clip nearby, then the settings that most profiles share.
+///
+/// Settings that give the same pictures can say to show them differently ([`crate::ffmpeg::Shown`]): 3 and 4
+/// decide there too.
 fn right_tones(
     src: &FileSource,
     start: u64,
@@ -660,44 +664,60 @@ fn right_tones(
     let verdict = cand(0)
         .run_over_keyframes(src, start, rivals[0].1.length_size, scanner, ctx)
         .and_then(|run| picture::tell_apart(&compared, &run, &ctx.cancel));
-    let mut left: Vec<Vec<usize>> = match verdict {
-        Some(v) => v.left,
+    let (mut left, shown) = match verdict {
+        Some(v) => (v.left, v.shown),
         // Nothing could be compared: each kind of settings is a group.
-        None => {
-            let mut g: Vec<Vec<usize>> = Vec::new();
-            for k in 0..rivals.len() {
-                match g.iter_mut().find(|g| same(g[0], k)) {
-                    Some(g) => g.push(k),
-                    None => g.push(vec![k]),
-                }
-            }
-            g
-        }
+        None => (split((0..rivals.len()).collect(), same), Vec::new()),
     };
     for g in &mut left {
         g.sort_unstable();
     }
-    if left.len() > 1 {
-        let model = |i: usize| cand(i).model.as_deref();
-        let named = models_named(src, start, (0..rivals.len()).filter_map(model));
-        let of_camera = |g: &Vec<usize>| {
-            g.iter()
-                .any(|&i| model(i).is_some_and(|m| named.contains(&m)))
-        };
-        if left.iter().any(of_camera) {
-            left.retain(of_camera);
-        }
+    // Room for too few references gives wrong pictures; room for more does no harm.
+    let too_few = |a: &Vec<usize>, b: &Vec<usize>| {
+        (a.iter()).any(|&x| (b.iter()).any(|&y| rivals[x].1.too_few_references(&rivals[y].1)))
+    };
+    let enough: Vec<Vec<usize>> = (left.iter())
+        .filter(|a| !left.iter().any(|b| too_few(a, b)))
+        .cloned()
+        .collect();
+    if !enough.is_empty() {
+        left = enough;
     }
+    let model = |i: usize| cand(i).model.as_deref();
+    let named = models_named(src, start, (0..rivals.len()).filter_map(model));
+    let of_camera = |g: &Vec<usize>| {
+        g.iter()
+            .any(|&i| model(i).is_some_and(|m| named.contains(&m)))
+    };
     let clip = |g: &Vec<usize>| g.iter().any(|&i| kind(i) != SettingsKind::BuiltinProfile);
     let models = |g: &Vec<usize>| {
-        let m: std::collections::HashSet<_> = g.iter().map(|&i| cand(i).model.as_deref()).collect();
+        let m: std::collections::HashSet<_> = g.iter().map(|&i| model(i)).collect();
         m.len()
     };
-    let unsure = left.len() > 1;
     // `max_by_key` takes the last of equals; the first is the likeliest.
-    let best = (left.iter().rev())
-        .max_by_key(|g| (clip(g), models(g)))
-        .map_or(0, |g| g[0]);
+    let likeliest = |all: &[Vec<usize>]| -> Vec<usize> {
+        (all.iter().rev().max_by_key(|g| (clip(g), models(g))))
+            .cloned()
+            .unwrap_or_default()
+    };
+    if left.iter().any(of_camera) {
+        left.retain(of_camera);
+    }
+    let mut unsure = left.len() > 1;
+    let mut group = likeliest(&left);
+    // The same pictures can still be shown in two ways: another black and white, or HDR. Nothing in the
+    // pictures tells which is right.
+    let mut ways = split(group.clone(), |a, b| shown.get(a) == shown.get(b));
+    if ways.len() > 1 {
+        if ways.iter().any(of_camera) {
+            ways.retain(of_camera);
+        } else if ways.iter().any(clip) {
+            ways.retain(clip);
+        }
+        unsure |= ways.len() > 1;
+        group = likeliest(&ways);
+    }
+    let best = group.first().copied().unwrap_or(0);
     if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {
         eprintln!(
             "settings: {} of {} candidates fit, {} kind(s) of tones left; taken: {}",
@@ -708,6 +728,18 @@ fn right_tones(
         );
     }
     (best, unsure)
+}
+
+/// Splits candidates into groups of equal ones; both keep their order.
+fn split(all: Vec<usize>, same: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for k in all {
+        match out.iter_mut().find(|g| same(g[0], k)) {
+            Some(g) => g.push(k),
+            None => out.push(vec![k]),
+        }
+    }
+    out
 }
 
 /// Which of the camera models the recording names in its own data: Sony and DJI write the model with
