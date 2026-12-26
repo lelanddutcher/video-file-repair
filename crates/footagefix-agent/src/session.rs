@@ -1024,7 +1024,9 @@ fn same_file(
 
 /// A path from the top of a drive, without `..`.
 fn is_full(p: &Path) -> bool {
-    p.is_absolute() && !p.components().any(|c| c == Component::ParentDir)
+    // In a path like `\\?\C:\Films/../x`, Windows takes `/` as a letter of a name.
+    let hidden = cfg!(windows) && p.to_string_lossy().split(['/', '\\']).any(|n| n == "..");
+    p.is_absolute() && !hidden && !p.components().any(|c| c == Component::ParentDir)
 }
 
 /// Whether `p` lies in `root` without a link on the way.
