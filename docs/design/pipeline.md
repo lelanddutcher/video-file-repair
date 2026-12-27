@@ -258,8 +258,11 @@ its picture settings decode the first pictures of the recording (`Expectation::c
 when the clip does not decode the first pictures and the result has errors; when many pictures are
 broken; or when less than 80 % of the data found a place. Errors alone are no reason: damaged data has them with
 the right clip too. Its result wins only when it shows clearly more pictures without an error (over 1 %,
-`pipeline::beats_the_clip`): the clip knows the speed, the sound and the orientation better. The settings line of the
-report then says that the clip does not fit. Canon files with a recovery index have `builtin_profile` for the same.
+`pipeline::beats_the_clip`): the clip knows the speed, the sound and the orientation better. A result with much less
+sound (under 90 %) needs a quarter more good pictures. The settings line of the report then says that the clip does
+not fit. With "Use this clip anyway" the person's choice stands: `builtin_scan` runs only when the clip gives no file
+that passes the gates, and the report says so. It does not run either when the folder for the results lacks room for a
+second file of the input's size. Canon files with a recovery index have `builtin_profile` for the same.
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
@@ -274,7 +277,9 @@ configuration, the frame rate) only in the index, so a recording cut off before 
 written needed a healthy clip from the same camera. `settings::resolve` now finds the
 settings itself, in this order:
 
-1. **The file's own provisional header.** It wins over a clip, except with "Use this clip anyway". iPhones (and other AVFoundation writers) put a full
+1. **The file's own provisional header.** It wins over a clip, except with "Use this clip anyway", when its picture
+   settings decode the first pictures: the media data can hold the index of another video. With a chosen clip a header
+   that does not show this is passed over; without one it becomes one candidate of step 3. iPhones (and other AVFoundation writers) put a full
    `moov` into the media data as a `hoov` box about 10 s into a recording. It describes this
    recording: settings, sample layout, rotation, creation date and place. The output keeps its
    metadata (`keep_reference_metadata`), its creation time, and its frame rate snapped to the

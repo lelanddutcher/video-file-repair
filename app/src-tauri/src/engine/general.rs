@@ -1905,6 +1905,7 @@ mod tests {
             complete: true,
             video_seconds: 5.0,
             video_frames: 150,
+            audio_seconds: 0.0,
             tracks: 1,
             decode: Some(DecodeCheck {
                 coverage: DecodeCoverage::Full,
@@ -2013,6 +2014,7 @@ mod tests {
             complete: true,
             video_seconds: 0.0,
             video_frames: 0,
+            audio_seconds: 0.0,
             tracks: 2,
             decode: None,
             expected_seconds: None,
