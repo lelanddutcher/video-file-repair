@@ -258,8 +258,11 @@ its picture settings decode the first pictures of the recording (`Expectation::c
 when the clip does not decode the first pictures and the result has errors; when many pictures are
 broken; or when less than 80 % of the data found a place. Errors alone are no reason: damaged data has them with
 the right clip too. Its result wins only when it shows clearly more pictures without an error (over 1 %,
-`pipeline::beats_the_clip`): the clip knows the speed, the sound and the orientation better. The settings line of the
-report then says that the clip does not fit. Canon files with a recovery index have `builtin_profile` for the same.
+`pipeline::beats_the_clip`): the clip knows the speed, the sound and the orientation better. A result with much less
+sound (under 90 %) needs a quarter more good pictures. The settings line of the report then says that the clip does
+not fit. With "Use this clip anyway" the person's choice stands: `builtin_scan` runs only when the clip gives no file
+that passes the gates, and the report says so. It does not run either when the folder for the results lacks room for a
+second file of the input's size. Canon files with a recovery index have `builtin_profile` for the same.
 
 "Reference graft" (spec row 4) is `canon_repi` with a user clip for Canon, and
 `generic_scan` with a user clip for everything else.
@@ -274,7 +277,9 @@ configuration, the frame rate) only in the index, so a recording cut off before 
 written needed a healthy clip from the same camera. `settings::resolve` now finds the
 settings itself, in this order:
 
-1. **The file's own provisional header.** It wins over a clip, except with "Use this clip anyway". iPhones (and other AVFoundation writers) put a full
+1. **The file's own provisional header.** It wins over a clip, except with "Use this clip anyway", when its picture
+   settings decode the first pictures: the media data can hold the index of another video. With a chosen clip a header
+   that does not show this is passed over; without one it becomes one candidate of step 3. iPhones (and other AVFoundation writers) put a full
    `moov` into the media data as a `hoov` box about 10 s into a recording. It describes this
    recording: settings, sample layout, rotation, creation date and place. The output keeps its
    metadata (`keep_reference_metadata`), its creation time, and its frame rate snapped to the
@@ -284,7 +289,11 @@ settings itself, in this order:
    of "Which tones are right" below), because two cameras can differ only in tables that a decoder does not check. When
    others fit better, they replace the clip's picture settings; its sound, speed and orientation stay.
    In that case, and when recording and clip name different cameras in their data, the report has a loss of kind `tones`,
-   so the app never says "Fully recovered". "Use this clip anyway" replaces nothing.
+   so the app never says "Fully recovered". "Use this clip anyway" replaces nothing. No other picture size is looked
+   for in this comparison (`picture::compare`). When several tables tie and the clip's are among them, the clip keeps
+   "Fully recovered" only when it is proven to be of this camera: both files name the same model, or the recording
+   carries the clip's very parameter sets. Else the report calls it a guess. Limit: a clip that decodes the recording,
+   with no built-in profile of its size to compare and no camera name in either file, is trusted.
 3. **A healthy clip nearby** (automatic mode only): the input's folder, its sibling folders,
    and the card root (the folder above `DCIM`, `PRIVATE`, `M4ROOT`, `AVCHD`, ...), at most 400
    clips, one per distinct set of sample entries. Never the input, hidden files, or a
@@ -360,14 +369,21 @@ recording came out wrong in every picture with the table of an iPhone XS. When s
 Tones say little about the frame rate and the sound. Those stay with the first candidate that decodes and has room for enough references, unless the recording
 names the camera or one clip is the only one that fits.
 
-Sets with equal pictures can still say to show them differently: black at 0 or at 16, or HDR. Nothing in the pictures
+Sets with equal pictures can still say to show them differently: the whole colour description counts (black at 0 or at
+16, matrix, primaries, brightness curve such as HDR, field order) and the shape of a pixel. Nothing in the pictures
 tells which is right: the camera's name decides, then a clip. Else the likeliest candidate stays, as a guess. In the bank this concerns 64 of the 141 H.264 profiles.
 
 **How a size is found.** An H.264 keyframe says how wide it is: decoded into a picture 8192 points wide, its
 first row is read as it was written up to the true width, and there the decoder loses its place, at once or up to five
 blocks later. Settings of another encoder break after a few blocks. So one decode for each encoder gives
-the width, for any size (`picture::widths`). The search ends after a number of tries, never after a time: a busy
-computer gives the same result as an idle one.
+the width, for any size (`picture::widths`). The widths up to ten blocks before the break are tried first, then the
+widths cameras use, for every encoder. The search ends after a number of tries, never after a time: a busy computer
+gives the same result as an idle one. It reports its progress after each batch of tries (stage `picture_size`) and
+stops after the batch that runs when a person cancels.
+
+Known limits, left for later: the pictures are compared at 320 points wide, so two sets whose pictures differ only in
+finer detail count as equal; and a set whose decode of the compared frames takes more than 60 s is not compared, so the
+choice among the rest stays a guess.
 
 Without ffmpeg, the first candidate is used as it is. ProRes and AV1 carry their own picture
 settings: there the candidate with the fewest errors in a small rebuilt file wins.

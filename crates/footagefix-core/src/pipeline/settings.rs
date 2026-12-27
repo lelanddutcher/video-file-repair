@@ -7,7 +7,10 @@
 //! 1. **The file's own provisional header.** iPhones (and AVFoundation apps) write a full
 //!    `moov` as a `hoov` box into the media data a few seconds into a recording, so that a
 //!    cut recording can be recovered. It describes this very recording: codec settings,
-//!    sample layout, rotation and creation date. No clip knows these better.
+//!    sample layout, rotation and creation date. No clip knows these better. But the media data can
+//!    also hold the index of another video: the header is used only when its picture settings decode
+//!    the first pictures. With a chosen clip that must be shown; without one, a header that does not
+//!    decode them is only one candidate of step 3.
 //! 2. **The user's clip** (`--reference`): used as given. Its picture settings are tried on the
 //!    first pictures ([`Settings::clip_decodes`]); when they do not fit, the pipeline also tries
 //!    the steps below ([`super::generic::BuiltinScan`]) and keeps the better result.
@@ -213,10 +216,18 @@ pub fn resolve(
     let start = d
         .payload_offset
         .ok_or_else(|| Error::Unsupported("no media data".into()))?;
+    let chosen = matches!(ctx.reference, ReferenceSource::File(_));
+    // A header that does not prove itself, kept as a candidate.
+    let mut header = None;
     // "Use this clip anyway" is the person's word against everything else.
     if !ctx.repair.force_reference {
         if let Some(s) = in_file_header(d, &src, start) {
-            return Ok(s);
+            match first_pictures_decode(&s, &src, start, scanner, ctx) {
+                Some(true) => return Ok(s),
+                // Nothing could tell (no ffmpeg, ProRes): the header as before, when no clip was chosen.
+                None if !chosen => return Ok(s),
+                _ => header = Some(s),
+            }
         }
     }
     if let ReferenceSource::File(p) = &ctx.reference {
@@ -238,7 +249,7 @@ pub fn resolve(
         })
     };
     let family = payload_family(&src, start);
-    let mut cands: Vec<Cand> = Vec::new();
+    let mut cands: Vec<Cand> = header.into_iter().map(|s| Cand::new(s, 0)).collect();
     let clips = match &ctx.reference {
         ReferenceSource::Dir(dir) => clips_in(dir, 3),
         ReferenceSource::Auto => nearby_clips(&d.path, &ctx.out_dir),
@@ -350,7 +361,7 @@ pub fn resolve(
             ),
         );
         chosen = match pictures(&cands) {
-            Some(p) => fit_picture(&src, start, &mut cands, p, scanner, ctx)?,
+            Some(p) => fit_picture(&src, start, &mut cands, p, scanner, ctx, events)?,
             None => cleanest(&src, &mut cands, ctx)?,
         };
     }
@@ -397,6 +408,19 @@ fn clip_frames(
     Some((p, frames))
 }
 
+/// Whether the picture settings of a clip or of a header decode the first pictures of the recording
+/// without an error. `None` when these settings find no picture there or ffmpeg is missing.
+fn first_pictures_decode(
+    s: &Settings,
+    src: &FileSource,
+    start: u64,
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> Option<bool> {
+    let (p, frames) = clip_frames(s, src, start, scanner, ctx)?;
+    Some(p.decodes(&frames.stream, &ctx.cancel))
+}
+
 /// The settings of a clip that decodes the recording, compared with the built-in ones of the same picture
 /// size. Two cameras of one maker can differ only in tables that a decoder does not check. When
 /// others fit better, or the recording names another camera than the clip, the clip keeps its sound,
@@ -423,7 +447,8 @@ fn with_right_tones(
             pictures.push(p);
         }
     }
-    let found = picture::search(&pictures, frames, &ctx.cancel);
+    // The clip decodes the recording: no other picture size is looked for.
+    let found = picture::compare(&pictures, frames, &ctx.cancel);
     let (best, unsure) = match found.filter(|f| !f.resized && f.from == 0) {
         Some(f) => {
             let t = right_tones(src, start, &cands, &f.rivals, scanner, ctx);
@@ -432,6 +457,10 @@ fn with_right_tones(
         None => (0, false),
     };
     let other_camera = cands[0].of_another_camera(src, start);
+    // What proves that the clip is of this camera: both files name the same model, or the recording
+    // carries the clip's very settings.
+    let proven = cands[0].of_the_same_camera(src, start)
+        || inband_video(src, start).is_some_and(|v| pictures[0].has_sets(&v.sps, &v.pps));
     let donor = cands[best].settings.source.description.clone();
     let mut clip = cands.swap_remove(0).settings;
     let better = !pictures[best].same_settings(&pictures[0]);
@@ -453,7 +482,7 @@ fn with_right_tones(
         clip.tones = Tones::OtherClip { used: Some(donor) };
     } else if better || other_camera {
         clip.tones = Tones::OtherClip { used: None };
-    } else if unsure {
+    } else if unsure && !proven {
         clip.tones = Tones::Guess;
     }
     clip
@@ -639,6 +668,7 @@ fn fit_picture(
     pictures: Vec<Picture>,
     scanner: &Arc<dyn UnindexedScanner>,
     ctx: &Context,
+    events: &mut dyn FnMut(&PipelineEvent),
 ) -> Result<Option<Cand>> {
     // From the settings that find the most: a frame that is not there is an error for all others.
     let (mut fullest, mut most) = (0, 0);
@@ -657,7 +687,16 @@ fn fit_picture(
     let Some(frames) = frames else {
         return Ok(None);
     };
-    let Some(mut found) = picture::search(&pictures, &frames, &ctx.cancel) else {
+    // A long search says how far it is.
+    let mut report = |done: usize, total: usize| {
+        events(&PipelineEvent::Progress {
+            strategy: StrategyId::GenericScan,
+            stage: "picture_size".into(),
+            done: done as u64,
+            total: total as u64,
+        })
+    };
+    let Some(mut found) = picture::search(&pictures, &frames, &ctx.cancel, &mut report) else {
         return Ok(None);
     };
     let mut unsure = false;
@@ -910,7 +949,7 @@ fn cleanest(src: &FileSource, cands: &mut Vec<Cand>, ctx: &Context) -> Result<Op
         if ctx.cancelled() {
             return Err(Error::Cancelled);
         }
-        let errors = c.decode_errors(src, &ctx.work_dir.join(format!("settings-{i}.mp4")));
+        let errors = c.decode_errors(src, &ctx.work_dir.join(format!("settings-{i}.mp4")), ctx);
         if errors < best.0 {
             best = (errors, i);
         }
@@ -1034,6 +1073,16 @@ impl Cand {
         FileSource::open(Path::new(&source.detail))
             .map(|src| models_named(&src, 0))
             .unwrap_or_default()
+    }
+
+    /// Whether these settings come from a clip that names a camera the recording names too.
+    fn of_the_same_camera(&self, src: &FileSource, start: u64) -> bool {
+        let kind = self.settings.source.kind;
+        if !matches!(kind, SettingsKind::UserClip | SettingsKind::AutoClip) {
+            return false;
+        }
+        let recording = models_named(src, start);
+        self.models().iter().any(|m| recording.contains(m))
     }
 
     /// Whether these settings come from a clip that names another camera than the recording does.
@@ -1222,7 +1271,7 @@ impl Cand {
 
     /// Errors ffmpeg reports on a small file rebuilt from the probe; `u32::MAX` when it does
     /// not open or cannot be built.
-    fn decode_errors(&self, src: &FileSource, path: &Path) -> u32 {
+    fn decode_errors(&self, src: &FileSource, path: &Path, ctx: &Context) -> u32 {
         let Some((scan, templates)) = &self.scan else {
             return u32::MAX;
         };
@@ -1254,8 +1303,13 @@ impl Cand {
         );
         let t0 = std::time::Instant::now();
         let errors = match res {
-            Ok(_) => crate::ffmpeg::quick_errors(path, 2.0, std::time::Duration::from_secs(60))
-                .unwrap_or(0),
+            Ok(_) => crate::ffmpeg::quick_errors(
+                path,
+                2.0,
+                std::time::Duration::from_secs(60),
+                &ctx.cancel,
+            )
+            .unwrap_or(0),
             Err(_) => u32::MAX,
         };
         if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {

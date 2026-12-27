@@ -617,7 +617,6 @@ fn a_provisional_header_near_the_end_of_the_file_is_used() {
             &FixOptions {
                 out_dir: Some(dir.path().join(name)),
                 reference: Some(reference),
-                score: no_decode(),
                 ..Default::default()
             },
             &mut |_| {},
@@ -627,6 +626,58 @@ fn a_provisional_header_near_the_end_of_the_file_is_used() {
         let kind = serde_json::to_value(r.settings_source.unwrap()).unwrap()["kind"].clone();
         assert_eq!(kind, "in_file_header", "{name}");
     }
+}
+
+/// The media data can hold the index of another video. Its settings must not beat the right clip.
+#[test]
+fn the_header_of_another_video_does_not_beat_the_right_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(whole) = make_mp4(dir.path(), "a.mp4", false) else {
+        eprintln!("no ffmpeg with libx264; skipping");
+        return;
+    };
+    // Another video: another size and another way of coding the numbers.
+    let other = dir.path().join("other.mp4");
+    let made = Command::new(ffmpeg().unwrap())
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=1280x720:rate=30")
+        .args(["-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .args(["-x264-params", "cabac=0:8x8dct=0"])
+        .arg(&other)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let b = std::fs::read(&whole).unwrap();
+    let o = std::fs::read(&other).unwrap();
+    let span = |b: &[u8], kind: &[u8; 4]| {
+        let boxes = atom::scan_top_level(b).unwrap();
+        let x = boxes.iter().find(|x| x.kind.0 == *kind).unwrap();
+        (x.offset as usize, (x.offset + x.size) as usize)
+    };
+    let (mdat, moov) = (span(&b, b"mdat"), span(&o, b"moov"));
+    let mut hoov = o[moov.0..moov.1].to_vec();
+    hoov[4..8].copy_from_slice(b"hoov");
+    let mut broken = b[..mdat.1].to_vec();
+    broken.extend(hoov);
+    broken[mdat.0..mdat.0 + 4].copy_from_slice(&[0; 4]);
+    let input = dir.path().join("broken").join("cut.mp4");
+    std::fs::create_dir(input.parent().unwrap()).unwrap();
+    std::fs::write(&input, &broken).unwrap();
+    let r = pipeline::fix(
+        &input,
+        &FixOptions {
+            out_dir: Some(dir.path().join("out")),
+            reference: Some(ReferenceSource::File(whole.clone())),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    let kind = serde_json::to_value(r.settings_source.unwrap()).unwrap()["kind"].clone();
+    assert_eq!(kind, "user_clip", "{:?}", r.summary);
+    let (decoded, errors) = decoded_frames(r.output.as_ref().unwrap());
+    assert_eq!(decoded, 120);
+    assert!(errors.trim().is_empty(), "{errors}");
 }
 
 /// Uncompressed sound has one table entry per sample point: 30 s are 1.4 million samples of one

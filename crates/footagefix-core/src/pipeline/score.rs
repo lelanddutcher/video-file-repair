@@ -108,6 +108,8 @@ pub struct Score {
     pub complete: bool,
     pub video_seconds: f64,
     pub video_frames: u64,
+    /// The longest sound track.
+    pub audio_seconds: f64,
     pub tracks: usize,
     pub decode: Option<DecodeCheck>,
     /// The length the duration was compared with, and where it comes from.
@@ -436,6 +438,7 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
             complete: false,
             video_seconds,
             video_frames,
+            audio_seconds: audio_seconds(m),
             tracks: m.tracks.len(),
             decode: m.decode.clone(),
             expected_seconds: None,
@@ -698,12 +701,21 @@ pub fn score(m: &Measurements, expected: &Expectation, estimate: Option<&Estimat
         complete,
         video_seconds,
         video_frames,
+        audio_seconds: audio_seconds(m),
         tracks: m.tracks.len(),
         decode: m.decode.clone(),
         expected_seconds: exp.as_ref().map(|e| e.seconds),
         expected_basis: exp.map(|e| e.basis),
         explain,
     }
+}
+
+/// The length of the longest sound track.
+fn audio_seconds(m: &Measurements) -> f64 {
+    (m.tracks.iter())
+        .filter(|t| t.handler.0 == *b"soun")
+        .map(|t| t.seconds)
+        .fold(0.0, f64::max)
 }
 
 /// Compressed audio (AAC) starts with encoder priming and ends on a whole packet, so its

@@ -963,6 +963,30 @@ msgstr "{settings} (el clip sano que elegiste no encaja con esta grabación)"
 msgid "the healthy clip fits this recording"
 msgstr "el clip sano encaja con esta grabación"
 
+msgid "Recovered (ends {time} early: never saved; the tones may be a little off)"
+msgstr "Recuperado (termina {time} antes: nunca se guardó; los tonos pueden variar un poco)"
+
+msgid "Recovered (ends {time} early: had no sound saved; the tones may be a little off)"
+msgstr "Recuperado (los últimos {time} no tienen sonido guardado; los tonos pueden variar un poco)"
+
+msgid "the tones may be a little off"
+msgstr "los tonos pueden variar un poco"
+
+msgid "also no sound in the last {time}"
+msgstr "además sin sonido en los últimos {time}"
+
+msgid "Working out the picture size"
+msgstr "Averiguando el tamaño de la imagen"
+
+msgid "{settings} (the healthy clip you chose gave no usable file)"
+msgstr "{settings} (el clip sano que elegiste no dio ningún archivo utilizable)"
+
+msgid "you chose to use this clip anyway"
+msgstr "elegiste usar este clip de todos modos"
+
+msgid "there is not enough free space for a second file"
+msgstr "no hay espacio libre suficiente para un segundo archivo"
+
 msgid "only for a file with a chosen healthy clip"
 msgstr "solo para un archivo con un clip sano elegido"
 
