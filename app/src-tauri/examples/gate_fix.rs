@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use footagefix_app_lib::engine::general;
 use footagefix_core::pipeline;
+use footagefix_core::pipeline::report::LossKind;
 use footagefix_core::repair::ReferenceSource;
 use serde_json::json;
 
@@ -59,6 +60,8 @@ fn main() -> ExitCode {
             "label": o.quality.as_ref().map(|q| q.label.as_str()),
             "note": o.quality.as_ref().and_then(|q| q.note.as_deref()),
             "method": o.attempts.iter().find(|a| a.state == "won").map(|a| a.id),
+            // The report says the tones are a guess.
+            "tones": o.lost.iter().any(|l| l.kind == LossKind::Tones),
             "error": o.error.as_ref().map(|e| e.title.as_str()),
         }),
         Err(e) => json!({
