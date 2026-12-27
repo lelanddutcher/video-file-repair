@@ -596,8 +596,15 @@ fn fit_picture(
             total: total as u64,
         })
     };
-    let Some(mut found) = picture::search(&pictures, &frames, &ctx.cancel, &mut report) else {
-        return Ok(None);
+    // The file's own header, which could not show itself on the first pictures (they can be damaged):
+    // the candidates are compared at their own sizes, and when none is better the header stays.
+    let header = (cands.iter()).position(|c| c.settings.source.kind == SettingsKind::InFileHeader);
+    let found = match header {
+        Some(_) => picture::compare(&pictures, &frames, &ctx.cancel),
+        None => picture::search(&pictures, &frames, &ctx.cancel, &mut report),
+    };
+    let Some(mut found) = found else {
+        return Ok(header.map(|h| cands.swap_remove(h)));
     };
     let mut unsure = false;
     // The candidate that gives the sound, the layout and the timing.

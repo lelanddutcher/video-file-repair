@@ -1064,15 +1064,19 @@ fn measured(report: &FixReport) -> FixOutcome {
 /// measured on this computer. When one of them fails, the label is "Recovered" and the note
 /// says which player and why.
 fn confirm_players(o: &mut FixOutcome, results: &[footagefix_core::playability::FamilyResult]) {
+    if let Some(q) = o.quality.as_mut() {
+        players_label(q, results);
+    }
+}
+
+/// [`confirm_players`] on the label.
+fn players_label(q: &mut Quality, results: &[footagefix_core::playability::FamilyResult]) {
     use footagefix_core::playability::{self, Plays, decision};
-    let Some(q) = o.quality.as_mut() else {
-        return;
-    };
-    if !matches!(q.level, "full" | "ends_early") {
+    if !matches!(q.level, "full" | "ends_early" | "mostly") {
         return;
     }
-    // A missing end must stay in sight: a player's trouble does not replace it.
-    let end = (q.level == "ends_early").then(|| (q.label.clone(), q.note.clone()));
+    // A missing end or guessed tones must stay in sight: a player's trouble does not replace them.
+    let end = (q.level != "full").then(|| (q.label.clone(), q.note.clone()));
     let likely = decision::likely();
     let failing = results.iter().find(|r| {
         likely.contains(&r.family)
@@ -2136,6 +2140,37 @@ mod tests {
         // Nothing missing, a full score: fully recovered.
         let q = quality(18.0, Some(18.0), &[], &[], Some(0), Some(&s));
         assert_eq!((q.level, q.note), ("full", None));
+    }
+
+    /// A player's trouble does not hide guessed tones or a missing end, and broken pictures in a player
+    /// still lower the label.
+    #[test]
+    fn a_player_that_fails_does_not_hide_what_the_label_said() {
+        use footagefix_core::playability::{
+            Coverage, FamilyResult, PlayerFamily, Plays, Probe, Reason, Source,
+        };
+        let player = |reason: Reason| FamilyResult {
+            family: PlayerFamily::VlcClass,
+            plays: Plays::No { reason },
+            source: Source::Measured {
+                probe: Probe::Ffmpeg,
+                coverage: Coverage::Full,
+                os: String::new(),
+                probe_version: 1,
+            },
+        };
+        let tones = || Quality {
+            level: "mostly",
+            label: "Recovered (the tones may be a little off)".into(),
+            note: None,
+        };
+        let mut q = tones();
+        players_label(&mut q, &[player(Reason::Damage("broken".into()))]);
+        assert_eq!(q.level, "partly", "{}", q.label);
+        let mut q = tones();
+        players_label(&mut q, &[player(Reason::CodecNotSupported("hevc".into()))]);
+        assert_eq!(q.label, "Recovered (the tones may be a little off)");
+        assert!(q.note.is_some());
     }
 
     #[test]

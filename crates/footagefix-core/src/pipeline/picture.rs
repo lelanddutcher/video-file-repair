@@ -726,6 +726,22 @@ pub fn search(
     cancel: &AtomicBool,
     report: &mut dyn FnMut(usize, usize),
 ) -> Option<Found> {
+    search_in(cands, frames, cancel, report, true)
+}
+
+/// [`search`] among the candidates as they are, without looking for another picture size: for settings
+/// that are known to fit, such as those of a clip that decodes the recording.
+pub fn compare(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option<Found> {
+    search_in(cands, frames, cancel, &mut |_, _| {}, false)
+}
+
+fn search_in(
+    cands: &[Picture],
+    frames: &Frames,
+    cancel: &AtomicBool,
+    report: &mut dyn FnMut(usize, usize),
+    resize: bool,
+) -> Option<Found> {
     let few = &frames.stream[..frames.few];
     let mut own: Vec<(usize, &Picture)> = Vec::new();
     for (i, p) in cands.iter().enumerate() {
@@ -804,6 +820,9 @@ pub fn search(
             resized: false,
             rivals,
         });
+    }
+    if !resize {
+        return None;
     }
     // One candidate per encoder: settings that differ only in picture size are one.
     let mut families: Vec<(usize, &Picture, Sps)> = Vec::new();
@@ -934,7 +953,9 @@ const PAST_THE_EDGE: u32 = 10;
 /// blocks. On recordings of 16 cameras and 27 clips of x264 the break was never before the edge and at
 /// most five blocks behind it. Empty: these settings do not fit at any width. `None`: the decoder does not say.
 fn widths(p: &Picture, key: &[u8], cancel: &AtomicBool) -> Option<Vec<u32>> {
-    let wide = p.resized((8192, 512), 16)?;
+    // As tall as the largest picture: a recording with one slice per row starts its last slice far
+    // into the picture, and in a lower one that slice would lie outside and say nothing.
+    let wide = p.resized((8192, 4320), 16)?;
     match ffmpeg::first_break(wide.stream(key), DECODE_LIMIT, cancel) {
         ffmpeg::Break::At(x, 0) => {
             let from = x.saturating_sub(PAST_THE_EDGE).max(SMALLEST);
