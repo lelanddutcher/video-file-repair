@@ -7,7 +7,10 @@
 //! 1. **The file's own provisional header.** iPhones (and AVFoundation apps) write a full
 //!    `moov` as a `hoov` box into the media data a few seconds into a recording, so that a
 //!    cut recording can be recovered. It describes this very recording: codec settings,
-//!    sample layout, rotation and creation date. No clip knows these better.
+//!    sample layout, rotation and creation date. No clip knows these better. But the media data can
+//!    also hold the index of another video: the header is used only when its picture settings decode
+//!    the first pictures. With a chosen clip that must be shown; without one, a header that does not
+//!    decode them is only one candidate of step 3.
 //! 2. **The user's clip** (`--reference`): used as given. Its picture settings are tried on the
 //!    first pictures ([`Settings::clip_decodes`]); when they do not fit, the pipeline also tries
 //!    the steps below ([`super::generic::BuiltinScan`]) and keeps the better result.
@@ -176,16 +179,24 @@ pub fn resolve(
     let start = d
         .payload_offset
         .ok_or_else(|| Error::Unsupported("no media data".into()))?;
+    let chosen = matches!(ctx.reference, ReferenceSource::File(_));
+    // A header that does not prove itself, kept as a candidate.
+    let mut header = None;
     // "Use this clip anyway" is the person's word against everything else.
     if !ctx.repair.force_reference {
         if let Some(s) = in_file_header(d, &src, start) {
-            return Ok(s);
+            match first_pictures_decode(&s, &src, start, scanner, ctx) {
+                Some(true) => return Ok(s),
+                // Nothing could tell (no ffmpeg, ProRes): the header as before, when no clip was chosen.
+                None if !chosen => return Ok(s),
+                _ => header = Some(s),
+            }
         }
     }
     if let ReferenceSource::File(p) = &ctx.reference {
         let reference = Reference::open(p)?;
         let mut s = clip_settings(reference, p, SettingsKind::UserClip);
-        s.clip_decodes = clip_decodes(&s, &src, start, scanner, ctx);
+        s.clip_decodes = first_pictures_decode(&s, &src, start, scanner, ctx);
         return Ok(s);
     }
     let note = |events: &mut dyn FnMut(&PipelineEvent), m: String| {
@@ -195,7 +206,7 @@ pub fn resolve(
         })
     };
     let family = payload_family(&src, start);
-    let mut cands: Vec<Cand> = Vec::new();
+    let mut cands: Vec<Cand> = header.into_iter().map(|s| Cand::new(s, 0)).collect();
     let clips = match &ctx.reference {
         ReferenceSource::Dir(dir) => clips_in(dir, 3),
         ReferenceSource::Auto => nearby_clips(&d.path, &ctx.out_dir),
@@ -356,9 +367,9 @@ pub fn resolve(
     Ok(s)
 }
 
-/// Whether a clip's picture settings decode the first pictures of the recording without an error.
-/// `None` when the clip's settings find no picture there or ffmpeg is missing.
-fn clip_decodes(
+/// Whether the picture settings of a clip or of a header decode the first pictures of the recording
+/// without an error. `None` when these settings find no picture there or ffmpeg is missing.
+fn first_pictures_decode(
     s: &Settings,
     src: &FileSource,
     start: u64,

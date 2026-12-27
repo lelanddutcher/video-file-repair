@@ -269,17 +269,20 @@ impl Strategy for BuiltinScan {
         out: &Path,
         events: &mut dyn FnMut(&PipelineEvent),
     ) -> Result<Outcome> {
-        let ctx = Context {
-            reference: ReferenceSource::Builtin,
-            ..ctx.clone()
-        };
+        // "Use this clip anyway" was about the clip: without it, the file's own header counts again.
+        let forced = ctx.repair.force_reference;
+        let mut ctx = ctx.clone();
+        ctx.reference = ReferenceSource::Builtin;
+        ctx.repair.force_reference = false;
         let mut o = GenericScan.rebuild(self.id(), d, &ctx, out, events)?;
         if let Outcome::Candidate(c) = &mut o {
             if let Some(s) = &mut c.settings {
-                s.description = format!(
-                    "{} (the healthy clip you chose does not fit this recording)",
-                    s.description
-                );
+                let why = if forced {
+                    "the healthy clip you chose gave no usable file"
+                } else {
+                    "the healthy clip you chose does not fit this recording"
+                };
+                s.description = format!("{} ({why})", s.description);
             }
         }
         Ok(o)

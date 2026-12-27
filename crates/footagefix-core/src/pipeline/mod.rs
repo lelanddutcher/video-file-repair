@@ -685,14 +685,23 @@ fn run(
             continue;
         }
         // The settings inside the app are for a clip that does not fit. After one that does, a second
-        // search costs time and cannot do better.
-        if s.id() == StrategyId::BuiltinScan
-            && !opts.try_all
-            && scored
-                .iter()
-                .any(|(c, sc)| c.strategy == StrategyId::GenericScan && !clip_in_doubt(c, sc))
-        {
-            let reason = "the healthy clip fits this recording".to_string();
+        // search costs time and cannot do better. "Use this clip anyway" is the person's word: only a
+        // clip that gives no file at all leaves room for the second search.
+        let with_clip = |ok: &dyn Fn(&Candidate, &Score) -> bool| {
+            (scored.iter()).any(|(c, sc)| c.strategy == StrategyId::GenericScan && ok(c, sc))
+        };
+        let skip = if s.id() != StrategyId::BuiltinScan {
+            None
+        } else if opts.repair.force_reference && with_clip(&|_, sc| sc.passed_gates) {
+            Some("you chose to use this clip anyway".to_string())
+        } else if !opts.try_all && with_clip(&|c, sc| !clip_in_doubt(c, sc)) {
+            Some("the healthy clip fits this recording".to_string())
+        } else if !room_for_a_second_file(d, ctx) {
+            Some("there is not enough free space for a second file".to_string())
+        } else {
+            None
+        };
+        if let Some(reason) = skip {
             events(&PipelineEvent::StrategySkipped {
                 strategy: s.id(),
                 reason: reason.clone(),
@@ -891,15 +900,25 @@ fn good_pictures(s: &Score) -> f64 {
     shown * (1.0 - (d.damage as f64 / checked.max(1.0)).min(1.0))
 }
 
-/// Whether the result without the clip takes the place of the one with it. Only the pictures
-/// decide. The score also has lengths estimated from the clip's or the profile's own data rate, and
-/// a clip a person chose knows the speed, the sound and the orientation better than a profile: when
-/// both show about the same, the clip stays.
+/// Whether the result without the clip takes the place of the one with it. The pictures decide,
+/// and the sound. The score also has lengths estimated from the clip's or the profile's own data rate,
+/// and a clip a person chose knows the speed, the sound and the orientation better than a profile:
+/// when both show about the same, the clip stays. A result with much less sound needs a quarter more
+/// good pictures.
 fn beats_the_clip(without: &Score, with: &Score) -> bool {
     if !without.passed_gates || !with.passed_gates {
         return without.passed_gates;
     }
-    good_pictures(without) > good_pictures(with) * 1.01 + 1.0
+    let less_sound = without.audio_seconds < with.audio_seconds * 0.9 - 0.5;
+    let gain = if less_sound { 1.25 } else { 1.01 };
+    good_pictures(without) > good_pictures(with) * gain + 1.0
+}
+
+/// Whether the folder for the results holds a second file of the input's size, with room to spare.
+/// `true` when it cannot be said.
+fn room_for_a_second_file(d: &Diagnosis, ctx: &Context) -> bool {
+    let need = std::fs::metadata(&d.path).map_or(0, |m| m.len()) + (256 << 20);
+    fs4::available_space(&ctx.work_dir).map_or(true, |free| free >= need)
 }
 
 /// Best candidate: gates passed, highest score, fewest dropped bytes, most tracks, earliest

@@ -1174,6 +1174,7 @@ name = "footagefix-core"
 version = "0.2.2"
 dependencies = [
  "canon-dat",
+ "fs4",
  "memchr",
  "objc2",
  "objc2-av-foundation",
