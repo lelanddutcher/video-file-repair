@@ -971,6 +971,7 @@ msgstr "además sin sonido en los últimos {time}"
 
 msgid "Working out the picture size"
 msgstr "Averiguando el tamaño de la imagen"
+
 msgid "{settings} (the healthy clip you chose gave no usable file)"
 msgstr "{settings} (el clip sano que elegiste no dio ningún archivo utilizable)"
 

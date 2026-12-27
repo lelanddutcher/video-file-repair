@@ -971,6 +971,7 @@ msgstr "さらに最後の{time}は音声がありません"
 
 msgid "Working out the picture size"
 msgstr "画像サイズを調べています"
+
 msgid "{settings} (the healthy clip you chose gave no usable file)"
 msgstr "{settings}（選んだ正常なクリップでは使えるファイルができませんでした）"
 
