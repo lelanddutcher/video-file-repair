@@ -344,7 +344,7 @@ pub fn resolve(
             ),
         );
         chosen = match pictures(&cands) {
-            Some(p) => fit_picture(&src, start, &mut cands, p, scanner, ctx)?,
+            Some(p) => fit_picture(&src, start, &mut cands, p, scanner, ctx, events)?,
             None => cleanest(&src, &mut cands, ctx)?,
         };
     }
@@ -568,6 +568,7 @@ fn fit_picture(
     pictures: Vec<Picture>,
     scanner: &Arc<dyn UnindexedScanner>,
     ctx: &Context,
+    events: &mut dyn FnMut(&PipelineEvent),
 ) -> Result<Option<Cand>> {
     // From the settings that find the most: a frame that is not there is an error for all others.
     let (mut fullest, mut most) = (0, 0);
@@ -586,7 +587,16 @@ fn fit_picture(
     let Some(frames) = frames else {
         return Ok(None);
     };
-    let Some(mut found) = picture::search(&pictures, &frames, &ctx.cancel) else {
+    // A long search says how far it is.
+    let mut report = |done: usize, total: usize| {
+        events(&PipelineEvent::Progress {
+            strategy: StrategyId::GenericScan,
+            stage: "picture_size".into(),
+            done: done as u64,
+            total: total as u64,
+        })
+    };
+    let Some(mut found) = picture::search(&pictures, &frames, &ctx.cancel, &mut report) else {
         return Ok(None);
     };
     let mut unsure = false;
@@ -837,7 +847,7 @@ fn cleanest(src: &FileSource, cands: &mut Vec<Cand>, ctx: &Context) -> Result<Op
         if ctx.cancelled() {
             return Err(Error::Cancelled);
         }
-        let errors = c.decode_errors(src, &ctx.work_dir.join(format!("settings-{i}.mp4")));
+        let errors = c.decode_errors(src, &ctx.work_dir.join(format!("settings-{i}.mp4")), ctx);
         if errors < best.0 {
             best = (errors, i);
         }
@@ -1094,7 +1104,7 @@ impl Cand {
 
     /// Errors ffmpeg reports on a small file rebuilt from the probe; `u32::MAX` when it does
     /// not open or cannot be built.
-    fn decode_errors(&self, src: &FileSource, path: &Path) -> u32 {
+    fn decode_errors(&self, src: &FileSource, path: &Path, ctx: &Context) -> u32 {
         let Some((scan, templates)) = &self.scan else {
             return u32::MAX;
         };
@@ -1126,8 +1136,13 @@ impl Cand {
         );
         let t0 = std::time::Instant::now();
         let errors = match res {
-            Ok(_) => crate::ffmpeg::quick_errors(path, 2.0, std::time::Duration::from_secs(60))
-                .unwrap_or(0),
+            Ok(_) => crate::ffmpeg::quick_errors(
+                path,
+                2.0,
+                std::time::Duration::from_secs(60),
+                &ctx.cancel,
+            )
+            .unwrap_or(0),
             Err(_) => u32::MAX,
         };
         if std::env::var_os("FOOTAGEFIX_SETTINGS_DEBUG").is_some() {

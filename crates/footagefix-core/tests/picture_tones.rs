@@ -26,17 +26,29 @@ fn make(path: &Path, pattern: &str, codec: &[String]) -> bool {
 }
 
 fn avc(table: &str, group: u32) -> Vec<String> {
-    let params = format!("cqm={table}:keyint={group}:min-keyint={group}:scenecut=0");
+    avc_with(table, group, "")
+}
+
+/// [`avc`] with more of x264's settings.
+fn avc_with(table: &str, group: u32, more: &str) -> Vec<String> {
+    let params = format!("cqm={table}:keyint={group}:min-keyint={group}:scenecut=0{more}");
     ["-c:v", "libx264", "-x264-params", &params]
         .map(String::from)
         .to_vec()
 }
 
 fn hevc(table: &str, group: u32) -> Vec<String> {
+    hevc_with(table, group, "open-gop=0", "yuv420p")
+}
+
+/// [`hevc`] with more of x265's settings, and a pixel format.
+fn hevc_with(table: &str, group: u32, more: &str, pixels: &str) -> Vec<String> {
     let params = format!(
-        "log-level=error:scaling-list={table}:keyint={group}:min-keyint={group}:scenecut=0:open-gop=0"
+        "log-level=error:scaling-list={table}:keyint={group}:min-keyint={group}:scenecut=0:{more}"
     );
     [
+        "-pix_fmt",
+        pixels,
         "-c:v",
         "libx265",
         "-preset",
@@ -122,6 +134,21 @@ fn the_right_table_is_chosen_among_settings_that_all_decode() {
         ("h264 table", avc("jvt", 30), avc("flat", 30)),
         ("hevc flat", hevc("off", 30), hevc("default", 30)),
         ("hevc table", hevc("default", 30), hevc("off", 30)),
+        (
+            "hevc 10 bit",
+            hevc_with("default", 30, "open-gop=0", "yuv420p10le"),
+            hevc_with("off", 30, "open-gop=0", "yuv420p10le"),
+        ),
+        (
+            "hevc open gop",
+            hevc_with("default", 30, "open-gop=1", "yuv420p"),
+            hevc_with("off", 30, "open-gop=1", "yuv420p"),
+        ),
+        (
+            "h264 interlaced",
+            avc_with("jvt", 30, ":interlaced=1:tff=1"),
+            avc_with("flat", 30, ":interlaced=1:tff=1"),
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let Some((r, whole)) = repair(dir.path(), &own, &other) else {

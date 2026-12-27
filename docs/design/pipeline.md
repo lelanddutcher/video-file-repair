@@ -360,14 +360,21 @@ recording came out wrong in every picture with the table of an iPhone XS. When s
 Tones say little about the frame rate and the sound. Those stay with the first candidate that decodes and has room for enough references, unless the recording
 names the camera or one clip is the only one that fits.
 
-Sets with equal pictures can still say to show them differently: black at 0 or at 16, or HDR. Nothing in the pictures
+Sets with equal pictures can still say to show them differently: the whole colour description counts (black at 0 or at
+16, matrix, primaries, brightness curve such as HDR, field order) and the shape of a pixel. Nothing in the pictures
 tells which is right: the camera's name decides, then a clip. Else the likeliest candidate stays, as a guess. In the bank this concerns 64 of the 141 H.264 profiles.
 
 **How a size is found.** An H.264 keyframe says how wide it is: decoded into a picture 8192 points wide, its
 first row is read as it was written up to the true width, and there the decoder loses its place, at once or up to five
 blocks later. Settings of another encoder break after a few blocks. So one decode for each encoder gives
-the width, for any size (`picture::widths`). The search ends after a number of tries, never after a time: a busy
-computer gives the same result as an idle one.
+the width, for any size (`picture::widths`). The widths up to ten blocks before the break are tried first, then the
+widths cameras use, for every encoder. The search ends after a number of tries, never after a time: a busy computer
+gives the same result as an idle one. It reports its progress after each batch of tries (stage `picture_size`) and
+stops after the batch that runs when a person cancels.
+
+Known limits, left for later: the pictures are compared at 320 points wide, so two sets whose pictures differ only in
+finer detail count as equal; and a set whose decode of the compared frames takes more than 60 s is not compared, so the
+choice among the rest stays a guess.
 
 Without ffmpeg, the first candidate is used as it is. ProRes and AV1 carry their own picture
 settings: there the candidate with the fewest errors in a small rebuilt file wins.

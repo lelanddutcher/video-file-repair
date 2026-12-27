@@ -374,6 +374,8 @@ fn printer(json: bool) -> impl FnMut(&PipelineEvent) {
                 let pct = *done as f64 * 100.0 / *total as f64;
                 let unit = if stage == "analyzing_video" {
                     format!("{done}/{total} frames")
+                } else if stage == "picture_size" {
+                    format!("{done}/{total} tries")
                 } else {
                     format!("{:.1}/{:.1} GB", *done as f64 / 1e9, *total as f64 / 1e9)
                 };

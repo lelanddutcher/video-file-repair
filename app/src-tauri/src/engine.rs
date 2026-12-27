@@ -201,7 +201,7 @@ pub enum Progress {
     /// A new stage started. `label` is ready to show.
     #[serde(rename_all = "camelCase")]
     Stage { stage: Stage, label: String },
-    /// Progress inside the current stage. `unit` is "bytes" or "frames".
+    /// Progress inside the current stage. `unit` is "bytes", "frames" or "tries".
     #[serde(rename_all = "camelCase")]
     Step {
         stage: Stage,

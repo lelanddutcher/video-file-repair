@@ -957,6 +957,21 @@ msgstr "{settings}（選んだ正常なクリップはこの録画に合いま�
 msgid "the healthy clip fits this recording"
 msgstr "正常なクリップはこの録画に合っています"
 
+msgid "Recovered (ends {time} early: never saved; the tones may be a little off)"
+msgstr "復元済み（終わりの{time}は未保存。色調が少し違う可能性があります）"
+
+msgid "Recovered (ends {time} early: had no sound saved; the tones may be a little off)"
+msgstr "復元済み（終わりの{time}は音声が未保存。色調が少し違う可能性があります）"
+
+msgid "the tones may be a little off"
+msgstr "色調が少し違う可能性があります"
+
+msgid "also no sound in the last {time}"
+msgstr "さらに最後の{time}は音声がありません"
+
+msgid "Working out the picture size"
+msgstr "画像サイズを調べています"
+
 msgid "only for a file with a chosen healthy clip"
 msgstr "正常なクリップを選んだファイルだけに使います"
 
