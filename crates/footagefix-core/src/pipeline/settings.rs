@@ -696,8 +696,15 @@ fn fit_picture(
             total: total as u64,
         })
     };
-    let Some(mut found) = picture::search(&pictures, &frames, &ctx.cancel, &mut report) else {
-        return Ok(None);
+    // The file's own header, which could not show itself on the first pictures (they can be damaged):
+    // the candidates are compared at their own sizes, and when none is better the header stays.
+    let header = (cands.iter()).position(|c| c.settings.source.kind == SettingsKind::InFileHeader);
+    let found = match header {
+        Some(_) => picture::compare(&pictures, &frames, &ctx.cancel),
+        None => picture::search(&pictures, &frames, &ctx.cancel, &mut report),
+    };
+    let Some(mut found) = found else {
+        return Ok(header.map(|h| cands.swap_remove(h)));
     };
     let mut unsure = false;
     // The candidate that gives the sound, the layout and the timing.
@@ -923,22 +930,39 @@ fn models_named(src: &FileSource, start: u64) -> Vec<String> {
     };
     let head = read(start, PROBE_FULL);
     let tail = read(src.size().saturating_sub(1 << 20), 1 << 20);
-    let mut out: Vec<String> = Vec::new();
+    let mut known: Vec<String> = Vec::new();
     for m in bank::bank().iter().map(camera_name) {
-        if !out.contains(&m) && (names(&head, &m) || names(&tail, &m)) {
-            out.push(m);
+        if !known.contains(&m) {
+            known.push(m);
+        }
+    }
+    let (a, b) = (named_in(&head, &known), named_in(&tail, &known));
+    known.retain(|m| a.contains(m) || b.contains(m));
+    known
+}
+
+/// Which of `models` `data` names as a whole: "ILCE-7M4" is not in "ILCE-7M4A", and "iPhone 11" is not
+/// in "iPhone 11 Pro" when that is a model too. A file that names both, each in its own place, keeps both.
+fn named_in(data: &[u8], models: &[String]) -> Vec<String> {
+    let mut hits: Vec<(usize, &str)> = Vec::new();
+    for m in models.iter().filter(|m| m.len() >= 6) {
+        for at in memchr::memmem::find_iter(data, m.as_bytes()) {
+            let rest = &data[at + m.len()..];
+            if !rest.first().is_some_and(u8::is_ascii_alphanumeric) && !rest.starts_with(b" Mark") {
+                hits.push((at, m));
+            }
+        }
+    }
+    let longer = |at: usize, m: &str| {
+        (hits.iter()).any(|&(a, n)| a == at && n.len() > m.len() && n.starts_with(m))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for &(at, m) in &hits {
+        if !longer(at, m) && !out.iter().any(|o| o == m) {
+            out.push(m.to_string());
         }
     }
     out
-}
-
-/// Whether `data` holds the model name `m` as a whole: "ILCE-7M4" is not in "ILCE-7M4A".
-fn names(data: &[u8], m: &str) -> bool {
-    m.len() >= 6
-        && memchr::memmem::find_iter(data, m.as_bytes()).any(|at| {
-            let rest = &data[at + m.len()..];
-            !rest.first().is_some_and(u8::is_ascii_alphanumeric) && !rest.starts_with(b" Mark")
-        })
 }
 
 /// The candidate with the fewest errors in a small rebuilt file; the first of equals. For
@@ -2220,6 +2244,16 @@ fn inband_candidates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_longer_model_name_hides_the_shorter_one_in_the_same_place() {
+        let models = ["iPhone 11".to_string(), "iPhone 11 Pro".to_string()];
+        let only = named_in(b"\0\0iPhone 11 Pro\0\0", &models);
+        assert_eq!(only, vec!["iPhone 11 Pro".to_string()]);
+        let both = named_in(b"iPhone 11 Pro, and iPhone 11\0", &models);
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert!(named_in(b"ILCE-7M4A", &["ILCE-7M4".to_string()]).is_empty());
+    }
 
     fn nal(len_prefixed: &mut Vec<u8>, n: &[u8]) {
         len_prefixed.extend_from_slice(&(n.len() as u32).to_be_bytes());

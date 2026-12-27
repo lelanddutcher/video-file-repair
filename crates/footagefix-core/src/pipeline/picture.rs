@@ -958,7 +958,9 @@ const PAST_THE_EDGE: u32 = 10;
 /// blocks. On recordings of 16 cameras and 27 clips of x264 the break was never before the edge and at
 /// most five blocks behind it. Empty: these settings do not fit at any width. `None`: the decoder does not say.
 fn widths(p: &Picture, key: &[u8], cancel: &AtomicBool) -> Option<Vec<u32>> {
-    let wide = p.resized((8192, 512), 16)?;
+    // As tall as the largest picture: a recording with one slice per row starts its last slice far
+    // into the picture, and in a lower one that slice would lie outside and say nothing.
+    let wide = p.resized((8192, 4320), 16)?;
     match ffmpeg::first_break(wide.stream(key), DECODE_LIMIT, cancel) {
         ffmpeg::Break::At(x, 0) => {
             let from = x.saturating_sub(PAST_THE_EDGE).max(SMALLEST);
