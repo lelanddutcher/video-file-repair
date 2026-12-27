@@ -620,27 +620,44 @@ pub fn first_picture(
     }
 }
 
+/// Most pictures [`small_pictures`] gives.
+pub const SMALL_FRAMES: usize = 160;
+
 /// Width of the pictures [`small_pictures`] gives.
 pub const SMALL_WIDTH: u32 = 320;
 
-/// How a player shows the numbers in a picture, as the settings say.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shown {
-    /// Black is 0 and white 255, not 16 and 235.
-    pub full_range: bool,
-    /// An HDR brightness curve: PQ or HLG.
-    pub pq: bool,
-    pub hlg: bool,
-}
+/// How a player shows the numbers in a picture, as the settings say: the whole colour description
+/// (black level, matrix, primaries, brightness curve, field order) and the shape of a pixel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shown(pub String);
 
 impl Shown {
-    /// From the line with which ffmpeg describes a video stream.
+    /// From the line with which ffmpeg describes a video stream:
+    /// "Video: h264 (High), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps".
     fn read(line: &str) -> Shown {
-        Shown {
-            full_range: line.contains("(pc"),
-            pq: line.contains("smpte2084"),
-            hlg: line.contains("arib-std-b67"),
+        let Some(rest) = line.split(" Video: ").nth(1) else {
+            return Shown::default();
+        };
+        // The parts at the outer level, without the commas inside brackets.
+        let mut parts: Vec<String> = vec![String::new()];
+        let mut depth = 0i32;
+        for c in rest.chars() {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                _ => {}
+            }
+            if c == ',' && depth == 0 {
+                parts.push(String::new());
+            } else {
+                parts.last_mut().unwrap().push(c);
+            }
         }
+        let colour = parts.get(1).map_or("", |p| p.trim());
+        let shape = (parts.get(2))
+            .and_then(|p| p.split_once('['))
+            .map_or("", |(_, s)| s.trim_end_matches(']').trim());
+        Shown(format!("{colour} {shape}").trim().to_string())
     }
 }
 
@@ -663,12 +680,18 @@ pub fn small_pictures(
     cancel: &AtomicBool,
 ) -> Option<Small> {
     let w = SMALL_WIDTH.min(size.0) & !1;
-    let h = ((size.1 as u64 * w as u64 / size.0.max(1) as u64) as u32).max(2) & !1;
+    // A stated size can be anything: no picture taller than four times its width.
+    let h =
+        ((size.1 as u64 * w as u64 / size.0.max(1) as u64).min(4 * w as u64) as u32).max(2) & !1;
+    if w < 2 {
+        return None;
+    }
     let mut cmd = Command::new(ffmpeg_path()?);
     cmd.args(["-hide_banner", "-nostats", "-v", "info", "-threads", "1"])
         .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
         .args(["-map", "0:v:0", "-fps_mode", "passthrough"])
         .args(["-vf", &format!("scale={w}:{h}:flags=area,format=yuv420p")])
+        .args(["-frames:v", &SMALL_FRAMES.to_string()])
         .args(["-c:v", "rawvideo", "-f", "image2pipe", "-"]);
     let out = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)).ok()?;
     // The first such line describes the input, the next one the output.
@@ -684,15 +707,21 @@ pub fn small_pictures(
 /// Errors while decoding the first `seconds` of a small file, for choosing between codec
 /// settings. Gives up after `timeout` (a wrong setting can make the decoder crawl): then, or
 /// when the file does not open, `Some(u32::MAX)`. `None` without ffmpeg.
-pub fn quick_errors(path: &Path, seconds: f64, timeout: Duration) -> Option<u32> {
+pub fn quick_errors(
+    path: &Path,
+    seconds: f64,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Option<u32> {
     let ffmpeg = ffmpeg_path()?;
-    let out = run_with_timeout(
+    let out = run_until(
         ffmpeg_cmd(&ffmpeg)
             .arg("-i")
             .arg(path)
             .args(["-t", &format!("{seconds:.2}")])
             .args(["-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]),
         timeout,
+        Some(cancel),
     );
     Some(match out {
         Ok(o) if o.status.success() => count_errors(&o).0,
@@ -975,6 +1004,23 @@ mod first_frame_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_whole_colour_description_is_read() {
+        let a = Shown::read(
+            "  Stream #0:0: Video: h264 (High), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps",
+        );
+        assert_eq!(a.0, "yuv420p(tv, bt709, progressive) SAR 1:1 DAR 16:9");
+        let b = Shown::read(
+            "  Stream #0:0: Video: h264 (High), yuv420p(tv, bt470bg, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps",
+        );
+        assert_ne!(a, b);
+        let c = Shown::read(
+            "  Stream #0:0: Video: hevc (Main 10), yuv420p10le(pc, bt2020nc/bt2020/smpte2084), 3840x2160, 25 fps",
+        );
+        assert_eq!(c.0, "yuv420p10le(pc, bt2020nc/bt2020/smpte2084)");
+        assert_eq!(Shown::read("no video here"), Shown::default());
+    }
 
     /// Creates `dir/name` (with `.exe` on Windows) and returns its path.
     fn fake(dir: &Path, name: &str) -> PathBuf {

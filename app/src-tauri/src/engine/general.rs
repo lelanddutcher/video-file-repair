@@ -1141,10 +1141,10 @@ fn forward(ev: &PipelineEvent, on_progress: &mut dyn FnMut(FixProgress)) {
                 method: strategy.name(),
                 done: *done,
                 total: *total,
-                unit: if stage == "analyzing_video" {
-                    "frames"
-                } else {
-                    "bytes"
+                unit: match stage.as_str() {
+                    "analyzing_video" => "frames",
+                    "picture_size" => "tries",
+                    _ => "bytes",
                 },
             }
         }
@@ -1173,6 +1173,7 @@ fn stage_label(stage: &str) -> &'static str {
         "analyzing_video" => "Reading the video frames",
         "scanning" => "Finding the video frames",
         "writing" => "Writing the repaired video",
+        "picture_size" => "Working out the picture size",
         _ => "Working",
     }
 }
@@ -1953,6 +1954,7 @@ mod tests {
             complete: true,
             video_seconds: 5.0,
             video_frames: 150,
+            audio_seconds: 0.0,
             tracks: 1,
             decode: Some(DecodeCheck {
                 coverage: DecodeCoverage::Full,
@@ -2061,6 +2063,7 @@ mod tests {
             complete: true,
             video_seconds: 0.0,
             video_frames: 0,
+            audio_seconds: 0.0,
             tracks: 2,
             decode: None,
             expected_seconds: None,

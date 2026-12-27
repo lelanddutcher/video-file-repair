@@ -178,6 +178,11 @@ impl Picture {
         (at(32), at(34))
     }
 
+    /// Whether these are the parameter sets `sps` and `pps`, byte for byte.
+    pub fn has_sets(&self, sps: &[Vec<u8>], pps: &[Vec<u8>]) -> bool {
+        self.sps == sps && self.pps == pps
+    }
+
     pub fn same_settings(&self, o: &Picture) -> bool {
         self.sps == o.sps && self.pps == o.pps
     }
@@ -719,7 +724,29 @@ pub struct Frames {
 /// A wrong HEVC setting can pass a few frames by chance, so settings that pass must also decode
 /// the longer run. When none decodes all of it (the run itself can be damaged), the settings
 /// with the fewest errors on it are taken.
-pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option<Found> {
+/// `report` hears how many of the tries of a long search are done.
+pub fn search(
+    cands: &[Picture],
+    frames: &Frames,
+    cancel: &AtomicBool,
+    report: &mut dyn FnMut(usize, usize),
+) -> Option<Found> {
+    search_in(cands, frames, cancel, report, true)
+}
+
+/// [`search`] among the candidates as they are, without looking for another picture size: for settings
+/// that are known to fit, such as those of a clip that decodes the recording.
+pub fn compare(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option<Found> {
+    search_in(cands, frames, cancel, &mut |_, _| {}, false)
+}
+
+fn search_in(
+    cands: &[Picture],
+    frames: &Frames,
+    cancel: &AtomicBool,
+    report: &mut dyn FnMut(usize, usize),
+    resize: bool,
+) -> Option<Found> {
     let few = &frames.stream[..frames.few];
     let mut own: Vec<(usize, &Picture)> = Vec::new();
     for (i, p) in cands.iter().enumerate() {
@@ -781,7 +808,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
         judge(p, false).map(|e| (e, ()))
     };
     // All of them, not only the first that fits: a decoder does not notice every wrong setting.
-    let fits = passing(&own, cancel, false, all);
+    let fits = passing(&own, cancel, false, &mut |_, _| {}, all);
     if let Some(least) = fits.iter().map(|f| f.1).min() {
         let equal: Vec<&Picture> = (fits.iter())
             .filter(|f| f.1 == least)
@@ -798,6 +825,9 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             resized: false,
             rivals,
         });
+    }
+    if !resize {
+        return None;
     }
     // One candidate per encoder: settings that differ only in picture size are one.
     let mut families: Vec<(usize, &Picture, Sps)> = Vec::new();
@@ -837,7 +867,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             }
         }
         tries.truncate(MAX_TRIES);
-        let (k, q) = fewest(&tries, cancel, |&(f, size, grid)| {
+        let (k, q) = fewest(&tries, cancel, report, |&(f, size, grid)| {
             let q = families[f].1.resized(size, grid)?;
             judge(&q, true).map(|e| (e, q))
         })?;
@@ -853,7 +883,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
             }
         }
         let key = &few[..frames.key];
-        let measured = passing(&families, cancel, false, |(_, p, _)| {
+        let measured = passing(&families, cancel, false, &mut |_, _| {}, |(_, p, _)| {
             Some((0, widths(p, key, cancel)))
         });
         let mut tries: Vec<(usize, u32)> = Vec::new();
@@ -862,12 +892,16 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
                 tries.extend(w.as_ref().and_then(|w| w.get(n)).map(|&w| (*f, w)));
             }
         }
+        // Then the widths cameras use, for every encoder: a decoder can go on further than measured.
         for w in known {
-            let silent = measured.iter().filter(|(_, _, m)| m.is_none());
-            tries.extend(silent.map(|(f, _, _)| (*f, w)));
+            for (f, _, _) in &measured {
+                if !tries.contains(&(*f, w)) {
+                    tries.push((*f, w));
+                }
+            }
         }
         tries.truncate(MAX_TRIES);
-        let (k, q) = fewest(&tries, cancel, |&(f, w)| {
+        let (k, q) = fewest(&tries, cancel, report, |&(f, w)| {
             let p = families[f].1;
             let h = avc_height(p, w, key, cancel)?;
             let size = sizes.iter().find(|s| coded(s) == (w, h)).copied();
@@ -884,7 +918,7 @@ pub fn search(cands: &[Picture], frames: &Frames, cancel: &AtomicBool) -> Option
     };
     // The other encoders at the size that was found: they can differ in what a decoder does not notice.
     let size = picture.size();
-    let mut fits = passing(&families, cancel, false, |(_, p, _)| {
+    let mut fits = passing(&families, cancel, false, &mut |_, _| {}, |(_, p, _)| {
         let q = p.resized(size, grid)?;
         judge(&q, true).map(|e| (e, q))
     });
@@ -949,20 +983,23 @@ fn avc_height(p: &Picture, w: u32, key: &[u8], cancel: &AtomicBool) -> Option<u3
 fn fewest<T: Sync, R: Send>(
     items: &[T],
     cancel: &AtomicBool,
+    report: &mut dyn FnMut(usize, usize),
     test: impl Fn(&T) -> Option<(u32, R)> + Sync,
 ) -> Option<(usize, R)> {
     // The first of equals.
-    let best =
-        (passing(items, cancel, true, test).into_iter()).min_by_key(|(i, errors, _)| (*errors, *i));
+    let best = (passing(items, cancel, true, report, test).into_iter())
+        .min_by_key(|(i, errors, _)| (*errors, *i));
     best.map(|(i, _, r)| (i, r))
 }
 
 /// Tests the items a few at a time, in order: the place, the error count and the result of each one that
-/// passes. `first`: stops after an item without errors.
+/// passes. `first`: stops after an item without errors. `report` hears how many are done after each
+/// batch.
 fn passing<T: Sync, R: Send>(
     items: &[T],
     cancel: &AtomicBool,
     first: bool,
+    report: &mut dyn FnMut(usize, usize),
     test: impl Fn(&T) -> Option<(u32, R)> + Sync,
 ) -> Vec<(usize, u32, R)> {
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 6));
@@ -981,6 +1018,7 @@ fn passing<T: Sync, R: Send>(
                 out.push((at * workers + i, errors, r));
             }
         }
+        report((at * workers + batch.len()).min(items.len()), items.len());
         if first && out.iter().any(|x| x.1 == 0) {
             break;
         }
@@ -1042,7 +1080,7 @@ pub fn tell_apart(cands: &[&Picture], run: &Run, cancel: &AtomicBool) -> Option<
             None => kinds.push(vec![i]),
         }
     }
-    let small = passing(&kinds, cancel, false, |k| {
+    let small = passing(&kinds, cancel, false, &mut |_, _| {}, |k| {
         let p = cands[k[0]];
         let stream = p.stream(&run.stream);
         ffmpeg::small_pictures(p.hevc, stream, p.size(), DECODE_LIMIT, cancel).map(|r| (0, r))
@@ -1054,7 +1092,7 @@ pub fn tell_apart(cands: &[&Picture], run: &Run, cancel: &AtomicBool) -> Option<
         size = small.size;
         let raw = small.raw;
         for &i in &kinds[k] {
-            shown[i] = small.shown;
+            shown[i] = small.shown.clone();
         }
         match looks.iter_mut().find(|l| l.raw == raw) {
             Some(l) => l.of.extend(&kinds[k]),
@@ -1119,6 +1157,10 @@ fn times_more(a: &Look, b: &Look, size: (usize, usize)) -> f64 {
 /// The change at the keyframes against the contrast, for each plane; the mean over the keyframes.
 fn jumps(raw: &[u8], size: (usize, usize), keys: &[usize]) -> Option<[f64; 3]> {
     let one = size.0 * size.1;
+    // A picture of one point has no colour plane.
+    if size.0 < 2 || size.1 < 2 {
+        return None;
+    }
     let planes = [0..one, one..one + one / 4, one + one / 4..one + one / 2];
     let pictures: Vec<&[u8]> = raw.chunks_exact(one * 3 / 2).collect();
     let mut sum = [0.0; 3];
@@ -1160,6 +1202,17 @@ fn contrast(a: &[u8]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stated size of one point, or none, measures nothing and does not stop the program.
+    #[test]
+    fn a_picture_without_size_has_no_jump() {
+        assert_eq!(jumps(&[0; 64], (1, 8), &[4]), None);
+        assert_eq!(jumps(&[], (0, 0), &[4]), None);
+        let cancel = AtomicBool::new(false);
+        let small = |size| ffmpeg::small_pictures(false, vec![0; 16], size, DECODE_LIMIT, &cancel);
+        assert!(small((0, 1080)).is_none());
+        assert!(small((1, 65535)).is_none());
+    }
 
     /// 1920x1080 High profile SPS with VUI timing (x264 defaults).
     const AVC: [u8; 27] = [

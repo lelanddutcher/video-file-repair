@@ -12,7 +12,12 @@ const TABLE: &str = "TESTCAM-200";
 
 /// Four seconds with a keyframe every `group` frames. `cqm`: x264's table for the picture detail.
 fn make(path: &Path, pattern: &str, cqm: &str, group: u32) -> bool {
-    let params = format!("cqm={cqm}:keyint={group}:min-keyint={group}:scenecut=0");
+    make_with(path, pattern, cqm, group, "")
+}
+
+/// [`make`] with more of x264's settings.
+fn make_with(path: &Path, pattern: &str, cqm: &str, group: u32, more: &str) -> bool {
+    let params = format!("cqm={cqm}:keyint={group}:min-keyint={group}:scenecut=0{more}");
     let ok = Command::new("ffmpeg")
         .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
         .arg(format!("{pattern}=size=640x360:rate=30:duration=4"))
@@ -66,6 +71,8 @@ struct Case {
     /// The names in the recording and in the clip.
     names: [Option<&'static str>; 2],
     group: u32,
+    /// The recording repeats its settings in the stream.
+    inband: bool,
 }
 
 /// The report of the repair, whether every picture is right, and the messages about tones.
@@ -73,7 +80,8 @@ fn repair(c: &Case) -> Option<(Value, bool, Vec<String>)> {
     let dir = tempfile::tempdir().unwrap();
     let at = |n: &str| -> PathBuf { dir.path().join(n) };
     let (whole, clip) = (at("whole.mp4"), at("clip.mp4"));
-    if !make(&whole, "testsrc2", c.tables[0], c.group)
+    let more = if c.inband { ":repeat-headers=1" } else { "" };
+    if !make_with(&whole, "testsrc2", c.tables[0], c.group, more)
         || !make(&clip, "testsrc", c.tables[1], c.group)
     {
         return None;
@@ -130,6 +138,7 @@ fn a_clip_with_other_tables_does_not_give_wrong_tones() {
             tables,
             names: [None, None],
             group: 30,
+            inband: false,
         };
         let Some((fix, right, tones)) = repair(&case) else {
             return;
@@ -151,6 +160,7 @@ fn a_clip_of_the_same_camera_is_trusted() {
             tables: ["jvt", "jvt"],
             names,
             group,
+            inband: false,
         };
         let Some((fix, right, tones)) = repair(&case) else {
             return;
@@ -168,6 +178,7 @@ fn the_name_in_the_recording_decides_when_the_pictures_cannot() {
         tables: ["flat", "jvt"],
         names,
         group: 200,
+        inband: false,
     };
     let Some((fix, right, tones)) = repair(&case([Some(FLAT), Some(TABLE)])) else {
         return;
@@ -178,4 +189,21 @@ fn the_name_in_the_recording_decides_when_the_pictures_cannot() {
     let (_, _, tones) = repair(&case([None, None])).unwrap();
     assert_eq!(tones.len(), 1, "{tones:?}");
     assert!(tones[0].contains("several cameras"), "{tones:?}");
+}
+
+/// Tables that cannot be told apart, but the recording carries the clip's very settings: the clip is
+/// proven right, and the label stays "Fully recovered".
+#[test]
+fn a_clip_with_the_recordings_own_settings_is_not_called_a_guess() {
+    let case = Case {
+        tables: ["jvt", "jvt"],
+        names: [None, None],
+        group: 200,
+        inband: true,
+    };
+    let Some((fix, right, tones)) = repair(&case) else {
+        return;
+    };
+    assert!(right, "{}", fix["summary"]);
+    assert!(tones.is_empty(), "{tones:?}");
 }
