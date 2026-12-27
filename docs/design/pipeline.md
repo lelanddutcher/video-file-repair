@@ -293,7 +293,9 @@ settings itself, in this order:
    for in this comparison (`picture::compare`). When several tables tie and the clip's are among them, the clip keeps
    "Fully recovered" only when it is proven to be of this camera: both files name the same model, or the recording
    carries the clip's very parameter sets. Else the report calls it a guess. Limit: a clip that decodes the recording,
-   with no built-in profile of its size to compare and no camera name in either file, is trusted.
+   with no built-in profile of its size to compare and no camera name in either file, is trusted. Two modes of one model
+   count as the same camera. A header in the media data that belongs to another recording of the same camera and mode
+   decodes the pictures like the right one, so it can win over the clip.
 3. **A healthy clip nearby** (automatic mode only): the input's folder, its sibling folders,
    and the card root (the folder above `DCIM`, `PRIVATE`, `M4ROOT`, `AVCHD`, ...), at most 400
    clips, one per distinct set of sample entries. Never the input, hidden files, or a
