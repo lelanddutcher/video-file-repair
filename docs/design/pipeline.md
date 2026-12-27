@@ -368,7 +368,8 @@ tells which is right: the camera's name decides, then a clip. Else the likeliest
 first row is read as it was written up to the true width, and there the decoder loses its place, at once or up to five
 blocks later. Settings of another encoder break after a few blocks. So one decode for each encoder gives
 the width, for any size (`picture::widths`). The widths up to ten blocks before the break are tried first, then the
-widths cameras use, for every encoder. The search ends after a number of tries, never after a time: a busy computer
+widths cameras use that lie further before the break, for every encoder (a decoder never breaks before the edge, so a
+wider picture is impossible). The search ends after a number of tries, never after a time: a busy computer
 gives the same result as an idle one. It reports its progress after each batch of tries (stage `picture_size`) and
 stops after the batch that runs when a person cancels.
 

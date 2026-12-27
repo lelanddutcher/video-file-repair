@@ -869,9 +869,15 @@ pub fn search(
             }
         }
         // Then the widths cameras use, for every encoder: a decoder can go on further than measured.
+        // It never breaks before the edge, so a width past the break is not tried; settings that read
+        // nothing at any width get none.
         for w in known {
-            for (f, _, _) in &measured {
-                if !tries.contains(&(*f, w)) {
+            for (f, _, m) in &measured {
+                let below = match m {
+                    Some(m) => m.last().is_some_and(|&least| w < least),
+                    None => true,
+                };
+                if below && !tries.contains(&(*f, w)) {
                     tries.push((*f, w));
                 }
             }
