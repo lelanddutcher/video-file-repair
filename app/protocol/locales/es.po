@@ -951,6 +951,15 @@ msgstr "{settings} (el clip sano que elegiste no encaja con esta grabación)"
 msgid "the healthy clip fits this recording"
 msgstr "el clip sano encaja con esta grabación"
 
+msgid "{settings} (the healthy clip you chose gave no usable file)"
+msgstr "{settings} (el clip sano que elegiste no dio ningún archivo utilizable)"
+
+msgid "you chose to use this clip anyway"
+msgstr "elegiste usar este clip de todos modos"
+
+msgid "there is not enough free space for a second file"
+msgstr "no hay espacio libre suficiente para un segundo archivo"
+
 msgid "only for a file with a chosen healthy clip"
 msgstr "solo para un archivo con un clip sano elegido"
 
