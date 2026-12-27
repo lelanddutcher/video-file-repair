@@ -971,6 +971,14 @@ msgstr "さらに最後の{time}は音声がありません"
 
 msgid "Working out the picture size"
 msgstr "画像サイズを調べています"
+msgid "{settings} (the healthy clip you chose gave no usable file)"
+msgstr "{settings}（選んだ正常なクリップでは使えるファイルができませんでした）"
+
+msgid "you chose to use this clip anyway"
+msgstr "このクリップをそのまま使うことを選びました"
+
+msgid "there is not enough free space for a second file"
+msgstr "2つ目のファイルを作る空き容量が足りません"
 
 msgid "only for a file with a chosen healthy clip"
 msgstr "正常なクリップを選んだファイルだけに使います"

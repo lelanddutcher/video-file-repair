@@ -277,12 +277,17 @@ impl Strategy for BuiltinScan {
         let mut o = GenericScan.rebuild(self.id(), d, &ctx, out, events)?;
         if let Outcome::Candidate(c) = &mut o {
             if let Some(s) = &mut c.settings {
-                let why = if forced {
-                    "the healthy clip you chose gave no usable file"
+                s.description = if forced {
+                    format!(
+                        "{} (the healthy clip you chose gave no usable file)",
+                        s.description
+                    )
                 } else {
-                    "the healthy clip you chose does not fit this recording"
+                    format!(
+                        "{} (the healthy clip you chose does not fit this recording)",
+                        s.description
+                    )
                 };
-                s.description = format!("{} ({why})", s.description);
             }
         }
         Ok(o)
