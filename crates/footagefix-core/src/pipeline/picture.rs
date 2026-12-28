@@ -178,6 +178,11 @@ impl Picture {
         (at(32), at(34))
     }
 
+    /// Whether these are the parameter sets `sps` and `pps`, byte for byte.
+    pub fn has_sets(&self, sps: &[Vec<u8>], pps: &[Vec<u8>]) -> bool {
+        self.sps == sps && self.pps == pps
+    }
+
     pub fn same_settings(&self, o: &Picture) -> bool {
         self.sps == o.sps && self.pps == o.pps
     }

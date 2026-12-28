@@ -948,6 +948,12 @@ msgstr "Gerettet (die Töne können leicht abweichen)"
 msgid "The settings of several cameras fit this recording, and each gives slightly different tones. Compare the picture with another clip from this camera."
 msgstr "Die Einstellungen mehrerer Kameras passen zu dieser Aufnahme, und jede ergibt etwas andere Töne. Vergleichen Sie das Bild mit einem anderen Clip dieser Kamera."
 
+msgid "The healthy clip is from another camera than this recording. Their picture settings can differ, so the tones may be a little off."
+msgstr "Der intakte Clip stammt von einer anderen Kamera als diese Aufnahme. Ihre Bildeinstellungen können sich unterscheiden, daher können die Töne leicht abweichen."
+
+msgid "The picture settings of the healthy clip are not those of this recording. Those of {camera} fit better and were used. Compare the picture with another clip from this camera."
+msgstr "Die Bildeinstellungen des intakten Clips sind nicht die dieser Aufnahme. Die von {camera} passen besser und wurden verwendet. Vergleichen Sie das Bild mit einem anderen Clip dieser Kamera."
+
 msgid "Find every frame without the healthy clip"
 msgstr "Jedes Bild ohne den intakten Clip suchen"
 
