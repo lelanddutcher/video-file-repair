@@ -396,7 +396,25 @@ impl GenericScan {
             strategy: id,
             message: "looking for the codec settings".into(),
         });
-        let settings = super::settings::resolve(d, ctx, &scanner, events)?;
+        // Its steps belong to the method that runs.
+        let settings = {
+            let mut own = |e: &PipelineEvent| match e {
+                PipelineEvent::Progress {
+                    stage, done, total, ..
+                } => events(&PipelineEvent::Progress {
+                    strategy: id,
+                    stage: stage.clone(),
+                    done: *done,
+                    total: *total,
+                }),
+                PipelineEvent::Phase { message, .. } => events(&PipelineEvent::Phase {
+                    strategy: id,
+                    message: message.clone(),
+                }),
+                e => events(e),
+            };
+            super::settings::resolve(d, ctx, &scanner, &mut own)?
+        };
         let mut reference = settings.reference;
         let mut templates = templates_from(&reference);
         let vt = reference
@@ -1061,6 +1079,16 @@ impl GenericScan {
                 .iter()
                 .map(|b| format!("{b} was not rebuilt")),
         );
+        if settings.tones_unsure {
+            losses.push(
+                Loss::new(
+                    None,
+                    "The settings of several cameras fit this recording, and each gives slightly \
+                     different tones. Compare the picture with another clip from this camera.",
+                )
+                .kind(LossKind::Tones),
+            );
+        }
         // Say so when the picture may play at the wrong speed or drift from the sound. A rate the
         // person chose settles the speed, not the unevenness.
         if matches!(built.frame_timing, FrameTiming::Constant { .. })

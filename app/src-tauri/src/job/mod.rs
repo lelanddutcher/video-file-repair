@@ -3128,7 +3128,7 @@ fn protocol_kind(k: LossKind) -> job_protocol::LossKind {
         LossKind::Cutoff => job_protocol::LossKind::Cutoff,
         LossKind::Damaged => job_protocol::LossKind::Damaged,
         LossKind::Track => job_protocol::LossKind::Track,
-        LossKind::Timing | LossKind::Other => job_protocol::LossKind::Other,
+        LossKind::Timing | LossKind::Tones | LossKind::Other => job_protocol::LossKind::Other,
     }
 }
 

@@ -262,3 +262,4 @@ unknown file
 unreadable data
 video frames start at byte 7
 the fragments cannot be put in one index: 7
+settings: 7 of 7 candidates fit, 7 kind(s) of tones left; taken: 7

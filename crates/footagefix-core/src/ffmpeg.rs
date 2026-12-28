@@ -549,6 +549,42 @@ pub fn picture_check(
     Some(c)
 }
 
+/// Where the decoder first loses its place in the first picture, from [`first_break`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Break {
+    /// Column and row of the block of 16 by 16 points.
+    At(u32, u32),
+    /// It says nothing.
+    Nowhere,
+    /// The picture cannot be read at all.
+    Unreadable,
+}
+
+/// Decodes the first picture of a raw H.264 stream and says where it breaks.
+pub fn first_break(stream: Vec<u8>, timeout: Duration, cancel: &AtomicBool) -> Break {
+    let Some(ffmpeg) = ffmpeg_path() else {
+        return Break::Unreadable;
+    };
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-v", "error", "-threads", "1"])
+        .args(["-f", "h264", "-i", "pipe:0", "-map", "0:v:0"])
+        .args(["-frames:v", "1", "-f", "null", "-"]);
+    let Ok(out) = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)) else {
+        return Break::Unreadable;
+    };
+    let text = String::from_utf8_lossy(&out.stderr);
+    // "error while decoding MB 45 0, bytestream 1234"
+    let place = text.split("error while decoding MB ").nth(1).and_then(|r| {
+        let mut n = r.split([' ', ',']);
+        Some((n.next()?.parse().ok()?, n.next()?.parse().ok()?))
+    });
+    match place {
+        Some((x, y)) => Break::At(x, y),
+        None if text.trim().is_empty() && out.status.success() => Break::Nowhere,
+        None => Break::Unreadable,
+    }
+}
+
 /// The first picture of a raw stream, from [`first_picture`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FirstPicture {
@@ -584,18 +620,108 @@ pub fn first_picture(
     }
 }
 
+/// Most pictures [`small_pictures`] gives.
+pub const SMALL_FRAMES: usize = 160;
+
+/// Width of the pictures [`small_pictures`] gives.
+pub const SMALL_WIDTH: u32 = 320;
+
+/// How a player shows the numbers in a picture, as the settings say: the whole colour description
+/// (black level, matrix, primaries, brightness curve, field order) and the shape of a pixel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shown(pub String);
+
+impl Shown {
+    /// From the line with which ffmpeg describes a video stream:
+    /// "Video: h264 (High), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps".
+    fn read(line: &str) -> Shown {
+        let Some(rest) = line.split(" Video: ").nth(1) else {
+            return Shown::default();
+        };
+        // The parts at the outer level, without the commas inside brackets.
+        let mut parts: Vec<String> = vec![String::new()];
+        let mut depth = 0i32;
+        for c in rest.chars() {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                _ => {}
+            }
+            if c == ',' && depth == 0 {
+                parts.push(String::new());
+            } else {
+                parts.last_mut().unwrap().push(c);
+            }
+        }
+        let colour = parts.get(1).map_or("", |p| p.trim());
+        let shape = (parts.get(2))
+            .and_then(|p| p.split_once('['))
+            .map_or("", |(_, s)| s.trim_end_matches(']').trim());
+        Shown(format!("{colour} {shape}").trim().to_string())
+    }
+}
+
+/// What [`small_pictures`] gives.
+pub struct Small {
+    pub size: (usize, usize),
+    /// One byte for each point: the brightness plane and then the two colour planes at half size, picture
+    /// after picture.
+    pub raw: Vec<u8>,
+    pub shown: Shown,
+}
+
+/// Decodes a raw H.264 or HEVC stream into small pictures, in display order. `size` is the size of the
+/// recording's pictures. `None` when this ffmpeg cannot do it.
+pub fn small_pictures(
+    hevc: bool,
+    stream: Vec<u8>,
+    size: (u32, u32),
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Option<Small> {
+    let w = SMALL_WIDTH.min(size.0) & !1;
+    // A stated size can be anything: no picture taller than four times its width.
+    let h =
+        ((size.1 as u64 * w as u64 / size.0.max(1) as u64).min(4 * w as u64) as u32).max(2) & !1;
+    if w < 2 {
+        return None;
+    }
+    let mut cmd = Command::new(ffmpeg_path()?);
+    cmd.args(["-hide_banner", "-nostats", "-v", "info", "-threads", "1"])
+        .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
+        .args(["-map", "0:v:0", "-fps_mode", "passthrough"])
+        .args(["-vf", &format!("scale={w}:{h}:flags=area,format=yuv420p")])
+        .args(["-frames:v", &SMALL_FRAMES.to_string()])
+        .args(["-c:v", "rawvideo", "-f", "image2pipe", "-"]);
+    let out = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)).ok()?;
+    // The first such line describes the input, the next one the output.
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = text.lines().find(|l| l.contains(" Video: ")).unwrap_or("");
+    (!out.stdout.is_empty()).then(|| Small {
+        size: (w as usize, h as usize),
+        shown: Shown::read(line),
+        raw: out.stdout,
+    })
+}
+
 /// Errors while decoding the first `seconds` of a small file, for choosing between codec
 /// settings. Gives up after `timeout` (a wrong setting can make the decoder crawl): then, or
 /// when the file does not open, `Some(u32::MAX)`. `None` without ffmpeg.
-pub fn quick_errors(path: &Path, seconds: f64, timeout: Duration) -> Option<u32> {
+pub fn quick_errors(
+    path: &Path,
+    seconds: f64,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Option<u32> {
     let ffmpeg = ffmpeg_path()?;
-    let out = run_with_timeout(
+    let out = run_until(
         ffmpeg_cmd(&ffmpeg)
             .arg("-i")
             .arg(path)
             .args(["-t", &format!("{seconds:.2}")])
             .args(["-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]),
         timeout,
+        Some(cancel),
     );
     Some(match out {
         Ok(o) if o.status.success() => count_errors(&o).0,
@@ -878,6 +1004,23 @@ mod first_frame_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_whole_colour_description_is_read() {
+        let a = Shown::read(
+            "  Stream #0:0: Video: h264 (High), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps",
+        );
+        assert_eq!(a.0, "yuv420p(tv, bt709, progressive) SAR 1:1 DAR 16:9");
+        let b = Shown::read(
+            "  Stream #0:0: Video: h264 (High), yuv420p(tv, bt470bg, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps",
+        );
+        assert_ne!(a, b);
+        let c = Shown::read(
+            "  Stream #0:0: Video: hevc (Main 10), yuv420p10le(pc, bt2020nc/bt2020/smpte2084), 3840x2160, 25 fps",
+        );
+        assert_eq!(c.0, "yuv420p10le(pc, bt2020nc/bt2020/smpte2084)");
+        assert_eq!(Shown::read("no video here"), Shown::default());
+    }
 
     /// Creates `dir/name` (with `.exe` on Windows) and returns its path.
     fn fake(dir: &Path, name: &str) -> PathBuf {

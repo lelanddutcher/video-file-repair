@@ -81,21 +81,50 @@ fn settings(clip: &Path) -> Picture {
 fn a_picture_size_no_clip_has_is_worked_out_from_the_frames() {
     let dir = tempfile::tempdir().unwrap();
     for (name, codec, sizes) in [
-        ("avc", AVC, &["1280x720", "1008x576"][..]),
+        ("avc", AVC, &["1280x720", "1008x576", "624x1120"][..]),
         ("hevc", HEVC, &["1280x720", "848x480"]),
     ] {
         let other = make(dir.path(), &format!("{name}.mp4"), codec, "1920x1080", "2");
         let Some(other) = other else { return };
         for size in sizes {
             let clip = make(dir.path(), &format!("{name}{size}.mp4"), codec, size, "2").unwrap();
-            let found =
-                picture::search(&[settings(&other)], &frames(&clip), &AtomicBool::new(false))
-                    .unwrap_or_else(|| panic!("{name} {size}: nothing found"));
+            let found = picture::search(
+                &[settings(&other)],
+                &frames(&clip),
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            )
+            .unwrap_or_else(|| panic!("{name} {size}: nothing found"));
             let (w, h) = found.picture.size();
             assert!(found.resized);
             assert_eq!(format!("{w}x{h}"), *size, "{name}");
         }
     }
+}
+
+/// A person can stop a long search: it ends after the batch that is running.
+#[test]
+fn a_search_for_the_picture_size_stops_when_it_is_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(other) = make(dir.path(), "other.mp4", HEVC, "1920x1080", "2") else {
+        return;
+    };
+    let clip = make(dir.path(), "clip.mp4", HEVC, "848x480", "2").unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut batches = 0;
+    let started = std::time::Instant::now();
+    let _ = picture::search(
+        &[settings(&other)],
+        &frames(&clip),
+        &cancel,
+        &mut |done, total| {
+            assert!(done <= total);
+            batches += 1;
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        },
+    );
+    assert_eq!(batches, 1);
+    assert!(started.elapsed().as_secs() < 60);
 }
 
 /// The frames are tested without their times, and ffmpeg complains about that when there are many a
@@ -115,9 +144,13 @@ fn a_fast_recording_keeps_its_own_settings() {
             ) else {
                 return;
             };
-            let found =
-                picture::search(&[settings(&clip)], &frames(&clip), &AtomicBool::new(false))
-                    .unwrap_or_else(|| panic!("{name} at {rate}: its own settings do not fit"));
+            let found = picture::search(
+                &[settings(&clip)],
+                &frames(&clip),
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            )
+            .unwrap_or_else(|| panic!("{name} at {rate}: its own settings do not fit"));
             assert!(!found.resized, "{name} at {rate}");
         }
     }

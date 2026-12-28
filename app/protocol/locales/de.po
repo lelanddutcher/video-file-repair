@@ -942,6 +942,12 @@ msgstr "Nach Name, Ordner oder Kamera filtern"
 msgid "Find every frame and rebuild the file"
 msgstr "Jedes Bild suchen und die Datei neu aufbauen"
 
+msgid "Recovered (the tones may be a little off)"
+msgstr "Gerettet (die Töne können leicht abweichen)"
+
+msgid "The settings of several cameras fit this recording, and each gives slightly different tones. Compare the picture with another clip from this camera."
+msgstr "Die Einstellungen mehrerer Kameras passen zu dieser Aufnahme, und jede ergibt etwas andere Töne. Vergleichen Sie das Bild mit einem anderen Clip dieser Kamera."
+
 msgid "Find every frame without the healthy clip"
 msgstr "Jedes Bild ohne den intakten Clip suchen"
 
@@ -950,6 +956,21 @@ msgstr "{settings} (der gewählte intakte Clip passt nicht zu dieser Aufnahme)"
 
 msgid "the healthy clip fits this recording"
 msgstr "der intakte Clip passt zu dieser Aufnahme"
+
+msgid "Recovered (ends {time} early: never saved; the tones may be a little off)"
+msgstr "Gerettet (endet {time} zu früh: nie gespeichert; die Töne können leicht abweichen)"
+
+msgid "Recovered (ends {time} early: had no sound saved; the tones may be a little off)"
+msgstr "Gerettet (die letzten {time} ohne gespeicherten Ton; die Töne können leicht abweichen)"
+
+msgid "the tones may be a little off"
+msgstr "die Töne können leicht abweichen"
+
+msgid "also no sound in the last {time}"
+msgstr "außerdem kein Ton in den letzten {time}"
+
+msgid "Working out the picture size"
+msgstr "Bildgröße wird ermittelt"
 
 msgid "{settings} (the healthy clip you chose gave no usable file)"
 msgstr "{settings} (der gewählte intakte Clip ergab keine brauchbare Datei)"

@@ -1064,13 +1064,19 @@ fn measured(report: &FixReport) -> FixOutcome {
 /// measured on this computer. When one of them fails, the label is "Recovered" and the note
 /// says which player and why.
 fn confirm_players(o: &mut FixOutcome, results: &[footagefix_core::playability::FamilyResult]) {
+    if let Some(q) = o.quality.as_mut() {
+        players_label(q, results);
+    }
+}
+
+/// [`confirm_players`] on the label.
+fn players_label(q: &mut Quality, results: &[footagefix_core::playability::FamilyResult]) {
     use footagefix_core::playability::{self, Plays, decision};
-    let Some(q) = o.quality.as_mut() else {
-        return;
-    };
-    if !matches!(q.level, "full" | "ends_early") {
+    if !matches!(q.level, "full" | "ends_early" | "mostly") {
         return;
     }
+    // A missing end or guessed tones must stay in sight: a player's trouble does not replace them.
+    let end = (q.level != "full").then(|| (q.label.clone(), q.note.clone()));
     let likely = decision::likely();
     let failing = results.iter().find(|r| {
         likely.contains(&r.family)
@@ -1090,12 +1096,24 @@ fn confirm_players(o: &mut FixOutcome, results: &[footagefix_core::playability::
         // A codec a player lacks takes nothing from the recording. Broken pictures do.
         let broken = !matches!(&r.plays, Plays::No { reason } if !reason.is_damage());
         q.level = if broken { "partly" } else { "mostly" };
-        q.label = if broken {
-            "Partly recovered (a player shows broken pictures or stops)".into()
-        } else {
-            "Recovered".into()
-        };
-        q.note = Some(decision::sentence(r));
+        let sentence = decision::sentence(r);
+        match (broken, end) {
+            (true, end) => {
+                q.label = "Partly recovered (a player shows broken pictures or stops)".into();
+                q.note = Some(match end.and_then(|e| e.1) {
+                    Some(end) => format!("{sentence} · {end}"),
+                    None => sentence,
+                });
+            }
+            (false, Some((label, _))) => {
+                q.label = label;
+                q.note = Some(sentence);
+            }
+            (false, None) => {
+                q.label = "Recovered".into();
+                q.note = Some(sentence);
+            }
+        }
     }
 }
 
@@ -1127,10 +1145,10 @@ fn forward(ev: &PipelineEvent, on_progress: &mut dyn FnMut(FixProgress)) {
                 method: strategy.name(),
                 done: *done,
                 total: *total,
-                unit: if stage == "analyzing_video" {
-                    "frames"
-                } else {
-                    "bytes"
+                unit: match stage.as_str() {
+                    "analyzing_video" => "frames",
+                    "picture_size" => "tries",
+                    _ => "bytes",
                 },
             }
         }
@@ -1159,6 +1177,7 @@ fn stage_label(stage: &str) -> &'static str {
         "analyzing_video" => "Reading the video frames",
         "scanning" => "Finding the video frames",
         "writing" => "Writing the repaired video",
+        "picture_size" => "Working out the picture size",
         _ => "Working",
     }
 }
@@ -1464,9 +1483,14 @@ fn unproven(r: &FixReport) -> Option<Quality> {
 /// - **Recovered, ends early**: the recording stopped before the camera (or the copy) saved its
 ///   end. Everything the file holds came back; the end was never in it. The row shows a note
 ///   ("ends early · last 3.3 s never saved").
+/// - **Recovered, the tones may be a little off**: everything is there, and more than one kind of
+///   picture settings fits. When the end is missing too, the label says both.
 /// - **Partly recovered**: recorded data inside the file is lost: a damaged stretch, a track
 ///   left out, data no track claimed, frames that do not decode, frame lengths nobody knows, or a
 ///   low score.
+///
+/// A weaker statement never hides a stronger one: a missing end or missing sound at the end stays in
+/// the label or, beside "Partly recovered", in the note.
 pub fn quality(
     recovered: f64,
     expected: Option<f64>,
@@ -1493,17 +1517,22 @@ pub fn quality(
     // The engine's own tolerance for an estimate (`FixReport::from_run`): a gap under 2 % or 1 s
     // is not reported as a loss, so it does not count against "Fully recovered".
     let whole = recovered + cutoff >= expected - (expected * 0.02).max(1.0);
+    // The end that was never saved: the words for the label and for the note.
+    let end = if cutoff > 0.0 {
+        Some((cutoff, "never saved"))
+    } else if audio_cut > 0.0 {
+        Some((audio_cut, "had no sound saved"))
+    } else {
+        None
+    };
+    let end_label = end.map(|(s, what)| format!("ends {} early: {what}", short_clock(s)));
+    let end_note = end.map(|(s, what)| format!("ends early · last {} {what}", short_clock(s)));
     if inside.is_empty() && left_out.is_empty() && errors == 0 && whole && total >= 800 {
-        if cutoff > 0.0 || audio_cut > 0.0 {
-            let (s, what) = if cutoff > 0.0 {
-                (cutoff, "never saved")
-            } else {
-                (audio_cut, "had no sound saved")
-            };
+        if let Some(e) = end_label {
             return Quality {
                 level: "ends_early",
-                label: format!("Recovered (ends {} early: {what})", short_clock(s)),
-                note: Some(format!("ends early · last {} {what}", short_clock(s))),
+                label: format!("Recovered ({e})"),
+                note: end_note,
             };
         }
         return Quality {
@@ -1521,6 +1550,25 @@ pub fn quality(
         .filter(|l| !l.audio_only)
         .filter_map(|l| l.seconds)
         .sum();
+    // Every picture is there, and its brightness and colours may differ a little from what the camera
+    // saw: more than "partly", and never "fully".
+    let only_tones = !inside.is_empty() && inside.iter().all(|l| l.kind == LossKind::Tones);
+    if only_tones && left_out.is_empty() && errors == 0 && whole && total >= 800 {
+        const TONES: &str = "the tones may be a little off";
+        return match end_label {
+            // Everything the file holds is back; the end was never in it.
+            Some(e) => Quality {
+                level: "ends_early",
+                label: format!("Recovered ({e}; {TONES})"),
+                note: end_note,
+            },
+            None => Quality {
+                level: "mostly",
+                label: format!("Recovered ({TONES})"),
+                note: None,
+            },
+        };
+    }
     let held = inside.iter().any(|l| l.held);
     let broken =
         (lost.iter()).any(|l| l.message == footagefix_core::pipeline::report::MANY_BROKEN_MESSAGE);
@@ -1542,10 +1590,12 @@ pub fn quality(
         "sound lost at the start".into()
     } else if errors > 0 {
         "a few frames may show glitches".into()
-    } else if inside.iter().any(|l| l.kind != LossKind::Timing) {
+    } else if (inside.iter()).any(|l| !matches!(l.kind, LossKind::Timing | LossKind::Tones)) {
         "some data could not be placed".into()
-    } else if !inside.is_empty() {
+    } else if inside.iter().any(|l| l.kind == LossKind::Timing) {
         "the picture may be out of step with the sound".into()
+    } else if !inside.is_empty() {
+        "the tones may be a little off".into()
     } else if let Some(r) = score.and_then(weakest_part) {
         r.into()
     } else {
@@ -1555,7 +1605,10 @@ pub fn quality(
             short_clock(expected)
         )
     };
-    let note = (cutoff > 0.0).then(|| format!("also ends {} early", short_clock(cutoff)));
+    let note = end.map(|(s, what)| match what {
+        "never saved" => format!("also ends {} early", short_clock(s)),
+        _ => format!("also no sound in the last {}", short_clock(s)),
+    });
     Quality {
         level: "partly",
         label: format!("Partly recovered ({reason})"),
@@ -2047,9 +2100,77 @@ mod tests {
             q.label
         );
         assert_eq!(q.note.as_deref(), Some("also ends 3.3 s early"));
+        // Every picture is there, but nothing says which of two sets of tones is right.
+        let mut tones = lost(0.0, false);
+        (tones.seconds, tones.kind) = (None, LossKind::Tones);
+        let q = quality(18.0, Some(18.0), &[tones.clone()], &[], Some(0), Some(&s));
+        assert_eq!(q.level, "mostly", "{}", q.label);
+        // ... and the end is missing too: the label says both.
+        let mut cut = lost(3.3, false);
+        (cut.from, cut.to) = (Some(18.0), Some(21.3));
+        let q = quality(
+            18.0,
+            Some(21.3),
+            &[tones.clone(), cut],
+            &[],
+            Some(0),
+            Some(&s),
+        );
+        assert_eq!(q.level, "ends_early", "{}", q.label);
+        assert_eq!(
+            q.label,
+            "Recovered (ends 3.3 s early: never saved; the tones may be a little off)"
+        );
+        // ... or the sound at the end.
+        let mut sound = lost(0.0, false);
+        (sound.from, sound.to, sound.audio_only) = (Some(17.0), Some(18.0), true);
+        let q = quality(
+            18.0,
+            Some(18.0),
+            &[tones.clone(), sound],
+            &[],
+            Some(0),
+            Some(&s),
+        );
+        assert!(q.label.contains("had no sound saved"), "{}", q.label);
+        assert!(q.label.contains("tones"), "{}", q.label);
+        // Tones with a low score: partly, and the reason is the tones, not the timing.
+        let q = quality(18.0, Some(18.0), &[tones], &[], Some(0), Some(&score(700)));
+        assert_eq!(q.label, "Partly recovered (the tones may be a little off)");
         // Nothing missing, a full score: fully recovered.
         let q = quality(18.0, Some(18.0), &[], &[], Some(0), Some(&s));
         assert_eq!((q.level, q.note), ("full", None));
+    }
+
+    /// A player's trouble does not hide guessed tones or a missing end, and broken pictures in a player
+    /// still lower the label.
+    #[test]
+    fn a_player_that_fails_does_not_hide_what_the_label_said() {
+        use footagefix_core::playability::{
+            Coverage, FamilyResult, PlayerFamily, Plays, Probe, Reason, Source,
+        };
+        let player = |reason: Reason| FamilyResult {
+            family: PlayerFamily::VlcClass,
+            plays: Plays::No { reason },
+            source: Source::Measured {
+                probe: Probe::Ffmpeg,
+                coverage: Coverage::Full,
+                os: String::new(),
+                probe_version: 1,
+            },
+        };
+        let tones = || Quality {
+            level: "mostly",
+            label: "Recovered (the tones may be a little off)".into(),
+            note: None,
+        };
+        let mut q = tones();
+        players_label(&mut q, &[player(Reason::Damage("broken".into()))]);
+        assert_eq!(q.level, "partly", "{}", q.label);
+        let mut q = tones();
+        players_label(&mut q, &[player(Reason::CodecNotSupported("hevc".into()))]);
+        assert_eq!(q.label, "Recovered (the tones may be a little off)");
+        assert!(q.note.is_some());
     }
 
     #[test]
