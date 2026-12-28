@@ -4,11 +4,16 @@
 //! decoder settings (H.264/HEVC parameter sets, the audio configuration, the frame rate)
 //! usually lived only in the index. [`resolve`] finds them, in this order:
 //!
-//! 1. **The user's clip** (`--reference`): always used as given.
-//! 2. **The file's own provisional header.** iPhones (and AVFoundation apps) write a full
+//! 1. **The file's own provisional header.** iPhones (and AVFoundation apps) write a full
 //!    `moov` as a `hoov` box into the media data a few seconds into a recording, so that a
 //!    cut recording can be recovered. It describes this very recording: codec settings,
-//!    sample layout, rotation and creation date.
+//!    sample layout, rotation and creation date. No clip knows these better. But the media data can
+//!    also hold the index of another video: the header is used only when its picture settings decode
+//!    the first pictures. With a chosen clip that must be shown; without one, a header that does not
+//!    decode them is only one candidate of step 3.
+//! 2. **The user's clip** (`--reference`): used as given. Its picture settings are tried on the
+//!    first pictures ([`Settings::clip_decodes`]); when they do not fit, the pipeline also tries
+//!    the steps below ([`super::generic::BuiltinScan`]) and keeps the better result.
 //! 3. **A healthy clip found nearby**: the same folder, its sibling folders, and the
 //!    memory card's root (the folder above `DCIM`, `PRIVATE`, ...). Every candidate is tried
 //!    on the first megabytes of the broken file; the one whose settings explain the most
@@ -104,6 +109,9 @@ pub struct Settings {
     /// The sound is plain AAC that no clip or profile describes ([`other_aac`]): its sample rate
     /// is assumed.
     pub assumed_aac: bool,
+    /// Whether the picture settings of the clip a person chose decode the first pictures without an
+    /// error. `None`: not a chosen clip, or nothing could tell.
+    pub clip_decodes: Option<bool>,
     pub notes: Vec<String>,
 }
 
@@ -163,11 +171,24 @@ pub fn resolve(
     let start = d
         .payload_offset
         .ok_or_else(|| Error::Unsupported("no media data".into()))?;
+    let chosen = matches!(ctx.reference, ReferenceSource::File(_));
+    // A header that does not prove itself, kept as a candidate.
+    let mut header = None;
+    // "Use this clip anyway" is the person's word against everything else.
+    if !ctx.repair.force_reference {
+        if let Some(s) = in_file_header(d, &src, start) {
+            match first_pictures_decode(&s, &src, start, scanner, ctx) {
+                Some(true) => return Ok(s),
+                // Nothing could tell (no ffmpeg, ProRes): the header as before, when no clip was chosen.
+                None if !chosen => return Ok(s),
+                _ => header = Some(s),
+            }
+        }
+    }
     if let ReferenceSource::File(p) = &ctx.reference {
         let reference = Reference::open(p)?;
-        return Ok(clip_settings(reference, p, SettingsKind::UserClip));
-    }
-    if let Some(s) = in_file_header(d, &src, start) {
+        let mut s = clip_settings(reference, p, SettingsKind::UserClip);
+        s.clip_decodes = first_pictures_decode(&s, &src, start, scanner, ctx);
         return Ok(s);
     }
     let note = |events: &mut dyn FnMut(&PipelineEvent), m: String| {
@@ -177,7 +198,7 @@ pub fn resolve(
         })
     };
     let family = payload_family(&src, start);
-    let mut cands: Vec<Cand> = Vec::new();
+    let mut cands: Vec<Cand> = header.into_iter().map(|s| Cand::new(s, 0)).collect();
     let clips = match &ctx.reference {
         ReferenceSource::Dir(dir) => clips_in(dir, 3),
         ReferenceSource::Auto => nearby_clips(&d.path, &ctx.out_dir),
@@ -235,6 +256,7 @@ pub fn resolve(
                 inband: None,
                 varies: p.varies,
                 assumed_aac: false,
+                clip_decodes: None,
                 notes: Vec::new(),
             },
             2,
@@ -332,6 +354,27 @@ pub fn resolve(
         chosen.probed as f64 / 1e6
     ));
     Ok(s)
+}
+
+/// Whether the picture settings of a clip or of a header decode the first pictures of the recording
+/// without an error. `None` when these settings find no picture there or ffmpeg is missing.
+fn first_pictures_decode(
+    s: &Settings,
+    src: &FileSource,
+    start: u64,
+    scanner: &Arc<dyn UnindexedScanner>,
+    ctx: &Context,
+) -> Option<bool> {
+    if !ctx.decode {
+        return None;
+    }
+    crate::ffmpeg::ffmpeg_path()?;
+    let p = Picture::from_entry(&s.reference.video_entry()?)?;
+    let mut c = Cand::new(s.clone(), 0);
+    let end = src.size().min(start.saturating_add(PROBE_FULL));
+    c.probe(src, start..end, scanner, ctx);
+    let frames = c.first_frames(src, p.length_size)?;
+    Some(p.decodes(&frames.stream, &ctx.cancel))
 }
 
 /// AAC frames that show a recording has AAC sound: each was read to its last bit.
@@ -621,6 +664,7 @@ fn clip_settings(reference: Reference, path: &Path, kind: SettingsKind) -> Setti
         inband: None,
         varies: false,
         assumed_aac: false,
+        clip_decodes: None,
         notes: Vec::new(),
     }
 }
@@ -1041,6 +1085,7 @@ fn header_settings(d: &Diagnosis, src: &FileSource, at: u64, size: u64) -> Optio
         inband: None,
         varies: false,
         assumed_aac: false,
+        clip_decodes: None,
         notes: vec![format!(
             "the camera wrote a provisional header at byte {at}; its codec settings, rotation \
              and date are used"
@@ -1710,6 +1755,7 @@ fn inband_candidates(
                 inband: matches!(audio, Some(InBandAudio::Aac { .. })).then(|| spec.clone()),
                 varies: false,
                 assumed_aac: false,
+                clip_decodes: None,
                 notes: Vec::new(),
             },
             1,

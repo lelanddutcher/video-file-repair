@@ -455,6 +455,7 @@ pub fn method_label(s: StrategyId) -> &'static str {
         StrategyId::CanonRepi => "Rebuild from Canon's backup index",
         StrategyId::BuiltinProfile => "Rebuild with built-in Canon camera settings",
         StrategyId::GenericScan => "Find every frame and rebuild the file",
+        StrategyId::BuiltinScan => "Find every frame without the healthy clip",
         StrategyId::CardCarve => "Search the card image for recordings",
         StrategyId::Salvage => "Keep the parts that play",
         StrategyId::Rewrap => "Move the picture and sound into a new file",
@@ -1904,6 +1905,7 @@ mod tests {
             complete: true,
             video_seconds: 5.0,
             video_frames: 150,
+            audio_seconds: 0.0,
             tracks: 1,
             decode: Some(DecodeCheck {
                 coverage: DecodeCoverage::Full,
@@ -2012,6 +2014,7 @@ mod tests {
             complete: true,
             video_seconds: 0.0,
             video_frames: 0,
+            audio_seconds: 0.0,
             tracks: 2,
             decode: None,
             expected_seconds: None,

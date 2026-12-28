@@ -243,7 +243,7 @@ impl Picture {
     }
 
     /// True when ffmpeg decodes the frames without a word.
-    fn decodes(&self, frames: &[u8], cancel: &AtomicBool) -> bool {
+    pub(super) fn decodes(&self, frames: &[u8], cancel: &AtomicBool) -> bool {
         self.check(frames, cancel)
             .is_some_and(|c| c.errors == 0 && c.missing_blocks == 0)
     }

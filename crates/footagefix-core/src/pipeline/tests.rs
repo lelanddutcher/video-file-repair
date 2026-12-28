@@ -489,3 +489,77 @@ fn the_scan_does_not_overrule_the_canon_engine_on_a_chosen_clip() {
     assert!(planned(ReferenceSource::Builtin));
     assert!(!planned(ReferenceSource::File(input.clone())));
 }
+
+/// The scan without the clip a person chose runs only when the clip is in doubt, and takes its place
+/// only when it shows more pictures.
+#[test]
+fn a_chosen_clip_stays_unless_the_settings_inside_show_more() {
+    let run = |with: Option<u32>, without: Option<u32>, try_all: bool| {
+        let s = setup();
+        let st = boxed(vec![
+            fake(&s, StrategyId::GenericScan, true, with, 100),
+            fake(&s, StrategyId::BuiltinScan, true, without, 100),
+        ]);
+        let o = FixOptions {
+            try_all,
+            ..opts(&s)
+        };
+        let r = fix_with(&s.input, &o, &st, &mut |_| {}).unwrap();
+        let ran = s.runs.lock().unwrap().len();
+        (r.winner, ran)
+    };
+    let (clip, inside) = (Some(StrategyId::GenericScan), Some(StrategyId::BuiltinScan));
+    // The clip gives a result that nothing speaks against.
+    assert_eq!(run(Some(90), Some(100), false), (clip, 1));
+    // It gives none.
+    assert_eq!(run(None, Some(50), false), (inside, 2));
+    // Both were asked for: about the same pictures, then clearly more.
+    assert_eq!(run(Some(90), Some(91), true), (clip, 2));
+    assert_eq!(run(Some(50), Some(90), true), (inside, 2));
+}
+
+/// "Use this clip anyway": the second search runs only when the clip gives no file at all.
+#[test]
+fn a_clip_used_anyway_is_replaced_only_when_it_gives_nothing() {
+    let run = |with: Option<u32>, without: Option<u32>| {
+        let s = setup();
+        let st = boxed(vec![
+            fake(&s, StrategyId::GenericScan, true, with, 100),
+            fake(&s, StrategyId::BuiltinScan, true, without, 100),
+        ]);
+        let mut o = FixOptions {
+            try_all: true,
+            ..opts(&s)
+        };
+        o.repair.force_reference = true;
+        let r = fix_with(&s.input, &o, &st, &mut |_| {}).unwrap();
+        let ran = s.runs.lock().unwrap().len();
+        (r.winner, ran)
+    };
+    let (clip, inside) = (Some(StrategyId::GenericScan), Some(StrategyId::BuiltinScan));
+    assert_eq!(run(Some(50), Some(90)), (clip, 1));
+    assert_eq!(run(None, Some(90)), (inside, 2));
+}
+
+/// A result that keeps less of the sound needs clearly more pictures.
+#[test]
+fn a_result_without_the_sound_needs_many_more_pictures() {
+    let sc = |frames: u64, audio_seconds: f64| Score {
+        total: 900,
+        passed_gates: true,
+        gate_failures: Vec::new(),
+        parts: Vec::new(),
+        complete: false,
+        video_seconds: 10.0,
+        video_frames: frames,
+        audio_seconds,
+        tracks: 2,
+        decode: None,
+        expected_seconds: None,
+        expected_basis: None,
+        explain: Vec::new(),
+    };
+    assert!(beats_the_clip(&sc(110, 10.0), &sc(100, 10.0)));
+    assert!(!beats_the_clip(&sc(110, 0.0), &sc(100, 10.0)));
+    assert!(beats_the_clip(&sc(130, 0.0), &sc(100, 10.0)));
+}
