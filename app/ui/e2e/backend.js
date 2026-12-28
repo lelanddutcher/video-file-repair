@@ -71,7 +71,7 @@
     file_report: (a) => ({
       form: "repair-report.yml",
       text: [
-        "FootageFix 0.2.2, macos aarch64",
+        "FootageFix 0.3.0, macos aarch64",
         "Result: Failed",
         ...(a.camera ? ["Camera: Sony ILCE-7M4"] : []),
         "Diagnosis: This recording was cut off before the camera or app finished saving it.",
