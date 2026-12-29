@@ -1,4 +1,4 @@
-# FootageFix
+# FootageFix: repair a corrupted MP4 or MOV video file
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/readme_hero_dark.png">
