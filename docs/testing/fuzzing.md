@@ -48,8 +48,8 @@ scripts/fuzz.sh 60                     # every target for a minute
 scripts/fuzz.sh 600 scan               # one target for ten
 ```
 
-`.github/workflows/fuzz.yml` runs one minute per target on a pull request that changes the engine, and
-20 minutes per target every night.
+`.github/workflows/fuzz.yml` runs 20 minutes per target once a week (Sunday), and by hand with
+`gh workflow run fuzz.yml`. Run it by hand on a pull request that changes a parser.
 
 Every input grows from tiny clips that ffmpeg makes from a test pattern (`fuzz/seeds.py`). No real
 recording is used, and nothing from the corpus goes into git.
