@@ -71,3 +71,13 @@ The same test with the 0.2.2 release files, on both systems before 0.2.2 was pub
 | 0.2.1 offers 0.2.2 | Pass | Pass |
 | Download, signature accepted | Pass | Pass |
 | Install and restart | Pass: 0.2.2, notarized, running | Pass: 0.2.2, running |
+
+## Real update, 0.2.2 to 0.3.0 (2026-12-30)
+
+The same test with the 0.3.0 release files, on both systems before 0.3.0 was published.
+
+| Step | macOS | Windows (clean GitHub machine, `update-test` workflow) |
+|---|---|---|
+| 0.2.2 offers 0.3.0 | Pass | Pass |
+| Download, signature accepted | Pass | Pass |
+| Install and restart | Pass: 0.3.0, notarized, running | Pass: 0.3.0, running |
