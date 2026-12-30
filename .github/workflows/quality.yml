@@ -107,6 +107,7 @@ jobs:
       - run: python3 -I scripts/quality-gate.py run --shard "${{ matrix.part }}/$PARTS" --jobs 4 --fixer gate/gate_fix --out results
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          retention-days: 3
           name: quality-part-${{ matrix.part }}
           path: results/results-*.json
 
@@ -128,6 +129,7 @@ jobs:
       # One artifact with every number, to update the baseline from.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          retention-days: 3
           name: quality-results
           path: results
       - run: python3 -I scripts/quality-gate.py check results/*.json

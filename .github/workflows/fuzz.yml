@@ -8,16 +8,9 @@
 name: fuzz
 
 on:
-  pull_request:
-    paths:
-      - "crates/footagefix-core/**"
-      - "app/protocol/**"
-      - Cargo.toml # moves the canon-dat pin
-      - "scripts/fuzz.sh"
-      - "scripts/damage.py"
-      - ".github/workflows/fuzz.yml"
+  # Weekly and by hand only: on every pull request it cost more than it found.
   schedule:
-    - cron: "23 3 * * *"
+    - cron: "23 3 * * 0"
   workflow_dispatch:
     inputs:
       seconds:
@@ -84,6 +77,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
+          retention-days: 3
           name: fuzz-failures
           path: |
             crates/footagefix-core/fuzz/artifacts

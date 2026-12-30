@@ -119,7 +119,7 @@ jobs:
           name: windows-release
           path: build/out/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   # The app is not signed here: the certificate stays on the maintainer's Mac.
   macos:
@@ -179,7 +179,7 @@ jobs:
           name: macos-unsigned
           path: out/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   # Installs both installers on a clean machine, starts the app and repairs a test clip.
   smoke:

@@ -203,7 +203,7 @@ alignment on 5 samples instead of checking up to 128.
 
 ### 6.1 Fuzzing
 
-Four `cargo-fuzz` targets in `crates/footagefix-core/fuzz` (nightly):
+Four `cargo-fuzz` targets in `crates/footagefix-core/fuzz` (weekly):
 
 | Target | Input | Code covered |
 |---|---|---|
