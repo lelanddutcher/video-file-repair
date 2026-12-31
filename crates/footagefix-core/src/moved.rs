@@ -22,7 +22,9 @@
 //! A line is written **before** its file moves. After a crash the disk says what happened: the
 //! file is at one of the two places. A line whose file is not there means nothing.
 
-use std::io::Write;
+use std::collections::HashSet;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -103,9 +105,14 @@ fn foreign_share(from: &Path, folder: &Path) -> bool {
     share && drive(from) != drive(folder)
 }
 
-fn parse(folder: &Path, text: &str) -> Vec<Moved> {
+/// The lines of a record that are not comments.
+fn entries(text: &str) -> impl DoubleEndedIterator<Item = &str> {
     text.lines()
-        .filter(|l| !l.starts_with('#'))
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+}
+
+fn parse(folder: &Path, text: &str) -> Vec<Moved> {
+    entries(text)
         .filter_map(|l| serde_json::from_str::<Line>(l).ok())
         .filter_map(|l| {
             let from = match l.from.strip_prefix("../") {
@@ -134,25 +141,60 @@ pub fn key(p: &Path) -> PathBuf {
     }
 }
 
-/// The files the record in `folder` names, also those that are not there (any more).
-pub fn read(folder: &Path) -> Vec<Moved> {
-    std::fs::read_to_string(folder.join(RECORD))
-        .map(|t| parse(folder, &t))
-        .unwrap_or_default()
+/// Opens the record in `folder`, never what a link with its name leads to: the folder can come from
+/// a stranger, and the link can lead to an original.
+fn open(folder: &Path, how: &mut OpenOptions) -> io::Result<File> {
+    // Without waiting, in case it is a pipe.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(how, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    // FILE_FLAG_OPEN_REPARSE_POINT: opens a link itself.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(how, 0x0020_0000);
+    let path = folder.join(RECORD);
+    match how.open(&path) {
+        Ok(f) if f.metadata()?.is_file() => Ok(f),
+        Err(e) if !std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) => Err(e),
+        _ => Err(not_ours()),
+    }
 }
 
-/// Adds a line for a file that is about to move, and waits until the drive has it.
-pub fn note(folder: &Path, m: &Moved) -> std::io::Result<()> {
+fn not_ours() -> io::Error {
+    io::Error::other(format!("\"{RECORD}\" there is a link or not a file"))
+}
+
+/// How many names the file has. A second one (a hard link) can be the name of an original.
+fn names(f: &File) -> io::Result<u64> {
+    #[cfg(unix)]
+    let n = std::os::unix::fs::MetadataExt::nlink(&f.metadata()?);
+    #[cfg(windows)]
+    let n = winapi_util::file::information(f)?.number_of_links();
+    Ok(n)
+}
+
+fn text(folder: &Path) -> io::Result<String> {
+    let mut text = String::new();
+    open(folder, OpenOptions::new().read(true))?.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// The files the record in `folder` names, also those that are not there (any more).
+pub fn read(folder: &Path) -> Vec<Moved> {
+    text(folder).map(|t| parse(folder, &t)).unwrap_or_default()
+}
+
+/// Adds a line for a file that is about to move, and waits until the drive has it. Fails when the
+/// record is a link or has a second name: the line would go into another file.
+pub fn note(folder: &Path, m: &Moved) -> io::Result<()> {
     let line = line_of(folder, m).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
             "the name cannot be written down",
         )
     })?;
-    let mut f = std::fs::File::options()
-        .append(true)
-        .create(true)
-        .open(folder.join(RECORD))?;
+    let mut f = open(folder, OpenOptions::new().append(true).create(true))?;
+    if names(&f)? > 1 {
+        return Err(not_ours());
+    }
     let mut text = String::new();
     if f.metadata()?.len() == 0 {
         text.push_str(HEAD);
@@ -168,33 +210,44 @@ pub fn note(folder: &Path, m: &Moved) -> std::io::Result<()> {
 
 /// Drops the lines of files that are not in `folder` (they were put back, or never moved). Without
 /// any left, the record goes too.
-pub fn tidy(folder: &Path) -> std::io::Result<()> {
+///
+/// A line that FootageFix cannot use here stays as it is: another system wrote it (`E:\…` read on a
+/// Mac), or a later version, and there it still says where a file was.
+pub fn tidy(folder: &Path) -> io::Result<()> {
     let path = folder.join(RECORD);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = text(folder) else {
         return Ok(());
     };
-    let all = parse(folder, &text);
-    let mut keep: Vec<&Moved> = Vec::new();
-    for m in all.iter().rev() {
-        if m.file.is_file() && !keep.iter().any(|k| key(&k.file) == key(&m.file)) {
-            keep.push(m);
-        }
-    }
+    let mut seen = HashSet::new();
+    // The last line of a file is the one that counts.
+    let mut keep: Vec<&str> = entries(&text)
+        .rev()
+        .filter(|l| match serde_json::from_str::<Line>(l) {
+            Ok(line) => match below(folder, &line.file) {
+                Some(file) => file.is_file() && seen.insert(key(&file)),
+                None => true,
+            },
+            // Half a line: the computer stopped while it was written, before its file moved.
+            Err(e) => !(l.starts_with('{') && e.is_eof()),
+        })
+        .collect();
     if keep.is_empty() {
         return std::fs::remove_file(&path);
     }
-    if keep.len() == all.len() {
+    if keep.len() == entries(&text).count() {
         return Ok(());
     }
-    let mut out = HEAD.to_string();
-    for l in keep.iter().rev().filter_map(|m| line_of(folder, m)) {
-        out.push_str(&serde_json::to_string(&l)?);
-        out.push('\n');
-    }
-    // A crash leaves the old record or the new one, never half of one.
+    keep.reverse();
+    let out = format!("{HEAD}{}\n", keep.join("\n"));
+    // A crash leaves the old record or the new one, never half of one. What has the name of the new
+    // one already is deleted, not written to: it can be a link.
     let tmp = folder.join(format!(".{RECORD}.tmp"));
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = File::create_new(&tmp)?;
         f.write_all(out.as_bytes())?;
         f.sync_all()?;
     }
@@ -205,17 +258,13 @@ pub fn tidy(folder: &Path) -> std::io::Result<()> {
 /// not move.
 pub fn find(path: &Path) -> Option<(PathBuf, Moved)> {
     let wanted = key(path);
-    path.ancestors()
-        .skip(1)
-        .take(MAX_UP)
-        .filter(|dir| dir.join(RECORD).is_file())
-        .find_map(|dir| {
-            let m = read(dir)
-                .into_iter()
-                .rev()
-                .find(|m| key(&m.file) == wanted)?;
-            Some((dir.to_path_buf(), m))
-        })
+    path.ancestors().skip(1).take(MAX_UP).find_map(|dir| {
+        let m = read(dir)
+            .into_iter()
+            .rev()
+            .find(|m| key(&m.file) == wanted)?;
+        Some((dir.to_path_buf(), m))
+    })
 }
 
 /// Where `path` was before FootageFix moved it, or `None` when it did not.
@@ -346,6 +395,116 @@ mod tests {
         note(&link, &m).unwrap();
         assert_eq!(origin(&link.join("A.MP4")), Some(from.clone()));
         assert_eq!(origin(&there.join("A.MP4")), Some(from));
+    }
+
+    /// A folder that somebody sent can hold a link with the record's name, or with the name of its
+    /// new version. What it leads to can be an original: nothing is written there.
+    #[test]
+    fn a_link_in_the_place_of_the_record_changes_no_other_file() {
+        type Make = fn(&Path, &Path) -> std::io::Result<()>;
+        #[cfg(unix)]
+        let soft: Make = |a, b| std::os::unix::fs::symlink(a, b);
+        // Windows allows this only to some users.
+        #[cfg(windows)]
+        let soft: Make = |a, b| std::os::windows::fs::symlink_file(a, b);
+        let hard: Make = |a, b| std::fs::hard_link(a, b);
+        for (kind, make) in [("soft", soft), ("hard", hard)] {
+            // Bytes of a video, and a text that could be a record.
+            for bytes in [&[0u8, 0xff, 0xfe, 1][..], b"# a text\n"] {
+                let t = tempfile::tempdir().unwrap();
+                let dir = t.path().join("Bad");
+                std::fs::create_dir(&dir).unwrap();
+                let film = t.path().join("FILM.MP4");
+                std::fs::write(&film, bytes).unwrap();
+                let line = |n: &str| moved(dir.join(n), t.path().join("S").join(n));
+
+                // The record itself: nothing can be noted, so nothing moves.
+                if let Err(e) = make(&film, &dir.join(RECORD)) {
+                    assert!(cfg!(windows) && kind == "soft", "{kind}: {e}");
+                    eprintln!("skipped: this user may not make a link: {e}");
+                    continue;
+                }
+                assert!(note(&dir, &line("A.MP4")).is_err(), "{kind}");
+                tidy(&dir).unwrap();
+                assert_eq!(std::fs::read(&film).unwrap(), bytes, "{kind}");
+                let _ = std::fs::remove_file(dir.join(RECORD));
+
+                // Its new version.
+                make(&film, &dir.join(format!(".{RECORD}.tmp"))).unwrap();
+                for n in ["A.MP4", "B.MP4"] {
+                    note(&dir, &line(n)).unwrap();
+                }
+                std::fs::write(dir.join("A.MP4"), "a").unwrap();
+                tidy(&dir).unwrap();
+                assert_eq!(std::fs::read(&film).unwrap(), bytes, "{kind}");
+                assert_eq!(read(&dir), [line("A.MP4")], "{kind}");
+                let new = std::fs::symlink_metadata(dir.join(RECORD)).unwrap();
+                assert!(new.is_file(), "{kind}");
+            }
+        }
+    }
+
+    /// A link that leads nowhere yet: no file is made at its other end.
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_link_in_the_place_of_the_record_makes_no_file() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("Bad");
+        std::fs::create_dir(&dir).unwrap();
+        let nowhere = t.path().join("new.txt");
+        std::os::unix::fs::symlink(&nowhere, dir.join(RECORD)).unwrap();
+        let line = moved(dir.join("A.MP4"), t.path().join("S/A.MP4"));
+        assert!(note(&dir, &line).is_err());
+        assert!(!nowhere.exists());
+    }
+
+    /// The record of a drive that was used on another system. Its old places mean nothing here, but
+    /// they do there.
+    #[test]
+    fn tidying_keeps_the_lines_of_another_system() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("Bad");
+        std::fs::create_dir(&dir).unwrap();
+        let elsewhere = if cfg!(windows) {
+            "/Volumes/Card/Shoot"
+        } else {
+            r"E:\\Shoot"
+        };
+        let foreign = |n: &str| format!(r#"{{"file":"{n}","from":"{elsewhere}/{n}"}}"#);
+        let later = r#"{"version":9,"what":"a line of a later FootageFix"}"#;
+        // `GONE.MP4` is not in the folder any more, so its line means nothing on any system.
+        let text = [&foreign("W.MP4"), later, &foreign("GONE.MP4")].map(|l| format!("{l}\n"));
+        std::fs::write(dir.join(RECORD), text.concat()).unwrap();
+        std::fs::write(dir.join("W.MP4"), "w").unwrap();
+        let mine = moved(dir.join("A.MP4"), t.path().join("S/A.MP4"));
+        note(&dir, &mine).unwrap();
+        std::fs::write(&mine.file, "a").unwrap();
+        let lines = || -> Vec<String> {
+            let text = std::fs::read_to_string(dir.join(RECORD)).unwrap();
+            text.lines()
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(String::from)
+                .collect()
+        };
+
+        tidy(&dir).unwrap();
+        assert_eq!(read(&dir), std::slice::from_ref(&mine));
+        assert_eq!(lines()[..2], [foreign("W.MP4"), later.to_string()]);
+        assert_eq!(lines().len(), 3);
+        // The last file of this system went back.
+        std::fs::remove_file(&mine.file).unwrap();
+        tidy(&dir).unwrap();
+        assert_eq!(lines(), [foreign("W.MP4"), later.to_string()]);
+    }
+
+    /// Half a line, from a crash before its file moved, does not keep the record for ever.
+    #[test]
+    fn tidying_drops_half_a_line() {
+        let t = tempfile::tempdir().unwrap();
+        let record = t.path().join(RECORD);
+        std::fs::write(&record, format!("{HEAD}\n{{\"file\":\"C.MP4\",\"fr")).unwrap();
+        tidy(t.path()).unwrap();
+        assert!(!record.exists());
     }
 
     /// The record can come from anywhere (a folder somebody sent). A line must not name a file
