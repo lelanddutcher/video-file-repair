@@ -96,6 +96,7 @@ dependencies = [
  "canon-dat",
  "fs4",
  "icu_normalizer",
+ "libc",
  "memchr",
  "objc2",
  "objc2-av-foundation",
@@ -106,6 +107,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "winapi-util",
  "windows",
 ]
 
@@ -641,6 +643,15 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "windows"
