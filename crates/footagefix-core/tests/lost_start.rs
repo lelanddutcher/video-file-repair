@@ -1,0 +1,319 @@
+//! Recordings whose first bytes are empty or overwritten, as a failed copy or a card fault leaves
+//! them. Every container must be recognized from what is behind the damage and repaired, and the
+//! result is compared with the healthy original picture by picture (`common/streams.rs`). Files that
+//! only look alike must not be called recordings. The media is made with ffmpeg at test time;
+//! without ffmpeg, or without an encoder, a test is skipped.
+
+#[path = "common/streams.rs"]
+mod streams;
+
+use std::path::{Path, PathBuf};
+
+use footagefix_core::diagnose::{self, VerdictKind};
+use footagefix_core::pipeline::{self, FixOptions, FixReport, FixResult};
+use footagefix_core::repair::ReferenceSource;
+use streams::{Expect, Rng, check, copy, make, make_long};
+
+/// Bytes lost at the start: a common size of a write to a card.
+const LOST: usize = 64 << 10;
+
+/// Which healthy file a repair may use.
+#[derive(Clone, Copy, PartialEq)]
+enum Clip {
+    /// None: the file alone is enough.
+    No,
+    /// One from the same program. Without it the report must ask for one.
+    Needed,
+}
+
+const X264: [&str; 9] = [
+    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-b:v", "4M", "-g",
+];
+const FRAGMENTS: [&str; 2] = ["-movflags", "frag_keyframe+empty_moov+default_base_moof"];
+
+fn with<'a>(parts: &[&[&'a str]]) -> Vec<&'a str> {
+    parts.concat()
+}
+
+/// The file with its start gone: once zeros, once other data.
+fn damaged(whole: &[u8]) -> [(&'static str, Vec<u8>); 2] {
+    let mut zeros = whole.to_vec();
+    zeros[..LOST].fill(0);
+    let mut other = whole.to_vec();
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    other[..LOST].copy_from_slice(&rng.bytes(LOST));
+    [("zeros", zeros), ("other_data", other)]
+}
+
+fn fix(dir: &Path, name: &str, bytes: &[u8], reference: ReferenceSource) -> FixReport {
+    let work = dir.join(name.replace('.', "_"));
+    std::fs::create_dir_all(&work).unwrap();
+    let input = work.join(name);
+    std::fs::write(&input, bytes).unwrap();
+    let options = FixOptions {
+        out_dir: Some(work),
+        overwrite: true,
+        reference: Some(reference),
+        ..Default::default()
+    };
+    let r = pipeline::fix(&input, &options, &mut |_| {}).unwrap();
+    assert_eq!(std::fs::read(&input).unwrap(), bytes, "the input changed");
+    r
+}
+
+/// Makes `name`, removes its start and repairs it.
+fn run(name: &str, args: &[&str], clip: Clip, least: f64) {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(original) = make(dir.path(), name, "640x360", "30", args) else {
+        return;
+    };
+    let healthy = make_long(
+        dir.path(),
+        &format!("clip-{name}"),
+        "640x360",
+        "30",
+        args,
+        3,
+    )
+    .unwrap();
+    let expect = Expect {
+        pictures: least,
+        // Opus needs a few packets until it sounds as before.
+        sound: if name.contains("opus") { 0.9 } else { 0.95 },
+        slack: 60,
+        ..Expect::default()
+    };
+    run_on(&original, &original, &healthy, clip, expect);
+}
+
+/// Removes the start of `file`, repairs it and compares with `original`, which holds the same
+/// streams. `expect.pictures` is the share that must come back: all but those that build on a lost one.
+fn run_on(file: &Path, original: &Path, healthy: &Path, clip: Clip, expect: Expect) {
+    let dir = file.parent().unwrap();
+    let name = file.file_name().unwrap().to_str().unwrap();
+    for (damage, bytes) in damaged(&std::fs::read(file).unwrap()) {
+        let what = format!("{name}, {damage}");
+        let input = format!("{damage}-{name}");
+        if clip == Clip::Needed {
+            // Nothing in the file says how to decode it. It must say so, and write nothing wrong.
+            let r = fix(dir, &input, &bytes, ReferenceSource::Builtin);
+            assert_eq!(r.result, FixResult::Failed, "{what}: {:#?}", r.summary);
+            let d = r.diagnosis.as_ref().unwrap();
+            assert_eq!(d.verdict.kind, VerdictKind::MissingIndex, "{what}");
+        }
+        let reference = match clip {
+            Clip::No => ReferenceSource::Builtin,
+            Clip::Needed => ReferenceSource::File(healthy.to_path_buf()),
+        };
+        let r = fix(dir, &input, &bytes, reference);
+        let share = check(&what, original, &r, expect);
+        println!("{what}: {:.1} % of the pictures", share * 100.0);
+        // The report says that the beginning is missing, and does not overstate it.
+        let start: f64 = (r.lost.iter())
+            .filter(|l| !l.audio_only)
+            .filter_map(|l| l.seconds)
+            .sum();
+        let gone = (1.0 - share) * streams::SECONDS as f64;
+        assert!(!r.lost.is_empty(), "{what}: nothing reported lost");
+        assert!(
+            (start - gone).abs() < 0.15,
+            "{what}: {start} s reported, {gone} s missing: {:#?}",
+            r.lost
+        );
+    }
+}
+
+/// A plain recording, and the same streams as a fragmented one.
+fn fragmented(dir: &Path, name: &str, seconds: u32) -> Option<(PathBuf, PathBuf)> {
+    let a = with(&[&X264, &["30", "-c:a", "aac"]]);
+    let plain = make_long(dir, &format!("plain-{name}"), "640x360", "30", &a, seconds)?;
+    let pieces = dir.join(name);
+    assert!(copy(&plain, &pieces, &FRAGMENTS));
+    Some((plain, pieces))
+}
+
+/// What a repaired fragmented recording must give back.
+fn of_fragments(pictures: f64) -> Expect {
+    Expect {
+        pictures,
+        sound: 0.95,
+        slack: 60,
+        // Such a file does not say that its sound starts before the picture and ends after it.
+        sound_after: 0.07,
+        ..Expect::default()
+    }
+}
+
+#[test]
+fn mov_with_prores() {
+    let a = ["-c:v", "prores_ks", "-profile:v", "1", "-c:a", "pcm_s16le"];
+    run("a.mov", &a, Clip::No, 0.98);
+}
+
+#[test]
+fn mp4_with_av1() {
+    let a = [
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "10",
+        "-pix_fmt",
+        "yuv420p",
+        "-b:v",
+        "3M",
+        "-g",
+        "30",
+        "-c:a",
+        "aac",
+    ];
+    run("a.mp4", &a, Clip::No, 0.82);
+}
+
+#[test]
+fn mp4_with_vp9() {
+    let a = [
+        "-c:v",
+        "libvpx-vp9",
+        "-deadline",
+        "realtime",
+        "-cpu-used",
+        "8",
+        "-b:v",
+        "3M",
+        "-g",
+        "30",
+        "-c:a",
+        "aac",
+    ];
+    run("v.mp4", &a, Clip::No, 0.82);
+}
+
+#[test]
+fn fragmented_mp4() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((plain, pieces)) = fragmented(dir.path(), "f.mp4", streams::SECONDS) else {
+        return;
+    };
+    let clip = fragmented(dir.path(), "clip.mp4", 3).unwrap().1;
+    run_on(&pieces, &plain, &clip, Clip::Needed, of_fragments(0.82));
+}
+
+#[test]
+fn mkv_with_h264() {
+    let a = with(&[&X264, &["30", "-c:a", "aac"]]);
+    run("a.mkv", &a, Clip::Needed, 0.82);
+    let a = with(&[&X264, &["30", "-c:a", "pcm_s16le"]]);
+    run("p.mkv", &a, Clip::Needed, 0.82);
+}
+
+#[test]
+fn mkv_with_av1() {
+    let a = [
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "10",
+        "-pix_fmt",
+        "yuv420p",
+        "-b:v",
+        "3M",
+        "-g",
+        "30",
+        "-c:a",
+        "libopus",
+    ];
+    run("opus.mkv", &a, Clip::No, 0.82);
+}
+
+#[test]
+fn webm_with_vp9() {
+    let a = [
+        "-c:v",
+        "libvpx-vp9",
+        "-deadline",
+        "realtime",
+        "-cpu-used",
+        "8",
+        "-b:v",
+        "3M",
+        "-g",
+        "30",
+        "-c:a",
+        "libopus",
+    ];
+    run("opus.webm", &a, Clip::No, 0.82);
+}
+
+#[test]
+fn avi() {
+    let a = with(&[&X264, &["30", "-bf", "0", "-c:a", "pcm_s16le"]]);
+    run("h.avi", &a, Clip::No, 0.82);
+    let a = [
+        "-c:v",
+        "mjpeg",
+        "-pix_fmt",
+        "yuvj420p",
+        "-q:v",
+        "4",
+        "-c:a",
+        "pcm_s16le",
+    ];
+    run("m.avi", &a, Clip::No, 0.98);
+}
+
+/// The index of a fragmented recording is spread over the file. Losing the first piece alone, with
+/// every picture still there, is the same case.
+#[test]
+fn fragmented_mp4_without_its_first_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((_, pieces)) = fragmented(dir.path(), "f.mp4", streams::SECONDS) else {
+        return;
+    };
+    let clip = fragmented(dir.path(), "clip.mp4", 3).unwrap().1;
+    let mut bytes = std::fs::read(&pieces).unwrap();
+    let moov = memchr::memmem::find(&bytes, b"moov").unwrap();
+    bytes[moov..moov + 4].copy_from_slice(b"free");
+    let r = fix(dir.path(), "x.mp4", &bytes, ReferenceSource::File(clip));
+    check("no first index", &pieces, &r, of_fragments(0.999));
+    // Settings of another program must not make a broken film out of it.
+    let r = fix(dir.path(), "y.mp4", &bytes, ReferenceSource::Builtin);
+    assert_eq!(r.result, FixResult::Failed, "{:#?}", r.summary);
+}
+
+/// Data that is not a recording, or only holds one somewhere inside.
+#[test]
+fn other_files_are_not_called_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Rng(77);
+    let noise = rng.bytes(3 << 20);
+    let mut late = noise.clone();
+    late[..LOST].fill(0);
+    let mut files = vec![("noise", noise.clone()), ("late", late)];
+    let a = with(&[&X264, &["30", "-c:a", "aac"]]);
+    for name in ["in.mp4", "in.mkv", "in.avi"] {
+        let bf = with(&[&a[..], &["-bf", "0"]]);
+        let args = if name == "in.avi" { &bf } else { &a };
+        let Some(whole) = make(dir.path(), name, "320x180", "30", args) else {
+            return;
+        };
+        // An archive that stores a whole recording behind another file.
+        let inside = std::fs::read(whole).unwrap();
+        files.push((
+            name,
+            [&noise[..200_001], &inside[..], &noise[..9000]].concat(),
+        ));
+    }
+    let zip = [b"PK\x03\x04\x14\0\0\0\0\0", &files[2].1[..]].concat();
+    files.push(("zip", zip));
+    for (what, bytes) in &files {
+        for extension in ["bin", "mov", "mkv", "avi", "zip"] {
+            let path = dir.path().join(format!("{what}.{extension}"));
+            std::fs::write(&path, bytes).unwrap();
+            let d = diagnose::diagnose(&path).unwrap();
+            let mp4 = d.mp4.as_ref().is_some_and(|m| m.lost_start.is_some());
+            let packets = d.contents.as_ref().is_some_and(|c| c.lost_settings);
+            println!("{what}.{extension}: {:?} {:?}", d.container, d.verdict.kind);
+            assert!(!mp4 && !packets, "{what}.{extension}: {:#?}", d.verdict);
+        }
+    }
+}

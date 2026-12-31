@@ -18,10 +18,12 @@ use std::time::{Duration, Instant};
 
 use crate::diagnose::VideoFacts;
 use crate::error::{Error, Result};
+use crate::pipeline::{Loss, LossKind};
 use crate::read_at::ReadAt;
 
 use super::build::{Builder, Clock};
 use super::codecs::{self, Sound, Video};
+use super::lost;
 use super::mkv::Window;
 use super::video::Picture;
 use super::{Facts, Job, Problem, Rebuilt};
@@ -323,6 +325,10 @@ struct Probe {
     /// Microseconds in one picture, as the main header has it.
     step: u32,
     bad_start: bool,
+    /// The header is gone. The streams come from a healthy file and from the chunks themselves.
+    lost: bool,
+    /// Nothing in the file or a healthy one says how many pictures there are in a second.
+    rate_guessed: bool,
 }
 
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
@@ -345,22 +351,16 @@ struct Raw {
     index: Vec<u64>,
 }
 
-fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
-    let mut p = Probe::default();
-    let size = src.size();
-    let head = src.read_vec(0, size.min(PROBE as u64) as usize)?;
-    if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
-        p.riff_end = u32_at(&head, 4).filter(|&n| n > 0).map(|n| n as u64 + 8);
-    } else {
-        p.bad_start = true;
-    }
+/// Reads the chunks of the header into `p` and the streams it lists. The second value is where the
+/// reading ended.
+fn header(head: &[u8], p: &mut Probe) -> (Vec<Raw>, usize) {
     // The chunks of the header one after the other. Their codes are looked for, so that damage
     // to a length does no harm.
     let mut raw: Vec<Raw> = Vec::new();
     let mut at = 0;
     while at + 8 <= head.len() {
         let code = &head[at..at + 4];
-        let len = u32_at(&head, at + 4).unwrap_or(0) as usize;
+        let len = u32_at(head, at + 4).unwrap_or(0) as usize;
         let body = head.get(at + 8..(at + 8).saturating_add(len));
         if code == b"LIST" && head.get(at + 8..at + 12) == Some(b"movi") {
             p.movi = at as u64;
@@ -399,13 +399,334 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
         }
         at += 8 + len + (len & 1);
     }
+    (raw, at)
+}
+
+/// How far behind a lost start the first chunk is looked for.
+const FIRST_CHUNK: u64 = 64 << 20;
+/// Chunks in a row that prove an AVI, and the most streams it may have.
+const PROOF: usize = 12;
+const MOST_STREAMS: usize = 16;
+
+/// The first chunk of a row that proves an AVI whose header is gone.
+fn first_chunk(src: &(dyn ReadAt + Sync)) -> io::Result<Option<u64>> {
+    let size = src.size();
+    let mut at = 0;
+    let mut c = Chunks::new(src, 0, MOST_STREAMS);
+    // Zeros hold no chunk.
+    while at < size {
+        let b = c.w.get(at, READ)?;
+        if let Some(i) = b.iter().position(|&x| x != 0) {
+            at += i as u64;
+            break;
+        }
+        at += b.len() as u64;
+    }
+    let to = at.saturating_add(FIRST_CHUNK).min(size);
+    while let Some(p) = c.search(at, to)? {
+        if c.row(p, PROOF)? {
+            c.pos = p;
+            // Pictures, not only what looks like chunks up to the end of the file.
+            let next = c.ahead(PROOF)?;
+            let pictures = next.iter().any(|c| matches!(&c.code[2..], b"dc" | b"db"));
+            if next.len() >= 4 && pictures {
+                return Ok(Some(p));
+            }
+        }
+        at = p + 1;
+    }
+    Ok(None)
+}
+
+/// Chunks looked at to tell the streams apart.
+const LOOKED_AT: usize = 4000;
+
+/// The streams of a file whose header is gone: those of a healthy file from the same program, when
+/// the chunks agree with them, and else what the chunks say.
+fn lost_streams(
+    src: &(dyn ReadAt + Sync),
+    from: u64,
+    clip: Option<&(dyn ReadAt + Sync)>,
+    p: &mut Probe,
+) -> io::Result<Vec<Raw>> {
+    #[derive(Default)]
+    struct Seen {
+        sound: bool,
+        chunks: u64,
+        bytes: u64,
+        /// The first picture that says what it is.
+        picture: Option<(lost::Picture, Vec<u8>)>,
+        data: Vec<u8>,
+        first: Vec<u8>,
+    }
+    let mut seen: Vec<Seen> = Vec::new();
+    let mut c = Chunks::new(src, from, MOST_STREAMS);
+    for _ in 0..LOOKED_AT {
+        let Some(step) = c.next()? else { break };
+        let Step::Data {
+            stream,
+            chunk,
+            whole: true,
+            ..
+        } = step
+        else {
+            continue;
+        };
+        while seen.len() <= stream {
+            seen.push(Seen::default());
+        }
+        let s = &mut seen[stream];
+        s.sound = chunk.code[2..] == *b"wb";
+        s.chunks += 1;
+        s.bytes += chunk.len;
+        let b = c.w.get(chunk.data, chunk.len.min(16 << 20) as usize)?;
+        if s.first.is_empty() {
+            s.first = b.to_vec();
+        }
+        if s.sound && s.data.len() < 1 << 20 {
+            s.data.extend_from_slice(b);
+        }
+        if !s.sound && s.picture.is_none() {
+            s.picture = lost::picture(b).map(|k| (k, b.to_vec()));
+        }
+    }
+    // Numbers that no stream uses, and data of another kind.
+    let mut known: Vec<Raw> = Vec::new();
+    if let Some(clip) = clip {
+        let head = clip.read_vec(0, clip.size().min(PROBE as u64) as usize)?;
+        let mut q = Probe::default();
+        if head.starts_with(b"RIFF") {
+            known = header(&head, &mut q).0;
+        }
+        p.step = q.step;
+    }
+    // A healthy file fits as a whole or not at all.
+    let kinds = |r: &Raw, s: &Seen| {
+        s.chunks == 0
+            || r.head.starts_with(b"auds") == s.sound && {
+                let same = |k: &lost::Picture| {
+                    let code = r.format.get(16..20).unwrap_or_default();
+                    let d = |b| codecs::Described {
+                        codec: "",
+                        private: r.format.get(40..).unwrap_or_default(),
+                        size: (16, 16),
+                        rate: 0,
+                        channels: 0,
+                        bits: 0,
+                        sample: b,
+                    };
+                    let name = |v: Option<Video>| v.map(|v| v.facts().codec);
+                    let b = s.picture.as_ref().map_or(&[][..], |p| &p.1);
+                    let theirs = <Code>::try_from(code)
+                        .ok()
+                        .and_then(|c| codecs::fourcc_video(&c, &d(b)));
+                    name(theirs) == name(codecs::fourcc_video(&k.fourcc, &d(b)))
+                };
+                s.sound || s.picture.as_ref().is_none_or(|(k, _)| same(k))
+            }
+    };
+    if !known.is_empty()
+        && known.len() >= seen.len()
+        && known.iter().zip(&seen).all(|(r, s)| kinds(r, s))
+    {
+        for r in &mut known {
+            // Where the other file has its index.
+            r.index.clear();
+        }
+        return Ok(known);
+    }
+    p.step = 0;
+
+    let pictures = seen
+        .iter()
+        .filter(|s| !s.sound)
+        .map(|s| s.chunks)
+        .max()
+        .unwrap_or(0);
+    // What the pictures themselves say of their rate.
+    let stated = seen.iter().find_map(|s| {
+        let (k, b) = s.picture.as_ref()?;
+        let d = codecs::Described {
+            codec: "",
+            private: &[],
+            size: (0, 0),
+            rate: 0,
+            channels: 0,
+            bits: 0,
+            sample: b,
+        };
+        codecs::fourcc_video(&k.fourcc, &d)?.fps()
+    });
+    let stated = stated.filter(|f| (5.0..=240.0).contains(f));
+    let mut fps = stated;
+    let mut out: Vec<Raw> = Vec::new();
+    for s in &seen {
+        if !s.sound {
+            out.push(Raw::default());
+            continue;
+        }
+        let per_picture = s.bytes as f64 / pictures.max(1) as f64;
+        let (format, own) = lost_sound(&s.data, per_picture, stated);
+        // Sound with a clock of its own gives the rate of the pictures.
+        fps = fps.or(own);
+        out.push(format);
+    }
+    p.rate_guessed = stated.is_none();
+    let (rate, scale) = crate::mp4::synth::rate_for(fps.unwrap_or(30.0));
+    for (r, s) in out.iter_mut().zip(&seen) {
+        if s.sound {
+            continue;
+        }
+        let code = s.picture.as_ref().map_or(*b"H264", |p| p.0.fourcc);
+        let known = s.picture.is_some();
+        r.head = stream_head(
+            if s.chunks == 0 { b"none" } else { b"vids" },
+            scale,
+            rate,
+            0,
+        );
+        r.head[4..8].copy_from_slice(&code);
+        r.format = vec![0; 40];
+        r.format[..4].copy_from_slice(&40u32.to_le_bytes());
+        // A code nobody reads, when the picture does not say what it is.
+        r.format[16..20].copy_from_slice(if known { &code } else { b"????" });
+    }
+    Ok(out)
+}
+
+/// A stream header (`strh`).
+fn stream_head(kind: &Code, scale: u32, rate: u32, unit: u32) -> Vec<u8> {
+    let mut h = vec![0; 56];
+    h[..4].copy_from_slice(kind);
+    h[20..24].copy_from_slice(&scale.to_le_bytes());
+    h[24..28].copy_from_slice(&rate.to_le_bytes());
+    h[44..48].copy_from_slice(&unit.to_le_bytes());
+    h
+}
+
+/// Rates that cameras, dash cameras and capture programs use, the usual ones first.
+const RATES: [f64; 13] = [
+    25.0,
+    30_000.0 / 1001.0,
+    30.0,
+    24_000.0 / 1001.0,
+    24.0,
+    50.0,
+    60_000.0 / 1001.0,
+    60.0,
+    15.0,
+    20.0,
+    12.5,
+    12.0,
+    10.0,
+];
+
+/// The headers of a sound stream, from its data and its bytes for each picture. The second value is the
+/// rate of the pictures that follows from it.
+fn lost_sound(data: &[u8], per_picture: f64, fps: Option<f64>) -> (Raw, Option<f64>) {
+    let wave = |tag: u16, channels: u16, rate: u32, per_second: u32, unit: u16, bits: u16| {
+        let mut w = Vec::new();
+        w.extend_from_slice(&tag.to_le_bytes());
+        w.extend_from_slice(&channels.to_le_bytes());
+        w.extend_from_slice(&rate.to_le_bytes());
+        w.extend_from_slice(&per_second.to_le_bytes());
+        w.extend_from_slice(&unit.to_le_bytes());
+        w.extend_from_slice(&bits.to_le_bytes());
+        w.extend_from_slice(&[0, 0]);
+        w
+    };
+    let nearest = |f: f64| {
+        RATES
+            .into_iter()
+            .find(|r| (f / r - 1.0).abs() < 0.0004)
+            .or_else(|| RATES.into_iter().find(|r| (f / r - 1.0).abs() < 0.01))
+    };
+    if let Some(f) = super::audio::guess(data) {
+        use super::audio::Codec::*;
+        let tag = match f.codec {
+            Mpeg(_) => 0x55,
+            Ac3 | Eac3 => 0x2000,
+            Aac => 0xff,
+        };
+        // Bytes in a second, as the frames have it.
+        let (mut at, mut bytes, mut frames) = (0, 0u64, 0u64);
+        while let Some((n, _)) = data.get(at..).and_then(|b| super::audio::frame(f.codec, b)) {
+            if n == 0 || at + n > data.len() {
+                break;
+            }
+            at += n;
+            bytes += n as u64;
+            frames += 1;
+        }
+        let seconds = frames as f64 * f.samples as f64 / f.rate.max(1) as f64;
+        let per_second = if seconds > 0.0 {
+            (bytes as f64 / seconds).round() as u32
+        } else {
+            f.bitrate() / 8
+        }
+        .max(1);
+        let raw = Raw {
+            head: stream_head(b"auds", 1, per_second, 1),
+            format: wave(tag, f.channels, f.rate, per_second, 1, 0),
+            index: Vec::new(),
+        };
+        return (raw, nearest(per_second as f64 / per_picture.max(1.0)));
+    }
+    // Uncompressed: 16 bits, and the rates and channels that make a usual frame rate.
+    let one = lost::one_channel(data);
+    let mut best = None;
+    let rates: Vec<f64> = fps.map_or(RATES.to_vec(), |f| vec![f]);
+    for rate in [48_000u32, 44_100, 32_000, 16_000, 8_000, 22_050, 11_025] {
+        let unit = if one { 2 } else { 4 };
+        let f = (rate * unit) as f64 / per_picture.max(1.0);
+        let off = rates
+            .iter()
+            .map(|r| ((f / r - 1.0).abs(), *r))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        // The first chunks and the last ones need not hold equally much.
+        if let Some((off, r)) = off.filter(|o| o.0 < 0.01) {
+            if best.is_none_or(|(b, _, _): (f64, u32, f64)| off < b * 0.5) {
+                best = Some((off, rate, r));
+            }
+        }
+    }
+    let (rate, own) = best.map_or((48_000, None), |b| (b.1, Some(b.2)));
+    let channels = if one { 1 } else { 2 };
+    let unit = channels * 2;
+    let raw = Raw {
+        head: stream_head(b"auds", 1, rate, unit as u32),
+        format: wave(1, channels, rate, rate * unit as u32, unit, 16),
+        index: Vec::new(),
+    };
+    (raw, own)
+}
+
+/// What the header says. When it is gone, `clip` (a healthy file from the same program) says what
+/// the chunks do not.
+fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::Result<Probe> {
+    let mut p = Probe::default();
+    let size = src.size();
+    let head = src.read_vec(0, size.min(PROBE as u64) as usize)?;
+    if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
+        p.riff_end = u32_at(&head, 4).filter(|&n| n > 0).map(|n| n as u64 + 8);
+    } else {
+        p.bad_start = true;
+    }
+    let (mut raw, at) = header(&head, &mut p);
     if p.movi == 0 {
         // The header is there, but the list's own start is damaged.
         let known = raw.len();
         let mut c = Chunks::new(src, 0, known.max(1));
         match c.search(at.min(head.len()) as u64 / 2, size.min(PROBE as u64 * 4))? {
             Some(x) if known > 0 => p.movi = x,
-            _ => return Ok(p),
+            _ => {
+                let Some(first) = first_chunk(src)? else {
+                    return Ok(p);
+                };
+                p.movi = first;
+                p.lost = true;
+                raw = lost_streams(src, first, clip, &mut p)?;
+            }
         }
     }
     // The first bytes of every stream.
@@ -420,6 +741,13 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
                 ..
             }) => {
                 let s = &mut samples[stream];
+                // Behind a lost start the first picture may not say what a decoder needs.
+                if p.lost && s.is_empty() && raw[stream].head.starts_with(b"vids") {
+                    let b = c.w.get(chunk.data, chunk.len.min(4 << 20) as usize)?;
+                    if lost::picture(b).is_none() {
+                        continue;
+                    }
+                }
                 if s.len() < 8000 {
                     let b = c.w.get(chunk.data, chunk.len.min(4 << 20) as usize)?;
                     s.extend_from_slice(b);
@@ -645,22 +973,24 @@ fn look_up(index: &[Entry], from: usize, next: &[Chunk], shift: i64) -> Option<u
 // Diagnosis and repair
 // ---------------------------------------------------------------------------------------------
 
-/// True when a header list and pictures follow a damaged start.
+/// True when a header list and pictures, or a row of chunks, follow a damaged start.
 pub fn find(src: &(dyn ReadAt + Sync)) -> bool {
-    let Ok(head) = src.read_vec(0, src.size().min(65_536) as usize) else {
-        return false;
-    };
-    memchr::memmem::find(&head, b"strh").is_some()
-        && probe(src).is_ok_and(|p| p.picture().is_some())
+    probe(src, None).is_ok_and(|p| p.picture().is_some() || p.lost)
+}
+
+/// Whether a healthy file gives the picture settings of `src`, whose header is gone.
+pub(super) fn fits(src: &(dyn ReadAt + Sync), clip: &(dyn ReadAt + Sync)) -> io::Result<bool> {
+    let p = probe(src, Some(clip))?;
+    Ok(p.picture().is_some())
 }
 
 pub fn quicktime(src: &(dyn ReadAt + Sync)) -> Option<bool> {
-    probe(src).ok().map(|p| p.quicktime())
+    probe(src, None).ok().map(|p| p.quicktime())
 }
 
 pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> {
     let started = Instant::now();
-    let p = probe(src)?;
+    let p = probe(src, None)?;
     let size = src.size();
     let mut f = Facts {
         quicktime: p.quicktime(),
@@ -681,6 +1011,14 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
         }
     }
     f.repairable = f.video.is_some();
+    f.lost_settings = p.lost;
+    if p.lost {
+        f.problem(Problem::DamagedIndex, super::LOST_START);
+        if !f.repairable {
+            f.obstacle = Some(super::NEEDS_CLIP.into());
+            return Ok(f);
+        }
+    }
     if !f.repairable {
         f.obstacle = Some(match p.streams.iter().find(|s| s.picture) {
             Some(Stream {
@@ -762,13 +1100,17 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
             format!("The data of {bad} picture(s) is damaged."),
         );
     }
-    if p.bad_start {
+    if p.bad_start && !p.lost {
         f.problem(
             Problem::DamagedIndex,
             "The first bytes of the file are damaged.",
         );
     }
-    if !closed && !indexed && f.complete {
+    if p.lost {
+        if cut || c.cut {
+            f.problem(Problem::CutOff, "The end of the file is missing.");
+        }
+    } else if !closed && !indexed && f.complete {
         f.problem(
             Problem::Unfinished,
             "The recording was never finished: its length and its index were not written.",
@@ -805,7 +1147,7 @@ enum Feed {
 
 pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<Rebuilt> {
     let io = |e| Error::io("cannot read the recording".to_string(), e);
-    let p = probe(src).map_err(io)?;
+    let p = probe(src, job.clip).map_err(io)?;
     let Some((picture, video)) = p.picture() else {
         return Err(Error::Unsupported(
             "No picture stream that FootageFix can write was found in the file.".into(),
@@ -852,7 +1194,9 @@ pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<R
     // The line of the index that comes next, and how far the chunks are from their places.
     let (mut line, mut shift) = (0usize, 0i64);
     // Where the stretch without a time starts, and the time before it.
-    let mut lost: Option<u64> = None;
+    let mut lost: Option<u64> = p.lost.then_some(p.movi);
+    // The time of the first chunk behind a lost start, when the index knows it.
+    let mut begins = None;
     let mut guessed = false;
     let mut read = 0u64;
     let time = |r: &[Reader], i: usize| p.streams[i].time_of(r[i].count);
@@ -900,6 +1244,9 @@ pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<R
                         if let Some(e) = index[k..].iter().find(|e| e.stream == i) {
                             r.count = e.before;
                         }
+                    }
+                    if p.lost && read == 0 {
+                        begins = Some(time(&readers, picture));
                     }
                 }
                 None => {
@@ -985,6 +1332,23 @@ pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<R
     let s = &p.streams[picture];
     track.fps = Some(s.rate as f64 / s.scale as f64);
     let mut built = super::finish(&mut b, &track, out, job)?;
+    if p.lost {
+        let loss = match begins {
+            Some(t) => super::lost_seconds(t as f64 / 1e9, p.movi, size, &mut built),
+            None => super::lost_start(p.movi, size, &mut built.expected_seconds),
+        };
+        losses.insert(0, loss);
+        if p.rate_guessed {
+            losses.push(
+                Loss::new(
+                    None,
+                    "The frame rate was stored only at the lost start. It was worked out from the \
+                     sound, or guessed: the picture may play at the wrong speed.",
+                )
+                .kind(LossKind::Timing),
+            );
+        }
+    }
     if guessed {
         notes.push(
             "The file's index is gone, so the time that is missing at the damaged places is \

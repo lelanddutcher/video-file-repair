@@ -14,7 +14,8 @@
 //!   zero run.
 //! - **H.264/HEVC without their configuration box**: probes inside find no long zero run (a
 //!   zero run is illegal in these codecs whatever the framing).
-//! - **Other video** (AV1, VP9, DNxHD/DNxHR, DV, CineForm, raw formats, ...) is not checked
+//! - **AV1**: the sample splits into units (OBUs) with legal headers that end exactly at its end.
+//! - **Other video** (VP9, DNxHD/DNxHR, DV, CineForm, raw formats, ...) is not checked
 //!   here: some of these codecs pad every frame with zeros, so a zero run proves nothing. The
 //!   first-frame decode and the player probes judge them.
 //! - **AAC**: neither the first 16 bytes nor the last 8 bytes are all zero (every AAC frame
@@ -126,19 +127,55 @@ enum Kind {
         length_size: u8,
     },
     ProRes,
+    Av1,
     /// H.264 or HEVC whose NAL length size is unknown: probe for zero runs only.
     NalUnframed,
     Aac,
 }
 
-fn kind_of(t: &TrackTables, trak: &Atom) -> Option<Kind> {
-    let codec = &t.codec.0;
+/// Where other data at the start of the file ends, as far as damaged samples show it. Now and then a
+/// sample of other data passes for a whole one, so a few may lie between damaged ones.
+fn overwritten(c: &DataCheck, tracks: &[TrackTables]) -> u64 {
+    const BETWEEN: usize = 8;
+    let mut all: Vec<(u64, u64, bool)> = Vec::new();
+    for t in tracks.iter().filter(|t| checked(t.codec)) {
+        let bad = c.damaged.iter().find(|d| d.0 == t.track_id);
+        let mut bad = bad.map_or(&[][..], |d| &d.1).iter().peekable();
+        all.extend((0..t.len()).map(|i| {
+            let is_bad = bad.next_if(|&&b| b as usize == i).is_some();
+            (t.offsets[i], t.sizes[i] as u64, is_bad)
+        }));
+    }
+    all.sort_unstable();
+    let (mut end, mut good) = (0, 0);
+    for (at, size, bad) in all {
+        if bad {
+            (end, good) = (at + size, 0);
+        } else if good == BETWEEN {
+            break;
+        } else {
+            good += 1;
+        }
+    }
+    end
+}
+
+/// Whether [`check_for`] can tell a damaged sample of this codec from a whole one.
+fn checked(codec: FourCC) -> bool {
+    matches!(
+        &codec.0,
+        b"avc1" | b"avc3" | b"hvc1" | b"hev1" | b"av01" | b"mp4a"
+    ) || codec.0.starts_with(b"ap")
+}
+
+fn kind_of(fourcc: FourCC, trak: &Atom) -> Option<Kind> {
+    let codec = &fourcc.0;
     match codec {
         b"avc1" | b"avc3" | b"hvc1" | b"hev1" => {
             let hevc = matches!(codec, b"hvc1" | b"hev1");
             // Without avcC/hvcC the length size is unknown: probe for zeros only.
             let ls = crate::diagnose::probe::sample_entry(trak)
-                .and_then(|e| crate::diagnose::probe::video_from_entry(t.codec, &e))
+                .and_then(|e| crate::diagnose::probe::video_from_entry(fourcc, &e))
                 .and_then(|v| v.nal_length_size)
                 .filter(|l| matches!(l, 1 | 2 | 4));
             Some(match ls {
@@ -147,6 +184,7 @@ fn kind_of(t: &TrackTables, trak: &Atom) -> Option<Kind> {
             })
         }
         b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => Some(Kind::ProRes),
+        b"av01" => Some(Kind::Av1),
         b"mp4a" => Some(Kind::Aac),
         _ => None,
     }
@@ -334,6 +372,38 @@ fn check_sample<R: ReadAt + ?Sized>(
                 )
             })
         }
+        Kind::Av1 => {
+            use crate::codec::av1;
+            let mut pos = offset;
+            let mut units = 0;
+            while pos < end && units < MAX_UNITS {
+                let n = (end - pos).min(16) as usize;
+                let b = c.get(pos, n)?;
+                // Zeros behind the last unit are padding.
+                if units > 0 && b.iter().all(|&b| b == 0) {
+                    break;
+                }
+                // A unit without a length runs to the end of the sample.
+                let h = if b[0] & 0x82 == 0 && !matches!((b[0] >> 3) & 15, 0 | 9..=14) {
+                    break;
+                } else {
+                    av1::obu_header(b)
+                };
+                let next = h
+                    .filter(|h| !matches!(h.obu_type, 0 | 9..=14))
+                    .and_then(|h| pos.checked_add(h.header_len as u64 + h.payload_len))
+                    .filter(|&e| e <= end);
+                let Some(next) = next else {
+                    return Some(format!(
+                        "an invalid AV1 unit header {} bytes into the frame",
+                        pos - offset
+                    ));
+                };
+                pos = next;
+                units += 1;
+            }
+            None
+        }
         Kind::NalUnframed => {
             zero_probe(c, offset + EDGE, end.saturating_sub(EDGE), stride).map(|z| {
                 format!(
@@ -433,6 +503,68 @@ pub(crate) fn damaged_frames<R: ReadAt + Sync + ?Sized>(
         .collect()
 }
 
+/// Samples [`try_some`] looks at.
+const SOME: usize = 64;
+
+/// Tries up to 64 of the `samples` (offset, size) of a track, spread over the file: how many are
+/// what the track's sample entry says, and how many were tried. `None` for a codec that cannot be
+/// checked. Says whether an index belongs to these bytes at all.
+pub(crate) fn try_some<R: ReadAt + ?Sized>(
+    src: &R,
+    codec: FourCC,
+    trak: &Atom,
+    samples: &[(u64, u32)],
+) -> Option<(usize, usize)> {
+    let kind = kind_of(codec, trak)?;
+    // Runs of zeros alone say only that data is damaged, not that other data is a picture.
+    if matches!(kind, Kind::NalUnframed | Kind::Aac) {
+        return None;
+    }
+    let step = samples.len().div_ceil(SOME).max(1);
+    let mut c = Cache::new(src);
+    let (mut good, mut tried) = (0, 0);
+    for &(at, size) in samples.iter().step_by(step) {
+        tried += 1;
+        let inside = at.saturating_add(size as u64) <= src.size() && size > 0;
+        good += (inside && check_sample(&mut c, kind, at, size, LARGE_STRIDE).is_none()) as usize;
+    }
+    Some((good, tried))
+}
+
+/// Adds every sample that starts in the first `lost` bytes of the file, whatever its codec: they
+/// are known to be gone. When other data stands in place of zeros nobody knows how far it reaches,
+/// but the head of the media box is gone, so the first picture right behind it is too. [`check_for`]
+/// finds it itself in the codecs it can check.
+pub(crate) fn add_lost_start(c: &mut DataCheck, tracks: &[TrackTables], lost: u64) {
+    let end = if lost > 0 {
+        lost
+    } else {
+        overwritten(c, tracks)
+    };
+    for t in tracks {
+        let lost = match t.offsets.first() {
+            Some(&first) if lost == 0 && t.handler.0 == *b"vide" && !checked(t.codec) => {
+                end.max(first + 1)
+            }
+            _ => end,
+        };
+        let gone = (0..t.len()).filter(|&i| t.offsets[i] < lost);
+        let gone: Vec<u32> = gone.map(|i| i as u32).collect();
+        if gone.is_empty() {
+            continue;
+        }
+        match c.damaged.iter_mut().find(|d| d.0 == t.track_id) {
+            Some((_, v)) => {
+                v.extend(gone);
+                v.sort_unstable();
+                v.dedup();
+            }
+            None => c.damaged.push((t.track_id, gone)),
+        }
+    }
+    c.damaged_samples = c.damaged.iter().map(|(_, v)| v.len() as u64).sum();
+}
+
 /// [`check_for`], for [`TIME_BUDGET`] at most.
 pub fn check<R: ReadAt + Sync + ?Sized>(
     src: &R,
@@ -454,7 +586,7 @@ pub fn check_for<R: ReadAt + Sync + ?Sized>(
     let started = Instant::now();
     let kinds: Vec<Option<Kind>> = tracks
         .iter()
-        .map(|t| kind_of(t, &moov.children()[t.moov_index]))
+        .map(|t| kind_of(t.codec, &moov.children()[t.moov_index]))
         .collect();
     let bytes: u64 = tracks
         .iter()

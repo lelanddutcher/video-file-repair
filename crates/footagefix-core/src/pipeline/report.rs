@@ -105,7 +105,11 @@ pub const MANY_BROKEN_MESSAGE: &str = "Many pictures in the repaired file are br
 /// Whether the pictures are broken all over.
 pub(super) fn many_broken(s: &Score) -> bool {
     let damage = s.decode.as_ref().map_or(0, |d| d.damage);
-    damage as f64 >= (s.video_frames as f64 * MANY_BROKEN).max(3.0)
+    broken_all_over(damage, s.video_frames)
+}
+
+pub(super) fn broken_all_over(damage: u32, pictures: u64) -> bool {
+    damage as f64 >= (pictures as f64 * MANY_BROKEN).max(3.0)
 }
 
 /// What happened to one strategy.

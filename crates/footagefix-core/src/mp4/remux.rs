@@ -363,6 +363,13 @@ pub struct RemuxPlan {
     /// Samples left out because the index places them outside the file while later ones are
     /// inside it: the index is damaged there.
     pub misplaced: usize,
+    /// Seconds of the recording before the first picture of the new file, when it starts there
+    /// ([`plan_remux_from_first_picture`]).
+    pub start_seconds: f64,
+    /// Video frames of the index before that picture.
+    pub start_frames: usize,
+    /// First entry kept of each track, by track id.
+    pub first_kept: Vec<(u32, usize)>,
 }
 
 /// A run of video frames a remux left out.
@@ -419,6 +426,31 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
     moov: &Atom,
     limit: u64,
     damaged: DamagedSamples,
+) -> Result<RemuxPlan, String> {
+    plan(src, ftyp, moov, limit, damaged, None)
+}
+
+/// [`plan_remux_dropping`] for a file whose start is lost: the new file starts at the first picture
+/// that can be shown, with the sound that belongs to it, instead of waiting for it. `starts` says
+/// when the first sample of a track is decoded (track id, seconds); a track it leaves out starts at 0.
+pub fn plan_remux_from_first_picture<R: ReadAt + ?Sized>(
+    src: &R,
+    ftyp: Option<Vec<u8>>,
+    moov: &Atom,
+    limit: u64,
+    damaged: DamagedSamples,
+    starts: &[(u32, f64)],
+) -> Result<RemuxPlan, String> {
+    plan(src, ftyp, moov, limit, damaged, Some(starts))
+}
+
+fn plan<R: ReadAt + ?Sized>(
+    src: &R,
+    ftyp: Option<Vec<u8>>,
+    moov: &Atom,
+    limit: u64,
+    damaged: DamagedSamples,
+    starts: Option<&[(u32, f64)]>,
 ) -> Result<RemuxPlan, String> {
     let file_size = src.size();
     let mut tracks = Vec::new();
@@ -497,6 +529,42 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
         masks[i].truncate(n);
     }
 
+    // Where the new file starts, and when each track does.
+    let first_picture = masks[video].iter().position(|&k| k).unwrap_or(0);
+    let mut begin: Option<(f64, Vec<f64>)> = None;
+    if let Some(starts) = starts {
+        let movie_ts = movie_timescale(moov)? as f64;
+        let at: Vec<f64> = tracks
+            .iter()
+            .map(|t| {
+                let known = starts
+                    .iter()
+                    .find(|s| s.0 == t.track_id)
+                    .map_or(0.0, |s| s.1);
+                let wait = moov.children()[t.moov_index]
+                    .find(&[b"edts", b"elst"])
+                    .and_then(Atom::payload)
+                    .and_then(waiting_edit)
+                    .map_or(0.0, |e| e.0 as f64 / movie_ts);
+                known + wait
+            })
+            .collect();
+        let origin = at[video] + v.seconds_of(first_picture);
+        // Sound and other data that ends before the first picture has nothing to go with.
+        for (i, t) in tracks.iter().enumerate().filter(|(i, _)| *i != video) {
+            let ts = t.timescale.max(1) as f64;
+            let mut end = at[i];
+            for (k, m) in masks[i].iter_mut().enumerate() {
+                end += t.durations[k] as f64 / ts;
+                if end > origin + 1e-9 {
+                    break;
+                }
+                *m = false;
+            }
+        }
+        begin = Some((origin, at));
+    }
+
     let mut dropped_tracks = Vec::new();
     let mut dropped_boxes = Vec::new();
     let mut copy_start = u64::MAX;
@@ -518,7 +586,7 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
 
     let ftyp = ftyp.unwrap_or_else(default_ftyp);
     let build = |delta: i64, dropped_boxes: &mut Vec<String>| -> Result<Atom, String> {
-        rebuild_moov(moov, &tracks, &masks, delta, dropped_boxes)
+        rebuild_moov(moov, &tracks, &masks, delta, begin.as_ref(), dropped_boxes)
     };
     let probe = build(0, &mut Vec::new())?;
     let payload_at = ftyp.len() as u64 + probe.encoded_len() + 16;
@@ -528,6 +596,13 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
     dropped_boxes.dedup();
     let video_kept = masks[video].iter().filter(|&&k| k).count();
     let ts = v.timescale.max(1) as f64;
+    // The part before the first picture is not in the new file: it counts on its own.
+    let mut before = 0.0;
+    if begin.is_some() {
+        before = v.seconds_of(first_picture);
+        gaps.retain(|&(a, _)| a >= first_picture);
+    }
+    let start_frames = begin.as_ref().map_or(0, |_| first_picture);
     Ok(RemuxPlan {
         ftyp,
         moov: moov_out.to_bytes(),
@@ -548,11 +623,11 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
                 )
             })
             .collect(),
-        video_seconds_indexed: v.seconds_of(v.len()),
-        video_seconds_kept: video_end,
-        video_frames_indexed: v.len(),
+        video_seconds_indexed: v.seconds_of(v.len()) - before,
+        video_seconds_kept: video_end - before,
+        video_frames_indexed: v.len() - start_frames,
         video_frames_kept: video_kept,
-        video_frames_in_file: keep[video],
+        video_frames_in_file: keep[video] - start_frames,
         dropped_gaps: gaps
             .iter()
             .map(|&(a, b)| DroppedGap {
@@ -566,6 +641,11 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
         dropped_boxes,
         unwrapped: tracks.iter().any(|t| t.wrapped),
         misplaced,
+        start_seconds: begin.as_ref().map_or(0.0, |b| b.0),
+        start_frames,
+        first_kept: (tracks.iter().zip(&masks))
+            .filter_map(|(t, m)| Some((t.track_id, m.iter().position(|&k| k)?)))
+            .collect(),
     })
 }
 
@@ -634,6 +714,7 @@ fn rebuild_moov(
     tracks: &[TrackTables],
     masks: &[Vec<bool>],
     delta: i64,
+    begin: Option<&(f64, Vec<f64>)>,
     dropped_boxes: &mut Vec<String>,
 ) -> Result<Atom, String> {
     let mvhd = moov
@@ -663,6 +744,7 @@ fn rebuild_moov(
             &masks[ti],
             movie_ts,
             delta,
+            begin.map(|(origin, at)| at[ti] - origin),
             dropped_boxes,
         )?;
         movie_duration = movie_duration.max(dur);
@@ -674,13 +756,16 @@ fn rebuild_moov(
 }
 
 /// Builds the cut `trak` with the samples whose `mask` entry is true (samples past the end of
-/// `mask` are left out). Returns it and its duration in the movie timescale.
+/// `mask` are left out). Returns it and its duration in the movie timescale. `from`: seconds
+/// between the start of the new file and the first sample of the track, kept or not, when the new
+/// file starts later than the old one.
 fn cut_trak(
     src: &Atom,
     t: &TrackTables,
     mask: &[bool],
     movie_ts: u32,
     delta: i64,
+    from: Option<f64>,
     dropped_boxes: &mut Vec<String>,
 ) -> Result<(Atom, u64), String> {
     let kept: Vec<usize> = (0..mask.len()).filter(|&i| mask[i]).collect();
@@ -697,8 +782,20 @@ fn cut_trak(
     let lead = t.duration_of(first);
     let media_duration: u64 = durations.iter().map(|&d| d as u64).sum();
     let ts = t.timescale.max(1);
-    let lead_movie = super::writer::rescale(lead, ts, movie_ts);
-    let track_duration = super::writer::rescale(media_duration, ts, movie_ts) + lead_movie;
+    // The track waits this long, or starts this many ticks inside its first sample.
+    let (lead_movie, inside) = match from {
+        None => (super::writer::rescale(lead, ts, movie_ts), 0),
+        Some(from) => {
+            let wait = from + lead as f64 / ts as f64;
+            (
+                (wait.max(0.0) * movie_ts as f64).round() as u64,
+                ((-wait).max(0.0) * ts as f64).round() as i64,
+            )
+        }
+    };
+    let inside_movie = super::writer::rescale(inside as u64, ts, movie_ts);
+    let track_duration = (super::writer::rescale(media_duration, ts, movie_ts) + lead_movie)
+        .saturating_sub(inside_movie);
 
     let tkhd = trak_header(src)?;
     let mut trak = src.clone();
@@ -720,8 +817,15 @@ fn cut_trak(
     let mut edits_kept = false;
     if let Some(elst) = trak.find_mut(&[b"edts", b"elst"]) {
         if let Some(p) = elst.payload() {
-            if let Some((segment, media_time)) = single_edit(p) {
-                let seg = segment.saturating_sub(cut);
+            // An old wait counts in `from`.
+            let edit = if from.is_some() {
+                waiting_edit(p).map(|e| (e.1, e.2))
+            } else {
+                single_edit(p)
+            };
+            if let Some((segment, media_time)) = edit {
+                let seg = segment.saturating_sub(cut).saturating_sub(inside_movie);
+                let media_time = media_time + inside;
                 *elst = if lead_movie > 0 {
                     build_elst_entries(&[(lead_movie, -1), (seg, media_time)])
                 } else {
@@ -733,19 +837,20 @@ fn cut_trak(
         }
         edits_kept = true;
     }
-    if !edits_kept && lead_movie > 0 {
+    if !edits_kept && (lead_movie > 0 || inside > 0) {
         let pos = trak
             .children()
             .iter()
             .position(|a| a.kind.0 == *b"mdia")
             .unwrap_or(0);
-        let edts = Atom::container(
-            b"edts",
-            vec![build_elst_entries(&[
-                (lead_movie, -1),
-                (super::writer::rescale(media_duration, ts, movie_ts), 0),
-            ])],
-        );
+        let media = super::writer::rescale(media_duration, ts, movie_ts);
+        let media = (media.saturating_sub(inside_movie), inside);
+        let edits = if lead_movie > 0 {
+            vec![(lead_movie, -1), media]
+        } else {
+            vec![media]
+        };
+        let edts = Atom::container(b"edts", vec![build_elst_entries(&edits)]);
         trak.children_mut().insert(pos, edts);
     }
 
@@ -880,6 +985,37 @@ pub(super) fn single_edit(p: &[u8]) -> Option<(u64, i64)> {
     } else {
         Some((r.u32().ok()? as u64, r.u32().ok()? as i32 as i64))
     }
+}
+
+/// An edit list that plays one stretch of the media, perhaps after a wait (empty edits): the wait and
+/// the length in the movie timescale, and the media time.
+fn waiting_edit(p: &[u8]) -> Option<(u64, u64, i64)> {
+    let mut r = ByteReader::new(p);
+    let version = r.u8().ok()?;
+    r.skip(3).ok()?;
+    let n = r.u32().ok()?;
+    let mut wait = 0u64;
+    for i in 1..=n.min(8) {
+        let (length, time) = if version == 1 {
+            (r.u64().ok()?, r.u64().ok()? as i64)
+        } else {
+            (r.u32().ok()? as u64, r.u32().ok()? as i32 as i64)
+        };
+        r.skip(4).ok()?;
+        if time >= 0 {
+            return (i == n).then_some((wait, length, time));
+        }
+        wait = wait.saturating_add(length);
+    }
+    None
+}
+
+fn movie_timescale(moov: &Atom) -> Result<u32, String> {
+    let mvhd = moov
+        .child(b"mvhd")
+        .and_then(Atom::payload)
+        .ok_or("no mvhd")?;
+    Ok(TimedHeader::parse(mvhd, 4)?.timescale().max(1))
 }
 
 fn cut_stts(durations: &[u32]) -> Atom {

@@ -87,7 +87,11 @@ pub fn candidates(need: &Need) -> Vec<PathBuf> {
     }
     for r in &need.roots {
         if r.is_dir() {
-            out.extend(settings::clips_in(r, 3));
+            // The files of a group are of one kind, so the first says what a clip looks like.
+            out.extend(match need.broken.first() {
+                Some(b) => settings::clips_like(r, 3, b),
+                None => settings::clips_in(r, 3),
+            });
         }
     }
     let mut seen = HashSet::new();

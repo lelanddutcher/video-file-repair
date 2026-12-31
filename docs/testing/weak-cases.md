@@ -12,10 +12,6 @@ fails, which is honest.
 
 None of the 337 cases since #110 (50 on the first run).
 
-## Sound and picture apart
-
-1. **Fragmented files with a zeroed start** are 0.3 to 1.0 s out of step.
-
 ## No repair
 
 2. **Single flipped bits in the media are never repaired.** Only 24 bits are wrong and half of the pictures are
@@ -25,11 +21,7 @@ None of the 337 cases since #110 (50 on the first run).
     ffmpeg then decodes the next pictures at the same time, and their errors count against the first one.
     `h264-aac-50.mp4/flip-media` is `failed` with many CPUs and `healthy` with one. `-threads 1` before `-i` makes it the same
     everywhere. The gate runs each repair on one CPU for this reason.
-4. **ProRes and AV1 with no header or a zeroed start** are "not a video file FootageFix recognizes", also with a clip.
-    The index at the end of a `zero-start` file is whole.
-5. **A fragmented file without its first index** fails, also with a clip.
 6. **Six flipped bits in the index** stop the repair of 6 of 23 files. `h264-pcm16-25.mov` gets 181 broken pictures.
-7. **MKV and AVI with a zeroed start** fail, also with a clip.
 
 ## Since the first run
 

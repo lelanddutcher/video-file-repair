@@ -106,6 +106,7 @@ fn rebuild(bytes: &[u8], c: Container, out: &Path) -> bool {
         c,
         out,
         &mut Job {
+            clip: None,
             time: 0,
             check: false,
             progress: &mut |_, _, _| {},

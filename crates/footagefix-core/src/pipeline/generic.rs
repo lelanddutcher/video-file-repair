@@ -323,6 +323,8 @@ impl Strategy for GenericScan {
         }
         match (&d.container, &d.mp4) {
             (Container::Headerless, _) => {}
+            // The fragments list the samples; only the settings are lost.
+            (Container::FragmentedMp4, Some(m)) if m.moov != MoovState::Present => {}
             (Container::Mp4 | Container::Mov, Some(m)) => {
                 if m.moov == MoovState::Present {
                     return na("the file has an index");
@@ -415,6 +417,9 @@ impl GenericScan {
             };
             super::settings::resolve(d, ctx, &scanner, &mut own)?
         };
+        if d.container == Container::FragmentedMp4 {
+            return super::fragments::rebuild(id, d, ctx, &settings, out, events);
+        }
         let mut reference = settings.reference;
         let mut templates = templates_from(&reference);
         let vt = reference

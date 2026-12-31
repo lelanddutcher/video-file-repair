@@ -2,17 +2,20 @@
 //!
 //! The strategy reads the packets that are left in a damaged AVCHD, MPEG transport stream, MXF,
 //! Matroska, WebM or AVI file and writes their pictures and sound, unchanged, into a new MP4 or MOV
-//! ([`crate::container::rebuild`]). It needs no healthy clip: these containers carry the decoder
-//! settings inside the recording.
+//! ([`crate::container::rebuild`]). It rarely needs a healthy clip: these containers carry the decoder
+//! settings inside the recording. Matroska, WebM and AVI have them only at the start. When that is lost
+//! and the packets do not repeat them, a healthy file from the same program gives them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::container::{self, Job};
 use crate::diagnose::Diagnosis;
 use crate::error::{Error, Result};
 use crate::mp4::tables::MP4_EPOCH_OFFSET;
 use crate::read_at::{FileSource, ReadAt, Tolerant};
+use crate::repair::ReferenceSource;
 
+use super::settings::{self, SettingsKind, SettingsSource};
 use super::{
     Applicability, Candidate, Context, Expectation, Loss, LossKind, Outcome, PipelineEvent,
     Strategy, StrategyId,
@@ -43,16 +46,58 @@ pub fn output_extension_for(path: &Path) -> &'static str {
 
 pub struct Rewrap;
 
+/// Most files looked at when a healthy one is searched for nearby.
+const MOST_CLIPS: usize = 40;
+
+/// A healthy file that describes the streams of a file whose own description is gone.
+fn clip_for(d: &Diagnosis, reference: &ReferenceSource, out_dir: &Path) -> Option<PathBuf> {
+    let src = FileSource::open(&d.path).ok()?;
+    let fits = |p: &PathBuf| container::clip_fits(&src, d.container, p);
+    let near = match reference {
+        ReferenceSource::File(p) => return Some(p.clone()).filter(fits),
+        ReferenceSource::Dir(dir) => settings::clips_like(dir, 3, &d.path),
+        ReferenceSource::Auto => settings::nearby_clips(&d.path, out_dir),
+        ReferenceSource::Builtin => Vec::new(),
+    };
+    near.into_iter().take(MOST_CLIPS).find(fits)
+}
+
+fn source(clip: &Path, reference: &ReferenceSource) -> SettingsSource {
+    let (kind, what) = match reference {
+        ReferenceSource::Auto => (SettingsKind::AutoClip, "a healthy clip found nearby"),
+        _ => (SettingsKind::UserClip, "the healthy clip"),
+    };
+    SettingsSource {
+        kind,
+        detail: clip.display().to_string(),
+        description: format!("{what} ({})", clip.display()),
+    }
+}
+
 impl Strategy for Rewrap {
     fn id(&self) -> StrategyId {
         StrategyId::Rewrap
     }
 
-    fn applies(&self, d: &Diagnosis, _: &Context) -> Applicability {
+    fn applies(&self, d: &Diagnosis, ctx: &Context) -> Applicability {
         let na = |why: String| Applicability::NotApplicable { why };
         let Some(f) = &d.contents else {
             return na("only for AVCHD, MPEG transport streams, MXF, MKV, WebM and AVI".into());
         };
+        if f.needs_clip() {
+            return match clip_for(d, &ctx.reference, &ctx.out_dir) {
+                Some(_) => Applicability::Applicable {
+                    why: "the packets are still there; a healthy file says how to decode them"
+                        .into(),
+                },
+                None => Applicability::NeedsReference {
+                    why: "the decoder settings were at the start of the file, which is lost; a \
+                          healthy file from the same app or camera with the same settings is \
+                          needed"
+                        .into(),
+                },
+            };
+        }
         if !f.repairable {
             return na(f
                 .obstacle
@@ -92,6 +137,17 @@ impl Strategy for Rewrap {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |t| t.as_secs() + MP4_EPOCH_OFFSET);
+        // What the packets say of themselves can be a guess; a healthy file knows.
+        let clip = (d.contents.as_ref())
+            .filter(|f| f.lost_settings)
+            .and_then(|_| clip_for(d, &ctx.reference, &ctx.out_dir));
+        let healthy = match &clip {
+            Some(p) => Some(
+                FileSource::open(p)
+                    .map_err(|e| Error::io(format!("cannot open {}", p.display()), e))?,
+            ),
+            None => None,
+        };
         let made = container::rebuild(
             &src,
             d.container,
@@ -99,6 +155,7 @@ impl Strategy for Rewrap {
             &mut Job {
                 time,
                 check: ctx.decode,
+                clip: healthy.as_ref().map(|h| h as &(dyn ReadAt + Sync)),
                 progress: &mut |stage, done, total| {
                     events(&PipelineEvent::Progress {
                         strategy: id,
@@ -151,7 +208,7 @@ impl Strategy for Rewrap {
             dropped_bytes: made.unread_bytes,
             detail: None,
             notes,
-            settings: None,
+            settings: clip.map(|p| Box::new(source(&p, &ctx.reference))),
             timing: None,
             likely_rates: Vec::new(),
         }))

@@ -230,6 +230,8 @@ pub struct Expect {
     pub slack: usize,
     /// Pictures at the very end that ffmpeg does not show of the original (packed MPEG-4).
     pub extra: usize,
+    /// Seconds that the sound may run on behind the last picture, as it does in the original.
+    pub sound_after: f64,
 }
 
 impl Default for Expect {
@@ -240,6 +242,7 @@ impl Default for Expect {
             in_place: true,
             slack: 0,
             extra: 0,
+            sound_after: 0.0,
         }
     }
 }
@@ -273,7 +276,8 @@ pub fn check(what: &str, original: &Path, r: &FixReport, e: Expect) -> f64 {
     let v = probe(out, "v:0", "duration", &[]).unwrap();
     let frame = v / new.len() as f64;
     if let Some(a) = probe(out, "a:0", "duration", &[]) {
-        assert!((a - v).abs() <= frame.max(0.034), "{}: {a} {v}", context());
+        let over = (a - v - e.sound_after).max(v - a);
+        assert!(over <= frame.max(0.034), "{}: {a} {v}", context());
     }
 
     // Every picture is one of the original's, and all are equally far from their old place.

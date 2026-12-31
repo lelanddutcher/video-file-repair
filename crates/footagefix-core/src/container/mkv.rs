@@ -22,6 +22,7 @@ use crate::read_at::ReadAt;
 
 use super::build::{Builder, Clock, PictureTrack, SoundKind};
 use super::codecs::{self, Sound, Video};
+use super::lost;
 use super::video::Picture;
 use super::{Facts, Job, Problem, Rebuilt};
 
@@ -537,6 +538,9 @@ struct Probe {
     end: Option<u64>,
     /// The first bytes are not the ones a Matroska file starts with.
     bad_start: u64,
+    /// The description of the tracks is gone. The tracks come from a healthy file and from the
+    /// blocks themselves.
+    lost: bool,
 }
 
 impl Probe {
@@ -562,8 +566,9 @@ impl Probe {
 }
 
 /// Finds the description at the start of the file. A damaged start may hide the first elements,
-/// so the description is searched for by its id.
-fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
+/// so the description is searched for by its id. When it is gone, `clip` (a healthy file from the
+/// same program) says what the blocks do not.
+fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::Result<Probe> {
     let mut p = Probe {
         streams: Vec::new(),
         scale: 1_000_000,
@@ -571,6 +576,7 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
         promises_cues: false,
         end: None,
         bad_start: 0,
+        lost: false,
     };
     let mut tracks: Vec<Track> = Vec::new();
     let mut e = Elements::new(src, Vec::new());
@@ -604,7 +610,10 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
                 match x.id {
                     INFO => {
                         let parts = children(&b);
-                        if parts.is_empty() {
+                        // The table of contents names the element too. What follows there is not
+                        // a scale, a length or the name of a program.
+                        let known = [0x2a_d7b1, 0x4489, 0x4d80, 0x5741];
+                        if !parts.iter().any(|(id, _)| known.contains(id)) {
                             at = x.at + 1;
                             continue;
                         }
@@ -640,6 +649,19 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
                 }
             }
             _ => {}
+        }
+    }
+    if tracks.is_empty() {
+        if let Some(first) = first_cluster(src)? {
+            let clip = match clip {
+                Some(c) => Some(probe(c, None)?).filter(|c| !c.lost),
+                None => None,
+            };
+            p.lost = true;
+            p.bad_start = first;
+            p.scale = clip.as_ref().map_or(p.scale, |c| c.scale);
+            tracks = lost_tracks(src, first, clip.as_ref())?;
+            at = first;
         }
     }
     // Some formats are only known from the data.
@@ -700,12 +722,23 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
         } else if t.kind == 1 {
             match codecs::matroska_video(&d) {
                 Some(v) => Kind::Video(v),
+                None if p.lost => Kind::Other(format!(
+                    "{} video",
+                    if t.codec.contains("HEVC") {
+                        "HEVC"
+                    } else {
+                        "H.264"
+                    }
+                )),
                 None => Kind::Other(format!("video in the format {}", t.codec)),
             }
         } else {
             match codecs::matroska_sound(&d) {
                 None if sample.is_empty() => continue,
                 Some(s) => Kind::Sound(s),
+                None if t.codec == UNKNOWN => {
+                    Kind::Other("track whose format was named only at the lost start".into())
+                }
                 None => Kind::Other(format!("sound in the format {}", t.codec)),
             }
         };
@@ -717,6 +750,209 @@ fn probe(src: &(dyn ReadAt + Sync)) -> io::Result<Probe> {
     }
     Ok(p)
 }
+
+/// How far the first cluster is looked for behind a lost start.
+const FIRST_CLUSTER: u64 = 64 << 20;
+/// Elements in a row that prove a cluster.
+const PROOF: usize = 12;
+
+/// The first cluster of a file without a description. The letters of its id also occur by chance, so
+/// a row of elements must follow, or a few up to the end of the file.
+fn first_cluster(src: &(dyn ReadAt + Sync)) -> io::Result<Option<u64>> {
+    let mut e = Elements::new(src, Vec::new());
+    let size = e.w.size;
+    let mut at = first_data(src)?;
+    let to = at.saturating_add(FIRST_CLUSTER).min(size);
+    while at < to {
+        let b = e.w.get(at, READ + 3)?.to_vec();
+        for i in memchr::memmem::find_iter(&b, &CLUSTER.to_be_bytes()) {
+            let p = at + i as u64;
+            let Some(c) = e.element(p)? else { continue };
+            // Its time comes first, or a checksum and then its time.
+            let mut inner = e.element(c.data)?;
+            if let Some(x) = inner.filter(|x| x.id != TIME && !x.open()) {
+                inner = e.element(x.end())?;
+            }
+            if inner.is_none_or(|x| x.id != TIME) {
+                continue;
+            }
+            if e.row(p, PROOF)?.is_some_and(|(n, _)| n >= 4) {
+                return Ok(Some(p));
+            }
+        }
+        if b.len() < READ {
+            break;
+        }
+        at += READ as u64;
+    }
+    Ok(None)
+}
+
+/// The first byte that is not zero.
+fn first_data(src: &(dyn ReadAt + Sync)) -> io::Result<u64> {
+    let size = src.size();
+    let mut at = 0;
+    while at < size {
+        let b = src.read_vec(at, (size - at).min(READ as u64) as usize)?;
+        if let Some(i) = b.iter().position(|&x| x != 0) {
+            return Ok(at + i as u64);
+        }
+        at += b.len() as u64;
+    }
+    Ok(size)
+}
+
+/// What the blocks of one track look like.
+#[derive(Default)]
+struct Seen {
+    number: u64,
+    /// A picture where decoding can start: one that says how, when there is one.
+    picture: Vec<u8>,
+    says_how: bool,
+    /// Blocks looked at for `picture`, and those that say how. Sound looks like a picture now and then.
+    keys: usize,
+    hows: usize,
+    /// Sound frames, or whatever is in the blocks.
+    frames: Vec<Vec<u8>>,
+    /// Time of the first and the last block, and the frames before the last block.
+    first: Option<i64>,
+    last: i64,
+    before: usize,
+    count: usize,
+}
+
+/// Blocks looked at to tell the tracks apart, and frames kept of each.
+const LOOKED_AT: usize = 4000;
+const KEPT_FRAMES: usize = 200;
+
+/// The tracks of a file whose description is gone: those of a healthy file from the same program, as
+/// far as the blocks agree with them, and else what the blocks say.
+fn lost_tracks(
+    src: &(dyn ReadAt + Sync),
+    from: u64,
+    clip: Option<&Probe>,
+) -> io::Result<Vec<Track>> {
+    let mut seen: Vec<Seen> = Vec::new();
+    let mut e = Elements::new(src, Vec::new());
+    e.pos = from;
+    let mut cluster = None;
+    let mut blocks = 0;
+    while blocks < LOOKED_AT && e.pos < from.saturating_add(FIRST_CLUSTER) {
+        let Some(step) = e.next()? else { break };
+        match step {
+            Step::Cluster { .. } => cluster = None,
+            Step::Time(t) => cluster = Some(t.min(1 << 50) as i64),
+            Step::Block(b) if b.whole => {
+                blocks += 1;
+                let i = match seen.iter().position(|s| s.number == b.track) {
+                    Some(i) => i,
+                    None => {
+                        seen.push(Seen {
+                            number: b.track,
+                            ..Seen::default()
+                        });
+                        seen.len() - 1
+                    }
+                };
+                let s = &mut seen[i];
+                let n = (b.end - b.data).min(16 << 20) as usize;
+                let v = e.w.get(b.data, n)?;
+                if b.key && s.keys < KEPT_FRAMES {
+                    let how = lost::picture(v).is_some();
+                    s.keys += 1;
+                    s.hows += how as usize;
+                    if how && !s.says_how || s.picture.is_empty() {
+                        s.picture = v.to_vec();
+                        s.says_how = how;
+                    }
+                }
+                let frames = laces(b.flags, v);
+                if let Some(t) = cluster.map(|c| c + b.time as i64) {
+                    s.first.get_or_insert(t);
+                    s.last = t;
+                    s.before = s.count;
+                }
+                s.count += frames.len();
+                if s.frames.len() < KEPT_FRAMES {
+                    s.frames
+                        .extend(frames.iter().map(|&(a, n)| v[a..a + n].to_vec()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let scale = clip.map_or(1_000_000, |c| c.scale) as f64 / 1e9;
+    Ok(seen
+        .iter()
+        // A track number by chance.
+        .filter(|s| s.count * 200 >= blocks || s.count > 20)
+        .map(|s| {
+            let known = clip
+                .into_iter()
+                .flat_map(|c| &c.streams)
+                .map(|x| &x.track)
+                .find(|t| t.number == s.number);
+            describe(s, known, scale)
+        })
+        .collect())
+}
+
+fn describe(s: &Seen, known: Option<&Track>, scale: f64) -> Track {
+    let mut t = Track {
+        number: s.number,
+        rate: 8000.0,
+        channels: 1,
+        ..Track::default()
+    };
+    let step = (s.last - s.first.unwrap_or(s.last)) as f64 * scale / s.before.max(1) as f64;
+    let frames: Vec<&[u8]> = s.frames.iter().map(|f| &f[..]).collect();
+    let picture = lost::picture(&s.picture).filter(|_| s.hows * 2 >= s.keys);
+    let sound = (picture.is_none() && lost::unit_codec(&s.picture).is_none())
+        .then(|| lost::sound(&frames, step))
+        .flatten();
+    if let Some(k) = known {
+        let whole = |b: &[u8]| [&k.stripped[..], b].concat();
+        let family = |c: &str| c.split(['/', ' ']).next().unwrap_or("").to_string();
+        let fits = match k.kind {
+            1 => sound.is_none() && lost::same_kind(&whole(&s.picture), &k.codec, &k.private),
+            _ => {
+                picture.is_none()
+                    && sound
+                        .as_ref()
+                        .is_none_or(|x| family(x.id) == family(&k.codec))
+            }
+        };
+        if fits {
+            return k.clone();
+        }
+    }
+    if let Some(p) = picture {
+        t.kind = 1;
+        t.codec = p.id.into();
+        t.private = p.private;
+    } else if let Some(x) = sound {
+        t.kind = 2;
+        t.codec = x.id.into();
+        t.private = x.private;
+        t.rate = x.rate as f64;
+        t.channels = x.channels as u32;
+        t.bits = x.bits as u32;
+    } else {
+        // The settings stood only in the description.
+        let codec = lost::unit_codec(&s.picture);
+        t.kind = if codec.is_some() { 1 } else { 2 };
+        t.codec = match codec {
+            Some(super::video::Codec::Hevc) => "V_MPEGH/ISO/HEVC",
+            Some(_) => "V_MPEG4/ISO/AVC",
+            None => UNKNOWN,
+        }
+        .into();
+    }
+    t
+}
+
+/// The codec of a track nothing is known about.
+const UNKNOWN: &str = "unknown";
 
 // ---------------------------------------------------------------------------------------------
 // Reading everything
@@ -900,6 +1136,8 @@ struct Reader {
     gap: bool,
     /// The times of its last blocks, in ticks.
     recent: VecDeque<i64>,
+    /// The earliest time, in nanoseconds.
+    first: Option<i64>,
 }
 
 impl Reader {
@@ -930,6 +1168,7 @@ impl Reader {
     fn take(&mut self, b: &Block, time: Option<i64>, v: &[u8], out: &mut Builder) -> Result<()> {
         let gap = std::mem::take(&mut self.gap);
         let time = time.map(|t| t - self.delay);
+        self.first = self.first.into_iter().chain(time).min();
         match &mut self.feed {
             Feed::Video(r) => {
                 let mut data = self.stripped.clone();
@@ -1217,19 +1456,26 @@ fn release(
 // Diagnosis and repair
 // ---------------------------------------------------------------------------------------------
 
-/// True when the description and a cluster follow a damaged start.
+/// True when the description or a row of clusters follows a damaged start.
 pub fn find(src: &(dyn ReadAt + Sync)) -> bool {
-    let Ok(p) = probe(src) else { return false };
-    p.picture().is_some()
+    let Ok(p) = probe(src, None) else {
+        return false;
+    };
+    p.picture().is_some() || p.lost
+}
+
+/// Whether a healthy file gives the picture settings of `src`, whose description is gone.
+pub(super) fn fits(src: &(dyn ReadAt + Sync), clip: &(dyn ReadAt + Sync)) -> io::Result<bool> {
+    Ok(probe(src, Some(clip))?.picture().is_some())
 }
 
 pub fn quicktime(src: &(dyn ReadAt + Sync)) -> Option<bool> {
-    probe(src).ok().map(|p| p.quicktime())
+    probe(src, None).ok().map(|p| p.quicktime())
 }
 
 pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> {
     let started = Instant::now();
-    let p = probe(src)?;
+    let p = probe(src, None)?;
     let mut f = Facts {
         quicktime: p.quicktime(),
         ..Facts::default()
@@ -1250,7 +1496,20 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
         }
     }
     f.repairable = f.video.is_some();
-    if !f.repairable {
+    f.lost_settings = p.lost;
+    if p.lost && !f.repairable {
+        // The codec at least is known.
+        f.video = (p.streams.iter())
+            .filter(|s| s.track.kind == 1)
+            .find_map(|s| match &s.kind {
+                Kind::Other(what) => Some(VideoFacts {
+                    codec: what.trim_end_matches(" video").into(),
+                    ..VideoFacts::default()
+                }),
+                _ => None,
+            });
+        f.obstacle = Some(super::NEEDS_CLIP.into());
+    } else if !f.repairable {
         f.obstacle = Some(match p.streams.iter().find(|s| s.track.kind == 1) {
             Some(Stream {
                 kind: Kind::Other(what),
@@ -1334,13 +1593,18 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
             format!("The data of {bad} picture(s) is damaged."),
         );
     }
-    if p.bad_start > 0 {
+    if p.lost {
+        f.problem(Problem::DamagedIndex, super::LOST_START);
+        if h.cut {
+            f.problem(Problem::CutOff, "The end of the file is missing.");
+        }
+    } else if p.bad_start > 0 {
         f.problem(
             Problem::DamagedIndex,
             "The first bytes of the file are damaged.",
         );
     }
-    if f.repairable {
+    if f.repairable && !p.lost {
         if p.duration.is_none() && !p.promises_cues && !h.cues {
             f.problem(
                 Problem::Unfinished,
@@ -1367,7 +1631,7 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
 
 pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<Rebuilt> {
     let io = |e| Error::io("cannot read the recording".to_string(), e);
-    let probe = probe(src).map_err(io)?;
+    let probe = probe(src, job.clip).map_err(io)?;
     let Some(picture) = probe.picture() else {
         return Err(Error::Unsupported(
             "No picture stream that FootageFix can write was found in the file.".into(),
@@ -1403,9 +1667,13 @@ pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<R
             feed,
             gap: false,
             recent: VecDeque::new(),
+            first: None,
         });
     }
     let health = read(src, &probe, &mut readers, &mut b, job)?;
+    let begins = (readers.iter())
+        .filter(|r| matches!(r.feed, Feed::Video(_)))
+        .find_map(|r| r.first);
     let mut track: Option<PictureTrack> = None;
     for r in &readers {
         if let Feed::Video(v) = &r.feed {
@@ -1426,6 +1694,11 @@ pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<R
     let mut built = super::finish(&mut b, &track, out, job)?;
     if let Kind::Video(v) = &picture.kind {
         notes.extend(v.note());
+    }
+    if probe.lost {
+        let begins = begins.unwrap_or(0) as f64 / 1e9;
+        let loss = super::lost_seconds(begins, probe.bad_start, src.size(), &mut built);
+        losses.insert(0, loss);
     }
     built.losses.extend(losses);
     built.notes.extend(notes);
