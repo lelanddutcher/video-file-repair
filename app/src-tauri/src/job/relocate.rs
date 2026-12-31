@@ -53,8 +53,9 @@ pub enum Stay {
     Leftover(String),
     /// The copy is good, but the original could not be deleted. The copy was deleted again.
     NotDeleted(io::Error),
-    /// Two whole files of an earlier move, and the original cannot be deleted. FootageFix cannot know
-    /// who made the other one, so it deletes neither.
+    /// Two whole files. Either they are of an earlier move and the original cannot be deleted:
+    /// FootageFix cannot know who made the other one. Or this move copied the file, and the drive did
+    /// not say whether the original is deleted. FootageFix deletes neither.
     Both,
     Stopped,
     Io(io::Error),
@@ -214,8 +215,17 @@ pub fn relocate(
     }
     match way {
         Way::Rename => {
-            fs::rename(from, &to.path)?;
-            to.used = true;
+            let r = ask_drive(|| fs::rename(from, &to.path));
+            // When nobody knows whether it was renamed, the file with the new name can be the moved
+            // one: it is not deleted. The next start clears it when it is only the empty one.
+            to.used = !r.as_ref().is_err_and(refused);
+            if let Err(e) = r
+                && !(to.used
+                    && matches!(size_of(from), Err(Stay::Gone))
+                    && is_whole(&to.path, size))
+            {
+                return Err(e.into());
+            }
         }
         Way::Copy => copy_over(from, &mut to, size, cancel, on_bytes)?,
     }
@@ -334,19 +344,65 @@ fn unchanged(from: &Path, before: &fs::Metadata) -> Result<(), Stay> {
     Ok(())
 }
 
-/// Deletes the original, now that `copy`, which this move made, was checked. When it cannot go, the
-/// copy goes.
+/// Does what changes the original for good. The tests make its answer get lost here, as a network
+/// drive can.
+fn ask_drive(what: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(done) = LOST_ANSWER.take() {
+        if done {
+            what()?;
+        }
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    what()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The next [`ask_drive`] on this thread gives an error, after it did its work (`true`) or
+    /// without it. `false` also stands for a drive whose old answer still shows the file.
+    pub(super) static LOST_ANSWER: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The drive said no, so it changed nothing. Any other error leaves that open: on a network drive the
+/// work can be done and only the answer lost.
+fn refused(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    // Another program has the file open. Rust has no kind for these two.
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    matches!(
+        e.kind(),
+        PermissionDenied | ReadOnlyFilesystem | ResourceBusy | CrossesDevices
+    ) || cfg!(windows)
+        && matches!(
+            e.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+        )
+}
+
+/// An ordinary file of this size, and not only the empty one that holds a name.
+pub fn is_whole(path: &Path, size: u64) -> bool {
+    size_of(path).is_ok_and(|m| m.len() == size)
+}
+
+/// Deletes the original, now that `copy`, which this move made, was checked. When the original cannot
+/// go, the copy goes. When nobody knows whether it went, both stay.
 fn let_go(from: &Path, copy: &Path, size: u64) -> Result<(), Stay> {
-    let Err(e) = delete(from) else {
+    let Err(e) = ask_drive(|| delete(from)) else {
         return Ok(());
     };
-    // A network drive can report an error for a file that it did delete. Then the copy is the only
-    // one, so it goes only when the original is there for sure.
-    if size_of(from).is_ok_and(|m| m.len() == size) {
-        let _ = delete_copy(copy);
-        return Err(Stay::NotDeleted(e));
+    // A network drive can report an error for a file that it did delete, and its old answer can still
+    // show the file. Then the copy is the only one. So seeing the original is not enough to delete it.
+    match size_of(from) {
+        Err(Stay::Gone) => Ok(()),
+        Ok(m) if refused(&e) && m.len() == size => {
+            let _ = delete_copy(copy);
+            Err(Stay::NotDeleted(e))
+        }
+        _ => Err(Stay::Both),
     }
-    Ok(())
 }
 
 /// Two whole files where a move should leave one: the computer stopped after the copy got its name
@@ -698,6 +754,58 @@ mod tests {
         assert!(matches!(r, Err(Stay::NotDeleted(_))), "{r:?}");
         assert_eq!(fs::read(&x).unwrap(), bytes);
         assert_eq!(names(&d.b), [""; 0]);
+    }
+
+    /// The answer of a network drive got lost: nobody knows whether the original is deleted, and a
+    /// look at it can give an old answer. So the checked copy, maybe the only one, stays.
+    #[test]
+    fn a_lost_answer_to_the_delete_never_costs_the_copy() {
+        for deleted in [false, true] {
+            let (d, x, bytes) = dirs();
+            let size = bytes.len() as u64;
+            let copy = d.b.join("X.MP4");
+            LOST_ANSWER.set(Some(deleted));
+            let to = claim(&copy).unwrap();
+            let r = relocate(&x, to, size, Way::Copy, &GO, &mut |_| {});
+            assert_eq!(LOST_ANSWER.take(), None);
+            assert!(copy.exists(), "{r:?}: the copy is gone");
+            assert!(fs::read(&copy).unwrap() == bytes);
+            if deleted {
+                assert_eq!(r.unwrap(), copy);
+            } else {
+                assert!(matches!(r, Err(Stay::Both)), "{r:?}");
+                assert!(fs::read(&x).unwrap() == bytes);
+                // The next try ends the move.
+                assert!(finish(&x, &copy, size, &GO, &mut |_| {}).unwrap());
+            }
+            assert!(!x.exists());
+            assert_eq!(names(&d.b), ["X.MP4"]);
+        }
+    }
+
+    /// The same for a rename. The empty file with the new name may be the moved file by now, so it is
+    /// not deleted.
+    #[test]
+    fn a_lost_answer_to_the_rename_never_costs_the_file() {
+        for renamed in [false, true] {
+            let (d, x, bytes) = dirs();
+            let new = d.b.join("X.MP4");
+            LOST_ANSWER.set(Some(renamed));
+            let to = claim(&new).unwrap();
+            let r = relocate(&x, to, bytes.len() as u64, Way::Rename, &GO, &mut |_| {});
+            assert_eq!(LOST_ANSWER.take(), None);
+            assert!(new.exists(), "{r:?}: the new name was deleted");
+            if renamed {
+                assert_eq!(r.unwrap(), new);
+                assert!(!x.exists() && fs::read(&new).unwrap() == bytes);
+            } else {
+                assert!(matches!(r, Err(Stay::Io(_))), "{r:?}");
+                assert!(fs::read(&x).unwrap() == bytes);
+                // The next start sees what is true, and clears the name.
+                clear_leftovers(&x, &new);
+                assert_eq!(names(&d.b), [""; 0]);
+            }
+        }
     }
 
     #[cfg(unix)]

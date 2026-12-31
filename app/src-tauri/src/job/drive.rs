@@ -326,6 +326,33 @@ pub mod testing {
                 }
         }
 
+        /// Takes the drive off the computer. [`Image::plug`] brings it back.
+        #[cfg(target_os = "macos")]
+        pub fn unplug(&self) {
+            let top = self.top.display().to_string();
+            let gone = (0..5).any(|n| {
+                std::thread::sleep(std::time::Duration::from_secs(n));
+                run("hdiutil", &["detach", "-force", &top])
+            });
+            assert!(gone, "the image stays mounted");
+        }
+
+        #[cfg(target_os = "macos")]
+        pub fn plug(&self) {
+            // `hdiutil detach` can take the folder of the mount with it.
+            std::fs::create_dir_all(&self.top).unwrap();
+            let (file, top) = (
+                self.file.display().to_string(),
+                self.top.display().to_string(),
+            );
+            let args = ["attach", "-nobrowse", "-mountpoint", &top, &file];
+            let back = (0..5).any(|n| {
+                std::thread::sleep(std::time::Duration::from_secs(n));
+                run("hdiutil", &args)
+            });
+            assert!(back, "the image cannot be mounted again");
+        }
+
         /// Changes every 4 KB of `bytes` on the drive, below its file system. The number of changes.
         pub fn spoil(&self, bytes: &[u8]) -> usize {
             let disk = std::fs::read(&self.file).unwrap();

@@ -459,6 +459,188 @@ fn crash(s: &Shoot, h: &JobHandle, on_its_way: Option<moving::InFlight>) -> JobH
     h
 }
 
+/// The computer stopped in the middle of a copy, and one of the two drives is not there at the next
+/// start. The empty file that holds the name is not the recording: the job must not point at it.
+#[test]
+fn a_restart_without_a_drive_never_takes_an_empty_name_for_the_file() {
+    // On its way out, without the drive of the original.
+    let s = Shoot::new();
+    let id = s.add("a/A.MP4", Status::Failed, "the whole recording");
+    let (old, bad) = (s.at("Shoot/a/A.MP4"), s.at("Shoot_damaged"));
+    std::fs::create_dir_all(bad.join("a")).unwrap();
+    let m = moved::Moved {
+        file: bad.join("a/A.MP4"),
+        from: old.clone(),
+    };
+    moved::note(&bad, &m).unwrap();
+    std::fs::write(&m.file, "").unwrap();
+    s.h.lock().move_folders.insert(bad.clone());
+    std::fs::rename(s.at("Shoot"), s.at("unplugged")).unwrap();
+    let h = crash(&s, &s.h, None);
+    assert_eq!(h.path_of(id), Some(old.clone()));
+    assert!(!h.lock().files[&id].row.moved);
+    // The drive is back: the job is right, and what the copy left is gone.
+    std::fs::rename(s.at("unplugged"), s.at("Shoot")).unwrap();
+    let h = crash(&s, &h, None);
+    assert_eq!(h.path_of(id), Some(old.clone()));
+    assert!(!m.file.exists());
+
+    // On its way back, without the drive of the damaged files.
+    assert_eq!(h.move_files(&ask(&USUAL)).unwrap().moved, 1);
+    assert_eq!(h.path_of(id), Some(m.file.clone()));
+    std::fs::write(&old, "").unwrap();
+    std::fs::rename(&bad, s.at("unplugged")).unwrap();
+    let h = crash(&s, &h, None);
+    assert_eq!(h.path_of(id), Some(m.file.clone()));
+    assert!(h.lock().files[&id].row.moved, "the job knows where it is");
+    std::fs::rename(s.at("unplugged"), &bad).unwrap();
+    let h = crash(&s, &h, None);
+    assert_eq!(h.path_of(id), Some(m.file));
+    assert_eq!(h.put_back(None).unwrap().moved, 1);
+    assert_eq!(std::fs::read(&old).unwrap(), b"the whole recording");
+}
+
+/// The same with a real second drive that is taken off, in both directions.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_copy_that_was_cut_off_waits_for_its_drive() {
+    for kind in drive::testing::KINDS {
+        let Some(image) = drive::testing::Image::new(kind) else {
+            continue;
+        };
+        // The original is on the drive that goes.
+        let s = Shoot::new();
+        let old = image.top.join("Shoot/A.MP4");
+        std::fs::create_dir(image.top.join("Shoot")).unwrap();
+        std::fs::write(&old, "the whole recording").unwrap();
+        let id = {
+            let mut j = s.h.lock();
+            j.roots = vec![image.top.join("Shoot")];
+            let id = j.add_file(old.clone(), String::new(), false).unwrap();
+            j.set_status(id, Status::Failed);
+            j.diag_q.clear();
+            id
+        };
+        let bad = s.at("Shoot_damaged");
+        std::fs::create_dir(&bad).unwrap();
+        let m = moved::Moved {
+            file: bad.join("A.MP4"),
+            from: old.clone(),
+        };
+        moved::note(&bad, &m).unwrap();
+        std::fs::write(&m.file, "").unwrap();
+        s.h.lock().move_folders.insert(bad.clone());
+        image.unplug();
+        let h = crash(&s, &s.h, None);
+        assert_eq!(h.path_of(id), Some(old.clone()), "{kind}");
+        image.plug();
+        let h = crash(&s, &h, None);
+        assert_eq!(h.path_of(id), Some(old.clone()), "{kind}");
+        assert!(!m.file.exists(), "{kind}");
+
+        // The damaged files are on it.
+        let s = Shoot::new();
+        let id = s.add("A.MP4", Status::Failed, "the whole recording");
+        let mut what = ask(&USUAL);
+        what.folder = Some(image.top.display().to_string());
+        assert_eq!(s.h.move_files(&what).unwrap().moved, 1, "{kind}");
+        let now = s.path(id);
+        std::fs::write(s.at("Shoot/A.MP4"), "").unwrap();
+        image.unplug();
+        let h = crash(&s, &s.h, None);
+        assert_eq!(h.path_of(id), Some(now.clone()), "{kind}");
+        image.plug();
+        let h = crash(&s, &h, None);
+        assert_eq!(h.path_of(id), Some(now), "{kind}");
+        assert_eq!(h.put_back(None).unwrap().moved, 1, "{kind}");
+        let back = std::fs::read(s.at("Shoot/A.MP4")).unwrap();
+        assert_eq!(back, b"the whole recording", "{kind}");
+    }
+}
+
+/// The original went, but the answer got lost, or an old answer still shows it. The report must not
+/// cost the copy, and the next try or the next start puts the job right.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_lost_answer_of_a_drive_leaves_the_copy_there() {
+    for kind in drive::testing::KINDS {
+        let Some(image) = drive::testing::Image::new(kind) else {
+            continue;
+        };
+        let s = Shoot::new();
+        let id = s.add("A.MP4", Status::Failed, "lost");
+        let old = s.at("Shoot/A.MP4");
+        let there = image.top.join("Shoot_damaged/A.MP4");
+        let mut what = ask(&USUAL);
+        what.folder = Some(image.top.display().to_string());
+
+        relocate::LOST_ANSWER.set(Some(false));
+        let r = s.h.move_files(&what).unwrap();
+        assert_eq!((r.moved, r.stayed.len()), (0, 1), "{kind}: {r:?}");
+        assert!(r.stayed[0].why.contains("both stay"), "{kind}: {r:?}");
+        assert!(old.exists() && there.exists(), "{kind}");
+        // It was deleted after all: the next start finds the copy.
+        std::fs::rename(&old, s.at("aside")).unwrap();
+        let h = crash(&s, &s.h, None);
+        assert_eq!(h.path_of(id), Some(there.clone()), "{kind}");
+        assert!(h.lock().files[&id].row.moved);
+        // It was not: the next try ends the move, without a second copy.
+        std::fs::rename(s.at("aside"), &old).unwrap();
+        assert_eq!(s.h.move_files(&what).unwrap().moved, 1, "{kind}");
+        assert_eq!(s.path(id), there, "{kind}");
+        assert!(!old.exists(), "{kind}");
+
+        // The same on the way back.
+        relocate::LOST_ANSWER.set(Some(false));
+        let r = s.h.put_back(None).unwrap();
+        assert_eq!((r.moved, r.stayed.len()), (0, 1), "{kind}: {r:?}");
+        assert!(old.exists() && there.exists(), "{kind}");
+        assert_eq!(s.h.put_back(None).unwrap().moved, 1, "{kind}");
+        assert_eq!(std::fs::read(&old).unwrap(), b"lost", "{kind}");
+        assert!(!there.exists(), "{kind}");
+    }
+}
+
+/// A folder that was filled on Windows, used on a Mac (or the other way round). Putting back this
+/// system's file must not forget where the others were.
+#[test]
+fn putting_back_keeps_the_old_places_of_another_system() {
+    let s = Shoot::new();
+    s.add("a/A.MP4", Status::Failed, "a");
+    let bad = s.at("Shoot_damaged");
+    std::fs::create_dir(&bad).unwrap();
+    std::fs::write(bad.join("W.MP4"), "from elsewhere").unwrap();
+    let from = if cfg!(windows) {
+        "/Volumes/Card/W.MP4"
+    } else {
+        r"E:\\Shoot\\W.MP4"
+    };
+    let line = format!(r#"{{"file":"W.MP4","from":"{from}"}}"#);
+    std::fs::write(bad.join(RECORD), format!("{line}\n")).unwrap();
+    assert_eq!(s.h.move_files(&ask(&USUAL)).unwrap().moved, 1);
+    assert_eq!(s.h.put_back(None).unwrap().moved, 1);
+    let record = std::fs::read_to_string(bad.join(RECORD)).unwrap();
+    assert!(record.contains(&line), "{record}");
+}
+
+/// A folder from a stranger, in which the record is a link to a video: nothing moves there, and the
+/// video keeps its bytes.
+#[cfg(unix)]
+#[test]
+fn a_record_that_is_a_link_keeps_the_files_where_they_are() {
+    let s = Shoot::new();
+    s.add("A.MP4", Status::Failed, "lost");
+    std::fs::write(s.at("FILM.MP4"), "a film").unwrap();
+    let bad = s.at("Shoot_damaged");
+    std::fs::create_dir(&bad).unwrap();
+    std::os::unix::fs::symlink(s.at("FILM.MP4"), bad.join(RECORD)).unwrap();
+    let before = s.tree();
+    let r = s.h.move_files(&ask(&USUAL)).unwrap();
+    assert_eq!((r.moved, r.stayed.len()), (0, 1), "{r:?}");
+    assert!(r.stayed[0].why.contains(RECORD), "{r:?}");
+    assert_eq!(s.tree(), before);
+}
+
 /// The note of a real move names its file, and it is gone after the move. A crash just before the end is
 /// made here by putting the original back.
 #[test]

@@ -356,6 +356,9 @@ impl Job {
 /// After a restart: makes the job agree with the disk. A crash can come between a move and the
 /// saved job, or in the middle of a copy. Two whole files both stay here: the person may have made the
 /// second one ([`find_cut_off`] knows the one file that was on its way).
+///
+/// One of the two drives can be away. Then the file at the other place may be only the empty one that
+/// held the name for a copy, so a file counts as moved only when it has its size.
 pub(super) fn reconcile(job: &mut Job) {
     let at: HashMap<PathBuf, FileId> = job
         .files
@@ -371,7 +374,7 @@ pub(super) fn reconcile(job: &mut Job) {
             let Some(&id) = at.get(&moved::key(&m.from)) else {
                 continue;
             };
-            if m.file.is_file() && !m.from.exists() {
+            if relocate::is_whole(&m.file, job.files[&id].row.size) && !m.from.exists() {
                 let place = Place {
                     from: m.from,
                     folder: folder.clone(),
@@ -380,14 +383,17 @@ pub(super) fn reconcile(job: &mut Job) {
             }
         }
     }
-    let away: Vec<(FileId, PathBuf, PathBuf)> = job
+    let away: Vec<(FileId, PathBuf, PathBuf, u64)> = job
         .files
         .iter()
-        .filter_map(|(id, f)| Some((*id, f.path.clone(), f.moved_from.as_ref()?.from.clone())))
+        .filter_map(|(id, f)| {
+            let from = f.moved_from.as_ref()?.from.clone();
+            Some((*id, f.path.clone(), from, f.row.size))
+        })
         .collect();
-    for (id, now, from) in away {
+    for (id, now, from, size) in away {
         relocate::clear_leftovers(&now, &from);
-        if !now.exists() && from.is_file() {
+        if !now.exists() && relocate::is_whole(&from, size) {
             job.relabel(id, from, None);
         }
     }

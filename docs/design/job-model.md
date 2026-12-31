@@ -206,8 +206,12 @@ that has a clip list, files can move, and the window says that the list will sti
 4. Same drive: `rename`. Another drive, only after the window said so: check that the original can be
    deleted later (not locked, its folder takes changes), copy to a hidden name, flush, read back **from
    the drive**, compare every byte with the original, give it the claimed name, flush, delete the
-   original. If the original cannot be deleted, the copy goes.
-5. On every error and on Stop, the claimed name and the copy are deleted and the original stays.
+   original. If the drive refuses that (no permission, locked, in use), the copy goes. On any other error
+   nobody knows whether the original is deleted: a network drive can lose the answer and still show the
+   file. Then both stay, and the next try ends the move.
+5. On every other error and on Stop, the claimed name and the copy are deleted and the original stays. One
+   exception: when nobody knows whether a `rename` was done, the claimed name stays too, because it can be
+   the moved file. The next start clears it when it is empty and the original is there.
 
 **Reading from the drive** (`job/drive.rs`). After a write, a normal read gives back what is in the
 computer's memory, not what the drive kept. macOS and Linux: the pages are dropped (`msync` with
@@ -224,9 +228,15 @@ person; and the engine. `nearby_clips`, `template_clip` and the Canon strategy l
 clips around the old place (`moved::home`), then around the new one. The job uses the old place
 too: for the camera's name and for the repaired file's folder and name (`FileRec::first_path`).
 
+The folder can come from a stranger or from another system. A record that is a link, or a file with a
+second name (a hard link), is never written to, and then nothing moves there. Lines that cannot be used
+here (`E:\…` on a Mac) stay as they are when the record is tidied.
+
 **After a crash** the disk is right, not the saved job. The job file names the folders it moved to
 (`Saved::move_folders`, written before the first file goes). `moving::reconcile` reads their records at
 start-up, corrects the paths and deletes empty and half files, only where the original is at its place. A
+path is corrected only when the file there has the size that was read: while a drive is away, the file at
+the other place can be the empty one that held the name. A
 crash between the copy's name and the end of the original leaves two whole files. Only one file can be in
 that state: `job/moving.json` names the file that is on its way to another drive, for as long as it is.
 `finish_move` compares that pair again on their drives and ends the move, or leaves both when they
