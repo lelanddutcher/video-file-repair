@@ -234,6 +234,62 @@ function scenario(phase, files, job = {}) {
   });
 }
 
+/** A file with nothing in it. */
+const emptyFile = file(10, "DJI_0096.MP4", "empty", {
+  camera: "Unknown camera",
+  size: 0,
+  seconds: null,
+  line: "This file is empty: it has no recorded data at all.",
+  detail: {
+    headline: "This file is empty: it has no recorded data at all.",
+    explanation: "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card.",
+    tags: ["Empty file"],
+    tracks: [],
+    players: [],
+    repair: "notYet",
+    nothingRecorded: true,
+  },
+});
+
+// Damaged files moved out of the way: what the window says before, and the job after.
+const away = "/Volumes/Work/Harbour film_damaged";
+const movePlan = {
+  groups: [
+    { kind: "repaired", files: 2, bytes: 1_072_000_000 },
+    { kind: "partly", files: 1, bytes: 474_000_000 },
+    { kind: "failed", files: 1, bytes: 505_000_000 },
+    { kind: "empty", files: 1, bytes: 0 },
+    { kind: "open", files: 2, bytes: 1_227_000_000 },
+    { kind: "unsupported", files: 1, bytes: 567_000_000 },
+  ],
+  folders: [away],
+  copies: 0,
+  copyBytes: 0,
+  onCard: 0,
+  listed: 0,
+  moved: 0,
+  problem: null,
+};
+const movedFiles = [1, 2, 3, 7].map((id) => {
+  const f = all.find((f) => f.row.id === id);
+  const rel = f.row.folder.replace("Harbour film/", "");
+  return { id, now: `${away}/${rel}/${f.row.name}`, before: `/Volumes/Work/Harbour film/${rel}/${f.row.name}` };
+});
+/** The finished job; with `moved`, after the move. */
+const moveScene = (plan = {}, moved = false, job = {}) => {
+  const s = scenario("done", [...all, emptyFile], { movedTo: moved ? [away] : [], ...job });
+  s.move = clone({ plan: { ...movePlan, ...plan }, files: moved ? movedFiles : [], away, all: movedFiles });
+  for (const m of s.move.files) {
+    s.files[m.id].row.moved = true;
+    Object.assign(s.files[m.id].detail, {
+      path: m.now,
+      movedFrom: m.before,
+      actions: [{ action: "put_back", label: "Put back", hint: "Move the original back to the folder it was in." }],
+    });
+  }
+  return s;
+};
+
 /** What the player shows for `partly`: the kept result and one of another method. */
 const play = (native = false) => [
   { which: 0, method: "Fix the file's table of contents", status: "partly", note: null, seconds: 21.8, spans: partly.row.spans, path: partly.detail.output, native, turn: 0, sound: true },
@@ -343,21 +399,7 @@ export const scenarios = {
         "ready",
         [
           ...all.slice(3),
-          file(10, "DJI_0096.MP4", "unsupported", {
-            camera: "Unknown camera",
-            size: 0,
-            seconds: null,
-            line: "This file is empty: it has no recorded data at all.",
-            detail: {
-              headline: "This file is empty: it has no recorded data at all.",
-              explanation: "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card.",
-              tags: ["Empty file"],
-              tracks: [],
-              players: [],
-              repair: "notYet",
-              nothingRecorded: true,
-            },
-          }),
+          emptyFile,
         ],
         { onCard: true },
       ),
@@ -387,6 +429,17 @@ export const scenarios = {
   },
   list: { data: () => scenario("done", all), open: "list,row:2" },
   failed: { data: () => scenario("done", all), open: "list,row:3" },
+  // "Move damaged files": the choice, every warning at once, at work, what moved and what stayed, and
+  // the job with moved files in both views.
+  moveAsk: { data: () => moveScene(), open: ".foot .away" },
+  moveWarnings: {
+    data: () => moveScene({ copies: 4, copyBytes: 2_051_000_000, onCard: 3, listed: 2, moved: 5, problem: "FootageFix cannot save in /Volumes/Archive. Choose another folder." }),
+    open: ".foot .away",
+  },
+  moveWork: { data: () => moveScene({}, false, { moving: { back: false, done: 3, total: 12, fraction: 0.27 } }), open: ".foot .away" },
+  moveDone: { data: () => moveScene(), open: ".foot .away,.move .btn.pri" },
+  moved: { data: () => moveScene({}, true) },
+  movedList: { data: () => moveScene({}, true), open: "list,row:3" },
   report: { data: () => scenario("done", [failed]), open: ".rep" },
   player: { data: () => playing(false), open: ".btn.play" },
   // The web view says it can play the file but cannot: segments take over.

@@ -169,7 +169,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
         let camera = row.with(|r| r.camera.clone());
         let retry = matches!(st, Status::Partly | Status::Failed);
         view! {
-            <div class="badge">{icon(icons::SHIELD, "")}{t!("Originals untouched")}</div>
+            <crate::footer::Safe/>
             <div class="sp"></div>
             <button class="btn" title=t!("Start a new, empty job") on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>{t!("New job")}</button>
             {crate::thumbs::eligible(st).then(|| {
@@ -192,6 +192,7 @@ fn HeroFor(id: FileId) -> impl IntoView {
         <div class="one" role="main">
             <div class="ow">
                 <crate::advice::CardNotice/>
+                <crate::moving::Notice/>
                 {head}
                 {move || advice(status.get(), detail.with(|d| d.as_ref().is_some_and(|d| d.nothing_recorded)))}
                 {move || {

@@ -142,6 +142,28 @@
       return files;
     },
     agent_log: (a) => ({ total: agent.log.length, messages: agent.log.filter((m) => !a.before || m.n < a.before).slice(0, 4) }),
+    // "Move damaged files". One file stays, so the window shows why.
+    job_move_plan: ({ ask }) => {
+      const p = scenario.move.plan;
+      return { ...p, files: p.groups.filter((g) => ask.kinds.includes(g.kind)).reduce((n, g) => n + g.files, 0), folders: ask.folder ? [ask.folder] : p.folders };
+    },
+    job_move_folder: () => "/Volumes/Archive",
+    job_moved: () => scenario.move.files,
+    job_move: () => {
+      scenario.move.files = scenario.move.all.slice(1);
+      scenario.job.movedTo = [scenario.move.away];
+      for (const m of scenario.move.files) scenario.files[m.id].row.moved = true;
+      send("changed");
+      return { moved: 3, stayed: [{ name: "GX010021.MP4", why: "Its repaired file is not where FootageFix saved it, so the original stays." }] };
+    },
+    job_put_back: () => {
+      const n = scenario.move.files.length;
+      for (const m of scenario.move.files) scenario.files[m.id].row.moved = false;
+      scenario.move.files = [];
+      scenario.job.movedTo = [];
+      send("changed");
+      return { moved: n, stayed: [] };
+    },
     dev_autorun: () => null,
     job_retry: (a) => (a.ids || []).length,
     job_action: () => true,

@@ -16,24 +16,32 @@
 //!   a second ([`persist`]). After a crash, files that were repairing go back to the queue and
 //!   their partial outputs are deleted; the job opens paused.
 //!
+//! - **Moving.** "Move damaged files" ([`moving`]) changes where originals are, never what is in
+//!   them, and only when the person asks.
+//!
 //! Like `engine`, this module never opens an input for writing. Repairs go through
 //! `engine::general::fix_file`, outputs are planned by `engine::output`.
 
 pub mod clips;
 pub mod commands;
 pub mod compare;
+mod drive;
 mod export;
 pub mod fingerprint;
 pub mod media;
+mod moving;
 mod persist;
 pub mod player;
 mod priority;
 pub mod rates;
+mod relocate;
 mod report;
 pub mod walk;
 
 #[cfg(test)]
 mod auto_tests;
+#[cfg(test)]
+mod move_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -144,9 +152,18 @@ pub struct FileRec {
     /// Times a "Not read" file was read again by itself ([`JobHandle::reread_unread`]).
     #[serde(default)]
     pub read_tries: u8,
+    /// The person moved the file out of the way ([`moving`]): where it was. `path` is where it is.
+    #[serde(default)]
+    pub moved_from: Option<moving::Place>,
 }
 
 impl FileRec {
+    /// Where the camera (or the person) put the file: its name and folder say what it is and where
+    /// its repaired copy belongs, also after it moved out of the way.
+    fn first_path(&self) -> &Path {
+        self.moved_from.as_ref().map_or(&self.path, |p| &p.from)
+    }
+
     /// Sets the clip a repair uses: a clip the person chose to use anyway, else the camera
     /// group's clip, else the one the diagnosis found. Returns true when the repair must use
     /// it with the override ("Use this clip anyway").
@@ -271,6 +288,15 @@ pub struct Job {
     /// how many in all.
     unreadable: Vec<String>,
     unreadable_count: u64,
+    /// Damaged files are being moved: nothing is read or repaired until that is over.
+    moving: Option<moving::Moving>,
+    /// Files and folders dropped while files were moving. They are added when the move is over.
+    dropped_while_moving: Vec<PathBuf>,
+    /// Folders this job moved files to. Saved before the first file goes, so that a crash in the
+    /// middle can be put right ([`moving::reconcile`]).
+    move_folders: BTreeSet<PathBuf>,
+    /// The move to end after a restart ([`JobHandle::finish_move`]).
+    unfinished: Option<moving::InFlight>,
 }
 
 impl Job {
@@ -473,6 +499,8 @@ impl Job {
             auto_repair: self.auto_repair,
             on_card: self.on_card,
             system_language: Some(LangChoice::System.resolve(system_languages())),
+            moving: self.moving.as_ref().map(|m| m.view),
+            moved_to: self.moved_folders(),
         }
     }
 
@@ -509,6 +537,7 @@ impl Job {
                     line: "Reading the file".into(),
                     recording: None,
                     spans: Vec::new(),
+                    moved: false,
                 },
                 path,
                 dropped,
@@ -530,6 +559,7 @@ impl Job {
                 frame_rate: None,
                 others: Vec::new(),
                 read_tries: 0,
+                moved_from: None,
             },
         );
         self.diag_q.push_back(id);
@@ -840,6 +870,7 @@ impl JobHandle {
         if let Some(saved) = persist::load(&dir) {
             rewalk = restore(&mut job, saved);
         }
+        moving::find_cut_off(&mut job, &dir);
         let h = JobHandle(Arc::new(Shared {
             job: Mutex::new(job),
             work: Condvar::new(),
@@ -899,6 +930,13 @@ impl JobHandle {
         if !rewalk.is_empty() {
             h.walk_roots(rewalk);
         }
+        if h.lock().unfinished.is_some() {
+            let m = h.clone();
+            std::thread::Builder::new()
+                .name("job-finish-move".into())
+                .spawn(move || m.finish_move())
+                .expect("spawn the thread that ends a move");
+        }
         h
     }
 
@@ -921,6 +959,11 @@ impl JobHandle {
         {
             let mut j = self.lock();
             if j.synthetic {
+                return;
+            }
+            if j.moving.is_some() {
+                // A walk now could meet the files on their way, under two names.
+                j.dropped_while_moving.extend(paths);
                 return;
             }
             j.on_card |= on_card;
@@ -1038,16 +1081,21 @@ impl JobHandle {
     fn diagnose_worker(&self) {
         priority::lower_this_thread();
         loop {
-            let (id, path, clip, dropped, started_gen) = {
+            let (id, path, place, clip, dropped, started_gen) = {
                 let mut j = self.lock();
                 loop {
                     if self.0.shutdown.load(Ordering::Relaxed) {
                         return;
                     }
-                    if let Some(id) = j.diag_q.pop_front() {
+                    let next = match j.moving {
+                        None => j.diag_q.pop_front(),
+                        Some(_) => None,
+                    };
+                    if let Some(id) = next {
                         if let Some(f) = j.files.get(&id) {
                             let clip = j.clips.get(&f.row.camera).cloned();
-                            let r = (id, f.path.clone(), clip, f.dropped, j.generation);
+                            let place = f.moved_from.clone();
+                            let r = (id, f.path.clone(), place, clip, f.dropped, j.generation);
                             j.current = f.row.name.clone();
                             break r;
                         }
@@ -1060,12 +1108,16 @@ impl JobHandle {
             if delay > 0 {
                 std::thread::sleep(Duration::from_millis(delay));
             }
+            // A file moved out of the way, maybe in an earlier job: its old name and folder say
+            // which camera made it.
+            let place = place.or_else(|| moving::place_of(&path));
+            let first = place.as_ref().map_or(path.clone(), |p| p.from.clone());
             let mut result = general::diagnose_for_job(&path, clip.as_deref());
             // The camera is known only now. If its group has a clip and the file needs one,
             // diagnose again with the clip.
             let cam = match &result {
                 Ok(d) if clip.is_none() && d.view.clip_need != ClipNeed::No => Some(
-                    fingerprint::camera_group(d.camera.as_deref(), &path, d.mode.as_deref()),
+                    fingerprint::camera_group(d.camera.as_deref(), &first, d.mode.as_deref()),
                 ),
                 _ => None,
             };
@@ -1080,9 +1132,9 @@ impl JobHandle {
             let sibling = match &result {
                 Ok(d) if dropped => {
                     let own =
-                        fingerprint::camera_group(d.camera.as_deref(), &path, d.mode.as_deref());
+                        fingerprint::camera_group(d.camera.as_deref(), &first, d.mode.as_deref());
                     fingerprint::is_generic(&own)
-                        .then(|| self.sibling_camera(&path, &own, d.mode.as_deref()))
+                        .then(|| self.sibling_camera(&first, &own, d.mode.as_deref()))
                         .flatten()
                 }
                 _ => None,
@@ -1094,6 +1146,8 @@ impl JobHandle {
             let Some(f) = j.files.get_mut(&id) else {
                 continue;
             };
+            f.row.moved = place.is_some();
+            f.moved_from = place;
             let detail = apply_diagnosis(f, result);
             if let Some(cam) = sibling {
                 f.row.camera = fingerprint::shown(&cam, f.mode.as_deref());
@@ -1240,7 +1294,7 @@ impl JobHandle {
                     }
                     let reading =
                         j.walkers > 0 || j.files.values().any(|f| f.row.status == Status::Reading);
-                    let next = if reading || j.synthetic {
+                    let next = if reading || j.synthetic || j.moving.is_some() {
                         None
                     } else {
                         let mut want: BTreeMap<&str, usize> = BTreeMap::new();
@@ -1531,7 +1585,7 @@ impl JobHandle {
                         slots
                     };
                     let allowed = index < slots;
-                    let next = if allowed && !j.paused {
+                    let next = if allowed && !j.paused && j.moving.is_none() {
                         j.repair_q.pop_front()
                     } else {
                         None
@@ -1612,19 +1666,25 @@ impl JobHandle {
                 file_name(&c)
             ));
         }
-        let (settings, frame_rate) = {
+        let (settings, frame_rate, first) = {
             let j = self.lock();
             let rate = j.files.get(&id).and_then(|f| f.frame_rate.as_deref());
             let rate = rate.and_then(|r| rates::parse(&format!("{}:{r}", rates::ACTION)));
-            (j.settings.clone(), rate)
+            let first = j.files.get(&id).map(|f| f.first_path().to_path_buf());
+            (j.settings.clone(), rate, first)
         };
+        // The repaired file of an original that moved out of the way belongs where the original
+        // was, with its name.
+        let first = first
+            .filter(|p| footagefix_core::volume::parent_dir(p).is_dir())
+            .unwrap_or_else(|| input.to_path_buf());
         self.drop_others(Some(id));
         if let Some(r) = frame_rate {
             log.push(format!("{}  At {:.3} fps, as asked", stamp(t0), r.fps()));
         }
         let plan = {
             let promised = self.0.promised.lock().unwrap_or_else(|e| e.into_inner());
-            output::plan_output(input, size, &settings, &self.0.fallback, &|p| {
+            output::plan_output(&first, size, &settings, &self.0.fallback, &|p| {
                 promised.contains(p)
             })
         };
@@ -1909,7 +1969,7 @@ impl JobHandle {
             .files
             .values()
             .any(|f| matches!(f.row.status, Status::Waiting | Status::Repairing));
-        if working {
+        if working || j.moving.is_some() {
             return false;
         }
         for o in j.files.values().flat_map(|f| &f.others) {
@@ -1949,10 +2009,19 @@ impl JobHandle {
         } else {
             persist::load_detail(&self.0.dir, id).unwrap_or_else(|| blank_detail(f))
         };
+        d.path = f.path.display().to_string();
+        d.moved_from = f.moved_from.as_ref().map(|p| p.from.display().to_string());
         d.output = f.output.as_ref().map(|p| p.display().to_string());
         d.output_notice = f.output_notice.clone();
         d.others = f.others.len() as u32;
         d.actions = use_anyway_actions(f);
+        if f.moved_from.is_some() {
+            d.actions.push(DetailAction {
+                action: moving::PUT_BACK.into(),
+                label: "Put back".into(),
+                hint: "Move the original back to the folder it was in.".into(),
+            });
+        }
         if f.row.status == Status::Unread {
             d.actions.push(DetailAction {
                 action: READ_AGAIN.into(),
@@ -2100,6 +2169,14 @@ impl JobHandle {
             let Some(f) = j.files.get_mut(&id) else {
                 return false;
             };
+            if action == moving::PUT_BACK {
+                let away = f.moved_from.is_some();
+                drop(j);
+                if away {
+                    self.put_back_soon(id);
+                }
+                return away;
+            }
             if action == READ_AGAIN {
                 let unread = f.row.status == Status::Unread;
                 if unread {
@@ -2348,6 +2425,9 @@ impl JobHandle {
             for flag in j.cancels.values() {
                 flag.store(true, Ordering::Relaxed);
             }
+            if let Some(m) = &j.moving {
+                m.cancel.store(true, Ordering::Relaxed);
+            }
         }
         self.0.work.notify_all();
         let deadline = Instant::now() + wait;
@@ -2405,6 +2485,7 @@ impl JobHandle {
                         line: "Waiting to repair".into(),
                         recording: None,
                         spans: Vec::new(),
+                        moved: false,
                     },
                     path: PathBuf::from(format!("/synthetic/{i}.MP4")),
                     dropped: false,
@@ -2426,6 +2507,7 @@ impl JobHandle {
                     frame_rate: None,
                     others: Vec::new(),
                     read_tries: 0,
+                    moved_from: None,
                 };
                 j.files.insert(i, rec);
             }
@@ -2531,6 +2613,7 @@ fn save_bytes(j: &Job) -> Vec<u8> {
         files: j.files.values().collect(),
         auto_repair: j.auto_repair,
         on_card: j.on_card,
+        move_folders: &j.move_folders,
     })
     .unwrap_or_default()
 }
@@ -2544,6 +2627,7 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     job.next_id = saved.next_id;
     job.auto_repair = saved.auto_repair;
     job.on_card = saved.on_card;
+    job.move_folders = saved.move_folders;
     job.auto_check = true;
     let mut again = Vec::new();
     let mut interrupted = 0;
@@ -2555,6 +2639,10 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
             compare::delete(&o.path);
         }
         match f.row.status {
+            // Up to 0.3.0 a file without a byte was called unsupported.
+            Status::Unsupported if f.row.size == 0 && walk::is_video_name(&f.row.name) => {
+                f.row.status = Status::Empty;
+            }
             Status::Reading => job.diag_q.push_back(id),
             Status::Repairing | Status::Waiting => {
                 if f.row.status == Status::Repairing {
@@ -2574,6 +2662,7 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
         job.by_path.insert(f.path.clone());
         job.files.insert(id, f);
     }
+    moving::reconcile(job);
     if !again.is_empty() {
         job.paused = true;
         job.enqueue(&again);
@@ -2679,6 +2768,7 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         repair: None,
         nothing_recorded: false,
         others: 0,
+        moved_from: None,
     }
 }
 
@@ -2729,7 +2819,8 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
         }
     };
     let v = &d.view;
-    f.row.camera = fingerprint::camera_group(d.camera.as_deref(), &f.path, d.mode.as_deref());
+    f.row.camera =
+        fingerprint::camera_group(d.camera.as_deref(), f.first_path(), d.mode.as_deref());
     f.own_camera = Some(f.row.camera.clone());
     f.mode = d.mode.clone();
     f.signature = d.signature.clone();
@@ -2753,6 +2844,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
         "healthy" => Status::Healthy,
         "broken" if v.can_repair => Status::Ready,
         "broken" if v.clip_need == ClipNeed::Needed => Status::NeedsClip,
+        _ if d.nothing_recorded => Status::Empty,
         _ => Status::Unsupported,
     };
     f.row.line = match f.row.status {
@@ -3226,6 +3318,7 @@ mod tests {
                 line: String::new(),
                 recording: None,
                 spans: Vec::new(),
+                moved: false,
             },
             path: PathBuf::from(format!("/nowhere/F{id}.MP4")),
             dropped: false,
@@ -3247,6 +3340,7 @@ mod tests {
             frame_rate: None,
             others: Vec::new(),
             read_tries: 0,
+            moved_from: None,
         }
     }
 
@@ -3296,6 +3390,7 @@ mod tests {
             ],
             auto_repair: false,
             on_card: false,
+            move_folders: BTreeSet::new(),
         };
         let mut j = Job::default();
         let rewalk = restore(&mut j, saved);
@@ -3320,7 +3415,7 @@ mod tests {
         assert_eq!(j.next_id, 4);
     }
 
-    fn handle(j: Job, dir: PathBuf) -> JobHandle {
+    pub(super) fn handle(j: Job, dir: PathBuf) -> JobHandle {
         JobHandle(Arc::new(Shared {
             job: Mutex::new(j),
             work: Condvar::new(),

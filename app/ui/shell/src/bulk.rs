@@ -1,8 +1,8 @@
 //! The bulk bar: actions on several files picked with ⌘-click or ⇧-click, in both views.
-//! Retry, Retry with a clip, Show in Finder, Export selection, and Clear.
+//! Retry, Retry with a clip, Show in Finder, Move damaged, Export selection, and Clear.
 
 use job_protocol::i18n::{message, tr};
-use job_protocol::{ClipCheck, ExportFormat, FileId};
+use job_protocol::{ClipCheck, ExportFormat, FileId, Phase};
 use job_protocol::{t, tn};
 use leptos::prelude::*;
 
@@ -61,6 +61,12 @@ pub fn Bulk() -> impl IntoView {
             },
         )
     };
+    let move_them = move |_| {
+        store
+            .move_open
+            .set(Some(crate::moving::Open::Ask(Some(store.chosen()))))
+    };
+    let still = move || matches!(store.phase(), Phase::Ready | Phase::Done);
     let export = move |_| {
         tauri::fire(
             "job_export",
@@ -80,6 +86,9 @@ pub fn Bulk() -> impl IntoView {
                     title=t!("Choose a healthy clip from the same camera and repair the selected files with it")>
                     {icon(icons::CAM, "")}{t!("Retry with a clip")}</button>
                 <button class="btn" on:click=reveal>{icon(icons::REVEAL, "")}{tr(cfg.reveal_label)}</button>
+                <button class="btn" on:click=move_them disabled=move || !still()
+                    title=t!("Move the damaged ones of the selected files out of the folder")>
+                    {icon(icons::AWAY, "")}{t!("Move damaged…")}</button>
                 <button class="btn" on:click=export title=t!("Save a report of the selected files (CSV)")>
                     {icon(icons::DOWN, "")}{t!("Export selection")}</button>
                 <button class="xb" title=t!("Clear the selection (Esc)") aria-label=t!("Clear the selection (Esc)")

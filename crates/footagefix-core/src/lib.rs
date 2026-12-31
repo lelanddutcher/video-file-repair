@@ -41,6 +41,7 @@ pub mod codec;
 pub mod container;
 pub mod diagnose;
 pub mod ffmpeg;
+pub mod moved;
 pub mod mp4;
 pub mod pipeline;
 pub mod playability;

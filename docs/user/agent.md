@@ -74,7 +74,9 @@ window brings you back.
 
 **Stop** ends agent mode. So does closing FootageFix. The session stays in the folder for the repaired files:
 choose the same folder again, click **Go on with this session** and then **Go on**. The commands stay the same until the
-system cleans its temporary folder, for example at a restart of the computer. Then copy the new ones.
+system cleans its temporary folder, for example at a restart of the computer. Then copy the new ones. A session
+from FootageFix 0.3.0 or older also gets a new ticket once, when you first start it with 0.3.1 or newer: copy the
+new commands then.
 
 If you use one card after another, FootageFix does not mix them up, even when folder and file names are the
 same. The second card's files are new files without a result. The results of the first card stay in the folder for
@@ -114,7 +116,8 @@ claude --restricted --tools "" --strict-mcp-config --allowedTools "mcp__footagef
 #### What the commands do
 
 - The **ticket** is the address and the key of your FootageFix. It stays the same for this output folder, until the
-  system cleans its temporary folder, for example at a restart of the computer. Then copy the new one.
+  system cleans its temporary folder, for example at a restart of the computer. Then copy the new one. A session
+  from FootageFix 0.3.0 or older also gets a new ticket once, at its first start with 0.3.1 or newer.
 - `--tools ""` turns off Claude Code's own tools, so the model has no shell and cannot read files.
 - `--restricted` leaves out your own settings, hooks and instructions (`CLAUDE.md`). They can name
   your folders, and Claude Code sends them to the model. An old Claude Code does not know this

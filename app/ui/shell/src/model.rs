@@ -285,6 +285,9 @@ pub fn spoken(r: &FileRow) -> String {
     } else if cut > 0.05 {
         parts.push(tf!("ends early by {time}", time = secs(cut)));
     }
+    if r.moved {
+        parts.push(t!("moved out of the folder").to_string());
+    }
     parts.push(message(&r.camera));
     parts.push(tf!("folder {name}", name = folder_tail(&r.folder)));
     parts.join(", ")
@@ -1060,12 +1063,21 @@ pub fn folder_tail(folder: &str) -> &str {
 pub fn chip_order(phase: Phase) -> &'static [Status] {
     use Status::*;
     match phase {
-        Phase::Scanning => &[Reading, Unread, Ready, NeedsClip, Unsupported, Healthy],
+        Phase::Scanning => &[
+            Reading,
+            Unread,
+            Ready,
+            NeedsClip,
+            Unsupported,
+            Empty,
+            Healthy,
+        ],
         Phase::Ready | Phase::Empty => &[
             Ready,
             NeedsClip,
             Unread,
             Unsupported,
+            Empty,
             Healthy,
             Recovered,
             Partly,
@@ -1081,6 +1093,7 @@ pub fn chip_order(phase: Phase) -> &'static [Status] {
             Ready,
             Unread,
             Unsupported,
+            Empty,
             Healthy,
         ],
         Phase::Done => &[
@@ -1088,6 +1101,7 @@ pub fn chip_order(phase: Phase) -> &'static [Status] {
             Partly,
             Failed,
             Unsupported,
+            Empty,
             Unread,
             NeedsClip,
             Ready,
@@ -1231,6 +1245,7 @@ mod tests {
             line: String::new(),
             recording: None,
             spans: Vec::new(),
+            moved: false,
         }
     }
 

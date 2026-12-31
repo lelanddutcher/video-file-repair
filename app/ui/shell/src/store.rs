@@ -112,6 +112,9 @@ pub struct Store {
     /// "What to do right now" is open (`advice.rs`).
     pub advice_open: RwSignal<bool>,
     pub card_notice_hidden: RwSignal<bool>,
+    /// "Move damaged files" is open (`moving.rs`).
+    pub move_open: RwSignal<Option<crate::moving::Open>>,
+    pub moved_notice_hidden: RwSignal<bool>,
     /// The scrollbar thumb's state for screenshots (dev runs only): "hover" or "drag".
     pub thumb_demo: RwSignal<Option<&'static str>>,
     /// Preview frames being made now (the progress bar).
@@ -221,6 +224,8 @@ impl Store {
             report: RwSignal::new(None),
             advice_open: RwSignal::new(false),
             card_notice_hidden: RwSignal::new(false),
+            move_open: RwSignal::new(None),
+            moved_notice_hidden: RwSignal::new(false),
             thumb_demo: RwSignal::new(None),
             preview_work: RwSignal::new(None),
             rail_hidden: RwSignal::new(stored_flag("railHidden", false)),
@@ -297,6 +302,7 @@ impl Store {
                                 || old.camera != f.camera
                                 || old.seconds != f.seconds
                                 || old.folder != f.folder
+                                || old.moved != f.moved
                             {
                                 moved = true;
                             }

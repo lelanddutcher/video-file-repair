@@ -235,7 +235,7 @@ pub fn Band(id: FileId, big: bool) -> impl IntoView {
         row.with(|r| {
             let total = r.bar_seconds().unwrap_or(0.0);
             let st = r.status;
-            let unplaced = total <= 0.0 || matches!(st, Status::Failed | Status::Unsupported);
+            let unplaced = total <= 0.0 || matches!(st, Status::Failed | Status::Unsupported | Status::Empty);
             let ruler = model::ruler_ticks(total)
                 .into_iter()
                 .map(|(t, major)| {

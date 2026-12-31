@@ -26,7 +26,10 @@ struct Form {
 
 /// Results worth a report: a file that failed, came back only in part, or was turned down.
 pub(crate) fn wanted(st: Status) -> bool {
-    matches!(st, Status::Failed | Status::Partly | Status::Unsupported)
+    matches!(
+        st,
+        Status::Failed | Status::Partly | Status::Unsupported | Status::Empty
+    )
 }
 
 /// The button that opens the window.

@@ -163,6 +163,7 @@ fn Row(id: FileId, at: usize) -> impl IntoView {
                     <span class="c-st" role="gridcell" title=message(&r.line)>
                         {icon(icons::status_icon(st), spin)}<em class="pct">{label}</em>
                         {note.map(|n| view! { <span title=n>{icon(icons::INFO, "nt")}</span> })}
+                        {r.moved.then(|| view! { <span title=t!("moved out of the folder")>{icon(icons::AWAY, "nt")}</span> })}
                     </span>
                 }
             })}
