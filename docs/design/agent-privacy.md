@@ -96,7 +96,9 @@ More rules that follow from this:
   working directory, which other users cannot see.
 - **Socket folder.** It holds the socket and nothing else, because a container gets this folder and
   its administrator can open everything in it. It stays when the broker ends, and only `forget` deletes it. So
-  nobody else can listen at the address that an agent has in its settings.
+  nobody else can listen at the address that an agent has in its settings. While a broker runs, it holds a lock on this
+  folder, and no other session deletes the folder or takes it over: `start` then uses a new place, and `forget` leaves it.
+  The lock ends with the broker, also after a crash.
 
 ## 5. Rule 2: numbers are coarse
 

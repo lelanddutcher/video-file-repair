@@ -11,7 +11,8 @@
 //! ```text
 //! /tmp/footagefix-agent-1f2e3d/     others may pass through, not list. A container gets it.
 //!   s                               the socket, and nothing else. It stays until the session is
-//!                                   deleted: nobody else can then listen there
+//!                                   deleted: nobody else can then listen there. The broker that
+//!                                   uses the folder holds a lock on the folder itself
 //! /tmp/footagefix-agent-9c8b7a-p/   only this user; a new one at each start; TMPDIR
 //!   mark                            tells the session that this folder is its own
 //!   in/f_….mp4  -> the original
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[cfg(unix)]
-use crate::session::{Lock, is_locked, own_file, try_lock};
+use crate::session::{Lock, is_locked, lock_soon, own_file, try_lock};
 use crate::session::{PathText, Session};
 use crate::wire::{Id, IdKind};
 
@@ -85,10 +86,30 @@ fn is_socket_folder(dir: &Path) -> bool {
     is_mine(dir) && std::fs::read_dir(dir).is_ok_and(|mut l| l.all(only_socket))
 }
 
-/// Deletes a socket's folder, and nothing else.
+/// Takes a socket's folder for this program. `None` when it is another kind of folder, or when a
+/// broker uses it: it holds the lock, or listens there (versions up to 0.3.0 take no lock). The
+/// lock of a broker that crashed has ended with it.
+#[cfg(unix)]
+fn take_socket_folder(dir: &Path) -> Option<Lock> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)
+        .ok()?;
+    let lock = lock_soon(&f).then(|| Lock(f))?;
+    // Another program can have deleted the folder before the lock was taken.
+    let (held, now) = (lock.0.metadata().ok()?, dir.symlink_metadata().ok()?);
+    let free = (held.dev(), held.ino()) == (now.dev(), now.ino())
+        && is_socket_folder(dir)
+        && std::os::unix::net::UnixStream::connect(dir.join("s")).is_err();
+    free.then_some(lock)
+}
+
+/// Deletes a socket's folder that no broker uses, and nothing else.
 #[cfg(unix)]
 fn remove_socket_folder(dir: &Path) {
-    if is_socket_folder(dir) {
+    if let Some(_lock) = take_socket_folder(dir) {
         let _ = std::fs::remove_file(dir.join("s"));
         let _ = std::fs::remove_dir(dir);
     }
@@ -222,6 +243,9 @@ pub struct Links {
     /// The folder of the socket.
     #[cfg_attr(not(unix), allow(dead_code))]
     base: Option<PathBuf>,
+    /// The lock of that folder, while this broker uses it.
+    #[cfg(unix)]
+    base_held: Option<Lock>,
     /// The folder of the links. `None` on Windows.
     private: Option<PathBuf>,
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -279,20 +303,21 @@ impl Links {
         // First saved, so that `forget` finds the folder after a crash too.
         s.save()?;
         let held = Links::fill(&private, s, &mark)?;
-        let mut base = None;
+        let (mut base, mut base_held) = (None, None);
         for _ in 0..3 {
             let dir = std::path::absolute(above())?.join(&s.link_name);
-            if Links::socket_folder(&dir, s.socket_made).is_ok() {
+            if let Ok(lock) = Links::socket_folder(&dir, s.socket_made) {
                 s.socket_made = true;
-                base = Some(dir);
+                (base, base_held) = (Some(dir), Some(lock));
                 break;
             }
-            // The name is taken, for example by another user, or the folder was deleted, so that
-            // somebody else could have had it.
+            // The name is taken, by another user or a running broker, or the folder was deleted, so
+            // that somebody else could have had it.
             s.move_socket();
         }
         Ok(Links {
             base,
+            base_held,
             private: Some(private),
             mark: Some(mark),
             held: Mutex::new(Some(held)),
@@ -311,16 +336,16 @@ impl Links {
     }
 
     #[cfg(unix)]
-    fn socket_folder(dir: &Path, made_before: bool) -> io::Result<()> {
+    fn socket_folder(dir: &Path, made_before: bool) -> io::Result<Lock> {
         use std::os::unix::fs::DirBuilderExt;
-        if made_before {
-            if !is_socket_folder(dir) {
-                return Err(io::ErrorKind::NotFound.into());
-            }
-        } else {
+        if !made_before {
             std::fs::DirBuilder::new().mode(0o711).create(dir)?;
         }
-        crate::session::set_mode(dir, 0o711)
+        let lock = take_socket_folder(dir).ok_or(io::ErrorKind::NotFound)?;
+        // Of a run that was killed.
+        let _ = std::fs::remove_file(dir.join("s"));
+        crate::session::set_mode(dir, 0o711)?;
+        Ok(lock)
     }
 
     #[cfg(unix)]
@@ -394,13 +419,14 @@ impl Links {
                 let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
                 *held = remove_private(p, self.mark.as_deref(), &self.attempts, held.take());
             }
-            if let Some(b) = self.base.as_ref().filter(|b| is_socket_folder(b)) {
+            let base = self.base.as_ref().filter(|_| self.base_held.is_some());
+            if let Some(b) = base.filter(|b| is_socket_folder(b)) {
                 let _ = std::fs::remove_file(b.join("s"));
             }
         }
     }
 
-    /// Deletes both folders.
+    /// Deletes both folders, for `forget`. One that a broker uses stays.
     pub fn remove(&self) {
         self.close();
         #[cfg(unix)]
@@ -436,6 +462,8 @@ impl Links {
         let named = is_socket_name(link_name) || is_old_socket_name(link_name);
         Links {
             base: Some(above().join(link_name)).filter(|b| named && is_mine(b)),
+            #[cfg(unix)]
+            base_held: None,
             private: private
                 .map(|p| p.path().to_path_buf())
                 .filter(|p| *p != std::env::temp_dir()),
@@ -514,6 +542,7 @@ mod tests {
         let copy = held.try_clone().unwrap();
         let links = Links {
             base: None,
+            base_held: None,
             private: Some(p.clone()),
             mark: Some(mark),
             held: Mutex::new(Some(Lock(held))),
@@ -566,6 +595,7 @@ mod tests {
             let mark = "a".repeat(64);
             let links = Links {
                 base: None,
+                base_held: None,
                 private: Some(p.clone()),
                 held: Mutex::new(Some(write_mark(&p, &mark).unwrap())),
                 mark: Some(mark.clone()),
@@ -590,6 +620,33 @@ mod tests {
             drop(links);
             assert!(!p.exists());
         }
+    }
+
+    /// A socket's folder is deleted or taken over only when no broker uses it.
+    #[test]
+    fn a_socket_folder_in_use_stays() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(random_name());
+        let there = || dir.join("s").symlink_metadata().is_ok();
+        let lock = Links::socket_folder(&dir, false).unwrap();
+        // The file stays when its listener ends, as after a crash.
+        drop(std::os::unix::net::UnixListener::bind(dir.join("s")).unwrap());
+        remove_socket_folder(&dir);
+        assert!(there() && Links::socket_folder(&dir, true).is_err(), "lock");
+        drop(lock);
+        // The next run takes the folder over.
+        drop(Links::socket_folder(&dir, true).unwrap());
+        assert!(dir.is_dir() && !there());
+        // One that listens and has no lock.
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("s")).unwrap();
+        remove_socket_folder(&dir);
+        assert!(
+            there() && Links::socket_folder(&dir, true).is_err(),
+            "listens"
+        );
+        drop(listener);
+        remove_socket_folder(&dir);
+        assert!(!dir.exists());
     }
 
     #[test]

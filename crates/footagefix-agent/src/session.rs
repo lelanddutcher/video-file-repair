@@ -1155,6 +1155,15 @@ pub(crate) fn try_lock(f: &std::fs::File) -> bool {
     unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
 }
 
+/// [`try_lock`] for a moment: a broker that is just ending, or `names`, can still hold it.
+#[cfg(unix)]
+pub(crate) fn lock_soon(f: &std::fs::File) -> bool {
+    (0..5u64).any(|n| {
+        std::thread::sleep(std::time::Duration::from_millis(20 * n.min(1)));
+        try_lock(f)
+    })
+}
+
 impl KnownIds for Session {
     fn knows(&self, kind: IdKind, id: &str) -> bool {
         let Some(id) = Id::parse(id) else {

@@ -1174,15 +1174,8 @@ pub(crate) fn lock(p: &Path) -> Result<Lock, OpenError> {
         Err(e) => return Err(OpenError::Io("cannot open the session folder", e)),
     };
     #[cfg(unix)]
-    {
-        // `names` holds it for a moment, to see whether a broker runs.
-        let mut tries = (0..5).map(|n| {
-            std::thread::sleep(Duration::from_millis(20 * n.min(1)));
-            crate::session::try_lock(&f)
-        });
-        if !tries.any(|locked| locked) {
-            return Err(OpenError::InUse);
-        }
+    if !crate::session::lock_soon(&f) {
+        return Err(OpenError::InUse);
     }
     Ok(Lock(f))
 }

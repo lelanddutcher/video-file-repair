@@ -609,6 +609,45 @@ fn the_key_does_not_go_to_a_new_place() {
     assert!(!last.1.parent().unwrap().exists(), "forget leaves nothing");
 }
 
+/// The place of a running broker stays, whatever another session does. When nothing uses it any
+/// more, `forget` frees it.
+#[cfg(unix)]
+#[test]
+fn the_place_of_a_running_broker_stays() {
+    let s = saved();
+    let (p, ticket, _) = s.listen();
+    let place = Path::new(ticket.split_once('@').unwrap().1);
+    let connects = || {
+        let mut c = s.command(&["agent", "connect"]);
+        c.env("FOOTAGEFIX_AGENT_TICKET", &ticket);
+        c.stdin(Stdio::null()).output().unwrap().status.success()
+    };
+    assert!(connects());
+    let other = s.tmp.path().join("other");
+    fs::create_dir_all(other.join(".footagefix-agent")).unwrap();
+    for start in [true, false] {
+        let mut v = s.json();
+        v["private_dir"] = Value::Null;
+        v["private_mark"] = Value::Null;
+        fs::write(other.join(".footagefix-agent/session.json"), v.to_string()).unwrap();
+        let mut c = if start {
+            let mut c = s.command(&["agent", "start", "--stdio"]);
+            c.arg(&s.films).arg("--out");
+            c
+        } else {
+            s.command(&["agent", "forget"])
+        };
+        let o = c.arg(&other).stdin(Stdio::null()).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        assert!(connects(), "start: {start}");
+    }
+    // Killed, so the socket's file is still there.
+    drop(p);
+    assert!(place.symlink_metadata().is_ok() && !connects());
+    assert!(s.forget());
+    assert!(!place.parent().unwrap().exists());
+}
+
 /// The person sees when an agent is gone, and how the others are protected.
 #[cfg(unix)]
 #[test]
