@@ -265,3 +265,13 @@ unreadable data
 video frames start at byte 7
 the fragments cannot be put in one index: 7
 settings: 7 of 7 candidates fit, 7 kind(s) of tones left; taken: 7
+a test decode shows which pictures and sounds are broken; they can be left out
+finding the broken pictures needs ffmpeg and a test decode
+looking for broken pictures
+nothing in the file is damaged
+nothing was written
+only for MP4 and MOV files with an index
+playing the recording to find what is broken
+the file has no readable index that says where each picture is
+the new index cannot be read back
+the test decode names no picture or sound that is broken

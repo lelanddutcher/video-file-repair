@@ -36,6 +36,9 @@ msgstr "Una carpeta nueva queda cerrada para los demás usuarios de este ordenad
 msgid "A repair runs now."
 msgstr "Hay una reparación en curso."
 
+msgid "A test decode found the broken pictures and sounds. They are still in the original file, where some players show them with errors."
+msgstr "Una decodificación de prueba encontró las imágenes y los sonidos dañados. Siguen en el archivo original, donde algunos reproductores los muestran con errores."
+
 msgid "About {time} from {at} was damaged in the file and was left out."
 msgstr "Unos {time} a partir de {at} estaban dañados en el archivo y se omitieron."
 
@@ -137,6 +140,9 @@ msgstr "Copia estos comandos, todos, y ejecútalos allí. Claude Code debe estar
 
 msgid "Damaged files that are not repaired yet"
 msgstr "Archivos dañados aún sin reparar"
+
+msgid "Damaged values in the index that were corrected: {count}."
+msgstr "Valores dañados del índice que se corrigieron: {count}."
 
 msgid "Each file keeps its folders inside it."
 msgstr "Dentro, cada archivo conserva sus carpetas."
@@ -366,6 +372,9 @@ msgstr "En Windows, FootageFix no puede comprobar quién puede abrir tus carpeta
 msgid "On. Keep FootageFix open while the agent works."
 msgstr "Activo. Deja FootageFix abierto mientras el agente trabaja."
 
+msgid "One bit of the decoder settings in the index was wrong and was corrected: with it, the first pictures decode without an error."
+msgstr "Un bit de los ajustes del decodificador en el índice era incorrecto y se corrigió: con él, las primeras imágenes se decodifican sin errores."
+
 msgid "Only you see this list. Do not paste it to the agent."
 msgstr "Solo tú ves esta lista. No se la pegues al agente."
 
@@ -387,11 +396,17 @@ msgstr "Originales de archivos recuperados en parte"
 msgid "Originals of recovered files"
 msgstr "Originales de archivos recuperados"
 
+msgid "Other pictures may be broken too: a decoder of this format does not notice every damaged picture."
+msgstr "Puede haber otras imágenes dañadas: un decodificador de este formato no detecta todas las imágenes dañadas."
+
 msgid "Other users of this computer can enter your folders now. The guide shows how to close them."
 msgstr "Ahora mismo, otros usuarios de este ordenador pueden entrar en tus carpetas. La guía explica cómo cerrarlas."
 
 msgid "Other users of this computer cannot enter your folders now."
 msgstr "Ahora mismo, otros usuarios de este ordenador no pueden entrar en tus carpetas."
+
+msgid "Playing the recording to find the broken pictures"
+msgstr "Reproduciendo la grabación para encontrar las imágenes dañadas"
 
 msgid "Private agent mode"
 msgstr "Modo agente privado"
@@ -462,6 +477,9 @@ msgstr "Ver o devolver…"
 msgid "Show the folder"
 msgstr "Mostrar la carpeta"
 
+msgid "Some pictures or sounds in the file are broken, though decoders do not report it. Players show them with errors."
+msgstr "Algunas imágenes o sonidos del archivo están dañados, aunque los decodificadores no lo indiquen. Los reproductores los muestran con errores."
+
 msgid "Something went wrong. Try again, or choose another folder."
 msgstr "Algo salió mal. Inténtalo de nuevo o elige otra carpeta."
 
@@ -513,6 +531,9 @@ msgstr "El ordenador no pudo moverlo: {error}"
 msgid "The copy was not the same as the original, so the copy was deleted."
 msgstr "La copia no era igual que el original, así que se borró la copia."
 
+msgid "The decoder settings in the index were damaged, and several corrections fit. The picture may differ from the recording."
+msgstr "Los ajustes del decodificador en el índice estaban dañados y hay varias correcciones posibles. La imagen puede diferir de la grabación."
+
 msgid "The drive for the repaired files is full."
 msgstr "La unidad para los archivos reparados está llena."
 
@@ -539,6 +560,12 @@ msgstr "La carpeta en la que estaba está en una tarjeta de memoria."
 
 msgid "The folder or the file is locked, or FootageFix may not change it."
 msgstr "La carpeta o el archivo está bloqueado, o FootageFix no tiene permiso para cambiarlo."
+
+msgid "The index is damaged where it says how long each picture lasts or in which order the pictures show. Some may show at the wrong moment."
+msgstr "El índice está dañado donde indica cuánto dura cada imagen o en qué orden se muestran. Algunas pueden aparecer en el momento equivocado."
+
+msgid "The index is damaged where it says where the pictures and the sound are. Some sound may be wrong."
+msgstr "El índice está dañado donde indica dónde están las imágenes y el sonido. Parte del sonido puede ser incorrecta."
 
 msgid "The new folder is on another drive."
 msgstr "La carpeta nueva está en otra unidad."
@@ -1116,6 +1143,12 @@ msgstr "No hay espacio suficiente: los archivos necesitan {need} y hay {free} li
 msgid "This is a link to a file in another place."
 msgstr "Es un enlace a un archivo que está en otro sitio."
 
+msgid "This {what} has an index with {count} damaged value(s), so players show broken pictures, stop or do not open it. The rest of the index and the recording say what the values were. FootageFix can write a copy with a correct index."
+msgstr "Este archivo ({what}) tiene un índice con {count} valor(es) dañado(s), por lo que los reproductores muestran imágenes rotas, se detienen o no lo abren. El resto del índice y la grabación indican cuáles eran los valores. FootageFix puede escribir una copia con un índice correcto."
+
+msgid "This {what} looks complete, but its pictures or sound are damaged in {count} place(s), the first at about {time}. Players show broken pictures there, mostly without a message."
+msgstr "Este archivo ({what}) parece completo, pero la imagen o el sonido están dañados en {count} lugar(es), el primero hacia {time}. Los reproductores muestran ahí imágenes rotas, casi siempre sin avisar."
+
 msgid "was in {folder}"
 msgstr "estaba en {folder}"
 
@@ -1133,6 +1166,12 @@ msgstr "Podrá repararlos también después de moverlos."
 
 msgid "You pressed Stop."
 msgstr "Pulsó «Detener»."
+
+msgid "{count} damaged value(s) in the index were corrected"
+msgstr "se corrigieron {count} valor(es) dañado(s) del índice"
+
+msgid "{count} damaged value(s) in the index were corrected: the rest of the index and the recording itself say what they were."
+msgstr "Se corrigieron {count} valor(es) dañado(s) del índice: el resto del índice y la propia grabación indican cuáles eran."
 
 msgid "{name} was not put back. {why}"
 msgstr "{name} no se devolvió. {why}"

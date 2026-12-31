@@ -180,7 +180,9 @@ the lengths of all pictures add up to the length of the track. When one value br
 one change makes it hold again, the value is corrected. A value that breaks no rule is never touched, so a
 healthy index comes back unchanged. `Mp4Facts.index_fixes` counts the corrections; the verdict is then
 `DamagedIndex`, the other facts are those of the corrected index, and `remux` writes it. When the tables of
-picture times still contradict each other, `index_times_in_doubt` adds a `timing` loss to the report.
+picture times still contradict each other, `index_times_in_doubt` adds a `timing` loss to the report, and
+`index_places_in_doubt` one for pieces that overlap, lie outside the media data or leave a rare gap. A clock is corrected only when the length then
+fits to the last tick: a camera may show a part of a track, so a length that disagrees proves nothing.
 A flipped bit in the decoder settings shows only in a decoder; `salvage` looks for it.
 
 **Minor faults.** A file whose index lists samples past its end is `Truncated`, unless every
@@ -540,8 +542,9 @@ witnesses name the broken samples of an MP4 or MOV:
    shows nonsense. The slice then does not end where the encoder ended it, and that is the test. A check that calls more
    than half of a track broken does not understand the recording, and its answer counts for nothing.
 2. **`salvage/locate.rs`** decodes with ffmpeg, one thread, in parts of 30 s cut at keyframes. `-debug_ts` prints each
-   frame in step with the decoder's messages, so a message names a sample. The parts depend on the recording
-   only, so the answer is the same on every computer.
+   frame in step with the decoder's messages, so a message names a picture. The parts depend on the recording
+   only, so the answer is the same on every computer. Sound messages come from another thread, so for sound
+   ffprobe lists the frames: a packet that gives none is broken.
 3. The new file is decoded again. What the decoder still reports is left out too, up to 5 rounds.
 
 A broken picture is left out with the pictures that build on it, up to the next keyframe (`plan_remux_dropping`). An
@@ -550,7 +553,8 @@ gives the time as a loss. Nothing is concealed: every picture in the new file is
 
 **Decoder settings** (`salvage/settings.rs`). When none of the first keyframes decodes, one flipped bit in `avcC` or `hvcC`
 may be the reason. Each bit is tried; those after which the strict check reads the keyframes to their end come first,
-and the decoder confirms.
+and the decoder confirms. Several bits can give a picture. Those that disagree with the picture size stated elsewhere drop
+out; when the rest still show different pictures, the report says that the picture may be wrong.
 
 **Measured** with single flipped bits in clips of x264, x265 and Apple's encoder: of 119 wrong H.264 pictures ffmpeg reported
 79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 35 encoder settings was called

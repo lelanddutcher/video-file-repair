@@ -327,6 +327,16 @@ pub(super) fn rewrite_index(
                 .kind(LossKind::Timing),
             );
         }
+        if d.mp4.as_ref().is_some_and(|m| m.index_places_in_doubt) {
+            losses.push(
+                Loss::new(
+                    None,
+                    "The index is damaged where it says where the pictures and the sound are. Some \
+                     sound may be wrong.",
+                )
+                .kind(LossKind::Damaged),
+            );
+        }
         let mut notes = Vec::new();
         if let Some(n) = d.mp4.as_ref().map(|m| m.index_fixes).filter(|&n| n > 0) {
             notes.push(format!(

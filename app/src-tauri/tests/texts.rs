@@ -146,6 +146,7 @@ fn the_engines_sentences_have_a_translation() {
         "pipeline/generic.rs",
         "pipeline/rate.rs",
         "pipeline/settings.rs",
+        "pipeline/salvage.rs",
         "diagnose/mod.rs",
         "diagnose/unfinished.rs",
     ] {

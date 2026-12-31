@@ -38,6 +38,9 @@ const MAX_TRIES: usize = 2400;
 /// computer: 32 frames of 4K 4:2:2 take 3.4 s of one fast core.
 const DECODE_LIMIT: Duration = Duration::from_secs(60);
 
+/// The size of a picture and a checksum of it ([`Picture::first_shown`]).
+pub(super) type Shown = (Option<(u32, u32)>, u64);
+
 /// Picture sizes cameras and phones record, most common first.
 const SIZES: &[(u32, u32)] = &[
     (1920, 1080),
@@ -270,6 +273,28 @@ impl Picture {
     pub(super) fn decodes(&self, frames: &[u8], cancel: &AtomicBool) -> bool {
         self.check(frames, cancel)
             .is_some_and(|c| c.errors == 0 && c.missing_blocks == 0)
+    }
+
+    /// What the first picture looks like with these settings: its size, and a checksum.
+    pub(super) fn first_shown(&self, key: &[u8], cancel: &AtomicBool) -> Shown {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let sps = self.sps.first();
+        let size = if self.hevc {
+            sps.and_then(|s| crate::codec::hevc::parse_sps(&unescape(s.get(2..)?)).ok())
+                .map(|s| (s.display.0, s.display.1))
+        } else {
+            sps.and_then(|s| crate::codec::avc::parse_sps(&unescape(s.get(1..)?)).ok())
+                .map(|s| (s.display.0, s.display.1))
+        };
+        let sum = match ffmpeg::first_picture(self.hevc, self.stream(key), DECODE_LIMIT, cancel) {
+            ffmpeg::FirstPicture::Raw(raw) => {
+                let mut h = DefaultHasher::new();
+                raw.hash(&mut h);
+                h.finish()
+            }
+            _ => 0,
+        };
+        (size, sum)
     }
 
     /// HEVC: true when the keyframe fills the whole picture. A decoder says nothing when a frame

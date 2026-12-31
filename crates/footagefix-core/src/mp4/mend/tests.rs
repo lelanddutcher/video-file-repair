@@ -230,6 +230,33 @@ fn room_between_pieces_is_not_damage() {
     assert_eq!(fixes(&wide, &moved), []);
 }
 
+/// A camera or an editor may show a part of a track. Its length then disagrees with its pictures, and
+/// one flipped bit in this clock would nearly explain that.
+#[test]
+fn a_trimmed_track_keeps_its_clock() {
+    let (file, mut moov) = movie();
+    let mut set = |kind: &Kind, at: usize, v: u32| {
+        let p = moov.windows(4).position(|w| w == kind).unwrap();
+        moov[p + at..p + at + 4].copy_from_slice(&v.to_be_bytes());
+    };
+    // The picture track: 40 pictures of 512 ticks at 12800, 0.75 s of its 1.6 s shown.
+    set(b"mdhd", 16, 12_800);
+    set(b"mdhd", 20, 40 * 512);
+    set(b"stts", 16, 512);
+    set(b"tkhd", 24, 750);
+    set(b"elst", 12, 750);
+    let p = moov.windows(4).position(|w| w == b"ctts").unwrap();
+    for i in 0..be32(&moov, p + 8) as usize {
+        let at = p + 16 + i * 8;
+        let v = be32(&moov, at) / 1000 * 512;
+        moov[at..at + 4].copy_from_slice(&v.to_be_bytes());
+    }
+    let atom = parse_atoms(&moov).unwrap().remove(0);
+    let track = &read_tracks(&atom, file.len() as u64)[0];
+    assert_eq!(track.as_ref().unwrap().timescale, 12_800);
+    assert_eq!(fixes(&file, &moov), []);
+}
+
 #[test]
 fn noise_is_not_mended() {
     let (file, moov) = movie();

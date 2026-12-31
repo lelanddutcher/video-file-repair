@@ -27,6 +27,8 @@ pub struct Mended {
     pub fixes: Vec<Fix>,
     /// The tables that say when each picture shows still contradict each other.
     pub times_in_doubt: bool,
+    /// So do those that say where each sample is.
+    pub places_in_doubt: bool,
 }
 
 /// One corrected value.
@@ -294,10 +296,12 @@ pub fn mend<R: ReadAt + ?Sized>(moov: &[u8], src: &R, media: &[(u64, u64)]) -> O
         m.placement(t);
     }
     let times_in_doubt = traks.iter().any(|t| m.times_contradict(t));
+    let places_in_doubt = m.places_contradict(&traks);
     (1..=MOST_FIXES).contains(&m.fixes.len()).then_some(Mended {
         bytes: m.b,
         fixes: m.fixes,
         times_in_doubt,
+        places_in_doubt,
     })
 }
 
@@ -339,7 +343,8 @@ struct Piece {
 }
 
 /// The pictures of a track in display order. Their display times are their decode times in another
-/// order, moved by a constant.
+/// order, moved by a constant. When picture lengths differ, writers move by a number of pictures
+/// too: the first ones are decoded early, and as many of the last ones show behind the last decode time.
 struct Order {
     shown: Vec<i64>,
     /// The `ctts` row of each sample.
@@ -349,6 +354,9 @@ struct Order {
     /// The places left empty, for each constant that fits many pictures.
     empty: Vec<HashSet<i64>>,
 }
+
+/// A decoder holds back at most this many pictures.
+const HELD: usize = 16;
 
 impl Order {
     /// `None` when the tables do not cover the same samples, or there are too few to tell.
@@ -366,28 +374,62 @@ impl Order {
         }
         let mut sorted = shown.clone();
         sorted.sort_unstable();
+        let mut seen: HashMap<i64, usize> = HashMap::new();
+        for s in &shown {
+            *seen.entry(*s).or_default() += 1;
+        }
+        let mut o = Order {
+            shown,
+            row,
+            odd: Vec::new(),
+            empty: Vec::new(),
+        };
+        let mut first: Option<(Vec<usize>, Vec<HashSet<i64>>)> = None;
+        for early in 0..=HELD.min(decode.len() / 4) {
+            (o.odd, o.empty) = o.beside(decode, &sorted, &seen, early);
+            if o.odd.len() <= o.few() {
+                return Some(o);
+            }
+            first.get_or_insert((std::mem::take(&mut o.odd), std::mem::take(&mut o.empty)));
+        }
+        (o.odd, o.empty) = first?;
+        Some(o)
+    }
+
+    /// The samples beside the pattern when the first `early` ones are decoded early, and the empty places.
+    fn beside(
+        &self,
+        decode: &[i64],
+        sorted: &[i64],
+        seen: &HashMap<i64, usize>,
+        early: usize,
+    ) -> (Vec<usize>, Vec<HashSet<i64>>) {
+        let decode = &decode[early..];
         let mut votes: HashMap<i64, usize> = HashMap::new();
         for (s, d) in sorted.iter().zip(decode) {
             *votes.entry(s - d).or_default() += 1;
         }
         let mut votes: Vec<(usize, i64)> = votes.into_iter().map(|(k, n)| (n, k)).collect();
         votes.sort_unstable_by(|a, b| b.cmp(a));
-        let mut seen: HashMap<i64, usize> = HashMap::new();
-        for s in &shown {
-            *seen.entry(*s).or_default() += 1;
-        }
         // A picture far off its place moves the sorted ones by one place: the true constant can be
         // one picture beside the one with the most votes.
         let step = decode.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
-        let top = votes.first()?.1;
+        let top = votes[0].1;
         let mut shifts = vec![top, top - step, top + step];
         shifts.extend(votes.iter().skip(1).take(2).map(|v| v.1));
         let mut odd = Vec::new();
         let mut empty = Vec::new();
         for (k, shift) in shifts.into_iter().enumerate() {
             let places: HashSet<i64> = decode.iter().map(|d| d + shift).collect();
-            let off: Vec<usize> = (0..shown.len())
-                .filter(|&i| !places.contains(&shown[i]) || seen[&shown[i]] > 1)
+            let end = decode[decode.len() - 1] + shift;
+            // Those behind the last decode time follow it closely.
+            let far = end + step * (early as i64 + 1);
+            let behind = self.shown.iter().filter(|&&s| s > end).count() <= early;
+            let off: Vec<usize> = (0..self.shown.len())
+                .filter(|&i| {
+                    let s = self.shown[i];
+                    seen[&s] > 1 || !places.contains(&s) && !(behind && s > end && s <= far)
+                })
                 .collect();
             if k == 0 {
                 odd = off;
@@ -402,12 +444,7 @@ impl Order {
                     .collect(),
             );
         }
-        Some(Order {
-            shown,
-            row,
-            odd,
-            empty,
-        })
+        (odd, empty)
     }
 
     /// More odd pictures than this are a stream with its own ideas about time, not a damaged one.
@@ -442,19 +479,80 @@ impl Order {
             }
         }
         for empty in &self.empty {
+            let mut fit = Vec::new();
             for &r in &tried {
                 let first = self.row.partition_point(|&x| x < r);
                 let last = self.row.partition_point(|&x| x <= r);
-                let mut fit = (0..32).map(|b| rows[r].1 ^ (1 << b)).filter(|&v| {
-                    (first..last).all(|i| empty.contains(&(decode[i] + v as i32 as i64)))
-                });
-                if let (Some(v), None) = (fit.next(), fit.next()) {
-                    return Some((r, v));
-                }
+                fit.extend(
+                    (0..32)
+                        .map(|b| (r, rows[r].1 ^ (1 << b)))
+                        .filter(|&(_, v)| {
+                            (first..last).all(|i| empty.contains(&(decode[i] + v as i32 as i64)))
+                        }),
+                );
+            }
+            if let [one] = fit.as_slice() {
+                return Some(*one);
             }
         }
         None
     }
+}
+
+/// The start of each sample by the rows of an `stts`, for at most `most` samples.
+fn starts_of(rows: &[(u32, u32)], most: usize) -> Vec<i64> {
+    let mut out = Vec::new();
+    let mut now = 0i64;
+    for &(n, d) in rows {
+        for _ in 0..(n as usize).min(most - out.len()) {
+            out.push(now);
+            now += d as i64;
+        }
+    }
+    out
+}
+
+/// Samples the rows cover, and how long they last.
+fn sums(rows: &[(u32, u32)]) -> (u64, u64) {
+    rows.iter().fold((0, 0), |(n, d), r| {
+        (n + r.0 as u64, d + r.0 as u64 * r.1 as u64)
+    })
+}
+
+/// One change to a row: which, whether to its count, and the new value.
+type Change = Option<(usize, bool, u32)>;
+
+fn changed(rows: &[(u32, u32)], c: Change) -> Vec<(u32, u32)> {
+    let mut rows = rows.to_vec();
+    if let Some((i, count, v)) = c {
+        *(if count {
+            &mut rows[i].0
+        } else {
+            &mut rows[i].1
+        }) = v;
+    }
+    rows
+}
+
+/// The changes of one count after which the rows cover `n` samples.
+fn count_changes(rows: &[(u32, u32)], n: usize) -> Vec<Change> {
+    let sum = sums(rows).0 as i64;
+    let mut hits: Vec<Change> = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        let want = n as i64 - (sum - r.0 as i64);
+        if want > 0 && want <= u32::MAX as i64 && one_bit(want as u64, r.0 as u64) {
+            hits.push(Some((i, true, want as u32)));
+        }
+    }
+    // More samples than there are: whatever happened to it, the other rows say what is left.
+    let mut too_many = rows.iter().enumerate().filter(|(_, r)| r.0 as usize > n);
+    if let (Some((i, r)), None, true) = (too_many.next(), too_many.next(), hits.is_empty()) {
+        let others = sum - r.0 as i64;
+        if others < n as i64 {
+            hits.push(Some((i, true, (n as i64 - others) as u32)));
+        }
+    }
+    hits
 }
 
 impl<R: ReadAt + ?Sized> Mender<'_, R> {
@@ -790,14 +888,28 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
             });
         let Some((w, h)) = config else { return };
         let want = (w << 16) | (h & 0xffff);
+        // When the track header states the same size, the decoder settings are the ones to doubt.
+        let now = be32(&self.b, at + 32);
+        let twice = self.find(t, &[b"tkhd"]).is_some_and(|p| {
+            (be32(&self.b, p.end - 8), be32(&self.b, p.end - 4)) == (now & 0xffff_0000, now << 16)
+        });
+        if twice && now != want {
+            return;
+        }
         self.near32(at + 32, want, "picture size");
         if be32(&self.b, at + 32) != want {
             return;
         }
-        // The shown size is the same, unless pixels are not square.
+        // The shown size is the same, unless pixels are not square. Some writers leave it 0.
         if let Some(p) = self.find(t, &[b"tkhd"]) {
-            self.near32(p.end - 8, w << 16, "shown width");
-            self.near32(p.end - 4, h << 16, "shown height");
+            for (at, v, what) in [
+                (p.end - 8, w, "shown width"),
+                (p.end - 4, h, "shown height"),
+            ] {
+                if be32(&self.b, at) != 0 {
+                    self.near32(at, v << 16, what);
+                }
+            }
         }
     }
 
@@ -883,7 +995,6 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
     /// Counts in one table that another table contradicts.
     fn counts(&mut self, t: &Place) {
         let Some(tb) = self.tables(t) else { return };
-        let duration = self.media_duration(t);
         // One description is all there is.
         if let Some(p) = tb.stsc {
             let one = self
@@ -895,58 +1006,16 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
                 }
             }
         }
-        for k in [b"stts", b"ctts"] {
-            let Some(p) = self.find(t, &[b"mdia", b"minf", b"stbl", k]) else {
-                continue;
-            };
-            let rows = self.rows(&p);
-            let sum: u64 = rows.iter().map(|r| r.0 as u64).sum();
-            if sum == tb.n as u64 || tb.n == 0 {
-                continue;
-            }
-            let mut hits: Vec<(usize, u32)> = Vec::new();
-            for (i, r) in rows.iter().enumerate() {
-                let want = tb.n as i64 - (sum as i64 - r.0 as i64);
-                if want > 0 && want <= u32::MAX as i64 && one_bit(want as u64, r.0 as u64) {
-                    hits.push((i, want as u32));
-                }
-            }
-            // More samples than there are: whatever happened to it, the other rows say what is left.
-            let mut too_many = rows.iter().enumerate().filter(|(_, r)| r.0 as usize > tb.n);
-            if let (Some((i, r)), None, true) = (too_many.next(), too_many.next(), hits.is_empty())
-            {
-                let others = sum - r.0 as u64;
-                if others < tb.n as u64 {
-                    hits.push((i, (tb.n as u64 - others) as u32));
-                }
-            }
-            if hits.len() > 1 && k == b"stts" {
-                // The track's length tells which one.
-                let total: u64 = rows.iter().map(|r| r.0 as u64 * r.1 as u64).sum();
-                hits.retain(|&(i, c)| {
-                    let r = rows[i];
-                    total - r.0 as u64 * r.1 as u64 + c as u64 * r.1 as u64 == duration
-                });
-            }
-            if hits.len() > 1 && k == b"ctts" && hits.len() * tb.n < 1 << 26 {
-                // The one after which the pictures fill the places in display order.
-                let decode = self.decode_times(t);
-                let mut best = (usize::MAX, Vec::new());
-                for &h in &hits {
-                    let mut r = rows.clone();
-                    r[h.0].0 = h.1;
-                    let odd = Order::of(&decode, &r).map_or(usize::MAX, |o| o.odd.len());
-                    match odd.cmp(&best.0) {
-                        std::cmp::Ordering::Less => best = (odd, vec![h]),
-                        std::cmp::Ordering::Equal => best.1.push(h),
-                        _ => {}
-                    }
-                }
-                hits = best.1;
-            }
-            if let [(i, c)] = hits.as_slice() {
-                self.put32(p.body + 8 + i * 8, *c, "sample count");
-            }
+        // Uncompressed sound: one size for all, and a count that two other tables state too.
+        let (Some(z), Some(c)) = (tb.sizes.filter(|_| tb.fixed > 0), tb.stsc) else {
+            return;
+        };
+        let stts = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"]);
+        let n = stts.map_or(0, |p| sums(&self.rows(&p)).0);
+        let pieces = Self::per_chunk(&self.stsc_rows(&c), tb.chunks)
+            .map_or(0, |v| v.iter().map(|&x| x as u64).sum());
+        if n == pieces && n <= u32::MAX as u64 && n != tb.n as u64 && n > 0 {
+            self.put32(z.body + 8, n as u32, "sample count");
         }
     }
 
@@ -1359,48 +1428,136 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
 
     /// Lengths of pictures and their places in display order.
     fn times(&mut self, t: &Place) {
-        let Some(p) = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"]) else {
-            return;
-        };
-        let rows = self.rows(&p);
-        let total: u64 = rows.iter().map(|r| r.0 as u64 * r.1 as u64).sum();
-        let duration = self.media_duration(t);
-        if total != duration && duration > 0 {
-            let mut hits: Vec<(usize, u32)> = Vec::new();
-            for (i, r) in rows.iter().enumerate().filter(|(_, r)| r.0 > 0) {
-                let others = total - r.0 as u64 * r.1 as u64;
-                let Some(own) = duration.checked_sub(others) else {
-                    continue;
-                };
-                let v = own / r.0 as u64;
-                if own % r.0 as u64 == 0 && v <= u32::MAX as u64 && one_bit(v, r.1 as u64) {
-                    hits.push((i, v as u32));
-                }
-            }
-            // The length of the track can be the wrong one: a length that others have too decides.
-            let common =
-                |v: u32, not: usize| rows.iter().enumerate().any(|(k, r)| k != not && r.1 == v);
-            if hits.len() > 1 {
-                hits.retain(|&(i, v)| common(v, i) && !common(rows[i].1, i));
-            }
-            let sure = |&(i, v): &(usize, u32)| {
-                if rows.len() > 1 {
-                    !common(rows[i].1, i) || common(v, i)
-                } else {
-                    // One length for all: does the rest of the index agree?
-                    self.seconds_elsewhere(t).is_some_and(|s| {
-                        let ts = self.clock_of(t).max(1) as f64;
-                        (duration as f64 / ts - s).abs() < (total as f64 / ts - s).abs()
-                    })
-                }
-            };
-            if let [h] = hits.as_slice() {
-                if sure(h) {
-                    self.put32(p.body + 12 + h.0 * 8, h.1, "picture length");
-                }
+        for _ in 0..4 {
+            if !self.time_table(t) {
+                break;
             }
         }
         self.display_order(t);
+    }
+
+    /// Corrects one row of the picture lengths, one of the display offsets, or one of each: those after
+    /// which the counts, the length of the track and the order of the pictures agree. True when
+    /// something was corrected.
+    fn time_table(&mut self, t: &Place) -> bool {
+        let table = |k| self.find(t, &[b"mdia", b"minf", b"stbl", k]);
+        let (Some(stts), Some(tb)) = (table(b"stts"), self.tables(t)) else {
+            return false;
+        };
+        let ctts = table(b"ctts");
+        let lengths = self.rows(&stts);
+        let offsets = ctts.map(|p| self.rows(&p));
+        let duration = self.media_duration(t);
+        let (n, total) = sums(&lengths);
+        let mut a: Vec<Change> = if tb.n == 0 {
+            Vec::new()
+        } else if n != tb.n as u64 {
+            let mut hits = count_changes(&lengths, tb.n);
+            let fits = |c: &Change| sums(&changed(&lengths, *c)).1 == duration;
+            if hits.iter().any(fits) {
+                hits.retain(fits);
+            }
+            hits
+        } else if total != duration && duration > 0 {
+            self.length_changes(t, &lengths, total, duration)
+        } else {
+            Vec::new()
+        };
+        let mut b: Vec<Change> = match &offsets {
+            Some(o) if tb.n > 0 && sums(o).0 != tb.n as u64 => count_changes(o, tb.n),
+            _ => Vec::new(),
+        };
+        if a.is_empty() && b.is_empty() {
+            return false;
+        }
+        for x in [&mut a, &mut b] {
+            if x.is_empty() {
+                x.push(None);
+            }
+        }
+        if a.len() * b.len() > 1 {
+            // The pair after which the pictures fill the places in display order.
+            let Some(offsets) = &offsets else {
+                return false;
+            };
+            if (a.len() * b.len()).saturating_mul(tb.n) > 1 << 25 {
+                return false;
+            }
+            let mut best = (usize::MAX, Vec::new());
+            for &x in &a {
+                let decode = starts_of(&changed(&lengths, x), tb.n);
+                for &y in &b {
+                    let odd = Order::of(&decode, &changed(offsets, y))
+                        .map_or(usize::MAX, |o| o.odd.len());
+                    match odd.cmp(&best.0) {
+                        std::cmp::Ordering::Less => best = (odd, vec![(x, y)]),
+                        std::cmp::Ordering::Equal => best.1.push((x, y)),
+                        _ => {}
+                    }
+                }
+            }
+            let [(x, y)] = best.1.as_slice() else {
+                return false;
+            };
+            (a, b) = (vec![*x], vec![*y]);
+        }
+        let before = self.fixes.len();
+        for (p, c) in [(Some(stts), a[0]), (ctts, b[0])] {
+            if let (Some(p), Some((i, count, v))) = (p, c) {
+                let at = p.body + if count { 8 } else { 12 } + i * 8;
+                self.put32(
+                    at,
+                    v,
+                    if count {
+                        "sample count"
+                    } else {
+                        "picture length"
+                    },
+                );
+            }
+        }
+        self.fixes.len() > before
+    }
+
+    /// The changes of one picture length after which all add up to the length of the track.
+    fn length_changes(
+        &self,
+        t: &Place,
+        rows: &[(u32, u32)],
+        total: u64,
+        duration: u64,
+    ) -> Vec<Change> {
+        let mut hits: Vec<(usize, u32)> = Vec::new();
+        for (i, r) in rows.iter().enumerate().filter(|(_, r)| r.0 > 0) {
+            let others = total - r.0 as u64 * r.1 as u64;
+            let Some(own) = duration.checked_sub(others) else {
+                continue;
+            };
+            let v = own / r.0 as u64;
+            if own % r.0 as u64 == 0 && v <= u32::MAX as u64 && one_bit(v, r.1 as u64) {
+                hits.push((i, v as u32));
+            }
+        }
+        // The length of the track can be the wrong one: a length that others have too decides.
+        let common =
+            |v: u32, not: usize| rows.iter().enumerate().any(|(k, r)| k != not && r.1 == v);
+        let sure = |&(i, v): &(usize, u32)| {
+            if rows.len() > 1 {
+                !common(rows[i].1, i) || common(v, i)
+            } else {
+                // One length for all: does the rest of the index agree?
+                self.seconds_elsewhere(t).is_some_and(|s| {
+                    let ts = self.clock_of(t).max(1) as f64;
+                    (duration as f64 / ts - s).abs() < (total as f64 / ts - s).abs()
+                })
+            }
+        };
+        hits.retain(sure);
+        let clear = |&(i, v): &(usize, u32)| common(v, i) && !common(rows[i].1, i);
+        if hits.iter().filter(|h| clear(h)).count() == 1 {
+            hits.retain(clear);
+        }
+        hits.into_iter().map(|(i, v)| Some((i, false, v))).collect()
     }
 
     /// Where a track's clock is stated. A track without one is no track.
@@ -1440,19 +1597,9 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
 
     /// The time each sample is decoded.
     fn decode_times(&self, t: &Place) -> Vec<i64> {
-        let mut out = Vec::new();
-        let Some(p) = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"]) else {
-            return out;
-        };
         let most = self.tables(t).map_or(0, |t| t.n);
-        let mut now = 0i64;
-        for (n, d) in self.rows(&p) {
-            for _ in 0..(n as usize).min(most - out.len()) {
-                out.push(now);
-                now += d as i64;
-            }
-        }
-        out
+        self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"])
+            .map_or(Vec::new(), |p| starts_of(&self.rows(&p), most))
     }
 
     /// A display offset that puts a picture beside the pattern while one place stays empty.
@@ -1654,27 +1801,31 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
                 .filter(|l| !agree(l.0, l.1, l.2, scale))
                 .count()
         };
+        // Clocks are round numbers.
+        let round = |c: u32| c % 100 == 0 || c % 512 == 0;
+        // An edit can show less than there is, so a length that disagrees is no proof. One flipped bit
+        // that makes it right to the last tick is.
+        let exact = |own: u64, clock: u32, shown: u64, scale: u32| {
+            (own as f64 / clock.max(1) as f64 * scale as f64 - shown as f64).abs() <= 1.5
+        };
         if wrong(scale) == lengths.len() && lengths.len() > 1 {
             let mut fit = (0..32)
                 .map(|b| scale ^ (1 << b))
-                .filter(|&s| s > 0 && wrong(s) == 0);
+                .filter(|&s| s > 0 && round(s) && wrong(s) == 0)
+                .filter(|&s| lengths.iter().any(|l| exact(l.0, l.1, l.2, s)));
             if let (Some(s), None) = (fit.next(), fit.next()) {
                 self.put32(scale_at, s, "clock");
             }
         }
         let scale = be32(&self.b, scale_at);
-        // Clocks are round numbers. A small bit makes one that is not, and the lengths differ a little.
-        let round = |c: u32| c % 100 == 0 || c % 512 == 0;
-        let exact = |own: u64, clock: u32, shown: u64| {
-            (own as f64 / clock.max(1) as f64 * scale as f64 - shown as f64).abs() <= 1.5
-        };
+        // A small bit makes a clock that is not, and the lengths differ a little.
         for &(own, clock, shown, _, t) in &lengths {
-            if round(clock) || exact(own, clock, shown) {
+            if round(clock) || exact(own, clock, shown, scale) {
                 continue;
             }
             let mut fit = (0..32)
                 .map(|b| clock ^ (1 << b))
-                .filter(|&c| c > 0 && round(c) && exact(own, c, shown));
+                .filter(|&c| c > 0 && round(c) && exact(own, c, shown, scale));
             if let (Some(c), None) = (fit.next(), fit.next()) {
                 let at = self.clock_at(&t);
                 self.put32(at, c, "clock");
@@ -1699,7 +1850,7 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
                 None => {
                     let mut fit = (0..32)
                         .map(|b| clock ^ (1 << b))
-                        .filter(|&c| c > 0 && agree(own, c, shown, scale));
+                        .filter(|&c| c > 0 && round(c) && exact(own, c, shown, scale));
                     if let (Some(c), None) = (fit.next(), fit.next()) {
                         let at = self.clock_at(&t);
                         self.put32(at, c, "clock");
@@ -1755,20 +1906,60 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
         }
     }
 
-    /// Rules the corrected index still breaks: how long pictures last and when they show.
+    /// Whether the corrected index still contradicts itself about how long pictures last and when they
+    /// show.
     fn times_contradict(&self, t: &Place) -> bool {
-        let Some(tb) = self.tables(t) else {
+        let Some(tb) = self.tables(t).filter(|t| t.n > 0) else {
             return false;
         };
-        [b"stts", b"ctts"].iter().any(|k| {
-            self.find(t, &[b"mdia", b"minf", b"stbl", *k])
-                .is_some_and(|p| {
-                    self.rows(&p).iter().map(|r| r.0 as u64).sum::<u64>() != tb.n as u64
-                })
-        }) || self
-            .find(t, &[b"mdia", b"minf", b"stbl", b"ctts"])
-            .and_then(|p| Order::of(&self.decode_times(t), &self.rows(&p)))
-            .is_some_and(|o| !o.odd.is_empty() && o.odd.len() <= o.few())
+        let table = |k| self.find(t, &[b"mdia", b"minf", b"stbl", k]);
+        let lengths = table(b"stts").map(|p| self.rows(&p)).unwrap_or_default();
+        let (n, total) = sums(&lengths);
+        let duration = self.media_duration(t);
+        if n != tb.n as u64 || total.abs_diff(duration) > total / n.max(1) {
+            return true;
+        }
+        // An edit can leave out a part. It cannot show more than there is.
+        let own = total as f64 / self.clock_of(t).max(1) as f64;
+        if self
+            .seconds_elsewhere(t)
+            .is_some_and(|shown| shown > own * 1.01 + 0.2 || own > shown * 2.0 + 0.2)
+        {
+            return true;
+        }
+        let Some(offsets) = table(b"ctts").map(|p| self.rows(&p)) else {
+            return false;
+        };
+        sums(&offsets).0 != tb.n as u64
+            || Order::of(&starts_of(&lengths, tb.n), &offsets)
+                .is_some_and(|o| !o.odd.is_empty() && o.odd.len() <= o.few())
+    }
+
+    /// Whether the corrected index still contradicts itself about where the samples are: pieces
+    /// overlap or lie outside the media data, or a few of many do not touch their neighbours.
+    fn places_contradict(&self, traks: &[Place]) -> bool {
+        let mut tables = Vec::new();
+        for t in traks {
+            let Some(tb) = self.tables(t).filter(|t| t.n > 0) else {
+                tables.push(None);
+                continue;
+            };
+            let per = (tb.stsc).and_then(|p| Self::per_chunk(&self.stsc_rows(&p), tb.chunks));
+            match per {
+                Some(v) if v.iter().map(|&x| x as u64).sum::<u64>() == tb.n as u64 => {
+                    tables.push(Some((tb, v)));
+                }
+                _ => return true,
+            }
+        }
+        let mut pieces = self.layout(&tables);
+        pieces.sort_by_key(|p| p.start);
+        let end = |p: &Piece| p.start.saturating_add(p.len);
+        let inside = |p: &Piece| self.media.iter().any(|m| m.0 <= p.start && end(p) <= m.1);
+        let (starts, ends) = self.loose(&pieces);
+        pieces.windows(2).any(|w| end(&w[0]) > w[1].start)
+            || !pieces.iter().all(inside)
+            || pieces.len() >= 20 && (1..=4).contains(&(starts.len() + ends.len()))
     }
 }
 

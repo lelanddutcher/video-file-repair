@@ -92,7 +92,8 @@ impl Strategy for Salvage {
         let tracks: Vec<TrackTables> = tracks_of(&moov, src.size());
         let mended = settings::mend(&src, &moov, &tracks, &broken, &ctx.cancel);
         let new_settings = mended.is_some();
-        if let Some(m) = mended {
+        let sure = mended.as_ref().is_none_or(|m| m.1);
+        if let Some((m, _)) = mended {
             moov = m;
             // Said with the wrong settings.
             broken.clear();
@@ -111,10 +112,13 @@ impl Strategy for Salvage {
             return Err(Error::Cancelled);
         }
         // ffmpeg can read the file itself when its own index is in order.
+        let inside = |t: &TrackTables| {
+            (t.offsets.iter().zip(&t.sizes))
+                .all(|(at, n)| at.saturating_add(*n as u64) <= src.size())
+        };
         let direct = !new_settings
-            && facts.is_some_and(|m| {
-                m.index_fixes == 0 && m.samples_past_end == 0 && m.lost_fragments.is_empty()
-            });
+            && tracks.iter().all(inside)
+            && facts.is_some_and(|m| m.index_fixes == 0 && m.lost_fragments.is_empty());
         let mut written: Option<Candidate> = None;
         if direct {
             let found = self.look(&d.path, &moov, &tracks, &broken, ctx, events)?;
@@ -172,6 +176,16 @@ impl Strategy for Salvage {
             );
         }
         c.notes.append(&mut notes);
+        if !sure {
+            c.losses.push(
+                Loss::new(
+                    None,
+                    "The decoder settings in the index were damaged, and several corrections fit. The \
+                     picture may differ from the recording.",
+                )
+                .kind(LossKind::Damaged),
+            );
+        }
         // The checks see only what these decoders report.
         let quiet = (tracks.iter())
             .find(|t| t.handler.0 == *b"vide")
@@ -213,24 +227,20 @@ impl Salvage {
                 continue;
             }
             video_done |= video;
-            let sync = video.then(|| remux::sync_samples(&moov.children()[t.moov_index]));
-            let bad = locate::broken(
-                path,
-                t,
-                sync,
-                known.get(&t.track_id).unwrap_or(&none),
-                &ctx.cancel,
-                &mut |done, total| {
-                    if video {
-                        events(&PipelineEvent::Progress {
-                            strategy: self.id(),
-                            stage: "checking".into(),
-                            done,
-                            total,
-                        });
-                    }
-                },
-            );
+            let bad = if video {
+                let sync = remux::sync_samples(&moov.children()[t.moov_index]);
+                let known = known.get(&t.track_id).unwrap_or(&none);
+                locate::broken(path, t, sync, known, &ctx.cancel, &mut |done, total| {
+                    events(&PipelineEvent::Progress {
+                        strategy: self.id(),
+                        stage: "checking".into(),
+                        done,
+                        total,
+                    });
+                })
+            } else {
+                locate::broken_sound(path, t, &ctx.cancel)
+            };
             if ctx.cancelled() {
                 return Err(Error::Cancelled);
             }

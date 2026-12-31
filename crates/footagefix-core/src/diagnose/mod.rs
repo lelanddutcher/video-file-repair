@@ -200,6 +200,9 @@ pub struct Mp4Facts {
     /// After the corrections the index still contradicts itself about when each picture shows.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub index_times_in_doubt: bool,
+    /// The same about where the samples are.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub index_places_in_doubt: bool,
     /// Samples the index lists beyond the end of the file.
     pub samples_past_end: u64,
     /// Tracks other than video that could not be read (`soun: no stsz`). Players skip them.

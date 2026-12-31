@@ -103,7 +103,10 @@ fn track<R: ReadAt + Sync + ?Sized>(
 ) -> (Vec<u32>, usize) {
     let n = t.len();
     // Samples on top of each other are no recording, and reading them could take for ever.
-    let bytes: u64 = t.sizes.iter().map(|&s| s as u64).sum();
+    let bytes: u64 = (t.offsets.iter().zip(&t.sizes))
+        .filter(|(at, n)| at.saturating_add(**n as u64) <= src.size())
+        .map(|(_, &n)| n as u64)
+        .sum();
     if bytes > src.size() {
         return (Vec::new(), 0);
     }

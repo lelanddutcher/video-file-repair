@@ -32,6 +32,11 @@ None of the 337 cases since #110 (50 on the first run).
 7. **H.264 with mixed frame and field blocks (MBAFF) or 4:4:4** is judged by the decoder alone, which misses about one broken picture in
    three. Such a file can be called healthy. The gate has no such clip.
 
+8. **A flipped bit in the decoder settings after which everything still decodes** is not seen: the pictures can be wrong, and
+   nothing in the file says so.
+9. **Index values that contradict each other without one clear correction** stay as they are. Of 84 sets of six random flips,
+   70 came back complete, 13 were labelled `partly` and 1 failed. None had a label that was too good.
+
 ## Since the first run
 
 - Flipped bits in the media of MP4 and MOV (`salvage`) and in the index (`mp4/mend.rs`): every H.264 and HEVC case
@@ -58,5 +63,5 @@ None of the 337 cases since #110 (50 on the first run).
 
 ## Found beside the matrix
 
-8. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
+10. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
     room for padding" (`plan_trim`). A run that lists only sizes gets 4 bytes shorter, and a padding box needs 8.

@@ -267,6 +267,7 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
                     if let Some((m, atoms)) = mended(src, &bytes, &media) {
                         f.index_fixes = m.fixes.len() as u64;
                         f.index_times_in_doubt = m.times_in_doubt;
+                        f.index_places_in_doubt = m.places_in_doubt;
                         return Ok(atoms);
                     }
                 }

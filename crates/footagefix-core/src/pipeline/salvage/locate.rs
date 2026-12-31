@@ -6,6 +6,9 @@
 //! the first sample in decode order that has not come out yet is taken: the broken one cannot be
 //! before it.
 //!
+//! ffmpeg prints no such line for sound. There ffprobe lists the frames that come out, one packet after the
+//! other: a packet without one is broken.
+//!
 //! A long recording is cut at keyframes into parts of fixed length that are decoded side by side. The
 //! parts depend on the recording only, so the answer does not depend on the computer.
 
@@ -46,13 +49,13 @@ struct Part {
     end: i64,
 }
 
-/// The 0-based numbers of the samples of `t` (in the file at `path`) that do not decode. `sync`: for
-/// a video track, its keyframes (`None` inside: every picture is one). `known`: samples that are
+/// The 0-based numbers of the pictures of `t` (in the file at `path`) that do not decode. `sync`:
+/// its keyframes (`None` inside: every picture is one). `known`: samples that are
 /// broken for sure; a complaint that they explain names no other one.
 pub(super) fn broken(
     path: &Path,
     t: &TrackTables,
-    sync: Option<Option<Vec<u32>>>,
+    sync: Option<Vec<u32>>,
     known: &BTreeSet<u32>,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
@@ -64,8 +67,7 @@ pub(super) fn broken(
     if shown.is_empty() {
         return Vec::new();
     }
-    let video = sync.is_some();
-    let parts = parts(t, &shown, sync.flatten().as_deref(), video);
+    let parts = parts(t, &shown, sync.as_deref());
     let by_time: HashMap<i64, usize> = shown.iter().enumerate().map(|(i, &s)| (s, i)).collect();
     let next = AtomicUsize::new(0);
     let done = AtomicU64::new(0);
@@ -82,7 +84,7 @@ pub(super) fn broken(
                     if cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    let mut log = Log::new(p, &shown, &by_time, video, known);
+                    let mut log = Log::new(p, &shown, &by_time, known);
                     run(&ff, path, t, p, parts.len() > 1, cancel, &done, &mut log);
                     bad.lock().unwrap().extend(log.finish());
                 }
@@ -100,6 +102,56 @@ pub(super) fn broken(
     bad.into_inner().unwrap().into_iter().collect()
 }
 
+/// The 0-based numbers of the packets of the sound track `t` that give no sound.
+pub(super) fn broken_sound(path: &Path, t: &TrackTables, cancel: &AtomicBool) -> Vec<u32> {
+    let Some(probe) = ffmpeg::ffprobe_path() else {
+        return Vec::new();
+    };
+    let mut c = Command::new(probe);
+    let child = ffmpeg::no_window(&mut c)
+        .args(["-v", "quiet", "-threads", "1", "-ignore_editlist", "1"])
+        .args(["-select_streams", &format!("i:{}", t.track_id)])
+        .args(["-show_entries", "frame=pts", "-of", "default=nk=1:nw=1"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return Vec::new();
+    };
+    let mut frames = BTreeSet::new();
+    if let Some(out) = child.stdout.take() {
+        for l in BufReader::new(out).lines().map_while(Result::ok) {
+            frames.extend(l.trim().parse::<i64>());
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                break;
+            }
+        }
+    }
+    let _ = child.wait();
+    silent_packets(&display_times(t), &frames)
+}
+
+/// The packets without a frame at their time. Empty when most have none: then the decoder gives its
+/// frames other times, and nothing can be said.
+fn silent_packets(shown: &[i64], frames: &BTreeSet<i64>) -> Vec<u32> {
+    let Some(first) = shown.iter().position(|s| frames.contains(s)) else {
+        return Vec::new();
+    };
+    // The first one alone can be swallowed: a decoder starts with it.
+    let from = if first == 1 { 1 } else { 0 };
+    let lost: Vec<u32> = (from..shown.len())
+        .filter(|&i| !frames.contains(&shown[i]))
+        .map(|i| i as u32)
+        .collect();
+    if lost.len() * 2 > shown.len() {
+        return Vec::new();
+    }
+    lost
+}
+
 fn display_times(t: &TrackTables) -> Vec<i64> {
     let mut now = 0i64;
     (0..t.len())
@@ -111,26 +163,24 @@ fn display_times(t: &TrackTables) -> Vec<i64> {
         .collect()
 }
 
-fn parts(t: &TrackTables, shown: &[i64], sync: Option<&[u32]>, video: bool) -> Vec<Part> {
+fn parts(t: &TrackTables, shown: &[i64], sync: Option<&[u32]>) -> Vec<Part> {
     let n = t.len();
     let mut cuts = vec![0usize];
-    if video {
-        let step = (PART * t.timescale as f64) as i64;
-        let mut from = shown[0];
-        let keys: Box<dyn Iterator<Item = usize>> = match sync {
-            Some(s) => Box::new(
-                s.iter()
-                    .map(|&k| k as usize)
-                    .filter(|&k| k >= 1)
-                    .map(|k| k - 1),
-            ),
-            None => Box::new(0..n),
-        };
-        for k in keys.filter(|&k| k < n) {
-            if shown[k] - from >= step && k > cuts[cuts.len() - 1] {
-                cuts.push(k);
-                from = shown[k];
-            }
+    let step = (PART * t.timescale as f64) as i64;
+    let mut from = shown[0];
+    let keys: Box<dyn Iterator<Item = usize>> = match sync {
+        Some(s) => Box::new(
+            s.iter()
+                .map(|&k| k as usize)
+                .filter(|&k| k >= 1)
+                .map(|k| k - 1),
+        ),
+        None => Box::new(0..n),
+    };
+    for k in keys.filter(|&k| k < n) {
+        if shown[k] - from >= step && k > cuts[cuts.len() - 1] {
+            cuts.push(k);
+            from = shown[k];
         }
     }
     cuts.push(n);
@@ -202,7 +252,6 @@ struct Log<'a> {
     part: &'a Part,
     shown: &'a [i64],
     by_time: &'a HashMap<i64, usize>,
-    video: bool,
     out: Vec<bool>,
     /// The first sample that has not come out.
     waiting: usize,
@@ -221,14 +270,12 @@ impl<'a> Log<'a> {
         part: &'a Part,
         shown: &'a [i64],
         by_time: &'a HashMap<i64, usize>,
-        video: bool,
         known: &'a BTreeSet<u32>,
     ) -> Self {
         Log {
             part,
             shown,
             by_time,
-            video,
             out: vec![false; shown.len()],
             waiting: part.from,
             marked: false,
@@ -295,19 +342,7 @@ impl<'a> Log<'a> {
             self.any = true;
         } else if complaint(l) {
             self.any = true;
-            // Sound frames come out one by one.
-            if self.video {
-                self.open.push((self.waiting, 0));
-            } else {
-                self.blame(self.waiting);
-                // Its frame will not come; the next complaint is about a later one.
-                if let Some(o) = self.out.get_mut(self.waiting) {
-                    *o = true;
-                }
-                while self.out.get(self.waiting) == Some(&true) {
-                    self.waiting += 1;
-                }
-            }
+            self.open.push((self.waiting, 0));
         }
         false
     }
@@ -316,7 +351,7 @@ impl<'a> Log<'a> {
         for (first, _) in std::mem::take(&mut self.open) {
             self.blame_near(first);
         }
-        if self.any && self.video {
+        if self.any {
             // Pictures the decoder gave up. Those before the first keyframe in display order build on
             // ones that are not in the file.
             let key = self.shown[self.part.from];
@@ -359,7 +394,7 @@ mod tests {
         };
         let by_time = shown.iter().enumerate().map(|(i, &s)| (s, i)).collect();
         let known = known.iter().copied().collect();
-        let mut l = Log::new(&part, shown, &by_time, true, &known);
+        let mut l = Log::new(&part, shown, &by_time, &known);
         for x in lines {
             l.line(x);
         }
@@ -390,6 +425,17 @@ mod tests {
         assert_eq!(log(&lines, &shown), [7]);
         // Unless the broken one is known already.
         assert!(log_with(&lines, &shown, &[9]).is_empty());
+    }
+
+    #[test]
+    fn a_sound_packet_without_a_frame_is_broken() {
+        let shown: Vec<i64> = (0..8).map(|i| i * 1024).collect();
+        let lost = |frames: &[i64]| silent_packets(&shown, &frames.iter().copied().collect());
+        assert_eq!(lost(&[0, 1024, 4096, 5120, 6144, 7168]), [2, 3]);
+        // Some decoders swallow the first frame.
+        assert!(lost(&[1024, 2048, 3072, 4096, 5120, 6144, 7168]).is_empty());
+        // Frames at times of their own say nothing about the packets.
+        assert!(lost(&[7, 1031, 2055, 3079, 4103, 5127, 6151, 7175]).is_empty());
     }
 
     #[test]
