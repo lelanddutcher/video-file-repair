@@ -166,10 +166,9 @@ fn damaged_files_go_beside_the_folder_and_come_back_exactly() {
     assert_eq!(s.path(failed), s.at("Shoot_damaged/b/F-2.MP4"));
     let d = s.h.detail(failed).unwrap();
     assert_eq!(d.path, s.path(failed).display().to_string());
-    assert_eq!(
-        d.moved_from,
-        Some(s.at("Shoot/b/F.MP4").display().to_string())
-    );
+    // As paths: on Windows `/` and `\` are the same.
+    let from = d.moved_from.map(PathBuf::from);
+    assert_eq!(from, Some(s.at("Shoot/b/F.MP4")));
     assert!(d.actions.iter().any(|a| a.action == moving::PUT_BACK));
     {
         let j = s.h.lock();
@@ -432,6 +431,7 @@ fn read_all(j: &Job) -> bool {
 /// repaired file goes where the original was, and a later job still knows where that is.
 #[test]
 fn a_moved_file_repairs_with_the_clip_it_left_behind() {
+    footagefix_core::init();
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("Shoot/DCIM/100MEDIA");
     std::fs::create_dir_all(&home).unwrap();
@@ -485,7 +485,7 @@ fn a_moved_file_repairs_with_the_clip_it_left_behind() {
         );
         let clip = format!("{:?} {:?}", o.clip_used, o.settings);
         assert!(clip.contains("GOOD.MP4"), "{clip}");
-        assert_eq!(d.output, Some(home.join(out).display().to_string()));
+        assert_eq!(d.output.map(PathBuf::from), Some(home.join(out)));
         assert!(home.join(out).is_file());
     };
     repair(&h, id, "CUT_repaired.mp4");
