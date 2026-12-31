@@ -267,8 +267,12 @@ fn copy_over(
     to.used = true;
     flush_dir(&to.path);
     if let Err(e) = delete(from) {
-        let _ = delete(&to.path);
-        return Err(Stay::NotDeleted(e));
+        // A network drive can report an error for a file that it did delete. Then the copy is the
+        // only one, so it goes only when the original is there for sure.
+        if size_of(from).is_ok_and(|m| m.len() == size) {
+            let _ = delete(&to.path);
+            return Err(Stay::NotDeleted(e));
+        }
     }
     Ok(())
 }
@@ -295,7 +299,8 @@ fn delete(path: &Path) -> io::Result<()> {
 }
 
 /// Gives a copy the dates of the original and, where the system has them, its permissions, tags and
-/// comments (its permissions elsewhere follow once it is checked). What cannot be kept (a drive without tags) is no reason to stop.
+/// comments (its permissions elsewhere follow once it is checked). What cannot be kept (a drive
+/// without tags) is no reason to stop.
 fn keep_facts(from: &Path, to: &Path, meta: &fs::Metadata, out: &File) {
     #[cfg(target_os = "macos")]
     {
