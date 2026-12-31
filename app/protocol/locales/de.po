@@ -1155,7 +1155,7 @@ msgstr "{n} Datei liegt in den eigenen Ordnern einer Kamera. Die Clipliste der K
 msgid "{n} file is in another folder"
 msgstr "{n} Datei liegt in einem anderen Ordner"
 
-msgid "{n} file is moved to “{folder}”."
+msgid "{n} file was moved to “{folder}”."
 msgstr "{n} Datei liegt jetzt in „{folder}“."
 
 msgid "{n} file moved."
@@ -1173,7 +1173,7 @@ msgstr "{n} Dateien liegen in den eigenen Ordnern einer Kamera. Die Clipliste de
 msgid "{n} files are in another folder"
 msgstr "{n} Dateien liegen in einem anderen Ordner"
 
-msgid "{n} files are moved to “{folder}”."
+msgid "{n} files were moved to “{folder}”."
 msgstr "{n} Dateien liegen jetzt in „{folder}“."
 
 msgid "{n} files go to another drive ({size}). FootageFix copies each one, compares the copy with the original byte by byte, and only then deletes the original. This takes time."

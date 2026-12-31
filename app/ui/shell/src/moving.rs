@@ -104,8 +104,8 @@ pub fn Notice() -> impl IntoView {
         folders.with(|f| match f.as_slice() {
             [one] => tn!(
                 n,
-                "{n} file is moved to “{folder}”.",
-                "{n} files are moved to “{folder}”.",
+                "{n} file was moved to “{folder}”.",
+                "{n} files were moved to “{folder}”.",
                 folder = last(one)
             ),
             many => tn!(
@@ -312,7 +312,7 @@ fn Choose(
                     }
                 });
             }/>
-            <span class="mk">{name}<small>{hint}</small></span>
+            <span class="mkind">{name}<small>{hint}</small></span>
             <span class="mn">{model::thousands(g.files as usize)}<small>{model::size_text(g.bytes)}</small></span></label>
         }
     };

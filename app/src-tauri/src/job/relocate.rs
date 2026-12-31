@@ -319,7 +319,7 @@ fn keep_facts(from: &Path, to: &Path, meta: &fs::Metadata, out: &File) {
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = from;
+    let _ = (from, to);
     let mut times = fs::FileTimes::new();
     if let Ok(t) = meta.modified() {
         times = times.set_modified(t);
