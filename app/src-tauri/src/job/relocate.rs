@@ -257,7 +257,8 @@ fn new_temp(to: &Path) -> Result<(File, Temp), Stay> {
     let temp = partial_of(to);
     let make = || File::options().write(true).create_new(true).open(&temp);
     let file = match make() {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+        // Asked this way because Windows can say "access denied" for a name that is taken.
+        Err(_) if fs::symlink_metadata(&temp).is_ok() => {
             let left = |_| Stay::Leftover(temp.display().to_string());
             delete_copy(&temp).map_err(left)?;
             make().map_err(left)?
