@@ -1,10 +1,10 @@
 //! `footagefix profiles export`, `check` and `add`: camera profiles that people post in an issue
 //! (`footagefix_core::share`).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use footagefix_core::bank::{self, GeneralBank, GeneralProfile};
+use footagefix_core::bank::{self, GeneralBank};
 use footagefix_core::share::{self, CameraProfile, UNKNOWN};
 
 use crate::emit_json;
@@ -66,6 +66,15 @@ pub fn report(r: Result<()>, json: bool) -> bool {
 
 fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// A posted text. No more of a file is read than a profile can have.
+fn posted(path: &Path) -> Result<String> {
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(share::MAX_TEXT as u64 + 1).read_to_string(&mut text))
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Ok(text)
 }
 
 fn name(given: &Option<String>, own: &mut String) -> Result<()> {
@@ -135,7 +144,7 @@ fn about(p: &CameraProfile) -> String {
 }
 
 pub fn check(args: &CheckArgs, json: bool) -> Result<()> {
-    let (p, made) = share::parse(&read(&args.profile)?)?;
+    let (p, made) = share::parse(&posted(&args.profile)?)?;
     let known = share::same_settings(&made, bank::bank());
     if json {
         emit_json(&serde_json::json!({
@@ -145,7 +154,9 @@ pub fn check(args: &CheckArgs, json: bool) -> Result<()> {
         return Ok(());
     }
     println!("{}", about(&p));
-    println!("  FootageFix wrote this profile, and nobody changed it.");
+    println!(
+        "  The form is right, and it holds only listed settings. This does not prove who made it."
+    );
     if let Some(app) = &p.exported_with {
         println!("  {app} seems to have written the clip: ask for one straight from the camera.");
     }
@@ -157,7 +168,7 @@ pub fn check(args: &CheckArgs, json: bool) -> Result<()> {
 }
 
 pub fn add(args: &AddArgs, json: bool) -> Result<()> {
-    let (mut p, _) = share::parse(&read(&args.profile)?)?;
+    let (mut p, _) = share::parse(&posted(&args.profile)?)?;
     name(&args.make, &mut p.make)?;
     name(&args.model, &mut p.model)?;
     if p.make == UNKNOWN || p.model == UNKNOWN {
@@ -172,12 +183,10 @@ pub fn add(args: &AddArgs, json: bool) -> Result<()> {
             k.id
         ));
     }
-    bank::merge(&mut all.profiles, made);
-    let id = all.profiles.last().map(|p: &GeneralProfile| p.id.clone());
+    let id = bank::merge(&mut all.profiles, made);
     let text = serde_json::to_string_pretty(&all).expect("bank serializes");
     std::fs::write(&args.bank, text + "\n")
         .map_err(|e| format!("cannot write {}: {e}", args.bank.display()))?;
-    let id = id.unwrap_or_default();
     if json {
         emit_json(&serde_json::json!({
             "event": "result", "added": id, "profiles": all.profiles.len(),

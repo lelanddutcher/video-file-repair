@@ -350,7 +350,9 @@ fn run_harvest_general(list: &Path, out: &Path) -> footagefix_core::Result<()> {
     let mut skipped = 0;
     for it in items {
         match footagefix_core::bank::harvest(&it.path, &it.make, &it.model) {
-            Ok(p) => footagefix_core::bank::merge(&mut profiles, p),
+            Ok(p) => {
+                footagefix_core::bank::merge(&mut profiles, p);
+            }
             Err(e) => {
                 skipped += 1;
                 eprintln!("  skipped one clip ({} {}): {e}", it.make, it.model);

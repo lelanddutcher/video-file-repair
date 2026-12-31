@@ -39,8 +39,10 @@ One profile is for one recording mode. If you film in 4K and in Full HD, send on
 | `file_type`, `clock` | The kind of file, and how finely it counts time. |
 | `tracks` | One entry each for the picture, the sound, the timecode and the camera's data. |
 | `settings` | What a decoder must know, by name, in hexadecimal. `avcC` and `hvcC` are the picture's, `esds` is the sound's, `colr` is the colour space. |
-| `sample_ticks`, `sample_bytes` | How long, and how big, one frame or piece of sound is. |
-| `layout`, `keyframes` | Where the first 120 frames and their sound are in the file, and how many bytes each has. |
+| `sample_ticks` | How long one frame or piece of sound is. |
+| `sample_bytes`, `sample_range`, `sample_sizes` | How big one is. When the size varies: the smallest, the average and the largest, rounded. The exact sizes are there only for the camera's own data tracks, never for picture or compressed sound. |
+| `layout` | In which order the camera writes its tracks, for the start of the clip. `1:30` is 30 pieces of track 1; `+512` is 512 bytes that belong to no track. |
+| `keyframes_marked` | Whether the camera marks the frames that a player can start from. |
 
 ## What is not in it
 
@@ -51,10 +53,13 @@ FootageFix does not delete these from a copy of your file's header. It writes a 
 of settings, and these are not on the list. Even inside the decoder settings, it keeps only the parts a
 decoder needs.
 
-Two things to know:
+Three things to know:
 
 - The profile says which camera you have. Your GitHub name stands next to it.
-- `layout` holds the sizes of the clip's first frames. They show nothing of the picture, but someone who
-  has the same clip could tell that the profile was made from it.
+- The size of each frame would be like a fingerprint of your clip, so the profile has only the rounded
+  range. The order in `layout` and the gaps in it are the camera's habit, but they come from your clip.
+  Someone who has the same clip could see that the two fit.
+- If you set the camera's model name yourself, for example a phone app that writes your name there, FootageFix
+  can not always tell it from a product. Look at `make` and `model` before you post.
 
 What happens with a profile you send: [for maintainers](../dev/camera-profiles.md).

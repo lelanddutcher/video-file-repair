@@ -32,14 +32,21 @@ A profile alone does not make a format **Works** or **Lab** (`AGENTS.md`, "What 
 
 `check` and `add` read the text, build the bank's form from it, and write the text again. When the two
 texts differ, the profile is refused. So a field that is not on the list, a box that is not a decoder
-setting, or a text in place of a number cannot get in. The size of the text and of every table is limited.
+setting, or a text in place of a number cannot get in. H.264 parameter sets are read to their last bit,
+and a set of either codec with a readable text in it is refused. The text is at most 64 KiB, and so is the
+index built from it: a short text can not grow into a large bank.
 
-It does not prove that the numbers are true. Someone can write a profile of a camera that does not exist,
+`check` says that the form is right and that only listed settings are in it. It does not prove that the
+numbers are true or who made the profile. An HEVC set is not read to its last bit, so a few unread bytes
+can hide there. Someone can write a profile of a camera that does not exist,
 or name the wrong model. When something looks odd, ask for a profile of a second clip.
 
 ## Privacy rule
 
 A new field must be a number, a code from a list in the program, or a product name that passes
-`share::product_name`. Never copy a box, a string or bytes of unknown meaning from the file. The test
+`share::product_name`. A model found by searching the header (`Device::model_searched`) can come from a
+title or a comment, so only its model-shaped words are kept. Exact sizes of frames stay out: they identify
+one clip, and the engine needs only their range. `share::export` reads its own text again before it gives
+it out, so the app and the command line refuse the same files. Never copy a box, a string or bytes of unknown meaning from the file. The test
 `crates/footagefix/tests/camera_profile.rs` makes clips with a name, a date, a place and a serial number in
 many places, and looks for them in the profile and in the bank.

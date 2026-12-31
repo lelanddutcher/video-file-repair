@@ -303,8 +303,10 @@ fn check_repair(c: &Camera, dir: &Path, broken: &Path, whole: &Path, profile: &s
     let right = pictures(whole);
     assert_eq!(right.len(), 75);
     let bank = dir.join("bank.json");
-    let built_in = include_str!("../../footagefix-core/profiles/general.json");
-    std::fs::write(&bank, built_in).unwrap();
+    // Git on Windows may check the file out with other line ends than the program writes.
+    let built_in =
+        include_str!("../../footagefix-core/profiles/general.json").replace("\r\n", "\n");
+    std::fs::write(&bank, &built_in).unwrap();
     let (n, before) = repair(broken, &dir.join("before.mp4"), &bank, &right);
     assert!(
         n < 5,
@@ -406,5 +408,159 @@ fn a_changed_profile_and_a_broken_file_are_refused() {
         text(&o.stderr).contains("healthy file"),
         "{}",
         text(&o.stderr)
+    );
+}
+
+/// A small clip with these tags.
+fn tagged(path: &Path, tags: &[&str]) -> bool {
+    let mut c = Command::new("ffmpeg");
+    c.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=320x240:rate=25:duration=1")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=1"])
+        .args(["-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac"]);
+    for t in tags {
+        c.args(["-metadata", t]);
+    }
+    let ok = c.arg(path).status().is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("ffmpeg or x264 is missing; skipped");
+    }
+    ok
+}
+
+fn exported(clip: &Path) -> Value {
+    let o = footagefix(&["profiles", "export"], &[clip], None);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    serde_json::from_slice(&o.stdout).unwrap()
+}
+
+/// Found in review: a title that names a camera went into the model with all its words, and so did a
+/// model tag with a place, a serial number or a date in it.
+#[test]
+fn free_text_does_not_become_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("clip.mov");
+    for (tag, model) in [
+        ("title=Canon EOS R5 - Sam Smith", "Canon EOS R5"),
+        ("comment=NIKON D850 of Sam 2026", "NIKON D850"),
+        ("model=+48.8584,+2.2945", "unknown"),
+        ("model=SN-12345-67890", "unknown"),
+        ("model=Trip 12-05-2026", "unknown"),
+        ("model=X-T5", "X-T5"),
+    ] {
+        if !tagged(&clip, &[tag]) {
+            return;
+        }
+        assert_eq!(exported(&clip)["model"], model, "{tag}");
+    }
+}
+
+/// Found in review: the code of an unknown sound format was in the summary, and FootageFix then refused
+/// its own profile.
+#[test]
+fn an_unknown_code_stays_out_and_the_profile_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("clip.mov");
+    if !tagged(&clip, &[]) {
+        return;
+    }
+    let mut b = std::fs::read(&clip).unwrap();
+    let moov = index_at(&b);
+    let at = (moov..b.len())
+        .find(|&i| b[i..].starts_with(b"mp4a"))
+        .unwrap();
+    b[at..at + 4].copy_from_slice(b"Sam!");
+    std::fs::write(&clip, b).unwrap();
+    let p = exported(&clip);
+    assert!(!p.to_string().contains("Sam"), "{p}");
+    let post = dir.path().join("post.json");
+    std::fs::write(&post, p.to_string()).unwrap();
+    let o = footagefix(&["profiles", "check"], &[&post], None);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+}
+
+/// Found in review: profiles from strangers that stopped the program, or were called FootageFix's own.
+#[test]
+fn a_crafted_profile_does_no_harm() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("clip.mov");
+    if !tagged(&clip, &[]) {
+        return;
+    }
+    let good = exported(&clip);
+    let post = dir.path().join("post.json");
+    let check = |name: &str, value: &str| {
+        let mut p = good.clone();
+        p["tracks"][0]["settings"][name] = value.into();
+        std::fs::write(&post, p.to_string()).unwrap();
+        footagefix(&["profiles", "check"], &[&post], None)
+    };
+    // The start of an `esds` box in a shorter one.
+    let o = check("pasp", "0000000003000000");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(!text(&o.stdout).contains("nobody changed"));
+    let own = good["tracks"][0]["settings"]["avcC"].as_str().unwrap();
+    let sps = usize::from_str_radix(&own[12..16], 16).unwrap() * 2;
+    let words: String = b"\x67HELLO_ARBITRARY_PAYLOAD_https://evil.example"
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let stuffed = format!(
+        "{}{:04x}{words}{}",
+        &own[..12],
+        words.len() / 2,
+        &own[16 + sps..]
+    );
+    assert_eq!(check("avcC", &stuffed).status.code(), Some(1));
+    // An `hvcC` box without any set.
+    assert_eq!(
+        check("hvcC", &("01".repeat(22) + "00")).status.code(),
+        Some(1)
+    );
+}
+
+/// Found in review: `--anyway` with a profile that is there named the last one of the bank.
+#[test]
+fn the_same_profile_added_again_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("clip.mov");
+    if !tagged(&clip, &[]) {
+        return;
+    }
+    let bank = dir.path().join("bank.json");
+    std::fs::write(&bank, "{\"version\": 1, \"profiles\": []}").unwrap();
+    let post = dir.path().join("post.json");
+    std::fs::write(&post, exported(&clip).to_string()).unwrap();
+    let add = |model: &str| {
+        let o = footagefix(
+            &[
+                "profiles",
+                "add",
+                "--anyway",
+                "--make",
+                "Test",
+                "--model",
+                model,
+                "--bank",
+                bank.to_str().unwrap(),
+            ],
+            &[&post],
+            None,
+        );
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        text(&o.stdout)
+    };
+    let first = add("Camera A");
+    let mut all: GeneralBank = serde_json::from_slice(&std::fs::read(&bank).unwrap()).unwrap();
+    let mut other = all.profiles[0].clone();
+    other.id = "another".into();
+    other.moov.clear();
+    all.profiles.push(other);
+    std::fs::write(&bank, serde_json::to_string(&all).unwrap()).unwrap();
+    assert!(first.contains("cameraa"), "{first}");
+    let again = add("Camera A");
+    assert!(
+        again.contains("cameraa") && !again.contains("another"),
+        "{again}"
     );
 }

@@ -8,7 +8,8 @@
 //! the camera wrote them, and a box can hold a track name, a reel name or a colour profile with a
 //! date. So the text is not made from boxes. Every value in it is one of these:
 //!
-//! - a number that a decoder or the scanner needs (picture size, clock, sample sizes, positions);
+//! - a number that a decoder or the scanner needs (picture size, clock, how samples are laid out). The
+//!   sizes of single frames would tell one clip from all others, so only their range is given, rounded;
 //! - a code this program knows (`avc1`, `gpmd`); an unknown one becomes `????`;
 //! - the decoder settings of a listed kind ([`clean_box`]), read field by field and written again:
 //!   from an `avcC` box only the parameter sets, never a message that an encoder left there;
@@ -33,18 +34,25 @@ use crate::mp4::atom::{self, Atom};
 use crate::mp4::reference::{RefTrack, Reference};
 use crate::mp4::tables;
 use crate::pipeline::settings::family_of;
+use crate::scan::entry::{ScanKind, classify};
+
+mod params;
 
 /// The version of the text.
 pub const VERSION: u32 = 1;
 /// What stands for a camera that the clip does not name.
 pub const UNKNOWN: &str = "unknown";
 
-/// Limits for a text from a stranger.
-const MAX_TEXT: usize = 256 * 1024;
+/// Limits for a text from a stranger. The largest profile of the bank has a quarter of each: a layout is
+/// that of the first 120 frames.
+pub const MAX_TEXT: usize = 64 * 1024;
+const MAX_INDEX: usize = 64 * 1024;
 const MAX_TRACKS: usize = 16;
 const MAX_BOX: usize = 2048;
+/// Samples of one size in a track (uncompressed sound).
 const MAX_SAMPLES: u64 = 2_000_000;
-const MAX_LISTED_SIZES: usize = 100_000;
+/// Samples of different sizes, and stretches, in all tracks.
+const MAX_VARIED: usize = 4_000;
 
 /// The text, as JSON.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,12 +71,16 @@ pub struct CameraProfile {
     pub file_type: Vec<String>,
     /// Ticks per second of the whole file.
     pub clock: u32,
-    /// Mean size of a picture in the clip.
+    /// Mean size of a picture in the clip, rounded.
     pub bytes_per_frame: u64,
     /// The camera varies its frame length (many phones).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frame_length_varies: bool,
     pub tracks: Vec<Track>,
+    /// How the camera takes turns between the tracks in the first seconds: `1:30` is 30 samples of the
+    /// first track, `+512` is 512 bytes that no track uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<String>,
 }
 
 /// One track. Fields that a track does not have are left out.
@@ -104,9 +116,9 @@ pub struct Track {
     /// Frames are stored in another order than they are shown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reordered: bool,
-    /// Numbers of the keyframes. Missing when every sample is one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keyframes: Option<String>,
+    /// Only some samples are keyframes. Missing when every sample is one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyframes_marked: bool,
     /// Players choose one track of a group.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub group: u16,
@@ -116,17 +128,28 @@ pub struct Track {
     /// Other tracks it belongs to: `tmcd 3`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refers_to: Vec<String>,
-    /// Size of every sample, when the track has one size for all.
+    /// Size of every sample in bytes, when the track has one size for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_bytes: Option<u32>,
-    /// How the camera lays out its first seconds: where a stretch of samples starts, then the size
-    /// of each sample in bytes (`0: 81920 3x4096`). Sizes and places only.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub layout: Vec<String>,
+    /// Else the range of the sizes: rounded, or exact when all are nearly the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_range: Option<Range>,
+    /// Or the sizes that occur, for data that the scanner knows by its size only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_sizes: Option<String>,
 }
 
 fn is_zero(n: &u16) -> bool {
     *n == 0
+}
+
+/// Sizes of samples in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Range {
+    pub smallest: u32,
+    pub average: u32,
+    pub largest: u32,
 }
 
 /// The numbers of a sound sample entry.
@@ -202,13 +225,15 @@ pub fn export(clip: &Path) -> Result<CameraProfile, Refusal> {
     ) {
         return Err(Refusal::NotHealthy);
     }
-    let named = |s: &Option<String>| {
-        s.as_deref()
-            .and_then(product_name)
-            .unwrap_or(UNKNOWN)
-            .to_string()
+    let named = |s: Option<&str>| s.and_then(product_name).unwrap_or(UNKNOWN).to_string();
+    let make = named(d.device.make.as_deref());
+    let model = d.device.model.as_deref();
+    // A model that was found by searching the header for "Canon EOS " may stand in a title.
+    let model = if d.device.model_searched {
+        named(model.and_then(searched_model).as_deref())
+    } else {
+        named(model)
     };
-    let (make, model) = (named(&d.device.make), named(&d.device.model));
     let p = bank::harvest(clip, &make, &model).map_err(|_| Refusal::NotHealthy)?;
     let mut out = from_bank(&p).map_err(|_| Refusal::Codec)?;
     out.exported_with = d
@@ -217,24 +242,76 @@ pub fn export(clip: &Path) -> Result<CameraProfile, Refusal> {
         .as_deref()
         .and_then(product_name)
         .map(str::to_string);
+    // A maintainer must be able to read what is given out.
+    parse(&out.to_text()).map_err(|_| Refusal::Codec)?;
     Ok(out)
 }
 
-/// `s` when it looks like a maker's or a product's name. It is text from the file, so anything long,
-/// with odd characters, a long number or a date in it is left out.
+/// `s` when it looks like a maker's or a product's name. It is text from the file, so anything long, with
+/// odd characters, a long number, a date, a place or a serial number in it is left out.
+///
+/// A tag that a person filled with a plain name ("Sam") cannot be told from a product. The page shows the
+/// name, first of all, before anything is posted.
 pub fn product_name(s: &str) -> Option<&str> {
     let s = s.trim();
-    let digits: Vec<&str> = s.split(|c: char| !c.is_ascii_digit()).collect();
-    let date = digits
-        .windows(3)
-        .any(|w| w[0].len() == 4 && !w[1].is_empty() && !w[2].is_empty());
-    let fine = !s.is_empty()
-        && s.len() <= 40
+    let words: Vec<String> = s
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let numbers: Vec<&String> = (words.iter())
+        .filter(|w| w.bytes().all(|b| b.is_ascii_digit()))
+        .collect();
+    let month = words.iter().any(|w| MONTHS.contains(&w.as_str()));
+    let date = numbers.len() > 2
+        || (numbers.len() == 2 && numbers.iter().any(|n| n.len() == 4))
+        || (month && !numbers.is_empty());
+    let serial = words.iter().any(|w| w == "sn" || w.starts_with("serial"));
+    // "S24+" but not "+48.85".
+    let plus = s.char_indices().filter(|c| c.1 == '+').all(|(i, _)| {
+        s[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+            && !s[i + 1..].starts_with(|c: char| c.is_ascii_alphanumeric())
+    });
+    let long = |w: &String| w.split(|c: char| !c.is_ascii_digit()).any(|n| n.len() > 4);
+    let fine = s.len() <= 40
         && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || " -+().,_".contains(c))
-        && digits.iter().all(|d| d.len() <= 5)
-        && !date;
+            .all(|c| c.is_ascii_alphanumeric() || " -+()._".contains(c))
+        && s.bytes().any(|b| b.is_ascii_alphabetic())
+        && !words.iter().any(long)
+        && plus
+        && !date
+        && !serial;
     fine.then_some(s)
+}
+
+#[rustfmt::skip]
+const MONTHS: [&str; 24] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "january", "february", "march", "april", "june", "july", "august", "september", "october",
+    "november", "december",
+];
+
+/// The model at the start of a text that begins with a maker's prefix: "Canon EOS R5 - Sam Smith" gives
+/// "Canon EOS R5". Only words built like a model are taken.
+fn searched_model(s: &str) -> Option<String> {
+    let prefix = ["Canon EOS ", "NIKON "]
+        .into_iter()
+        .find(|p| s.starts_with(p))
+        .unwrap_or("");
+    let mut words = s[prefix.len()..].split(' ');
+    let first = words.next()?;
+    let letters = |w: &str| w.bytes().any(|b| b.is_ascii_alphabetic());
+    let digits = |w: &str| w.bytes().any(|b| b.is_ascii_digit());
+    let numbered = letters(first) && digits(first);
+    let model = first.len() <= 12
+        && first.matches('-').count() <= 1
+        && (numbered || ["R", "M", "RP", "Ra", "Rebel", "Kiss", "Z", "Zf", "Zfc"].contains(&first));
+    let more = words.take_while(|w| {
+        ["Mark", "II", "III", "IV", "V", "C", "f", "fc"].contains(w)
+            || (!numbered && digits(w) && w.len() <= 4)
+    });
+    let all: Vec<&str> = std::iter::once(first).chain(more).collect();
+    model.then(|| format!("{prefix}{}", all.join(" ")))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -260,33 +337,52 @@ pub fn from_bank(p: &GeneralProfile) -> Result<CameraProfile, String> {
                 .collect::<Vec<_>>()
         })
         .ok_or("no file type")?;
-    // Places count from the first sample, so they say nothing about the file's header.
-    let base = (r.tracks.iter())
-        .filter_map(|t| r.sample_locations(t).ok()?.first().map(|l| l.0))
-        .min()
-        .unwrap_or(0);
-    let tracks = (r.tracks.iter())
-        .map(|t| track(&r, t, base))
-        .collect::<Result<Vec<_>, _>>()?;
+    let templates = crate::scan::templates_from_reference(&r);
+    let mut stretches = Vec::new();
+    let mut tracks = Vec::new();
+    for (i, (t, template)) in r.tracks.iter().zip(&templates).enumerate() {
+        let (own, sizes) = stretches_of(&r, t, i)?;
+        stretches.extend(own);
+        // Such data has no form the scanner could check, so it goes by the exact size.
+        let by_size = !matches!(&t.handler.0, b"vide" | b"soun")
+            && matches!(classify(template), ScanKind::Other | ScanKind::Mebx { .. });
+        tracks.push(track(&r, t, &sizes, by_size)?);
+    }
     Ok(CameraProfile {
         footagefix_camera_profile: VERSION,
         make: p.make.clone(),
         model: p.model.clone(),
-        summary: summary(p),
+        summary: summary(p, &tracks),
         exported_with: None,
         file_type,
         clock: r.movie_timescale,
-        bytes_per_frame: p.mean_frame_bytes.max(0.0) as u64,
+        bytes_per_frame: rounded(p.mean_frame_bytes.clamp(0.0, 4e9) as u32, Way::Nearest) as u64,
         frame_length_varies: p.varies,
         tracks,
+        layout: layout(stretches),
     })
 }
 
-fn summary(p: &GeneralProfile) -> String {
-    let sound = if p.audio.is_empty() {
-        "no sound"
+/// Made from what the tracks say, never from the bank's own words: those can hold an unknown code.
+fn summary(p: &GeneralProfile, tracks: &[Track]) -> String {
+    let sound: Vec<String> = (tracks.iter())
+        .filter_map(|t| {
+            let s = t.sound.as_ref()?;
+            // The QuickTime form 2 has the real numbers in its own fields.
+            let (channels, rate) = match (s.quicktime, &s.numbers[..]) {
+                (2, [hi, lo, channels, ..]) => {
+                    let rate = f64::from_bits((*hi as u64) << 32 | *lo as u64);
+                    (*channels, rate.round() as u32)
+                }
+                _ => (s.channels as u32, s.rate),
+            };
+            Some(format!("{} {channels}ch {rate}", t.codec))
+        })
+        .collect();
+    let sound = if sound.is_empty() {
+        "no sound".to_string()
     } else {
-        &p.audio
+        sound.join(" + ")
     };
     format!(
         "{} {}x{} {} fps, {sound}",
@@ -297,7 +393,7 @@ fn summary(p: &GeneralProfile) -> String {
     )
 }
 
-fn track(r: &Reference, t: &RefTrack, base: u64) -> Result<Track, String> {
+fn track(r: &Reference, t: &RefTrack, sizes: &[u32], by_size: bool) -> Result<Track, String> {
     let trak = r.trak(t);
     let stbl = trak
         .find(&[b"mdia", b"minf", b"stbl"])
@@ -364,10 +460,6 @@ fn track(r: &Reference, t: &RefTrack, base: u64) -> Result<Track, String> {
     let phone_data =
         t.codec.0 == *b"mett" && entry.windows(PHONE_DATA.len()).any(|w| w == PHONE_DATA);
     let stts = tables::parse_stts(&payload(stbl, b"stts").ok_or("no sample lengths")?)?;
-    let keyframes = match payload(stbl, b"stss") {
-        Some(p) => Some(join(tables::parse_stss(&p)?)),
-        None => None,
-    };
     let number = |to: u32| r.tracks.iter().position(|o| o.track_id == to);
     let refers_to = (trak.child(b"tref").into_iter())
         .flat_map(Atom::children)
@@ -379,8 +471,8 @@ fn track(r: &Reference, t: &RefTrack, base: u64) -> Result<Track, String> {
                 .collect::<Vec<_>>()
         })
         .collect();
-    let layout = layout(stbl, base)?;
     let sample_bytes = Some(t.fixed_sample_size).filter(|&n| n > 0);
+    let varied = sample_bytes.is_none() && !sizes.is_empty();
     Ok(Track {
         kind: known(t.handler).to_string(),
         codec: codec.to_string(),
@@ -394,12 +486,13 @@ fn track(r: &Reference, t: &RefTrack, base: u64) -> Result<Track, String> {
         sample_ticks: join_runs(stts.iter().map(|&(n, d)| (n as u64, d))),
         starts_at: t.edit_media_time,
         reordered: t.has_ctts,
-        keyframes,
+        keyframes_marked: t.has_stss,
         group: of_head(10),
         off: head.flags & 1 == 0,
         refers_to,
         sample_bytes,
-        layout,
+        sample_range: (varied && !by_size).then(|| settled(sizes, t.handler.0 == *b"vide")),
+        sample_sizes: (varied && by_size).then(|| join(usual(sizes))),
     })
 }
 
@@ -420,33 +513,129 @@ fn known(c: FourCC) -> FourCC {
 /// Kinds of reference between tracks that are kept.
 const REFERENCES: [&[u8; 4]; 6] = [b"tmcd", b"cdsc", b"fall", b"auxl", b"sync", b"folw"];
 
-fn layout(stbl: &Atom, base: u64) -> Result<Vec<String>, String> {
-    let payload = |k: &[u8; 4]| stbl.child(k).and_then(Atom::payload);
-    let (fixed, count, sizes) = tables::parse_stsz(payload(b"stsz").ok_or("no sizes")?)?;
-    let stsc = tables::parse_stsc(payload(b"stsc").ok_or("no chunks")?)?;
-    let at = stbl
-        .child(b"co64")
-        .or_else(|| stbl.child(b"stco"))
-        .ok_or("no places")?;
-    let mut per = tables::ChunkEntries::new(&stsc);
-    let mut done = 0usize;
-    let mut out = Vec::new();
-    for (i, offset) in tables::parse_chunk_offsets(at)?.into_iter().enumerate() {
-        let n = per.of(i as u32 + 1).map_or(0, |e| e.1) as usize;
-        let n = n.min((count as usize).saturating_sub(done));
-        if n == 0 {
+/// Samples of one track in one piece.
+struct Stretch {
+    at: u64,
+    end: u64,
+    track: usize,
+    samples: u32,
+}
+
+/// Where the samples of a track are, and the size of each when they differ.
+fn stretches_of(
+    r: &Reference,
+    t: &RefTrack,
+    track: usize,
+) -> Result<(Vec<Stretch>, Vec<u32>), String> {
+    let stbl = (r.trak(t).find(&[b"mdia", b"minf", b"stbl"])).ok_or("no sample table")?;
+    let sizes = (stbl.child(b"stsz").and_then(Atom::payload)).ok_or("no sizes")?;
+    let (_, _, sizes) = tables::parse_stsz(sizes)?;
+    let runs = crate::scan::layout::track_runs(r, t)?;
+    let runs = runs.into_iter().map(|c| Stretch {
+        at: c.offset,
+        end: c.offset + c.bytes,
+        track,
+        samples: c.samples,
+    });
+    Ok((runs.collect(), sizes))
+}
+
+/// The turns the tracks take, twelve to a line.
+fn layout(mut all: Vec<Stretch>) -> Vec<String> {
+    all.sort_by_key(|s| (s.at, s.end, s.track));
+    let mut words = Vec::new();
+    let mut end = all.first().map_or(0, |s| s.at);
+    for s in &all {
+        if s.at > end {
+            words.push(format!("+{}", s.at - end));
+        }
+        words.push(format!("{}:{}", s.track + 1, s.samples));
+        end = end.max(s.end);
+    }
+    words.chunks(12).map(|c| c.join(" ")).collect()
+}
+
+enum Way {
+    Down,
+    Nearest,
+    Up,
+}
+
+/// Two digits, then zeros.
+fn rounded(n: u32, way: Way) -> u32 {
+    let n = n as u64;
+    let step = 10u64.pow(n.max(1).ilog10().saturating_sub(1));
+    let add = match way {
+        Way::Down => 0,
+        Way::Nearest => step / 2,
+        Way::Up => step - 1,
+    };
+    ((n + add) / step * step).min(u32::MAX as u64) as u32
+}
+
+fn range(sizes: &[u32], video: bool) -> Range {
+    let smallest = sizes.iter().copied().min().unwrap_or(0);
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    let sum: u64 = sizes.iter().map(|&s| s as u64).sum();
+    let average = ((sum + sizes.len() as u64 / 2) / sizes.len().max(1) as u64) as u32;
+    // A sound encoder with a constant rate: the narrow range is the camera's, and the scanner uses it.
+    if !video && largest - smallest <= largest / 10 {
+        return Range {
+            smallest,
+            average,
+            largest,
+        };
+    }
+    Range {
+        smallest: rounded(smallest, Way::Down),
+        average: rounded(average, Way::Nearest),
+        largest: rounded(largest, Way::Up),
+    }
+}
+
+/// `n` sizes with this range: the largest, the smallest, then all alike.
+fn spread(g: Range, n: usize) -> Vec<u32> {
+    let mut out = vec![g.average.clamp(g.smallest, g.largest.max(g.smallest)); n];
+    if let Some(rest) = n.checked_sub(2).filter(|&r| r > 0) {
+        let sum =
+            (g.average as u64 * n as u64).saturating_sub(g.largest as u64 + g.smallest as u64);
+        let each = ((sum + rest as u64 / 2) / rest as u64).min(u32::MAX as u64) as u32;
+        out.fill(each.clamp(g.smallest, g.largest.max(g.smallest)));
+    }
+    if n > 1 {
+        out[1] = g.smallest;
+    }
+    if n > 0 {
+        out[0] = g.largest;
+    }
+    out
+}
+
+/// The range of `sizes` that stays the same when sizes are made from it and read again.
+fn settled(sizes: &[u32], video: bool) -> Range {
+    let mut g = range(sizes, video);
+    for _ in 0..16 {
+        let next = range(&spread(g, sizes.len()), video);
+        if next == g {
             break;
         }
-        let text = if fixed > 0 {
-            join_runs([(n as u64, fixed)])
-        } else {
-            let part = sizes.get(done..done + n).ok_or("sizes are missing")?;
-            join_runs(part.iter().map(|&s| (1, s)))
-        };
-        out.push(format!("{}: {text}", offset - base.min(offset)));
-        done += n;
+        g = next;
     }
-    Ok(out)
+    g
+}
+
+/// The 32 most common sizes (the scanner tries no more), in order.
+fn usual(sizes: &[u32]) -> Vec<u32> {
+    let mut count: BTreeMap<u32, u32> = BTreeMap::new();
+    for &s in sizes {
+        *count.entry(s).or_default() += 1;
+    }
+    let mut all: Vec<(u32, u32)> = count.into_iter().collect();
+    all.sort_by_key(|&(s, n)| (std::cmp::Reverse(n), s));
+    all.truncate(32);
+    let mut out: Vec<u32> = all.into_iter().map(|a| a.0).collect();
+    out.sort_unstable();
+    out
 }
 
 fn join(n: impl IntoIterator<Item = u32>) -> String {
@@ -518,20 +707,17 @@ pub fn clean_box(kind: &[u8; 4], body: &[u8]) -> Option<Vec<u8>> {
             b"nclc" => first(10)?,
             _ => return None,
         },
-        b"pasp" | b"clap" | b"fiel" | b"gama" | b"chrm" | b"btrt" | b"mdcv" | b"clli" | b"amve"
-        | b"dvcC" | b"dvvC" | b"dvwC" | b"pcmC" | b"enda" | b"dac3" | b"damr" => {
-            first(match kind {
-                b"pasp" | b"amve" => 8,
-                b"clap" => 32,
-                b"fiel" | b"chrm" | b"enda" => 2,
-                b"gama" | b"clli" => 4,
-                b"btrt" => 12,
-                b"dac3" => 3,
-                b"pcmC" => 6,
-                b"damr" => 9,
-                _ => 24,
-            })?
-        }
+        b"pasp" | b"clap" | b"fiel" | b"gama" | b"chrm" | b"mdcv" | b"clli" | b"amve" | b"dvcC"
+        | b"dvvC" | b"dvwC" | b"pcmC" | b"enda" | b"dac3" | b"damr" => first(match kind {
+            b"pasp" | b"amve" => 8,
+            b"clap" => 32,
+            b"fiel" | b"chrm" | b"enda" => 2,
+            b"gama" | b"clli" => 4,
+            b"dac3" => 3,
+            b"pcmC" => 6,
+            b"damr" => 9,
+            _ => 24,
+        })?,
         // One independent stream: data rate, then its layout.
         b"dec3" => first(5)?,
         b"alac" => first(28)?,
@@ -550,7 +736,7 @@ pub fn clean_box(kind: &[u8; 4], body: &[u8]) -> Option<Vec<u8>> {
         }
         _ => return None,
     };
-    (out.len() <= MAX_BOX).then_some(out)
+    (out.len() <= MAX_BOX && !params::holds_text(&out)).then_some(out)
 }
 
 /// `n` units of a two-byte length and that many bytes. Keeps those that `keep` accepts.
@@ -582,7 +768,7 @@ fn clean_avcc(b: &[u8]) -> Option<Vec<u8>> {
     let n = *b.get(pos)? as usize;
     pos += 1;
     let pps = units(b, &mut pos, n, |h| h & 31 == 8)?;
-    if sps.is_empty() || pps.is_empty() {
+    if sps.is_empty() || pps.is_empty() || !sps.iter().chain(&pps).all(|s| params::avc(s)) {
         return None;
     }
     out.push(0xe0 | sps.len() as u8);
@@ -595,6 +781,9 @@ fn clean_avcc(b: &[u8]) -> Option<Vec<u8>> {
     {
         pos += 4;
         let ext = units(b, &mut pos, n as usize, |h| h & 31 == 13)?;
+        if !ext.iter().all(|s| params::avc(s)) {
+            return None;
+        }
         out.extend([chroma, luma, depth, ext.len() as u8]);
         put_units(&mut out, &ext);
     }
@@ -614,8 +803,14 @@ fn clean_arrays(b: &[u8], head: usize) -> Option<Vec<u8>> {
         pos += 3;
         let set = units(b, &mut pos, n, |h| (h >> 1) & 63 == kind & 63)?;
         if matches!(kind & 63, 32..=34) && !set.is_empty() {
+            if !set.iter().all(|s| params::hevc(s)) {
+                return None;
+            }
             kept.push((kind & 0xbf, set));
         }
+    }
+    if kept.is_empty() {
+        return None;
     }
     out.push(kept.len() as u8);
     for (kind, set) in &kept {
@@ -697,6 +892,10 @@ fn clean_esds(b: &[u8]) -> Option<Vec<u8>> {
         return None;
     };
     let mut inner = config.get(..13)?.to_vec();
+    // The rates say that they are constant, or they were measured on this clip.
+    if inner[5..9] != inner[9..13] {
+        inner[2..].fill(0);
+    }
     if let Some((5, own)) = descriptor(config, &mut 13) {
         if own.len() > 64 {
             return None;
@@ -784,10 +983,13 @@ pub fn to_bank(p: &CameraProfile) -> Result<GeneralProfile, String> {
     }
     let ftyp = Atom::leaf(b"ftyp", body).to_bytes();
     let quicktime = major == *b"qt  ";
+    let mut tables = tables_of(p)?.into_iter();
     let mut children = vec![mvhd(p.clock, p.tracks.len() as u32 + 1)];
     for (i, t) in p.tracks.iter().enumerate() {
-        children
-            .push(trak(t, i as u32 + 1, quicktime).map_err(|e| format!("track {}: {e}", i + 1))?);
+        let own = tables.next().ok_or("no layout")?;
+        children.push(
+            trak(t, i as u32 + 1, quicktime, own).map_err(|e| format!("track {}: {e}", i + 1))?,
+        );
     }
     let moov = Atom::container(b"moov", children);
     let r = Reference::from_parts(Path::new(UNKNOWN), 0, ftyp, moov.clone())?;
@@ -802,10 +1004,13 @@ pub fn to_bank(p: &CameraProfile) -> Result<GeneralProfile, String> {
         p.frame_length_varies,
     );
     out.mean_frame_bytes = p.bytes_per_frame as f64;
+    if out.moov.len() > MAX_INDEX {
+        return Err("the profile is too large".into());
+    }
     Ok(out)
 }
 
-fn trak(t: &Track, id: u32, quicktime: bool) -> Result<Atom, String> {
+fn trak(t: &Track, id: u32, quicktime: bool, tables: Vec<Atom>) -> Result<Atom, String> {
     let (kind, codec) = (four(&t.kind)?, four(&t.codec)?);
     let mut entry = vec![0; 8];
     entry.extend([0, 0, 0, 0, 0, 0, 0, 1]);
@@ -862,6 +1067,14 @@ fn trak(t: &Track, id: u32, quicktime: bool) -> Result<Atom, String> {
             vec![0; 2]
         });
     }
+    let config = match &codec {
+        b"avc1" => Some("avcC"),
+        b"hvc1" | b"dvh1" => Some("hvcC"),
+        _ => None,
+    };
+    if config.is_some_and(|c| !t.settings.contains_key(c)) {
+        return Err("the picture has no decoder settings".into());
+    }
     let mut wave = Vec::new();
     for (name, hex) in &t.settings {
         let body = from_hex(hex)?;
@@ -900,11 +1113,10 @@ fn trak(t: &Track, id: u32, quicktime: bool) -> Result<Atom, String> {
     if t.reordered {
         stbl.push(tables::build_ctts(&[]));
     }
-    if let Some(k) = &t.keyframes {
-        let k = runs(k)?.into_iter().map(|r| r.1).collect::<Vec<_>>();
-        stbl.push(tables::build_stss(&k));
+    if t.keyframes_marked {
+        stbl.push(tables::build_stss(&[]));
     }
-    stbl.extend(sample_tables(&t.layout, t.sample_bytes)?);
+    stbl.extend(tables);
 
     let (head, name): (Atom, &str) = match &kind {
         b"vide" => (
@@ -976,45 +1188,89 @@ fn trak(t: &Track, id: u32, quicktime: bool) -> Result<Atom, String> {
     Ok(Atom::container(b"trak", out))
 }
 
-/// The tables that say where samples are and how long they are, from the lines of a layout.
-fn sample_tables(lines: &[String], each: Option<u32>) -> Result<Vec<Atom>, String> {
-    let (mut at, mut per, mut all) = (Vec::new(), Vec::new(), Vec::new());
-    let mut end = 0u64;
-    let mut total = 0u64;
-    for l in lines {
-        let (offset, rest) = l
-            .split_once(": ")
-            .ok_or("a line of the layout is not one")?;
-        let offset: u64 = offset.parse().map_err(|_| "a place is not a number")?;
-        let sizes = runs(rest)?;
-        let n: u64 = sizes.iter().map(|r| r.0).sum();
-        total = total.saturating_add(n);
-        if sizes.is_empty() || offset < end || offset > 1 << 48 || total > MAX_SAMPLES {
-            return Err("the layout does not add up".into());
-        }
-        end = offset + sizes.iter().map(|r| r.0 * r.1 as u64).sum::<u64>();
-        at.push(offset);
-        per.push(n as u32);
-        all.extend(sizes);
-    }
-    let stsz = if let Some(each) = each {
-        if each == 0 || all.iter().any(|r| r.1 != each) {
-            return Err("the sample sizes do not add up".into());
-        }
-        tables::build_stsz_fixed(each, total as u32)
-    } else if total as usize > MAX_LISTED_SIZES {
+/// Reads the lines of the layout: for each track, where its stretches start and how many samples each has;
+/// then the tables that say so.
+fn tables_of(p: &CameraProfile) -> Result<Vec<Vec<Atom>>, String> {
+    let bad = || "the layout does not add up".to_string();
+    let words: Vec<&str> = (p.layout.iter())
+        .flat_map(|l| l.split_whitespace())
+        .collect();
+    if words.len() > MAX_VARIED {
         return Err("the layout is too long".into());
-    } else {
-        let sizes: Vec<u32> = (all.iter())
-            .flat_map(|&(n, s)| std::iter::repeat_n(s, n as usize))
-            .collect();
-        tables::build_stsz(&sizes)
-    };
-    Ok(vec![
-        tables::build_stsc(if per.is_empty() { &[1] } else { &per }),
-        stsz,
-        tables::build_co64(&at),
-    ])
+    }
+    let mut turns: Vec<(u64, usize, u32)> = Vec::new();
+    let mut count = vec![0u64; p.tracks.len()];
+    let mut gap = 0;
+    for w in words {
+        if let Some(n) = w.strip_prefix('+') {
+            gap = n.parse::<u32>().map_err(|_| bad())? as u64;
+            continue;
+        }
+        let (t, n) = w.split_once(':').ok_or_else(bad)?;
+        let t = (t.parse::<usize>().ok())
+            .and_then(|t| t.checked_sub(1))
+            .filter(|&t| t < count.len())
+            .ok_or_else(bad)?;
+        let n = n.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(bad)?;
+        count[t] += n as u64;
+        turns.push((std::mem::take(&mut gap), t, n));
+    }
+    // Every sample's size.
+    let mut varied = 0;
+    let mut sizes: Vec<Vec<u32>> = Vec::new();
+    for (t, &n) in p.tracks.iter().zip(&count) {
+        if let Some(each) = t.sample_bytes {
+            if each == 0 || n > MAX_SAMPLES || t.sample_range.is_some() || t.sample_sizes.is_some()
+            {
+                return Err("the sample sizes do not add up".into());
+            }
+            sizes.push(vec![each]);
+            continue;
+        }
+        varied += n;
+        if varied > MAX_VARIED as u64 {
+            return Err("the layout is too long".into());
+        }
+        sizes.push(match (&t.sample_range, &t.sample_sizes) {
+            (Some(g), None) => spread(*g, n as usize),
+            (None, Some(s)) => {
+                let s: Vec<u32> = runs(s)?.into_iter().map(|r| r.1).collect();
+                (s.iter().copied().cycle()).take(n as usize).collect()
+            }
+            _ => Vec::new(),
+        });
+        if sizes.last().map_or(0, Vec::len) as u64 != n {
+            return Err("the sample sizes are missing".into());
+        }
+    }
+    let mut at = 0u64;
+    let mut done = vec![0usize; count.len()];
+    let mut offsets = vec![Vec::new(); count.len()];
+    let mut per = vec![Vec::new(); count.len()];
+    for (gap, t, n) in turns {
+        at += gap;
+        offsets[t].push(at);
+        per[t].push(n);
+        at += if p.tracks[t].sample_bytes.is_some() {
+            sizes[t][0] as u64 * n as u64
+        } else {
+            let own = &sizes[t][done[t]..done[t] + n as usize];
+            own.iter().map(|&s| s as u64).sum()
+        };
+        done[t] += n as usize;
+    }
+    Ok((0..count.len())
+        .map(|i| {
+            vec![
+                tables::build_stsc(if per[i].is_empty() { &[1] } else { &per[i] }),
+                match p.tracks[i].sample_bytes {
+                    Some(each) => tables::build_stsz_fixed(each, count[i] as u32),
+                    None => tables::build_stsz(&sizes[i]),
+                },
+                tables::build_co64(&offsets[i]),
+            ]
+        })
+        .collect())
 }
 
 const MATRIX: [u32; 9] = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000];
@@ -1078,8 +1334,8 @@ fn clean_kinds(c: &[u8; 4]) -> bool {
     c.iter().all(u8::is_ascii_alphanumeric)
         && [
             b"avcC", b"hvcC", b"lhvC", b"av1C", b"esds", b"colr", b"pasp", b"clap", b"fiel",
-            b"gama", b"chrm", b"btrt", b"mdcv", b"clli", b"amve", b"dvcC", b"dvvC", b"dvwC",
-            b"pcmC", b"enda", b"dac3", b"damr", b"dec3", b"alac", b"dOps", b"chan",
+            b"gama", b"chrm", b"mdcv", b"clli", b"amve", b"dvcC", b"dvvC", b"dvwC", b"pcmC",
+            b"enda", b"dac3", b"damr", b"dec3", b"alac", b"dOps", b"chan",
         ]
         .contains(&c)
 }
@@ -1123,19 +1379,11 @@ pub fn same_settings<'a>(
         s.make.clear();
         s.model.clear();
         s.bytes_per_frame = 0;
+        s.layout.clear();
         for t in &mut s.tracks {
-            t.layout.clear();
             t.starts_at = None;
-            t.keyframes = t.keyframes.take().map(|_| String::new());
-            t.settings.retain(|k, _| k != "btrt");
-            if let Some(e) = t
-                .settings
-                .values_mut()
-                .find(|v| v.starts_with("0000000003"))
-            {
-                // The rates in `esds` are measured on the clip.
-                e.replace_range(38..60, "");
-            }
+            t.sample_range = None;
+            t.sample_sizes = None;
             t.sample_ticks.clear();
         }
         Some(s)
@@ -1153,6 +1401,28 @@ pub fn same_settings<'a>(
 mod tests {
     use super::*;
     use crate::scan::{learn_layout, templates_from_reference};
+
+    /// The scanner learns the same rhythm. Sizes that differ from sample to sample are close, not equal: the
+    /// text gives their range only.
+    fn same_layout(id: &str, a: &crate::scan::LayoutModel, b: &crate::scan::LayoutModel) {
+        let json = |l: &crate::scan::LayoutModel| serde_json::to_value(&l.transitions).unwrap();
+        assert_eq!(json(a), json(b), "{id}");
+        for (x, y) in a.tracks.iter().zip(&b.tracks) {
+            assert_eq!(x.run_samples, y.run_samples, "{id}");
+            assert_eq!(x.fixed_sample_size, y.fixed_sample_size, "{id}");
+            if x.fixed_sample_size > 0 {
+                assert_eq!(x.run_bytes, y.run_bytes, "{id}");
+            }
+            let near = |p: f64, q: f64, off: f64| (p - q).abs() <= p.max(q) * off + 1.0;
+            assert!(near(x.mean_sample, y.mean_sample, 0.1), "{id}: {x:?} {y:?}");
+            assert!(
+                x.min_sample >= y.min_sample && x.max_sample <= y.max_sample,
+                "{id}"
+            );
+            assert!(near(x.min_sample as f64, y.min_sample as f64, 0.1), "{id}");
+            assert!(near(x.max_sample as f64, y.max_sample as f64, 0.1), "{id}");
+        }
+    }
 
     /// What the scanner sees in a track. iPhones keep a message (SEI) beside the HEVC parameter sets;
     /// the text leaves it out on purpose.
@@ -1189,12 +1459,7 @@ mod tests {
             }
             let (_, made) = parse(&named.to_text()).unwrap_or_else(|e| panic!("{}: {e}", p.id));
             let (a, b) = (p.to_reference().unwrap(), made.to_reference().unwrap());
-            assert_eq!(
-                serde_json::to_value(learn_layout(&a)).unwrap(),
-                serde_json::to_value(learn_layout(&b)).unwrap(),
-                "{}: layout",
-                p.id
-            );
+            same_layout(&p.id, &learn_layout(&a), &learn_layout(&b));
             assert_eq!((p.fps, &p.audio), (made.fps, &made.audio), "{}", p.id);
             for (x, y) in a.tracks.iter().zip(&b.tracks) {
                 assert_eq!(x.kind, y.kind, "{}", p.id);
@@ -1223,7 +1488,15 @@ mod tests {
 
     #[test]
     fn names_that_may_be_personal_stay_out() {
-        for good in ["X-T5", "ILCE-7M4", "Galaxy S24 (SM-S921B)", "HERO6 Black"] {
+        for good in [
+            "X-T5",
+            "ILCE-7M4",
+            "Galaxy S24 (SM-S921B)",
+            "HERO6 Black",
+            "Galaxy S24+",
+            "moto g play - 2023",
+            "NIKON Z f",
+        ] {
             assert_eq!(product_name(good), Some(good));
         }
         for bad in [
@@ -1234,6 +1507,16 @@ mod tests {
             "Trip 2026-05-12",
             "a camera with a very long name that says too much",
             "/Users/sam",
+            "+48.8584,+2.2945",
+            "+48.8584+2.2945",
+            "SN-12345-67890",
+            "SN 77",
+            "Trip 12-05-2026",
+            "2026 - 05 - 12",
+            "12 May 2026",
+            "Trip 12.05.26",
+            "---",
+            "2026",
         ] {
             assert_eq!(product_name(bad), None, "{bad}");
         }
@@ -1242,17 +1525,12 @@ mod tests {
     #[test]
     fn messages_and_colour_profiles_are_not_settings() {
         // x265's message beside the parameter sets.
-        let mut hvcc = vec![1; 22];
-        hvcc.push(2);
-        hvcc.extend([0xa1, 0, 1, 0, 3, 0x42, 1, 7]);
-        hvcc.extend([39, 0, 1, 0, 6, 0x4e, 1, b'S', b'a', b'm', b'!']);
-        let clean = clean_box(b"hvcC", &hvcc).unwrap();
-        assert!(!clean.windows(3).any(|w| w == b"Sam"));
-        assert_eq!((clean[22], clean.len()), (1, 31));
-        // A sequence parameter set that calls itself one but is a message.
-        let mut fake = hvcc.clone();
-        fake[28] = 0x4e;
-        assert_eq!(clean_box(b"hvcC", &fake).unwrap()[22], 0);
+        let clip = bank::bank().iter().find(|p| p.codec == "hvc1").unwrap();
+        let own = from_hex(&from_bank(clip).unwrap().tracks[0].settings["hvcC"]).unwrap();
+        let mut more = own.clone();
+        more[22] += 1;
+        more.extend([39, 0, 1, 0, 6, 0x4e, 1, b'S', b'a', b'm', b'!']);
+        assert_eq!(clean_box(b"hvcC", &more), Some(own));
         assert_eq!(clean_box(b"colr", b"profSam Smith 2026"), None);
         assert_eq!(clean_box(b"name", b"Sam Smith"), None);
         assert_eq!(
@@ -1314,8 +1592,9 @@ mod tests {
         assert!(change(&|q| q.clock = 0).is_some());
         assert!(change(&|q| q.tracks.clear()).is_some());
         assert!(change(&|q| q.tracks[0].codec = "SamS".into()).is_some());
-        assert!(change(&|q| q.tracks[0].layout[0] = "0: 4000000000x4000000000".into()).is_some());
-        assert!(change(&|q| q.tracks[0].layout[0] = "0: Sam".into()).is_some());
+        for l in ["1:4000000000", "1:0", "0:1", "99:1", "Sam", "1:5 1:5", "+5"] {
+            assert!(change(&|q| q.layout = vec![l.into()]).is_some(), "{l}");
+        }
         assert!(change(&|q| q.tracks[0].refers_to = vec!["tmcd 9".into()]).is_some());
         assert!(
             change(&|q| {
@@ -1325,5 +1604,122 @@ mod tests {
         );
         let extra = text.replacen("\"make\"", "\"owner\": \"Sam\",\n  \"make\"", 1);
         assert!(parse(&extra).unwrap_err().contains("owner"));
+    }
+
+    #[test]
+    fn a_model_from_a_title_loses_the_rest_of_the_title() {
+        for (text, model) in [
+            ("Canon EOS R5 - Sam Smith", Some("Canon EOS R5")),
+            ("Canon EOS R5 Sam", Some("Canon EOS R5")),
+            ("Canon EOS R5 2026", Some("Canon EOS R5")),
+            ("Canon EOS 5D Mark IV", Some("Canon EOS 5D Mark IV")),
+            ("Canon EOS R5m2", Some("Canon EOS R5m2")),
+            ("Canon EOS Rebel T7i", Some("Canon EOS Rebel T7i")),
+            ("Canon EOS of Sam", None),
+            ("Canon EOS 2026", None),
+            ("NIKON Z f", Some("NIKON Z f")),
+            ("NIKON Z 6_2", Some("NIKON Z 6_2")),
+            ("NIKON D5", Some("NIKON D5")),
+            ("ILCE-7M4", Some("ILCE-7M4")),
+            ("ILCE-7M4-Sam", None),
+            ("DC-GH6 wedding", Some("DC-GH6")),
+            ("X-H2S", Some("X-H2S")),
+        ] {
+            assert_eq!(searched_model(text).as_deref(), model, "{text}");
+        }
+        // Every model of the bank that is found this way is still found.
+        for p in bank::bank() {
+            let m = p.model.replace('_', " ");
+            if m.starts_with("Canon EOS ") || m.starts_with("NIKON D") || m.starts_with("DC-") {
+                assert_eq!(searched_model(&m), Some(m.clone()));
+            }
+        }
+    }
+
+    /// The text cannot tell one clip from another of the same camera by its frame sizes, and what is made
+    /// from a range gives that range again.
+    #[test]
+    fn sizes_are_a_range() {
+        let mut seed = 5u64;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(11);
+            (seed >> 33) % n
+        };
+        for _ in 0..3000 {
+            let bits = next(24);
+            let (n, top) = (1 + next(200), 1 + next(1 << bits));
+            let sizes: Vec<u32> = (0..n).map(|_| next(top) as u32).collect();
+            for video in [true, false] {
+                let g = settled(&sizes, video);
+                assert_eq!(range(&spread(g, sizes.len()), video), g, "{sizes:?}");
+            }
+        }
+        let a: Vec<u32> = (0..120).map(|i| 40_000 + i * 317 % 9_001).collect();
+        let b: Vec<u32> = (0..120).map(|i| 40_100 + i * 523 % 8_807).collect();
+        assert_eq!(settled(&a, true), settled(&b, true));
+        // A constant rate is kept: the scanner relies on it.
+        let g = settled(&[675, 676, 675, 676], false);
+        assert_eq!((g.smallest, g.largest), (675, 676));
+    }
+
+    /// Found in review: 3 KB of text became 12.8 MB of bank, or half a gigabyte of memory at each read.
+    #[test]
+    fn a_small_text_does_not_grow() {
+        let mut p = from_bank(&bank::bank()[0]).unwrap();
+        (p.make, p.model) = ("Test".into(), "Camera".into());
+        let one = p.tracks[0].clone();
+        p.tracks = vec![one; MAX_TRACKS];
+        for n in [100_000, 2_000_000_000] {
+            let mut q = p.clone();
+            q.layout = (1..=MAX_TRACKS).map(|t| format!("{t}:{n}")).collect();
+            assert!(to_bank(&q).unwrap_err().contains("too long"));
+            for t in &mut q.tracks {
+                (t.sample_bytes, t.sample_range) = (Some(1), None);
+            }
+            // One size for all needs no list, however many there are.
+            assert!(to_bank(&q).map_or(true, |m| m.moov.len() <= MAX_INDEX));
+        }
+        p.layout = vec!["1:1 +1".into(); 3_000];
+        assert!(to_bank(&p).is_err());
+        assert!(bank::bank().iter().all(|p| p.moov.len() * 2 < MAX_INDEX));
+    }
+
+    #[test]
+    fn a_parameter_set_holds_nothing_else() {
+        let clip = bank::bank().iter().find(|p| p.codec == "avc1").unwrap();
+        let avcc = from_hex(&from_bank(clip).unwrap().tracks[0].settings["avcC"]).unwrap();
+        let sps_len = be16(&avcc, 6).unwrap() as usize;
+        assert_eq!(clean_box(b"avcC", &avcc), Some(avcc.clone()));
+        // Text in place of the set, and a short word behind its last field.
+        let with = |sps: &[u8]| {
+            let mut b = avcc[..6].to_vec();
+            b.extend((sps.len() as u16).to_be_bytes());
+            b.extend(sps);
+            b.extend(&avcc[8 + sps_len..]);
+            clean_box(b"avcC", &b)
+        };
+        let sps = &avcc[8..8 + sps_len];
+        assert!(with(sps).is_some());
+        assert_eq!(
+            with(b"\x67HELLO_ARBITRARY_PAYLOAD_https://evil.example"),
+            None
+        );
+        assert_eq!(with(&[sps, b"Sam"].concat()), None);
+
+        let clip = bank::bank().iter().find(|p| p.codec == "hvc1").unwrap();
+        let hvcc = from_hex(&from_bank(clip).unwrap().tracks[0].settings["hvcC"]).unwrap();
+        let mut empty = hvcc[..23].to_vec();
+        empty[22] = 0;
+        assert_eq!(clean_box(b"hvcC", &empty), None);
+        let mut text = hvcc.clone();
+        let at = text.len() - 14;
+        text[at..].copy_from_slice(b"Sam Smith 2026");
+        assert_eq!(clean_box(b"hvcC", &text), None);
+        // Without its settings a picture is of no use.
+        let mut p = from_bank(clip).unwrap();
+        p.tracks[0].settings.remove("hvcC");
+        assert!(to_bank(&p).is_err());
     }
 }

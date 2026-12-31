@@ -385,14 +385,15 @@ pub(crate) fn label(
     }
 }
 
-/// Adds `p` to the bank, or counts one more source when the same bytes are there.
-pub fn merge(into: &mut Vec<GeneralProfile>, p: GeneralProfile) {
+/// Adds `p` to the bank, or counts one more source when the same bytes are there. Returns the id it has
+/// there.
+pub fn merge(into: &mut Vec<GeneralProfile>, p: GeneralProfile) -> String {
     if let Some(e) = into
         .iter_mut()
         .find(|e| e.moov == p.moov && e.ftyp == p.ftyp)
     {
         e.sources += 1;
-        return;
+        return e.id.clone();
     }
     let mut p = p;
     let base = p.id.clone();
@@ -401,7 +402,9 @@ pub fn merge(into: &mut Vec<GeneralProfile>, p: GeneralProfile) {
         p.id = format!("{base}-{n}");
         n += 1;
     }
+    let id = p.id.clone();
     into.push(p);
+    id
 }
 
 #[cfg(test)]
