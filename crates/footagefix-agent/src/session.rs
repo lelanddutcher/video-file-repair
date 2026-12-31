@@ -1119,9 +1119,20 @@ pub(crate) fn unlock(f: &std::fs::File) {
     unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
 }
 
+/// A file whose lock this program holds. The lock ends with this value ([`unlock`]). On Windows the
+/// open file is the lock.
+pub(crate) struct Lock(#[cfg_attr(not(unix), allow(dead_code))] pub(crate) std::fs::File);
+
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        unlock(&self.0);
+    }
+}
+
 /// Whether another holds the lock of `f`. Leaves no lock behind.
 #[cfg(unix)]
-fn is_locked(f: &std::fs::File) -> bool {
+pub(crate) fn is_locked(f: &std::fs::File) -> bool {
     let free = try_lock(f);
     if free {
         unlock(f);

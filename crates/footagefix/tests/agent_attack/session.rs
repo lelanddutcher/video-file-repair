@@ -803,6 +803,25 @@ fn a_finished_video_stays_when_the_drive_goes() {
     c.end();
 }
 
+/// The client goes away while a repair runs. The program lets the repair stop before it ends, so its
+/// scratch files are gone and the job can go on in the next run.
+#[test]
+fn the_end_of_input_waits_for_the_running_repair() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    let args = json!({ "file": broken, "clip": clip });
+    let job = c.ok("try_repair", args)["job"].clone();
+    until(&mut c, "job_status", json!({ "job": job }), |v| {
+        v["state"] == "running"
+    });
+    c.end();
+    let state = &s.json()["jobs"][job.as_str().unwrap()]["items"][0]["state"];
+    assert_ne!(state, "running", "the program ended first");
+    let private = |p: &PathBuf| p.to_string_lossy().ends_with("-p");
+    assert!(!s.left().iter().any(private), "{:?}", s.left());
+}
+
 /// `forget` knows the private folder also after the output folder got another name.
 #[cfg(unix)]
 #[test]

@@ -254,7 +254,7 @@ fn start(a: &StartArgs) -> Result<(), String> {
     if a.stdio {
         eprintln!("FootageFix agent mode: {}", protect::sentence("none"));
         let r = broker.serve_stdio();
-        broker.close();
+        broker.finish(host::STOP);
         return r.map_err(|_| "the connection or the log failed".into());
     }
     let rules = Rules {
@@ -278,8 +278,10 @@ fn start(a: &StartArgs) -> Result<(), String> {
             println!("  {}", protect::sentence(p));
         }
     });
-    let ticket =
-        listen(&broker, a, rules, news).map_err(|e| format!("cannot listen for the agent: {e}"))?;
+    let ticket = listen(&broker, a, rules, news).map_err(|e| {
+        broker.finish(host::STOP);
+        format!("cannot listen for the agent: {e}")
+    })?;
     print_start(&broker, a, &ticket);
     broker.on_audit(Box::new(show));
     loop {

@@ -33,7 +33,7 @@ use crate::{Broker, Contact, Rules};
 const FIRST_LOOK: Duration = Duration::from_secs(3);
 
 /// How long the running attempt may take to stop.
-const STOP: Duration = Duration::from_secs(10);
+pub(crate) const STOP: Duration = Duration::from_secs(10);
 /// How often the session is saved for the app while files are read.
 const SAVE: Duration = Duration::from_secs(3);
 
