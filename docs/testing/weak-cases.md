@@ -21,6 +21,7 @@ None of the 337 cases since #110 (50 on the first run).
     ffmpeg then decodes the next pictures at the same time, and their errors count against the first one.
     `h264-aac-50.mp4/flip-media` is `failed` with many CPUs and `healthy` with one. `-threads 1` before `-i` makes it the same
     everywhere. The gate runs each repair on one CPU for this reason.
+5. **AV1 with Opus sound and no index** fails without a clip. With a clip and no header the sound is left out.
 6. **Six flipped bits in the index** stop the repair of 6 of 23 files. `h264-pcm16-25.mov` gets 181 broken pictures.
 
 ## Since the first run
@@ -40,6 +41,10 @@ None of the 337 cases since #110 (50 on the first run).
 - #117: a cut QuickTime file with more than 23 minutes of 48 kHz PCM sound is repaired from its own index. It failed
   in release 0.1.1. The gate's clips are 8 s long, so the matrix cannot see such faults: #115 fixed another one, the
   refusal of every repaired file with more than 22 s of PCM sound (never released).
+
+- #153: a zeroed or overwritten start is repaired in every container: ProRes, AV1, MKV and AVI failed, and fragmented
+  files were 0.3 to 1.0 s out of step. A fragmented file without its first index is repaired with a clip, and ProRes and
+  AV1 files without any header are found.
 
 ## Found beside the matrix
 

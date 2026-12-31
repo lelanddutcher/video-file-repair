@@ -561,13 +561,19 @@ fn plan<R: ReadAt + ?Sized>(
         for (i, t) in tracks.iter().enumerate().filter(|(i, _)| *i != video) {
             let ts = t.timescale.max(1) as f64;
             let mut end = at[i];
-            for (k, m) in masks[i].iter_mut().enumerate() {
-                end += t.durations[k] as f64 / ts;
-                if end > origin + 1e-9 {
-                    break;
-                }
-                *m = false;
-            }
+            let begins = t.durations.iter().take(masks[i].len()).position(|&d| {
+                end += d as f64 / ts;
+                end > origin + 1e-9
+            });
+            // The packets right before it prepare the decoder. The edit list skips them.
+            let begins = begins.unwrap_or(masks[i].len());
+            let ready = masks[i][..begins]
+                .iter()
+                .rev()
+                .take(preparing(t.codec))
+                .take_while(|&&k| k)
+                .count();
+            masks[i][..begins - ready].fill(false);
         }
         begin = Some(Begin {
             origin,
@@ -1021,6 +1027,16 @@ fn waiting_edit(p: &[u8]) -> Option<(u64, u64, i64)> {
         wait = wait.saturating_add(length);
     }
     None
+}
+
+/// How many packets a decoder of this sound needs before the first one it gives back unchanged.
+fn preparing(codec: FourCC) -> usize {
+    match &codec.0 {
+        b"mp4a" | b".mp3" | b"ac-3" | b"ec-3" => 1,
+        // 80 ms, in the usual packets of 20 ms.
+        b"Opus" => 4,
+        _ => 0,
+    }
 }
 
 /// Leaves out the pictures that are stored behind the keyframe `key` and shown before it. How many.
