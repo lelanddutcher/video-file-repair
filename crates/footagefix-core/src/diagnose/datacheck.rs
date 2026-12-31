@@ -127,7 +127,11 @@ enum Kind {
         length_size: u8,
     },
     ProRes,
-    Av1,
+    /// `strict`: a unit that does not fit is damage. Else only when zeros stand there: an index with a
+    /// wrong size costs less when the picture stays, as most decoders get over it.
+    Av1 {
+        strict: bool,
+    },
     /// H.264 or HEVC whose NAL length size is unknown: probe for zero runs only.
     NalUnframed,
     Aac,
@@ -135,20 +139,33 @@ enum Kind {
 
 /// Where other data at the start of the file ends, as far as damaged samples show it. Now and then a
 /// sample of other data passes for a whole one, so a few may lie between damaged ones.
-fn overwritten(c: &DataCheck, tracks: &[TrackTables]) -> u64 {
+fn overwritten<R: ReadAt + ?Sized>(
+    c: &DataCheck,
+    src: &R,
+    moov: &Atom,
+    tracks: &[TrackTables],
+) -> u64 {
     const BETWEEN: usize = 8;
-    let mut all: Vec<(u64, u64, bool)> = Vec::new();
+    let mut all: Vec<(u64, u64, bool, Option<Kind>)> = Vec::new();
     for t in tracks.iter().filter(|t| checked(t.codec)) {
+        let kind = kind_of(t.codec, &moov.children()[t.moov_index])
+            .filter(|k| matches!(k, Kind::Av1 { .. }));
         let bad = c.damaged.iter().find(|d| d.0 == t.track_id);
         let mut bad = bad.map_or(&[][..], |d| &d.1).iter().peekable();
         all.extend((0..t.len()).map(|i| {
             let is_bad = bad.next_if(|&&b| b as usize == i).is_some();
-            (t.offsets[i], t.sizes[i] as u64, is_bad)
+            (t.offsets[i], t.sizes[i] as u64, is_bad, kind)
         }));
     }
-    all.sort_unstable();
+    all.sort_unstable_by_key(|s| s.0);
+    let mut cache = Cache::new(src);
     let (mut end, mut good) = (0, 0);
-    for (at, size, bad) in all {
+    for (at, size, bad, kind) in all {
+        let inside = at.saturating_add(size) <= src.size() && size > 0;
+        let bad = bad
+            || kind.is_some_and(|k| {
+                inside && check_sample(&mut cache, k, at, size as u32, LARGE_STRIDE).is_some()
+            });
         if bad {
             (end, good) = (at + size, 0);
         } else if good == BETWEEN {
@@ -184,7 +201,7 @@ fn kind_of(fourcc: FourCC, trak: &Atom) -> Option<Kind> {
             })
         }
         b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => Some(Kind::ProRes),
-        b"av01" => Some(Kind::Av1),
+        b"av01" => Some(Kind::Av1 { strict: true }),
         b"mp4a" => Some(Kind::Aac),
         _ => None,
     }
@@ -372,7 +389,7 @@ fn check_sample<R: ReadAt + ?Sized>(
                 )
             })
         }
-        Kind::Av1 => {
+        Kind::Av1 { strict } => {
             use crate::codec::av1;
             let mut pos = offset;
             let mut units = 0;
@@ -394,6 +411,9 @@ fn check_sample<R: ReadAt + ?Sized>(
                     .and_then(|h| pos.checked_add(h.header_len as u64 + h.payload_len))
                     .filter(|&e| e <= end);
                 let Some(next) = next else {
+                    if !strict && b.iter().any(|&b| b != 0) {
+                        break;
+                    }
                     return Some(format!(
                         "an invalid AV1 unit header {} bytes into the frame",
                         pos - offset
@@ -535,11 +555,17 @@ pub(crate) fn try_some<R: ReadAt + ?Sized>(
 /// are known to be gone. When other data stands in place of zeros nobody knows how far it reaches,
 /// but the head of the media box is gone, so the first picture right behind it is too. [`check_for`]
 /// finds it itself in the codecs it can check.
-pub(crate) fn add_lost_start(c: &mut DataCheck, tracks: &[TrackTables], lost: u64) {
+pub(crate) fn add_lost_start<R: ReadAt + ?Sized>(
+    c: &mut DataCheck,
+    src: &R,
+    moov: &Atom,
+    tracks: &[TrackTables],
+    lost: u64,
+) {
     let end = if lost > 0 {
         lost
     } else {
-        overwritten(c, tracks)
+        overwritten(c, src, moov, tracks)
     };
     for t in tracks {
         let lost = match t.offsets.first() {
@@ -586,7 +612,10 @@ pub fn check_for<R: ReadAt + Sync + ?Sized>(
     let started = Instant::now();
     let kinds: Vec<Option<Kind>> = tracks
         .iter()
-        .map(|t| kind_of(t.codec, &moov.children()[t.moov_index]))
+        .map(|t| match kind_of(t.codec, &moov.children()[t.moov_index]) {
+            Some(Kind::Av1 { .. }) => Some(Kind::Av1 { strict: false }),
+            k => k,
+        })
         .collect();
     let bytes: u64 = tracks
         .iter()

@@ -348,7 +348,9 @@ fn with_samples(trak: &Atom, t: &Samples, timescale: u32, movie_ts: u32) -> Resu
     if let Some(elst) = trak.find_mut(&[b"edts", b"elst"]) {
         // A writer that does not know the length yet writes 0: "to the end".
         if let Some((0, media_time)) = elst.payload().and_then(remux::single_edit) {
-            let length = t.time.saturating_sub(media_time.max(0) as u64);
+            // With B-frames the last picture is shown later than it is decoded, by as much as the first.
+            let late = t.composition.first().map_or(0, |&c| c.max(0) as u64);
+            let length = (t.time + late).saturating_sub(media_time.max(0) as u64);
             *elst = tables::build_elst(
                 super::writer::rescale(length, timescale, movie_ts),
                 media_time,

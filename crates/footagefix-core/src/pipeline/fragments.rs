@@ -87,7 +87,7 @@ pub(super) fn rebuild(
     let zeros = d.mp4.as_ref().and_then(|m| m.lost_start);
     let mut check = datacheck::check_for(&src, &flat.moov, &tables, src.size(), None);
     if let Some(lost) = zeros {
-        datacheck::add_lost_start(&mut check, &tables, lost);
+        datacheck::add_lost_start(&mut check, &src, &flat.moov, &tables, lost);
     }
 
     // Fragments count from the start of the recording, so the first one says how much is lost before
@@ -342,20 +342,12 @@ fn first_index(
         let stsd = stbl.child(b"stsd").ok_or("no stsd")?.clone();
         *stbl = Atom::container(b"stbl", vec![stsd, tables::build_stsz(&[])]);
 
-        // Pictures shown in another order than they are stored: the first one is not shown at once.
-        let s = &found[&m.id];
-        let ahead = if t.kind == TrackKind::Video {
-            s.composition
-                .iter()
-                .take(32)
-                .copied()
-                .min()
-                .unwrap_or(0)
-                .max(0) as i64
-        } else {
-            // Compressed sound starts with frames that only prepare the decoder.
-            let clip = t.edit_media_time.unwrap_or(0).max(0) as f64;
-            (clip * m.timescale as f64 / t.timescale.max(1) as f64).round() as i64
+        // Compressed sound starts with frames that only prepare the decoder. When the first picture is
+        // shown, the plan finds out.
+        let clip_time = t.edit_media_time.unwrap_or(0).max(0) as f64;
+        let ahead = match t.kind {
+            TrackKind::Video => 0,
+            _ => (clip_time * m.timescale as f64 / t.timescale.max(1) as f64).round() as i64,
         };
         if ahead > 0 {
             let edts = Atom::container(b"edts", vec![tables::build_elst(0, ahead)]);
@@ -363,6 +355,7 @@ fn first_index(
         }
         children.push(trak);
 
+        let s = &found[&m.id];
         // What a sample is when a fragment does not say.
         let flags = clip
             .into_iter()

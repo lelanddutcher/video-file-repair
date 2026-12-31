@@ -531,10 +531,12 @@ fn plan<R: ReadAt + ?Sized>(
 
     // Where the new file starts, and when each track does.
     let first_picture = masks[video].iter().position(|&k| k).unwrap_or(0);
-    let mut begin: Option<(f64, Vec<f64>)> = None;
+    let mut begin: Option<Begin> = None;
+    let mut start_seconds = 0.0;
+    let mut leading = 0;
     if let Some(starts) = starts {
         let movie_ts = movie_timescale(moov)? as f64;
-        let at: Vec<f64> = tracks
+        let mut at: Vec<f64> = tracks
             .iter()
             .map(|t| {
                 let known = starts
@@ -549,6 +551,11 @@ fn plan<R: ReadAt + ?Sized>(
                 known + wait
             })
             .collect();
+        // Pictures shown before it build on lost ones.
+        leading = drop_leading(v, &mut masks[video], first_picture);
+        start_seconds = at[video] + v.seconds_of(first_picture);
+        let shown = shown_after(moov, v, first_picture);
+        at[video] += shown as f64 / v.timescale.max(1) as f64;
         let origin = at[video] + v.seconds_of(first_picture);
         // Sound and other data that ends before the first picture has nothing to go with.
         for (i, t) in tracks.iter().enumerate().filter(|(i, _)| *i != video) {
@@ -562,7 +569,12 @@ fn plan<R: ReadAt + ?Sized>(
                 *m = false;
             }
         }
-        begin = Some((origin, at));
+        begin = Some(Begin {
+            origin,
+            at,
+            video,
+            shown,
+        });
     }
 
     let mut dropped_tracks = Vec::new();
@@ -602,7 +614,7 @@ fn plan<R: ReadAt + ?Sized>(
         before = v.seconds_of(first_picture);
         gaps.retain(|&(a, _)| a >= first_picture);
     }
-    let start_frames = begin.as_ref().map_or(0, |_| first_picture);
+    let start_frames = begin.as_ref().map_or(0, |_| first_picture + leading);
     Ok(RemuxPlan {
         ftyp,
         moov: moov_out.to_bytes(),
@@ -641,7 +653,7 @@ fn plan<R: ReadAt + ?Sized>(
         dropped_boxes,
         unwrapped: tracks.iter().any(|t| t.wrapped),
         misplaced,
-        start_seconds: begin.as_ref().map_or(0.0, |b| b.0),
+        start_seconds,
         start_frames,
         first_kept: (tracks.iter().zip(&masks))
             .filter_map(|(t, m)| Some((t.track_id, m.iter().position(|&k| k)?)))
@@ -714,7 +726,7 @@ fn rebuild_moov(
     tracks: &[TrackTables],
     masks: &[Vec<bool>],
     delta: i64,
-    begin: Option<&(f64, Vec<f64>)>,
+    begin: Option<&Begin>,
     dropped_boxes: &mut Vec<String>,
 ) -> Result<Atom, String> {
     let mvhd = moov
@@ -744,7 +756,7 @@ fn rebuild_moov(
             &masks[ti],
             movie_ts,
             delta,
-            begin.map(|(origin, at)| at[ti] - origin),
+            begin.map(|b| (b.at[ti] - b.origin, if ti == b.video { b.shown } else { 0 })),
             dropped_boxes,
         )?;
         movie_duration = movie_duration.max(dur);
@@ -758,14 +770,14 @@ fn rebuild_moov(
 /// Builds the cut `trak` with the samples whose `mask` entry is true (samples past the end of
 /// `mask` are left out). Returns it and its duration in the movie timescale. `from`: seconds
 /// between the start of the new file and the first sample of the track, kept or not, when the new
-/// file starts later than the old one.
+/// file starts later than the old one; and the ticks by which its first picture is shown late.
 fn cut_trak(
     src: &Atom,
     t: &TrackTables,
     mask: &[bool],
     movie_ts: u32,
     delta: i64,
-    from: Option<f64>,
+    from: Option<(f64, i64)>,
     dropped_boxes: &mut Vec<String>,
 ) -> Result<(Atom, u64), String> {
     let kept: Vec<usize> = (0..mask.len()).filter(|&i| mask[i]).collect();
@@ -785,7 +797,7 @@ fn cut_trak(
     // The track waits this long, or starts this many ticks inside its first sample.
     let (lead_movie, inside) = match from {
         None => (super::writer::rescale(lead, ts, movie_ts), 0),
-        Some(from) => {
+        Some((from, _)) => {
             let wait = from + lead as f64 / ts as f64;
             (
                 (wait.max(0.0) * movie_ts as f64).round() as u64,
@@ -814,6 +826,7 @@ fn cut_trak(
     // the start become an empty edit, so the rest keep their place in time.
     let removed = t.duration_of(t.len()) - media_duration;
     let cut = super::writer::rescale(removed, ts, movie_ts);
+    let shown = from.map_or(0, |f| f.1);
     let mut edits_kept = false;
     if let Some(elst) = trak.find_mut(&[b"edts", b"elst"]) {
         if let Some(p) = elst.payload() {
@@ -825,7 +838,7 @@ fn cut_trak(
             };
             if let Some((segment, media_time)) = edit {
                 let seg = segment.saturating_sub(cut).saturating_sub(inside_movie);
-                let media_time = media_time + inside;
+                let media_time = media_time + inside + shown;
                 *elst = if lead_movie > 0 {
                     build_elst_entries(&[(lead_movie, -1), (seg, media_time)])
                 } else {
@@ -837,14 +850,14 @@ fn cut_trak(
         }
         edits_kept = true;
     }
-    if !edits_kept && (lead_movie > 0 || inside > 0) {
+    if !edits_kept && (lead_movie > 0 || inside > 0 || shown > 0) {
         let pos = trak
             .children()
             .iter()
             .position(|a| a.kind.0 == *b"mdia")
             .unwrap_or(0);
         let media = super::writer::rescale(media_duration, ts, movie_ts);
-        let media = (media.saturating_sub(inside_movie), inside);
+        let media = (media.saturating_sub(inside_movie), inside + shown);
         let edits = if lead_movie > 0 {
             vec![(lead_movie, -1), media]
         } else {
@@ -1008,6 +1021,49 @@ fn waiting_edit(p: &[u8]) -> Option<(u64, u64, i64)> {
         wait = wait.saturating_add(length);
     }
     None
+}
+
+/// Leaves out the pictures that are stored behind the keyframe `key` and shown before it. How many.
+fn drop_leading(v: &TrackTables, mask: &mut [bool], key: usize) -> usize {
+    let Some(&late) = v.composition.get(key) else {
+        return 0;
+    };
+    let (mut time, mut dropped) = (v.durations[key] as i64, 0);
+    for i in (key + 1..mask.len()).take(32) {
+        if time >= late {
+            break;
+        }
+        if mask[i] && time + v.composition[i] < late {
+            mask[i] = false;
+            dropped += 1;
+        }
+        time += v.durations[i] as i64;
+    }
+    dropped
+}
+
+/// How many ticks after it is decoded the picture `first` is shown, beyond what the edit list takes
+/// off. Fragmented files often have no edit list, and their sound then starts too early.
+fn shown_after(moov: &Atom, v: &TrackTables, first: usize) -> i64 {
+    let edits = moov.children()[v.moov_index].find(&[b"edts", b"elst"]);
+    let media_time = match edits.and_then(Atom::payload).map(waiting_edit) {
+        Some(Some(e)) => e.2,
+        // Edits that are kept as they are.
+        Some(None) => return 0,
+        None => 0,
+    };
+    let late = v.composition.get(first).copied().unwrap_or(media_time);
+    (late - media_time).max(0)
+}
+
+/// Where a new file starts that begins later than the old one. Times in seconds of the old one.
+struct Begin {
+    origin: f64,
+    /// When each track starts.
+    at: Vec<f64>,
+    video: usize,
+    /// [`shown_after`]
+    shown: i64,
 }
 
 fn movie_timescale(moov: &Atom) -> Result<u32, String> {

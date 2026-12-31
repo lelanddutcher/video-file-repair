@@ -129,8 +129,8 @@ fn run_on(file: &Path, original: &Path, healthy: &Path, clip: Clip, expect: Expe
 }
 
 /// A plain recording, and the same streams as a fragmented one.
-fn fragmented(dir: &Path, name: &str, seconds: u32) -> Option<(PathBuf, PathBuf)> {
-    let a = with(&[&X264, &["30", "-c:a", "aac"]]);
+fn fragmented(dir: &Path, name: &str, seconds: u32, b: &str) -> Option<(PathBuf, PathBuf)> {
+    let a = with(&[&X264, &["30", "-bf", b, "-c:a", "aac"]]);
     let plain = make_long(dir, &format!("plain-{name}"), "640x360", "30", &a, seconds)?;
     let pieces = dir.join(name);
     assert!(copy(&plain, &pieces, &FRAGMENTS));
@@ -143,8 +143,6 @@ fn of_fragments(pictures: f64) -> Expect {
         pictures,
         sound: 0.95,
         slack: 60,
-        // Such a file does not say that its sound starts before the picture and ends after it.
-        sound_after: 0.07,
         ..Expect::default()
     }
 }
@@ -196,10 +194,10 @@ fn mp4_with_vp9() {
 #[test]
 fn fragmented_mp4() {
     let dir = tempfile::tempdir().unwrap();
-    let Some((plain, pieces)) = fragmented(dir.path(), "f.mp4", streams::SECONDS) else {
+    let Some((plain, pieces)) = fragmented(dir.path(), "f.mp4", streams::SECONDS, "2") else {
         return;
     };
-    let clip = fragmented(dir.path(), "clip.mp4", 3).unwrap().1;
+    let clip = fragmented(dir.path(), "clip.mp4", 3, "2").unwrap().1;
     run_on(&pieces, &plain, &clip, Clip::Needed, of_fragments(0.82));
 }
 
@@ -267,14 +265,15 @@ fn avi() {
 }
 
 /// The index of a fragmented recording is spread over the file. Losing the first piece alone, with
-/// every picture still there, is the same case.
+/// every picture still there, is the same case. No B-frames: with them ffmpeg puts a pause behind the
+/// first sound packet, and [`streams::sound`] does not see pauses.
 #[test]
 fn fragmented_mp4_without_its_first_index() {
     let dir = tempfile::tempdir().unwrap();
-    let Some((_, pieces)) = fragmented(dir.path(), "f.mp4", streams::SECONDS) else {
+    let Some((_, pieces)) = fragmented(dir.path(), "f.mp4", streams::SECONDS, "0") else {
         return;
     };
-    let clip = fragmented(dir.path(), "clip.mp4", 3).unwrap().1;
+    let clip = fragmented(dir.path(), "clip.mp4", 3, "0").unwrap().1;
     let mut bytes = std::fs::read(&pieces).unwrap();
     let moov = memchr::memmem::find(&bytes, b"moov").unwrap();
     bytes[moov..moov + 4].copy_from_slice(b"free");

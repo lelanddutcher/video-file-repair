@@ -147,7 +147,8 @@ it lists:
   2 GiB, probes are at least 256 KiB apart and at most 60 000 in all, each a 32-byte read. The
   last probe of each unit sits at its end.
 - ProRes: the `size`/`icpf` frame header, then zero probes.
-- AV1: the units (OBUs) follow each other to the end of the sample, each with a legal header.
+- AV1: the units (OBUs) follow each other to the end of the sample, each with a legal header. Where one does not, only
+  zeros count as damage; behind a lost start anything does.
 - Other video (VP9, DNxHD/DNxHR, DV, CineForm, raw formats) is not data-checked. Some of
   these codecs pad every frame to a fixed size with zeros, so a zero run proves nothing (a
   healthy DNxHR export was called damaged). The first-frame decode judges them.
