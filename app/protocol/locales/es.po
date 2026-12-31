@@ -54,9 +54,6 @@ msgstr "El modo agente está activo"
 msgid "Agent mode stopped by itself. Start it again to go on."
 msgstr "El modo agente se detuvo solo. Inícialo de nuevo para continuar."
 
-msgid "Also files with nothing in them."
-msgstr "También los archivos vacíos."
-
 msgid "An agent is connected. FootageFix cannot check what it can open."
 msgstr "Hay un agente conectado. FootageFix no puede comprobar qué puede abrir."
 
@@ -2577,9 +2574,6 @@ msgstr "la imagen puede ir desfasada del sonido"
 msgid "The preview needs ffmpeg, which is missing from this install."
 msgstr "La vista previa necesita ffmpeg, que falta en esta instalación."
 
-msgid "The recording is not in this file, so there is nothing to rebuild."
-msgstr "La grabación no está en este archivo, así que no hay nada que reconstruir."
-
 msgid "The recording itself names this rate."
 msgstr "La propia grabación indica esta frecuencia."
 
@@ -3287,3 +3281,27 @@ msgstr "«Devolver» lleva cada archivo a la carpeta en la que estaba. Nunca se 
 
 msgid "−{time} · held"
 msgstr "−{time} · imagen fija"
+
+msgid "Empty"
+msgstr "Vacío"
+
+msgid "Empty files"
+msgstr "Archivos vacíos"
+
+msgid "Nothing was recorded in them, so there is nothing to repair."
+msgstr "No se grabó nada en ellos, así que no hay nada que reparar."
+
+msgid "FootageFix tried, and the repair failed."
+msgstr "FootageFix lo intentó, pero la reparación falló."
+
+msgid "FootageFix does not recognize the data in this file, so it cannot tell whether the file is damaged."
+msgstr "FootageFix no reconoce los datos de este archivo, así que no puede saber si está dañado."
+
+msgid "FootageFix cannot check a copy on that drive, so it does not move files there: {error}"
+msgstr "FootageFix no puede comprobar una copia en esa unidad, así que no mueve archivos allí: {error}"
+
+msgid "A hidden half copy from an earlier try is in the way there, and FootageFix cannot delete it: {name}"
+msgstr "Allí estorba una media copia oculta de un intento anterior y FootageFix no puede borrarla: {name}"
+
+msgid "FootageFix finished a move that was interrupted."
+msgstr "FootageFix terminó de mover archivos que se habían quedado a medias."

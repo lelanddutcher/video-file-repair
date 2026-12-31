@@ -18,7 +18,7 @@ Status: built for M1 of the "Strips + List" interface (2026-12-02).
 ```
 dropped / found ─▶ Reading ─▶ Ready ─────────▶ Waiting ─▶ Repairing ─▶ Recovered
                  ▲      │       NeedsClip ──┘ (with a clip)             ├▶ Partly
-                 │      │       Unsupported                             └▶ Failed
+                 │      │       Unsupported, Empty                      └▶ Failed
                  │      ├▶ Healthy
                  └──────┴▶ Not read (drive did not answer; read again later)
 ```
@@ -29,7 +29,8 @@ dropped / found ─▶ Reading ─▶ Ready ─────────▶ Waiti
 | Not read | The drive did not give the file's bytes (it timed out, the volume was unmounted, no permission). Not a verdict: it holds no phase back, is read again by itself up to 3 times when the file can be reached (every 30 s), and with Read again or Retry | the diagnosis |
 | Ready | Diagnosed and repairable | the diagnosis |
 | Needs clip | Repairable only with a healthy clip from the same camera | the diagnosis |
-| Unsupported | A format or damage FootageFix cannot repair yet, an empty file, not a video | the diagnosis |
+| Unsupported | A format or damage FootageFix cannot repair yet, data it does not recognize, not a video. It says nothing about damage: the file may be fine | the diagnosis |
+| Empty | Nothing was recorded into the file, for sure: no bytes, only zeros, or a file header and only zeros after it. The diagnosis read every byte (`diagnose/empty.rs`) | the diagnosis |
 | Healthy | Nothing to repair | the diagnosis, or a repair that found nothing to do |
 | Waiting | In the repair queue | Repair, Retry, a restart |
 | Repairing | Being repaired; the row shows a percentage | a repair worker |
@@ -182,8 +183,8 @@ out of a folder and can put them back. It changes where an original is, never wh
 **When.** Only on the person's command, and only in the phases Ready and Done. While it runs
 (`Job::moving`) no worker takes a file, "New job" is refused, and closing the app stops it.
 
-**Which files** (`MoveKind`). Recovered, Partly and Failed files are chosen at the start; empty files count
-as Failed. Ready and Needs clip can be added. Unsupported can be added too, but is never chosen for the
+**Which files** (`MoveKind`, one kind per status, so the window and the row say the same). Recovered,
+Partly, Failed and Empty files are chosen at the start: they are damaged for sure. Ready and Needs clip can be added. Unsupported can be added too, but is never chosen for the
 person: FootageFix does not know whether a RAW recording it cannot read is damaged. Healthy and Not
 read files never move. A Recovered or Partly original moves only while its repaired file is there.
 
@@ -202,10 +203,19 @@ that has a clip list, files can move, and the window says that the list will sti
 2. The new name is claimed with an empty file, made only if there is none. `rename` on macOS and Linux
    replaces silently; so it only ever replaces that empty file. A taken name gives `<stem>-2.<ext>`.
 3. A line goes into the record (below) and is flushed.
-4. Same drive: `rename`. Another drive, only after the window said so: copy to a hidden name, flush, read
-   back past the system's cache (macOS only), compare every byte with the original, give it the
-   claimed name, flush, delete the original. If the original cannot be deleted, the copy goes.
+4. Same drive: `rename`. Another drive, only after the window said so: check that the original can be
+   deleted later (not locked, its folder takes changes), copy to a hidden name, flush, read back **from
+   the drive**, compare every byte with the original, give it the claimed name, flush, delete the
+   original. If the original cannot be deleted, the copy goes.
 5. On every error and on Stop, the claimed name and the copy are deleted and the original stays.
+
+**Reading from the drive** (`job/drive.rs`). After a write, a normal read gives back what is in the
+computer's memory, not what the drive kept. macOS and Linux: the pages are dropped (`msync` with
+`MS_INVALIDATE`, `posix_fadvise` with `DONTNEED`) and `mincore` must say that none is left. `F_NOCACHE` on
+the reader alone is not enough: it still uses pages that are in memory. Windows:
+`FILE_FLAG_NO_BUFFERING`. When it does not work on a drive, the first block already shows it, and the file
+stays. The tests change the bytes of a mounted image below its file system (APFS, exFAT, ext4, FAT).
+Windows does not allow that, so its test asks the drive's own counter how many bytes it read.
 
 **The record** (`footagefix_core::moved`) is `Moved by FootageFix.txt` in the `_damaged` folder: one JSON
 line per file with its place there and its old place, relative when both folders are neighbours. It is
@@ -216,10 +226,13 @@ too: for the camera's name and for the repaired file's folder and name (`FileRec
 
 **After a crash** the disk is right, not the saved job. The job file names the folders it moved to
 (`Saved::move_folders`, written before the first file goes). `moving::reconcile` reads their records at
-start-up, corrects the paths and deletes empty and half files, only where the original is at its place.
+start-up, corrects the paths and deletes empty and half files, only where the original is at its place. A
+crash between the copy's name and the end of the original leaves two whole files: `finish_moves`
+compares them again on their drives and ends the move, or leaves both when they differ.
 
 **Undo** claims the old name in the same way. A taken name or a missing folder leaves the file, with the
-reason. The `_damaged` folder goes when it is empty.
+reason. The `_damaged` folder goes when it is empty; the `._` files that macOS makes on exFAT for tags go
+with their files.
 
 ## The player
 

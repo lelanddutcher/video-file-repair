@@ -83,6 +83,19 @@ struct Target {
     way: Way,
 }
 
+/// A move that the computer stopped just before its end: the copy has its name, and the original is
+/// still there ([`Job::unfinished`]).
+#[derive(Debug)]
+pub(super) struct Unfinished {
+    id: FileId,
+    /// Where the job has the file: the original, which was about to go.
+    old: PathBuf,
+    /// The copy.
+    new: PathBuf,
+    /// The file's place after the move; none when it was on its way back.
+    place: Option<Place>,
+}
+
 /// What can move, and what cannot.
 #[derive(Default)]
 struct Found {
@@ -214,15 +227,27 @@ fn problem(folder: &Path, copies: u64, largest: u64) -> Option<String> {
 /// Deletes the empty folders from `dir` up to `folder`. A folder with anything in it stays.
 fn prune(dir: &Path, folder: &Path) {
     for d in dir.ancestors().take_while(|d| d.starts_with(folder)) {
-        // macOS leaves a file about the folder's window there.
-        if std::fs::read_dir(d).is_ok_and(|mut all| {
-            all.all(|e| e.is_ok_and(|e| e.file_name().to_string_lossy() == ".DS_Store"))
-        }) {
+        let names: Vec<String> = std::fs::read_dir(d)
+            .map(|all| {
+                all.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // What macOS keeps about files that are not there any more, and about the folder's window.
+        for own in names.iter().filter_map(|n| n.strip_prefix("._")) {
+            relocate::drop_companion(&d.join(own));
+        }
+        if names
+            .iter()
+            .all(|n| n == ".DS_Store" || n.starts_with("._"))
+        {
             let _ = std::fs::remove_file(d.join(".DS_Store"));
         }
         if std::fs::remove_dir(d).is_err() {
             break;
         }
+        relocate::drop_companion(d);
     }
 }
 
@@ -278,28 +303,37 @@ impl Job {
 }
 
 /// After a restart: makes the job agree with the disk. A crash can come between a move and the
-/// saved job, or in the middle of a copy.
-pub(super) fn reconcile(job: &mut Job) {
+/// saved job, or in the middle of a copy. `cut_off`: a move was running when the job was saved last. Only
+/// then two whole files are an unfinished move; else the person may have made the second one.
+pub(super) fn reconcile(job: &mut Job, cut_off: bool) {
     let at: HashMap<PathBuf, FileId> = job
         .files
         .iter()
-        .map(|(id, f)| (f.path.clone(), *id))
+        .map(|(id, f)| (moved::key(&f.path), *id))
         .collect();
     for folder in &job.move_folders.clone() {
         for m in moved::read(folder) {
             // A file the job knows to be there is no leftover, also when it is empty.
-            if !at.contains_key(&m.file) {
+            if !at.contains_key(&moved::key(&m.file)) {
                 relocate::clear_leftovers(&m.from, &m.file);
             }
-            if let Some(id) = at.get(&m.from)
-                && m.file.is_file()
-                && !m.from.exists()
-            {
-                let place = Place {
-                    from: m.from,
-                    folder: folder.clone(),
-                };
-                job.relabel(*id, m.file, Some(place));
+            let Some(&id) = at.get(&moved::key(&m.from)) else {
+                continue;
+            };
+            let twin = cut_off && relocate::is_twin(&m.from, &m.file);
+            let place = Place {
+                from: m.from.clone(),
+                folder: folder.clone(),
+            };
+            if twin && !at.contains_key(&moved::key(&m.file)) {
+                job.unfinished.push(Unfinished {
+                    id,
+                    old: m.from,
+                    new: m.file,
+                    place: Some(place),
+                });
+            } else if m.file.is_file() && !m.from.exists() {
+                job.relabel(id, m.file, Some(place));
             }
         }
     }
@@ -312,6 +346,14 @@ pub(super) fn reconcile(job: &mut Job) {
         relocate::clear_leftovers(&now, &from);
         if !now.exists() && from.is_file() {
             job.relabel(id, from, None);
+        } else if cut_off && relocate::is_twin(&now, &from) && !at.contains_key(&moved::key(&from))
+        {
+            job.unfinished.push(Unfinished {
+                id,
+                old: now,
+                new: from,
+                place: None,
+            });
         }
     }
     for folder in &job.move_folders {
@@ -339,6 +381,66 @@ impl Drop for Hold<'_> {
 }
 
 impl JobHandle {
+    /// Ends the moves that a crash or a power cut stopped after the copy was complete
+    /// ([`reconcile`] found them). The person had pressed Move or Put back for these files. The copy
+    /// is compared again, on its drive, before the original goes; two different files both stay.
+    pub(super) fn finish_moves(&self) {
+        let hold = loop {
+            if self.0.shutdown.load(Ordering::Relaxed) || self.lock().unfinished.is_empty() {
+                return;
+            }
+            let back = self.lock().unfinished.iter().all(|u| u.place.is_none());
+            match self.hold(back) {
+                Ok(h) => break h,
+                Err(_) => std::thread::sleep(Duration::from_millis(500)),
+            }
+        };
+        let all = std::mem::take(&mut self.lock().unfinished);
+        self.flush();
+        let (mut files, mut targets) = (Vec::new(), Vec::new());
+        for u in &all {
+            files.push(Candidate {
+                id: u.id,
+                path: u.old.clone(),
+                size: std::fs::metadata(&u.old).map_or(0, |m| m.len()),
+                kind: MoveKind::Open,
+                output: None,
+            });
+            targets.push(Target {
+                folder: PathBuf::new(),
+                dir: PathBuf::new(),
+                way: Way::Copy,
+            });
+        }
+        let mut run = Progress::new(self, &files, &targets);
+        let mut done = 0;
+        for (u, f) in all.into_iter().zip(&files) {
+            let same = self
+                .lock()
+                .files
+                .get(&u.id)
+                .is_some_and(|f| f.path == u.old);
+            let r = same.then(|| {
+                relocate::finish(&u.old, &u.new, f.size, &hold.cancel, &mut |n| run.bytes(n))
+            });
+            if let Some(Ok(true)) = r {
+                relocate::drop_companion(&u.old);
+                self.placed(u.id, u.new, u.place);
+                done += 1;
+            }
+            run.next();
+        }
+        if done > 0 {
+            let mut j = self.lock();
+            for folder in &j.move_folders {
+                let _ = moved::tidy(folder);
+            }
+            j.notice = Some("FootageFix finished a move that was interrupted.".into());
+        }
+        drop(hold);
+        self.flush();
+    }
+
     fn hold(&self, back: bool) -> Result<Hold<'_>, String> {
         let cancel = {
             let mut j = self.lock();
@@ -370,7 +472,6 @@ impl JobHandle {
     fn movable(&self, ids: Option<&[FileId]>) -> Found {
         let ids: Option<HashSet<FileId>> = ids.map(|i| i.iter().copied().collect());
         let mut found = Found::default();
-        let mut maybe_empty = Vec::new();
         {
             let j = self.lock();
             let clips: HashSet<&PathBuf> = j.clips.values().collect();
@@ -388,8 +489,11 @@ impl JobHandle {
                 if clips.contains(&f.path) {
                     continue;
                 }
-                if kind == MoveKind::Unsupported {
-                    maybe_empty.push(found.files.len());
+                // Not a video by its name: dropped by mistake, or the image of a card.
+                if matches!(kind, MoveKind::Unsupported | MoveKind::Empty)
+                    && !walk::is_video_name(&file_name(&f.path))
+                {
+                    continue;
                 }
                 found.files.push(Candidate {
                     id,
@@ -400,24 +504,8 @@ impl JobHandle {
                 });
             }
         }
-        // An empty file is damaged for sure, although its status is Unsupported. A file that is
-        // not a video by its name was only dropped by mistake (or is the image of a card).
-        let mut out = HashSet::new();
-        for i in maybe_empty {
-            let c = &mut found.files[i];
-            if !walk::is_video_name(&file_name(&c.path)) {
-                out.insert(c.id);
-            } else if c.size == 0
-                || persist::load_detail(&self.0.dir, c.id).is_some_and(|d| d.nothing_recorded)
-            {
-                c.kind = MoveKind::Failed;
-            }
-        }
         let mut cards: HashMap<PathBuf, bool> = HashMap::new();
         found.files.retain(|c| {
-            if out.contains(&c.id) {
-                return false;
-            }
             let dir = volume::parent_dir(&c.path);
             let card = *cards.entry(dir.clone()).or_insert_with(|| on_card(&dir));
             found.on_card += card as u32;
@@ -449,6 +537,7 @@ impl JobHandle {
     /// start; a file that stayed is in the report.
     pub fn move_files(&self, ask: &MoveAsk) -> Result<MoveReport, String> {
         let hold = self.hold(false)?;
+        self.flush();
         let (files, targets) = self.chosen(self.movable(ask.ids.as_deref()), ask);
         if let Some(p) = plan_of(&files, &targets).problem {
             return Err(p);
@@ -500,6 +589,26 @@ impl JobHandle {
             // A crash from now on finds the folder, and its record, again.
             self.flush();
         }
+        // The copy of an earlier try that was stopped just before its end: no second one beside it.
+        if t.way == Way::Copy {
+            let old = moved::key(&f.path);
+            let copy = moved::read(&t.folder)
+                .into_iter()
+                .rev()
+                .find(|m| moved::key(&m.from) == old && relocate::is_twin(&f.path, &m.file));
+            if let Some(m) = copy
+                && !self.lock().by_path.contains(&m.file)
+                && relocate::finish(&f.path, &m.file, f.size, cancel, &mut |n| run.bytes(n))
+                    .map_err(why)?
+            {
+                let place = Place {
+                    from: f.path.clone(),
+                    folder: t.folder.clone(),
+                };
+                self.placed(f.id, m.file, Some(place));
+                return Ok(());
+            }
+        }
         let name = f.path.file_name().ok_or_else(|| why(Stay::Gone))?;
         let to = relocate::claim_free(&t.dir, Path::new(name)).map_err(why)?;
         let line = moved::Moved {
@@ -534,6 +643,7 @@ impl JobHandle {
     /// gone stays, with the reason in the report.
     pub fn put_back(&self, ids: Option<&[FileId]>) -> Result<MoveReport, String> {
         let hold = self.hold(true)?;
+        self.flush();
         let mut files = Vec::new();
         let mut targets = Vec::new();
         for (&id, f) in &self.lock().files {
@@ -574,16 +684,23 @@ impl JobHandle {
             } else if on_card(&t.dir) {
                 Err("The folder it was in is on a memory card.".into())
             } else {
-                relocate::claim(from)
-                    .and_then(|to| {
-                        relocate::relocate(&f.path, to, f.size, t.way, &hold.cancel, &mut |n| {
-                            run.bytes(n)
-                        })
-                    })
-                    .map_err(|e| e.why())
+                let mut told = |n| run.bytes(n);
+                match relocate::claim(from) {
+                    // Its own copy, from a try that was stopped just before its end.
+                    Err(Stay::Taken) if t.way == Way::Copy => {
+                        relocate::finish(&f.path, from, f.size, &hold.cancel, &mut told)
+                            .and_then(|same| same.then(|| from.clone()).ok_or(Stay::Taken))
+                    }
+                    Err(e) => Err(e),
+                    Ok(to) => {
+                        relocate::relocate(&f.path, to, f.size, t.way, &hold.cancel, &mut told)
+                    }
+                }
+                .map_err(|e| e.why())
             };
             match r {
                 Ok(now) => {
+                    relocate::drop_companion(&f.path);
                     self.placed(f.id, now, None);
                     report.moved += 1;
                 }

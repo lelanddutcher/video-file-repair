@@ -25,6 +25,7 @@
 pub mod clips;
 pub mod commands;
 pub mod compare;
+mod drive;
 mod export;
 pub mod fingerprint;
 pub mod media;
@@ -292,6 +293,8 @@ pub struct Job {
     /// Folders this job moved files to. Saved before the first file goes, so that a crash in the
     /// middle can be put right ([`moving::reconcile`]).
     move_folders: BTreeSet<PathBuf>,
+    /// Moves to end after a restart ([`JobHandle::finish_moves`]).
+    unfinished: Vec<moving::Unfinished>,
 }
 
 impl Job {
@@ -923,6 +926,13 @@ impl JobHandle {
             .expect("spawn the re-read thread");
         if !rewalk.is_empty() {
             h.walk_roots(rewalk);
+        }
+        if !h.lock().unfinished.is_empty() {
+            let m = h.clone();
+            std::thread::Builder::new()
+                .name("job-finish-moves".into())
+                .spawn(move || m.finish_moves())
+                .expect("spawn the thread that ends moves");
         }
         h
     }
@@ -2596,6 +2606,7 @@ fn save_bytes(j: &Job) -> Vec<u8> {
         auto_repair: j.auto_repair,
         on_card: j.on_card,
         move_folders: &j.move_folders,
+        moving: j.moving.is_some() || !j.unfinished.is_empty(),
     })
     .unwrap_or_default()
 }
@@ -2611,6 +2622,7 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     job.on_card = saved.on_card;
     job.move_folders = saved.move_folders;
     job.auto_check = true;
+    let cut_off = saved.moving;
     let mut again = Vec::new();
     let mut interrupted = 0;
     for mut f in saved.files {
@@ -2621,6 +2633,10 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
             compare::delete(&o.path);
         }
         match f.row.status {
+            // Up to 0.3.0 a file without a byte was called unsupported.
+            Status::Unsupported if f.row.size == 0 && walk::is_video_name(&f.row.name) => {
+                f.row.status = Status::Empty;
+            }
             Status::Reading => job.diag_q.push_back(id),
             Status::Repairing | Status::Waiting => {
                 if f.row.status == Status::Repairing {
@@ -2640,7 +2656,7 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
         job.by_path.insert(f.path.clone());
         job.files.insert(id, f);
     }
-    moving::reconcile(job);
+    moving::reconcile(job, cut_off);
     if !again.is_empty() {
         job.paused = true;
         job.enqueue(&again);
@@ -2822,6 +2838,7 @@ fn apply_diagnosis(f: &mut FileRec, result: Result<JobDiagnosis, AppError>) -> F
         "healthy" => Status::Healthy,
         "broken" if v.can_repair => Status::Ready,
         "broken" if v.clip_need == ClipNeed::Needed => Status::NeedsClip,
+        _ if d.nothing_recorded => Status::Empty,
         _ => Status::Unsupported,
     };
     f.row.line = match f.row.status {
@@ -3368,6 +3385,7 @@ mod tests {
             auto_repair: false,
             on_card: false,
             move_folders: BTreeSet::new(),
+            moving: false,
         };
         let mut j = Job::default();
         let rewalk = restore(&mut j, saved);
@@ -3392,7 +3410,7 @@ mod tests {
         assert_eq!(j.next_id, 4);
     }
 
-    fn handle(j: Job, dir: PathBuf) -> JobHandle {
+    pub(super) fn handle(j: Job, dir: PathBuf) -> JobHandle {
         JobHandle(Arc::new(Shared {
             job: Mutex::new(j),
             work: Condvar::new(),

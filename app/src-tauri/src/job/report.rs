@@ -56,7 +56,7 @@ pub fn build(path: &Path, row: &FileRow, detail: &FileDetail, camera: bool) -> R
         .map_err(|e| e.user_message().kind);
     let form = match (&diagnosis, row.status) {
         (Ok(d), _) if d.container == Container::CanonDat => FORM_CANON,
-        (_, Status::Unsupported) => FORM_SAMPLE,
+        (_, Status::Unsupported | Status::Empty) => FORM_SAMPLE,
         _ => FORM_REPAIR,
     };
     ReportText {

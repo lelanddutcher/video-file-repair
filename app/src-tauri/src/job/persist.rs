@@ -51,6 +51,9 @@ pub struct Saved {
     /// Folders that damaged files were moved to ([`super::moving`]).
     #[serde(default)]
     pub move_folders: BTreeSet<PathBuf>,
+    /// Files were on their way when this was saved. Still true after a start: the move was cut off.
+    #[serde(default)]
+    pub moving: bool,
 }
 
 /// [`Saved`] with borrowed parts, so a save does not copy the job.
@@ -67,6 +70,7 @@ pub struct SavedRef<'a> {
     pub auto_repair: bool,
     pub on_card: bool,
     pub move_folders: &'a BTreeSet<PathBuf>,
+    pub moving: bool,
 }
 
 /// Writes `bytes` to `file` through a temporary file and a rename.

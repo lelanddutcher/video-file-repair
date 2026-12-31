@@ -9,6 +9,7 @@
 
 pub mod datacheck;
 pub mod device;
+mod empty;
 pub mod private;
 pub(crate) mod probe;
 pub mod unfinished;
@@ -441,6 +442,10 @@ pub struct Diagnosis {
     pub head_zero_bytes: u64,
     /// Where the media data starts, when there is no usable index.
     pub payload_offset: Option<u64>,
+    /// Nothing was recorded into the file, for sure: it has no bytes, only zeros, or a file header
+    /// and only zeros after it ([`empty`]). Unknown data is not "nothing".
+    #[serde(skip)]
+    pub nothing_recorded: bool,
     pub verdict: Verdict,
     pub advice: Vec<Advice>,
     /// Filled by [`crate::pipeline::plan`]: which strategies apply and why.
@@ -464,6 +469,23 @@ impl Diagnosis {
             self.verdict.kind,
             VerdictKind::Healthy | VerdictKind::HealthyButHard
         )
+    }
+
+    /// The file starts like a video, or with zeros where a header was, but what follows is data of
+    /// no kind FootageFix knows. It can be damage, and it can be something else.
+    pub fn holds_unknown_data(&self) -> bool {
+        if self.nothing_recorded || self.canon.is_some() || self.unfinished.is_some() {
+            return false;
+        }
+        match (self.container, &self.mp4) {
+            (Container::Unknown, _) => self.head_zero_bytes >= 4096,
+            (Container::Mp4 | Container::Mov, Some(m)) => {
+                m.moov == MoovState::Absent
+                    && !m.fragmented
+                    && m.mdat.as_ref().is_none_or(|x| x.payload_in_file == 0)
+            }
+            _ => false,
+        }
     }
 
     /// A complete decode found damage that the packets do not show.
@@ -628,6 +650,7 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
         tail_zero_bytes: 0,
         head_zero_bytes: 0,
         payload_offset: None,
+        nothing_recorded: false,
         verdict: Verdict {
             kind: VerdictKind::NotAVideo,
             message: String::new(),
@@ -848,6 +871,26 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
     d.unfinished = unfinished::find(&crate::container::ByRef(src), &d);
     if d.unfinished.is_some() && d.container == Container::Unknown {
         d.container = Container::Headerless;
+    }
+    let no_data = |m: &Mp4Facts| {
+        let data_end = len.saturating_sub(d.tail_zero_bytes);
+        // A damaged index can claim the bytes of the recording as its own.
+        !m.fragmented
+            && matches!(m.moov, MoovState::Present | MoovState::Absent)
+            && m.mdat.as_ref().is_none_or(|x| {
+                x.payload_in_file == 0 || data_end <= x.offset.saturating_add(x.header_len)
+            })
+    };
+    let looks_empty =
+        len == 0 || d.container == Container::Empty || (iso && d.mp4.as_ref().is_some_and(no_data));
+    if looks_empty && d.canon.is_none() && d.unfinished.is_none() {
+        let until = data_limit.map(|l| Instant::now() + l);
+        let boxes: &[_] = if iso { &boxes } else { &[] };
+        d.nothing_recorded = empty::nothing_recorded(src, boxes, opts.data_check, until);
+        if !d.nothing_recorded && d.container == Container::Empty {
+            // Zeros at the start, and behind them data of an unknown kind.
+            d.container = Container::Unknown;
+        }
     }
     vendor_hits(&mut d, &head, &tail);
     video_and_audio(src, &mut d, &head);
@@ -1812,16 +1855,31 @@ fn verdict(d: &Diagnosis) -> Verdict {
     if let Some(v) = checked_container_verdict(d, &name) {
         return v;
     }
-    match d.container {
-        Container::Empty => {
-            return v(
-                K::Empty,
+    if d.nothing_recorded {
+        return v(
+            K::Empty,
+            if d.mp4.is_some() {
+                format!(
+                    "{name} has a file header but no recorded data. The data is not in this file."
+                )
+            } else {
                 format!(
                     "{name} holds only zero bytes where the recording should be. The data is not \
                      in this file. Search the card it came from (`footagefix fix <card image>`)."
-                ),
-            );
-        }
+                )
+            },
+        );
+    }
+    if d.holds_unknown_data() {
+        return v(
+            K::Unsupported,
+            format!(
+                "{name} holds data that FootageFix does not recognize, so it cannot tell whether \
+                 this is a damaged video."
+            ),
+        );
+    }
+    match d.container {
         Container::Image => {
             return v(K::NotAVideo, format!("{name} is a photo, not a video."));
         }
@@ -2069,31 +2127,14 @@ fn verdict(d: &Diagnosis) -> Verdict {
                  fragments are still in the file."
             ),
         ),
-        MoovState::Absent => {
-            // Empty when the zeros at the end reach back to the start of the payload.
-            let data_end = d.file_size.saturating_sub(d.tail_zero_bytes);
-            let empty = m
-                .mdat
-                .as_ref()
-                .is_none_or(|x| x.payload_in_file == 0 || data_end <= x.offset + x.header_len);
-            if empty {
-                return v(
-                    K::Empty,
-                    format!(
-                        "{name} has a file header but no recorded data. The data is not in this \
-                         file."
-                    ),
-                );
-            }
-            v(
-                K::MissingIndex,
-                format!(
-                    "This {what} was cut off before its index (moov) was written. The video \
-                     data is still in the file. Rebuilding it needs a healthy clip from the same \
-                     camera with the same settings (resolution, frame rate, codec)."
-                ),
-            )
-        }
+        MoovState::Absent => v(
+            K::MissingIndex,
+            format!(
+                "This {what} was cut off before its index (moov) was written. The video \
+                 data is still in the file. Rebuilding it needs a healthy clip from the same \
+                 camera with the same settings (resolution, frame rate, codec)."
+            ),
+        ),
         MoovState::Truncated => v(
             K::MissingIndex,
             format!(

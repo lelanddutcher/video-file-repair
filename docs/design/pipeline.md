@@ -189,6 +189,10 @@ and also keeps `.ts`, `.m2t`, `.wmv`, `.asf`, `.flv`, `.f4v`, `.mpeg`, `.m2v`, `
 decodes it slower than real time, see `playability.md` section 6), `MissingIndex`, `Truncated`, `MinorFault`, `DamagedIndex`,
 `Empty`, `NotAVideo`, `CardImage`, `Unsupported`.
 
+`Empty` is a promise: every byte of the file was read, and there are none, only zeros, or a file header
+and only zeros after it (`diagnose/empty.rs`). A header or a blank start with unknown data after it is
+`Unsupported`: FootageFix cannot tell whether that is a damaged video.
+
 Advice comes only from the research doc (§1–§4): Sony pro "Restore Media" (in camera, before
 offload), Panasonic "Video Repair" (MOV/ProRes only), GoPro SOS, DJI power-cycle with the card
 in, Atomos recovery prompt, Insta360 File Repair, RED REDUNDEAD, ARRI Reference Tool (ART).

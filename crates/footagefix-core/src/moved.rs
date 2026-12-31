@@ -121,6 +121,19 @@ fn parse(folder: &Path, text: &str) -> Vec<Moved> {
         .collect()
 }
 
+/// A path in one spelling, to compare it. An accented letter can be one character or two (a letter
+/// and its accent), and some drives (HFS+, network drives) give back the other spelling than the one
+/// a file was made with.
+pub fn key(p: &Path) -> PathBuf {
+    match p.to_str() {
+        Some(s) if !s.is_ascii() => {
+            let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+            PathBuf::from(nfc.normalize(s).into_owned())
+        }
+        _ => p.to_path_buf(),
+    }
+}
+
 /// The files the record in `folder` names, also those that are not there (any more).
 pub fn read(folder: &Path) -> Vec<Moved> {
     std::fs::read_to_string(folder.join(RECORD))
@@ -163,7 +176,7 @@ pub fn tidy(folder: &Path) -> std::io::Result<()> {
     let all = parse(folder, &text);
     let mut keep: Vec<&Moved> = Vec::new();
     for m in all.iter().rev() {
-        if m.file.is_file() && !keep.iter().any(|k| k.file == m.file) {
+        if m.file.is_file() && !keep.iter().any(|k| key(&k.file) == key(&m.file)) {
             keep.push(m);
         }
     }
@@ -191,12 +204,16 @@ pub fn tidy(folder: &Path) -> std::io::Result<()> {
 /// The folder that holds the record of `path`, and its line, or `None` for a file FootageFix did
 /// not move.
 pub fn find(path: &Path) -> Option<(PathBuf, Moved)> {
+    let wanted = key(path);
     path.ancestors()
         .skip(1)
         .take(MAX_UP)
         .filter(|dir| dir.join(RECORD).is_file())
         .find_map(|dir| {
-            let m = read(dir).into_iter().rev().find(|m| m.file == path)?;
+            let m = read(dir)
+                .into_iter()
+                .rev()
+                .find(|m| key(&m.file) == wanted)?;
             Some((dir.to_path_buf(), m))
         })
 }
@@ -256,6 +273,21 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         note(&b, &moved(b.join("X.MP4"), a.join("X.MP4"))).unwrap();
         assert_eq!(read(&b), [moved(b.join("X.MP4"), a.join("X.MP4"))]);
+    }
+
+    #[test]
+    fn both_spellings_of_an_accent_are_one_name() {
+        let t = tempfile::tempdir().unwrap();
+        let bad = t.path().join("Bad");
+        std::fs::create_dir(&bad).unwrap();
+        let (one, two) = ("Caf\u{e9}/\u{304c}.MP4", "Cafe\u{301}/\u{304b}\u{3099}.MP4");
+        for (wrote, gives) in [(one, two), (two, one)] {
+            let _ = std::fs::remove_file(bad.join(RECORD));
+            let from = t.path().join("Shoot").join(wrote);
+            note(&bad, &moved(bad.join(wrote), from.clone())).unwrap();
+            assert_eq!(origin(&bad.join(gives)), Some(from));
+            assert_eq!(origin(&bad.join("Cafe/A.MP4")), None);
+        }
     }
 
     #[test]

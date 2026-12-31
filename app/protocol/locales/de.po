@@ -54,9 +54,6 @@ msgstr "Der Agentenmodus ist an"
 msgid "Agent mode stopped by itself. Start it again to go on."
 msgstr "Der Agentenmodus wurde unerwartet beendet. Starten Sie ihn erneut, um fortzufahren."
 
-msgid "Also files with nothing in them."
-msgstr "Auch Dateien ohne Inhalt."
-
 msgid "An agent is connected. FootageFix cannot check what it can open."
 msgstr "Ein Agent ist verbunden. FootageFix kann nicht prüfen, was er öffnen kann."
 
@@ -2577,9 +2574,6 @@ msgstr "das Bild läuft vielleicht nicht im Takt mit dem Ton"
 msgid "The preview needs ffmpeg, which is missing from this install."
 msgstr "Die Vorschau braucht ffmpeg, das in dieser Installation fehlt."
 
-msgid "The recording is not in this file, so there is nothing to rebuild."
-msgstr "Die Aufnahme ist nicht in dieser Datei, es gibt also nichts neu aufzubauen."
-
 msgid "The recording itself names this rate."
 msgstr "Die Aufnahme selbst nennt diese Bildrate."
 
@@ -3287,3 +3281,27 @@ msgstr "„Zurücklegen“ bringt jede Datei in den Ordner, in dem sie war. Dabe
 
 msgid "−{time} · held"
 msgstr "−{time} · Standbild"
+
+msgid "Empty"
+msgstr "Leer"
+
+msgid "Empty files"
+msgstr "Leere Dateien"
+
+msgid "Nothing was recorded in them, so there is nothing to repair."
+msgstr "In ihnen wurde nichts aufgenommen, daher gibt es nichts zu reparieren."
+
+msgid "FootageFix tried, and the repair failed."
+msgstr "FootageFix hat es versucht, aber die Reparatur ist fehlgeschlagen."
+
+msgid "FootageFix does not recognize the data in this file, so it cannot tell whether the file is damaged."
+msgstr "FootageFix erkennt die Daten in dieser Datei nicht und kann daher nicht sagen, ob die Datei beschädigt ist."
+
+msgid "FootageFix cannot check a copy on that drive, so it does not move files there: {error}"
+msgstr "FootageFix kann eine Kopie auf diesem Laufwerk nicht prüfen und verschiebt deshalb nichts dorthin: {error}"
+
+msgid "A hidden half copy from an earlier try is in the way there, and FootageFix cannot delete it: {name}"
+msgstr "Eine versteckte halbe Kopie von einem früheren Versuch ist dort im Weg, und FootageFix kann sie nicht löschen: {name}"
+
+msgid "FootageFix finished a move that was interrupted."
+msgstr "FootageFix hat ein unterbrochenes Verschieben abgeschlossen."

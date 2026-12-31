@@ -8,7 +8,12 @@ use job_protocol::{MoveAsk, MoveKind};
 
 use super::*;
 
-const USUAL: [MoveKind; 3] = [MoveKind::Repaired, MoveKind::Partly, MoveKind::Failed];
+const USUAL: [MoveKind; 4] = [
+    MoveKind::Repaired,
+    MoveKind::Partly,
+    MoveKind::Failed,
+    MoveKind::Empty,
+];
 
 fn ask(kinds: &[MoveKind]) -> MoveAsk {
     MoveAsk {
@@ -115,7 +120,7 @@ fn damaged_files_go_beside_the_folder_and_come_back_exactly() {
     let full = s.repaired("a/R.MP4", Status::Recovered);
     let part = s.repaired("a/P.MP4", Status::Partly);
     let failed = s.add("b/F.MP4", Status::Failed, "lost");
-    let empty = s.add("b/E.MP4", Status::Unsupported, "");
+    let empty = s.add("b/E.MP4", Status::Empty, "");
     let raw = s.add("b/U.BRAW", Status::Unsupported, "maybe fine");
     let open = s.add("b/O.MP4", Status::NeedsClip, "later");
     let unread = s.add("b/N.MP4", Status::Unread, "asleep");
@@ -132,7 +137,8 @@ fn damaged_files_go_beside_the_folder_and_come_back_exactly() {
         [
             (MoveKind::Repaired, 1),
             (MoveKind::Partly, 1),
-            (MoveKind::Failed, 2),
+            (MoveKind::Failed, 1),
+            (MoveKind::Empty, 1),
             (MoveKind::Open, 1),
             (MoveKind::Unsupported, 1),
         ]
@@ -197,6 +203,75 @@ fn damaged_files_go_beside_the_folder_and_come_back_exactly() {
     assert!(j.view().moved_to.is_empty());
     assert!(j.files.values().all(|f| !f.row.moved));
     assert_eq!(j.files[&failed].row.name, "F.MP4");
+}
+
+/// Files as they are, read by the real diagnosis: only what is damaged for sure is chosen when the
+/// window opens, and each file is in the window what its row says it is.
+#[test]
+fn a_file_of_unknown_state_is_never_chosen_at_the_start() {
+    let start: Vec<MoveKind> = MoveKind::ALL.into_iter().filter(|k| k.usual()).collect();
+    assert_eq!(start, USUAL);
+
+    let ftyp = b"\0\0\0\x20ftypisom\0\0\x02\0isomiso2avc1mp41".to_vec();
+    let zeros = vec![0u8; 2 << 20];
+    let mut x = 1u64;
+    let noise: Vec<u8> = (0..400_000)
+        .map(|_| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (x >> 56) as u8
+        })
+        .collect();
+    let s = Shoot::new();
+    let files: Vec<(FileId, Status)> = [
+        ("NONE.MP4", Vec::new(), Status::Empty),
+        ("ZEROS.MP4", zeros.clone(), Status::Empty),
+        ("HEADER.MP4", [&ftyp[..], &zeros].concat(), Status::Empty),
+        // A header, and then data nobody knows. This was called "only zeros".
+        (
+            "NOISE.MP4",
+            [&ftyp[..], b"\0\0\0\x08free", &noise].concat(),
+            Status::Unsupported,
+        ),
+        ("LATE.MP4", [zeros, noise].concat(), Status::Unsupported),
+        ("WORDS.MP4", b"words ".repeat(900), Status::Unsupported),
+        ("RAW.BRAW", b"words ".repeat(900), Status::Unsupported),
+    ]
+    .into_iter()
+    .map(|(name, bytes, status)| {
+        let id = s.add(name, Status::Reading, "");
+        let path = s.path(id);
+        std::fs::write(&path, bytes).unwrap();
+        let d = crate::engine::general::diagnose_for_job(&path, None);
+        let mut j = s.h.lock();
+        let f = j.files.get_mut(&id).unwrap();
+        let detail = apply_diagnosis(f, d.map_err(|e| panic!("{name}: {e:?}")));
+        assert_eq!(f.row.status, status, "{name}: {}", detail.headline);
+        assert_eq!(detail.nothing_recorded, status == Status::Empty, "{name}");
+        (id, status)
+    })
+    .collect();
+    let plan = s.h.move_plan(&ask(&start));
+    let groups: Vec<(MoveKind, u32)> = plan.groups.iter().map(|g| (g.kind, g.files)).collect();
+    assert_eq!(groups, [(MoveKind::Empty, 3), (MoveKind::Unsupported, 4)]);
+    assert_eq!(plan.files, 3);
+    assert_eq!(s.h.move_files(&ask(&start)).unwrap().moved, 3);
+    for (id, status) in files {
+        let row = s.h.lock().files[&id].row.clone();
+        assert_eq!(row.moved, status == Status::Empty, "{}", row.name);
+    }
+}
+
+/// A job of 0.3.0 called a file without a byte unsupported. One with bytes stays unknown.
+#[test]
+fn an_old_job_tells_empty_files_from_unknown_ones() {
+    let s = Shoot::new();
+    let empty = s.add("E.MP4", Status::Unsupported, "");
+    let raw = s.add("U.BRAW", Status::Unsupported, "maybe fine");
+    let saved = serde_json::from_slice(&save_bytes(&s.h.lock())).unwrap();
+    let mut j = Job::default();
+    restore(&mut j, saved);
+    assert_eq!(j.files[&empty].row.status, Status::Empty);
+    assert_eq!(j.files[&raw].row.status, Status::Unsupported);
 }
 
 /// The picked files only, to a folder the person chose.
@@ -352,6 +427,129 @@ fn after_a_crash_the_job_agrees_with_the_disk() {
     restore(&mut j, serde_json::from_slice(&bytes).unwrap());
     assert_eq!(j.files[&gone].path, s.at("Shoot/a/A.MP4"));
     assert!(!j.files[&gone].row.moved && j.view().moved_to.is_empty());
+}
+
+/// The computer stopped between the checked copy and the end of its move: both files are whole. The
+/// move is finished after the restart, or by the next Move or Put back, without a second copy.
+#[test]
+fn a_move_stopped_just_before_its_end_is_finished() {
+    let s = Shoot::new();
+    let same = s.add("a/A.MP4", Status::Failed, "lost");
+    let other = s.add("a/B.MP4", Status::Failed, "lost");
+    let folder = s.at("Shoot_damaged");
+    std::fs::create_dir_all(folder.join("a")).unwrap();
+    for (n, bytes) in [("A.MP4", "lost"), ("B.MP4", "LOST")] {
+        let m = moved::Moved {
+            file: folder.join("a").join(n),
+            from: s.at("Shoot/a").join(n),
+        };
+        moved::note(&folder, &m).unwrap();
+        std::fs::write(&m.file, bytes).unwrap();
+    }
+    s.h.lock().move_folders.insert(folder.clone());
+    let again = |h: &JobHandle, cut_off: bool| {
+        // The job as it was saved while the files were on their way.
+        h.lock().moving = cut_off.then(Default::default);
+        let saved = serde_json::from_slice(&save_bytes(&h.lock())).unwrap();
+        let mut j = Job::default();
+        restore(&mut j, saved);
+        let h = tests::handle(j, s.tmp.path().join("job"));
+        h.finish_moves();
+        h
+    };
+    // No move was running: then somebody made the second file, and nothing goes by itself.
+    let before = s.tree();
+    let h = again(&s.h, false);
+    assert_eq!(h.path_of(same), Some(s.at("Shoot/a/A.MP4")));
+    assert_eq!(s.tree(), before);
+
+    let h = again(&s.h, true);
+    assert_eq!(h.path_of(same), Some(folder.join("a/A.MP4")));
+    assert!(h.lock().files[&same].row.moved && h.lock().notice.is_some());
+    assert!(!s.at("Shoot/a/A.MP4").exists());
+    // Another file with the name, of the same size: both stay.
+    assert_eq!(h.path_of(other), Some(s.at("Shoot/a/B.MP4")));
+    assert_eq!(std::fs::read(folder.join("a/B.MP4")).unwrap(), b"LOST");
+
+    // Stopped on the way back.
+    std::fs::copy(folder.join("a/A.MP4"), s.at("Shoot/a/A.MP4")).unwrap();
+    let kept = again(&h, false);
+    assert_eq!(kept.path_of(same), Some(folder.join("a/A.MP4")));
+    assert!(folder.join("a/A.MP4").exists());
+    let h = again(&h, true);
+    assert_eq!(h.path_of(same), Some(s.at("Shoot/a/A.MP4")));
+    assert!(!h.lock().files[&same].row.moved);
+    assert!(!folder.join("a/A.MP4").exists());
+}
+
+/// On exFAT, macOS keeps the tags of a file or folder in a `._` file beside it. When its file is gone it
+/// must not hold the `_damaged` folder open. macOS sees to that itself, Windows and Linux do not.
+#[test]
+fn what_macos_keeps_beside_a_file_goes_with_it() {
+    let s = Shoot::new();
+    s.add("a/A.MP4", Status::Failed, "a");
+    let mark = b"\0\x05\x16\x07 tags";
+    let bad = s.at("Shoot_damaged");
+    s.h.move_files(&ask(&USUAL)).unwrap();
+    for own in ["a/._OLD.MP4", "._a", "../._Shoot_damaged"] {
+        std::fs::write(bad.join(own), mark).unwrap();
+    }
+    assert_eq!(s.h.put_back(None).unwrap().moved, 1);
+    assert!(!bad.exists() && !s.at("._Shoot_damaged").exists());
+
+    // A file of somebody else with such a name stays, and so does its folder. (macOS deletes every such
+    // file with its folder, whatever is in it.)
+    if cfg!(not(target_os = "macos")) {
+        s.h.move_files(&ask(&USUAL)).unwrap();
+        std::fs::write(bad.join("a/._OLD.MP4"), "a note").unwrap();
+        assert_eq!(s.h.put_back(None).unwrap().moved, 1);
+        assert!(bad.join("a/._OLD.MP4").is_file());
+    }
+}
+
+/// To another drive and back, on the file systems people have there.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn another_drive_and_back_leaves_nothing_there() {
+    for kind in drive::testing::KINDS {
+        let Some(image) = drive::testing::Image::new(kind) else {
+            continue;
+        };
+        let s = Shoot::new();
+        let a = s.add("a/A.MP4", Status::Failed, "a");
+        let b = s.add("b/B.MP4", Status::Empty, "");
+        // A tag: macOS keeps it in a file of its own on exFAT.
+        #[cfg(target_os = "macos")]
+        assert!(
+            Command::new("xattr")
+                .args(["-w", "com.example.note", "hello"])
+                .arg(s.path(a))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let before = s.tree();
+        let mut what = ask(&USUAL);
+        what.folder = Some(image.top.display().to_string());
+        let plan = s.h.move_plan(&what);
+        assert_eq!((plan.copies, plan.problem), (2, None), "{kind}");
+        let r = s.h.move_files(&what).unwrap();
+        assert_eq!((r.moved, r.stayed.len()), (2, 0), "{kind}: {r:?}");
+        let there = image.top.join("Shoot_damaged");
+        assert_eq!(s.path(a), there.join("a/A.MP4"));
+        assert_eq!(s.path(b), there.join("b/B.MP4"));
+        // Both files whole, as after a power cut: the next Put back needs no second name.
+        std::fs::write(s.at("Shoot/a/A.MP4"), "a").unwrap();
+        let r = s.h.put_back(None).unwrap();
+        assert_eq!((r.moved, r.stayed.len()), (2, 0), "{kind}: {r:?}");
+        assert_eq!(s.tree(), before, "{kind}");
+        let left: Vec<PathBuf> = std::fs::read_dir(&image.top)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains("damaged"))
+            .collect();
+        assert!(left.is_empty(), "{kind}: {left:?}");
+    }
 }
 
 /// Another drive and a memory card. Linux has a second drive everywhere (`/dev/shm`); one test, so

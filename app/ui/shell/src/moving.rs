@@ -57,7 +57,11 @@ fn title(k: MoveKind) -> (&'static str, &'static str) {
         ),
         MoveKind::Failed => (
             t!("Files that could not be repaired"),
-            t!("Also files with nothing in them."),
+            t!("FootageFix tried, and the repair failed."),
+        ),
+        MoveKind::Empty => (
+            t!("Empty files"),
+            t!("Nothing was recorded in them, so there is nothing to repair."),
         ),
         MoveKind::Open => (
             t!("Damaged files that are not repaired yet"),

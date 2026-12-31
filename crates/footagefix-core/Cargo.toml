@@ -15,6 +15,8 @@ fs4 = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# Names with accents have two spellings (moved.rs). The app has this crate already, through `url`.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 
 # The Apple check (`playability/apple.rs`): AVFoundation in a helper process.
 [target.'cfg(target_os = "macos")'.dependencies]

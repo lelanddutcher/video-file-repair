@@ -11,6 +11,8 @@ pub const ROWS: &str = r#"<rect x="2" y="3" width="12" height="4" rx="1"/><rect 
 pub const LIST: &str = r#"<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>"#;
 pub const PARTLY: &str = r#"<circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 0 0 12.4z" fill="currentColor"/>"#;
 pub const UNSUP: &str = r#"<circle cx="8" cy="8" r="6.2"/><circle cx="5.2" cy="8" r=".6" fill="currentColor"/><circle cx="8" cy="8" r=".6" fill="currentColor"/><circle cx="10.8" cy="8" r=".6" fill="currentColor"/>"#;
+pub const EMPTY: &str =
+    r#"<circle cx="8" cy="8" r="6.2" stroke-dasharray="2.4 2"/><path d="M5.6 8h4.8"/>"#;
 pub const FAILED: &str =
     r#"<circle cx="8" cy="8" r="6.2"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"/>"#;
 pub const NEEDS: &str =
@@ -65,6 +67,7 @@ pub fn status_icon(s: Status) -> &'static str {
         Status::Ready => READY,
         Status::NeedsClip => NEEDS,
         Status::Unsupported => UNSUP,
+        Status::Empty => EMPTY,
         Status::Healthy => HEALTHY,
         Status::Waiting => QUEUED,
         Status::Repairing => ACTIVE,
@@ -81,7 +84,7 @@ pub fn status_color(s: Status) -> &'static str {
         Status::Unread => "var(--c-queued)",
         Status::Ready => "var(--c-ready)",
         Status::NeedsClip => "var(--c-needs)",
-        Status::Unsupported => "var(--c-unsup)",
+        Status::Unsupported | Status::Empty => "var(--c-unsup)",
         Status::Healthy => "var(--c-full)",
         Status::Waiting => "var(--c-queued)",
         Status::Repairing => "var(--c-active)",

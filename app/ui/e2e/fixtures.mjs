@@ -234,6 +234,23 @@ function scenario(phase, files, job = {}) {
   });
 }
 
+/** A file with nothing in it. */
+const emptyFile = file(10, "DJI_0096.MP4", "empty", {
+  camera: "Unknown camera",
+  size: 0,
+  seconds: null,
+  line: "This file is empty: it has no recorded data at all.",
+  detail: {
+    headline: "This file is empty: it has no recorded data at all.",
+    explanation: "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card.",
+    tags: ["Empty file"],
+    tracks: [],
+    players: [],
+    repair: "notYet",
+    nothingRecorded: true,
+  },
+});
+
 // Damaged files moved out of the way: what the window says before, and the job after.
 const away = "/Volumes/Work/Harbour film_damaged";
 const movePlan = {
@@ -241,6 +258,7 @@ const movePlan = {
     { kind: "repaired", files: 2, bytes: 1_072_000_000 },
     { kind: "partly", files: 1, bytes: 474_000_000 },
     { kind: "failed", files: 1, bytes: 505_000_000 },
+    { kind: "empty", files: 1, bytes: 0 },
     { kind: "open", files: 2, bytes: 1_227_000_000 },
     { kind: "unsupported", files: 1, bytes: 567_000_000 },
   ],
@@ -259,7 +277,7 @@ const movedFiles = [1, 2, 3, 7].map((id) => {
 });
 /** The finished job; with `moved`, after the move. */
 const moveScene = (plan = {}, moved = false, job = {}) => {
-  const s = scenario("done", all, { movedTo: moved ? [away] : [], ...job });
+  const s = scenario("done", [...all, emptyFile], { movedTo: moved ? [away] : [], ...job });
   s.move = clone({ plan: { ...movePlan, ...plan }, files: moved ? movedFiles : [], away, all: movedFiles });
   for (const m of s.move.files) {
     s.files[m.id].row.moved = true;
@@ -381,21 +399,7 @@ export const scenarios = {
         "ready",
         [
           ...all.slice(3),
-          file(10, "DJI_0096.MP4", "unsupported", {
-            camera: "Unknown camera",
-            size: 0,
-            seconds: null,
-            line: "This file is empty: it has no recorded data at all.",
-            detail: {
-              headline: "This file is empty: it has no recorded data at all.",
-              explanation: "There is nothing in this file to repair. If it came off a memory card, the recording may still be on the card.",
-              tags: ["Empty file"],
-              tracks: [],
-              players: [],
-              repair: "notYet",
-              nothingRecorded: true,
-            },
-          }),
+          emptyFile,
         ],
         { onCard: true },
       ),

@@ -1175,6 +1175,7 @@ version = "0.3.0"
 dependencies = [
  "canon-dat",
  "fs4",
+ "icu_normalizer",
  "memchr",
  "objc2",
  "objc2-av-foundation",

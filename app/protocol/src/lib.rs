@@ -37,8 +37,11 @@ pub enum Status {
     Ready,
     /// Repairable only with a healthy clip from the same camera.
     NeedsClip,
-    /// A format or a kind of damage FootageFix cannot repair (yet), or not a video at all.
+    /// A format or a kind of damage FootageFix cannot repair (yet), or not a video at all. It says
+    /// nothing about damage: the file may be fine.
     Unsupported,
+    /// Nothing was recorded into the file, for sure: no bytes, or a header and zeros.
+    Empty,
     /// Nothing to repair.
     Healthy,
     /// In the repair queue.
@@ -54,12 +57,13 @@ pub enum Status {
 }
 
 impl Status {
-    pub const ALL: [Status; 11] = [
+    pub const ALL: [Status; 12] = [
         Status::Reading,
         Status::Unread,
         Status::Ready,
         Status::NeedsClip,
         Status::Unsupported,
+        Status::Empty,
         Status::Healthy,
         Status::Waiting,
         Status::Repairing,
@@ -76,6 +80,7 @@ impl Status {
             Status::Ready => "Ready",
             Status::NeedsClip => "Needs clip",
             Status::Unsupported => "Unsupported",
+            Status::Empty => "Empty",
             Status::Healthy => "Healthy",
             Status::Waiting => "Waiting",
             Status::Repairing => "Repairing",
@@ -92,13 +97,14 @@ impl Status {
             Status::Repairing => 1,
             Status::NeedsClip => 2,
             Status::Partly => 3,
-            Status::Unsupported => 4,
-            Status::Recovered => 5,
-            Status::Ready => 6,
-            Status::Waiting => 7,
-            Status::Healthy => 8,
-            Status::Unread => 9,
-            Status::Reading => 10,
+            Status::Empty => 4,
+            Status::Unsupported => 5,
+            Status::Recovered => 6,
+            Status::Ready => 7,
+            Status::Waiting => 8,
+            Status::Healthy => 9,
+            Status::Unread => 10,
+            Status::Reading => 11,
         }
     }
 
@@ -110,6 +116,7 @@ impl Status {
                 | Status::Partly
                 | Status::NeedsClip
                 | Status::Unsupported
+                | Status::Empty
                 | Status::Repairing
         )
     }
@@ -412,8 +419,10 @@ pub enum MoveKind {
     Repaired,
     /// The original of a file that is recovered in part.
     Partly,
-    /// The repair failed, or there is nothing in the file.
+    /// The repair ran and failed.
     Failed,
+    /// Nothing was recorded into the file.
+    Empty,
     /// Damaged and not repaired yet.
     Open,
     /// FootageFix does not support it, so it cannot say whether it is damaged.
@@ -421,30 +430,31 @@ pub enum MoveKind {
 }
 
 impl MoveKind {
-    pub const ALL: [MoveKind; 5] = [
+    pub const ALL: [MoveKind; 6] = [
         MoveKind::Repaired,
         MoveKind::Partly,
         MoveKind::Failed,
+        MoveKind::Empty,
         MoveKind::Open,
         MoveKind::Unsupported,
     ];
 
-    /// Chosen when the window opens: the files FootageFix is done with.
+    /// Chosen when the window opens: the files FootageFix is done with, and knows to be damaged.
     pub fn usual(self) -> bool {
         matches!(
             self,
-            MoveKind::Repaired | MoveKind::Partly | MoveKind::Failed
+            MoveKind::Repaired | MoveKind::Partly | MoveKind::Failed | MoveKind::Empty
         )
     }
 
-    /// The kind of a file by its status alone; `None` for a file that is never moved. (An empty
-    /// file has the status Unsupported and the kind Failed; only the back-end sees that.)
+    /// The kind of a file, from the status its row shows; `None` for a file that is never moved.
     pub fn of(s: Status) -> Option<MoveKind> {
         match s {
             Status::Recovered => Some(MoveKind::Repaired),
             Status::Partly => Some(MoveKind::Partly),
             Status::Failed => Some(MoveKind::Failed),
             Status::Ready | Status::NeedsClip => Some(MoveKind::Open),
+            Status::Empty => Some(MoveKind::Empty),
             Status::Unsupported => Some(MoveKind::Unsupported),
             Status::Reading
             | Status::Unread

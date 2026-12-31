@@ -333,6 +333,7 @@ fn a_huge_moov_size_in_a_faststart_file_is_called_damaged_quickly() {
     let d = diagnose::diagnose(&bad).unwrap();
     assert_eq!(d.mp4.as_ref().unwrap().moov, MoovState::Damaged);
     assert!(d.moov.is_none());
+    assert_eq!(d.verdict.kind, VerdictKind::DamagedIndex);
     assert!(t0.elapsed().as_secs() < 20, "{:?}", t0.elapsed());
 }
 

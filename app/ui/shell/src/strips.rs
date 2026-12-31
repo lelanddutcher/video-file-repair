@@ -18,7 +18,7 @@
 //! The wall ([`WallBlock`]) sizes its bars to fill the area ([`model::wall_fit`]). Outcomes
 //! differ in shape as well as colour there: Recovered is a solid bar, Partly a bar filled to
 //! half its height, Healthy an outline with a light fill, Failed an outline crossed by a
-//! diagonal, Unsupported a dashed outline.
+//! diagonal, Unsupported and Empty a dashed outline.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -204,8 +204,8 @@ pub fn draw_strip(
     rounded(&ctx, 0.0, 0.0, bw, h, radius);
     ctx.clip();
 
-    // A file with no recording to draw: failed or unsupported, hatched across.
-    if matches!(st, Status::Failed | Status::Unsupported) {
+    // A file with no recording to draw: failed, unsupported or empty, hatched across.
+    if matches!(st, Status::Failed | Status::Unsupported | Status::Empty) {
         let col = if st == Status::Failed {
             oc
         } else {
@@ -226,10 +226,10 @@ pub fn draw_strip(
                 ctx.set_text_align("center");
                 ctx.set_text_baseline("middle");
                 ctx.set_fill_style_str("#fff");
-                let label = if st == Status::Failed {
-                    "COULD NOT REPAIR"
-                } else {
-                    "UNSUPPORTED"
+                let label = match st {
+                    Status::Failed => "COULD NOT REPAIR",
+                    Status::Empty => "EMPTY",
+                    _ => "UNSUPPORTED",
                 };
                 let _ = ctx.fill_text(label, bw / 2.0, h / 2.0 + 0.5);
             }
@@ -560,7 +560,7 @@ fn StripRow(id: FileId, at: usize) -> impl IntoView {
                 let tag = match (st, &loss) {
                     (Status::Repairing, _) => Some((format!("{}%", (r.progress * 100.0).round() as u32), false)),
                     (_, Some(l)) => Some(l.clone()),
-                    (Status::Failed | Status::Unsupported | Status::NeedsClip, None) => Some((tr(st.label()).to_string(), false)),
+                    (Status::Failed | Status::Unsupported | Status::Empty | Status::NeedsClip, None) => Some((tr(st.label()).to_string(), false)),
                     _ => None,
                 };
                 let sub = format!("{} · {}", message(&r.camera), model::folder_tail(&r.folder));
@@ -736,7 +736,7 @@ fn draw_wall(
                     | Status::Waiting
                     | Status::NeedsClip
             );
-            let oc = if st == Status::Unsupported {
+            let oc = if matches!(st, Status::Unsupported | Status::Empty) {
                 pal.tx3.as_str()
             } else {
                 pal.oc(st)
@@ -747,7 +747,7 @@ fn draw_wall(
             ctx.clip();
             match st {
                 // Outlines: the shape says the outcome, not only the colour.
-                Status::Failed | Status::Unsupported | Status::Healthy => {
+                Status::Failed | Status::Unsupported | Status::Empty | Status::Healthy => {
                     ctx.set_global_alpha(if st == Status::Healthy { 0.3 } else { 0.12 });
                     ctx.set_fill_style_str(oc);
                     ctx.fill_rect(x, y, bw, bh);
@@ -776,10 +776,13 @@ fn draw_wall(
                 }
             }
             ctx.restore();
-            if matches!(st, Status::Failed | Status::Unsupported | Status::Healthy) {
+            if matches!(
+                st,
+                Status::Failed | Status::Unsupported | Status::Empty | Status::Healthy
+            ) {
                 ctx.set_stroke_style_str(oc);
                 ctx.set_line_width(line);
-                if st == Status::Unsupported {
+                if matches!(st, Status::Unsupported | Status::Empty) {
                     let dash = js_sys::Array::of2(&2.0.into(), &2.0.into());
                     let _ = ctx.set_line_dash(&dash);
                 }

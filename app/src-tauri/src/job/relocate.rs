@@ -5,9 +5,10 @@
 //!   ([`claim`]), and only that empty file is ever replaced.
 //! - **On the same drive** the file is renamed: it changes its place, no byte is read or written.
 //! - **To another drive** ([`Way::Copy`]) it must be copied. The copy is written under a hidden
-//!   name, flushed to the drive, read back and compared with the original byte by byte. Only then
-//!   does it get its name and is the original deleted. Until that moment every error and every stop
-//!   deletes the copy and leaves the original.
+//!   name, flushed to the drive, read back **from the drive** ([`FromDrive`]) and compared with the
+//!   original byte by byte. Only then does it get its name and is the original deleted. Until that
+//!   moment every error and every stop deletes the copy and leaves the original. A drive that the
+//!   copy cannot be read back from gets nothing.
 //!
 //! The original is only ever opened for reading.
 
@@ -18,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use footagefix_core::volume;
 
-const BLOCK: usize = 4 << 20;
+use super::drive::{BLOCK, FromDrive, flush};
 
 /// How a file gets to its new place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,13 +43,21 @@ pub enum Stay {
     Taken,
     /// The new place turned out to be on another drive, and only a rename was agreed.
     OtherDrive,
+    /// The original, or its folder, may not be changed. Known before anything is copied.
+    Locked,
     /// The copy was not the same as the original.
     BadCopy,
+    /// The copy cannot be read back from the drive itself, so nobody can say that it is good.
+    NoCheck(io::Error),
+    /// A hidden half copy of an earlier try is there and cannot be deleted.
+    Leftover(String),
     /// The copy is good, but the original could not be deleted. The copy was deleted again.
     NotDeleted(io::Error),
     Stopped,
     Io(io::Error),
 }
+
+const LOCKED: &str = "The folder or the file is locked, or FootageFix may not change it.";
 
 impl Stay {
     /// One plain sentence for the page (English; the page translates it).
@@ -59,6 +68,14 @@ impl Stay {
             Stay::Changed => "The file changed since FootageFix read it.".into(),
             Stay::Taken => "Another file has its name there now.".into(),
             Stay::OtherDrive => "The new folder is on another drive.".into(),
+            Stay::Locked => LOCKED.into(),
+            Stay::NoCheck(e) => format!(
+                "FootageFix cannot check a copy on that drive, so it does not move files there: {e}"
+            ),
+            Stay::Leftover(name) => format!(
+                "A hidden half copy from an earlier try is in the way there, and FootageFix cannot \
+                 delete it: {name}"
+            ),
             Stay::BadCopy => {
                 "The copy was not the same as the original, so the copy was deleted.".into()
             }
@@ -66,9 +83,7 @@ impl Stay {
                 format!("The original could not be deleted, so the copy was deleted: {e}")
             }
             Stay::Stopped => "You pressed Stop.".into(),
-            Stay::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                "The folder or the file is locked, or FootageFix may not change it.".into()
-            }
+            Stay::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => LOCKED.into(),
             Stay::Io(e) if e.kind() == io::ErrorKind::StorageFull => {
                 "The drive it should go to is full.".into()
             }
@@ -203,12 +218,12 @@ pub fn relocate(
     Ok(to.path.clone())
 }
 
-/// A file that is deleted when it goes out of scope, unless it was given its name.
+/// A copy that is deleted when it goes out of scope, unless it was given its name.
 struct Temp(PathBuf);
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = delete(&self.0);
+        let _ = delete_copy(&self.0);
     }
 }
 
@@ -222,6 +237,36 @@ fn partial_of(to: &Path) -> PathBuf {
     ))
 }
 
+/// Says no before hours of copying when the original could not be deleted after it.
+fn may_leave(from: &Path) -> Result<(), Stay> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const LOCKS: u32 =
+            libc::UF_IMMUTABLE | libc::UF_APPEND | libc::SF_IMMUTABLE | libc::SF_APPEND;
+        if fs::symlink_metadata(from)?.st_flags() & LOCKS != 0 {
+            return Err(Stay::Locked);
+        }
+    }
+    volume::check_writable(&volume::parent_dir(from)).map_err(|_| Stay::Locked)
+}
+
+/// Makes the hidden file for a copy. Its name belongs to the claimed name, so one that is there
+/// already is what a crash left of an earlier try.
+fn new_temp(to: &Path) -> Result<(File, Temp), Stay> {
+    let temp = partial_of(to);
+    let make = || File::options().write(true).create_new(true).open(&temp);
+    let file = match make() {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let left = |_| Stay::Leftover(temp.display().to_string());
+            delete_copy(&temp).map_err(left)?;
+            make().map_err(left)?
+        }
+        r => r?,
+    };
+    Ok((file, Temp(temp)))
+}
+
 fn copy_over(
     from: &Path,
     to: &mut Claim,
@@ -229,10 +274,9 @@ fn copy_over(
     cancel: &AtomicBool,
     on_bytes: &mut dyn FnMut(u64),
 ) -> Result<(), Stay> {
+    may_leave(from)?;
     let before = size_of(from)?;
-    let temp = partial_of(&to.path);
-    let mut out = File::options().write(true).create_new(true).open(&temp)?;
-    let temp = Temp(temp);
+    let (mut out, temp) = new_temp(&to.path)?;
     let mut input = File::open(from)?;
     let mut buf = vec![0u8; BLOCK];
     let mut done = 0u64;
@@ -245,36 +289,117 @@ fn copy_over(
             break;
         }
         out.write_all(&buf[..n])?;
+        if done == 0 {
+            // Can this drive be asked at all? Better to know now than after the last byte.
+            flush(&out)?;
+            FromDrive::open(&temp.0)
+                .and_then(|mut r| r.block().map(|_| ()))
+                .map_err(Stay::NoCheck)?;
+        }
         done += n as u64;
         on_bytes(done / 2);
     }
     // Windows sets the times through a handle that may write.
     keep_facts(from, &temp.0, &before, &out);
-    out.sync_all()?;
+    flush(&out)?;
     drop(out);
+    on_bytes(size / 2);
 
     if done != size || !same_bytes(from, &temp.0, cancel, &mut |n| on_bytes(size / 2 + n / 2))? {
         return Err(Stay::BadCopy);
     }
-    let after = size_of(from)?;
-    if after.len() != before.len() || after.modified().ok() != before.modified().ok() {
-        return Err(Stay::Changed);
-    }
+    unchanged(from, &before)?;
     let _ = fs::set_permissions(&temp.0, before.permissions());
     // The copy takes the claimed name (it replaces the empty file), and is on the drive for sure
     // before the original goes.
     fs::rename(&temp.0, &to.path)?;
     to.used = true;
     flush_dir(&to.path);
-    if let Err(e) = delete(from) {
-        // A network drive can report an error for a file that it did delete. Then the copy is the
-        // only one, so it goes only when the original is there for sure.
-        if size_of(from).is_ok_and(|m| m.len() == size) {
-            let _ = delete(&to.path);
-            return Err(Stay::NotDeleted(e));
-        }
+    let_go(from, &to.path, size)
+}
+
+fn unchanged(from: &Path, before: &fs::Metadata) -> Result<(), Stay> {
+    let after = size_of(from)?;
+    if after.len() != before.len() || after.modified().ok() != before.modified().ok() {
+        return Err(Stay::Changed);
     }
     Ok(())
+}
+
+/// Deletes the original, now that `copy` was checked. When it cannot go, the copy goes.
+fn let_go(from: &Path, copy: &Path, size: u64) -> Result<(), Stay> {
+    let Err(e) = delete(from) else {
+        return Ok(());
+    };
+    // A network drive can report an error for a file that it did delete. Then the copy is the only
+    // one, so it goes only when the original is there for sure.
+    if size_of(from).is_ok_and(|m| m.len() == size) {
+        let _ = delete_copy(copy);
+        return Err(Stay::NotDeleted(e));
+    }
+    Ok(())
+}
+
+/// Two whole files where a move should leave one: the computer stopped after the copy got its name
+/// and before the original was deleted.
+pub fn is_twin(from: &Path, copy: &Path) -> bool {
+    matches!((size_of(from), size_of(copy)), (Ok(a), Ok(b)) if a.len() == b.len() && a.len() > 0)
+}
+
+/// Ends such a move: when `copy` has every byte of the original on its drive, the original goes.
+/// `false`, and nothing is changed, when it is another file.
+pub fn finish(
+    from: &Path,
+    copy: &Path,
+    size: u64,
+    cancel: &AtomicBool,
+    on_bytes: &mut dyn FnMut(u64),
+) -> Result<bool, Stay> {
+    let before = size_of(from)?;
+    if before.len() != size || !is_twin(from, copy) {
+        return Ok(false);
+    }
+    may_leave(from)?;
+    if !same_bytes(from, copy, cancel, on_bytes)? {
+        return Ok(false);
+    }
+    unchanged(from, &before)?;
+    let_go(from, copy, size)?;
+    flush_dir(from);
+    Ok(true)
+}
+
+/// Deletes a copy that FootageFix made, also when it is locked, with what macOS keeps beside it.
+fn delete_copy(path: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+            // SAFETY: a valid C string. It clears "Locked" on a file that is about to go.
+            unsafe { libc::lchflags(c.as_ptr(), 0) };
+        }
+    }
+    let r = delete(path);
+    drop_companion(path);
+    r
+}
+
+/// On drives without tags (exFAT, FAT), macOS keeps the tags of `X.MP4` in `._X.MP4`. Deletes that
+/// file once `X.MP4` is gone. (`X.MP4` can be a folder too.)
+pub fn drop_companion(path: &Path) {
+    let Some(name) = path.file_name() else {
+        return;
+    };
+    let mut own = std::ffi::OsString::from("._");
+    own.push(name);
+    let own = path.with_file_name(own);
+    // The mark of an AppleDouble file, so that nothing else with such a name goes.
+    let mut mark = [0u8; 4];
+    let is_one = File::open(&own).is_ok_and(|mut f| f.read_exact(&mut mark).is_ok())
+        && mark == [0x00, 0x05, 0x16, 0x07];
+    if is_one && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        let _ = fs::remove_file(own);
+    }
 }
 
 /// Deletes a file. Windows refuses while it is read-only (a copy of a locked card often is).
@@ -298,9 +423,10 @@ fn delete(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Gives a copy the dates of the original and, where the system has them, its permissions, tags and
-/// comments (its permissions elsewhere follow once it is checked). What cannot be kept (a drive
-/// without tags) is no reason to stop.
+/// Gives a copy the dates of the original and, where the system has them, its tags and comments. Its
+/// permissions follow once it is checked. Not its "Locked" mark or its access rules: they could
+/// keep FootageFix from naming or deleting its own copy. What cannot be kept (a drive without tags) is no
+/// reason to stop.
 fn keep_facts(from: &Path, to: &Path, meta: &fs::Metadata, out: &File) {
     #[cfg(target_os = "macos")]
     {
@@ -313,7 +439,7 @@ fn keep_facts(from: &Path, to: &Path, meta: &fs::Metadata, out: &File) {
                     a.as_ptr(),
                     b.as_ptr(),
                     std::ptr::null_mut(),
-                    libc::COPYFILE_ACL | libc::COPYFILE_STAT | libc::COPYFILE_XATTR,
+                    libc::COPYFILE_XATTR,
                 );
             }
         }
@@ -337,54 +463,30 @@ fn keep_facts(from: &Path, to: &Path, meta: &fs::Metadata, out: &File) {
     let _ = out.set_times(times);
 }
 
-/// Opens a file so that reading it asks the drive, not the computer's memory, where the system
-/// can do that.
-fn open_uncached(path: &Path) -> io::Result<File> {
-    let f = File::open(path)?;
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: a valid descriptor; the call only changes how this descriptor caches.
-        unsafe { libc::fcntl(f.as_raw_fd(), libc::F_NOCACHE, 1) };
-    }
-    Ok(f)
-}
-
+/// Compares a copy, as it is on its drive, with the original.
 fn same_bytes(
-    a: &Path,
-    b: &Path,
+    from: &Path,
+    copy: &Path,
     cancel: &AtomicBool,
     on_bytes: &mut dyn FnMut(u64),
 ) -> Result<bool, Stay> {
-    let (mut a, mut b) = (File::open(a)?, open_uncached(b)?);
-    let (mut x, mut y) = (vec![0u8; BLOCK], vec![0u8; BLOCK]);
+    let mut a = FromDrive::open_or_plain(from)?;
+    let mut b = FromDrive::open(copy).map_err(Stay::NoCheck)?;
     let mut done = 0u64;
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(Stay::Stopped);
         }
-        let (n, m) = (fill(&mut a, &mut x)?, fill(&mut b, &mut y)?);
-        if x[..n] != y[..m] {
+        let x = a.block()?;
+        if x != b.block().map_err(Stay::NoCheck)? {
             return Ok(false);
         }
-        if n == 0 {
+        if x.is_empty() {
             return Ok(true);
         }
-        done += n as u64;
+        done += x.len() as u64;
         on_bytes(done);
     }
-}
-
-/// Reads until the buffer is full or the file ends.
-fn fill(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
-    let mut n = 0;
-    while n < buf.len() {
-        match f.read(&mut buf[n..])? {
-            0 => break,
-            k => n += k,
-        }
-    }
-    Ok(n)
 }
 
 /// Asks the drive to keep the change of names in a file's folder. Windows has no such call.
@@ -403,7 +505,7 @@ pub fn clear_leftovers(from: &Path, to: &Path) {
     if !from.is_file() {
         return;
     }
-    let _ = fs::remove_file(partial_of(to));
+    let _ = delete_copy(&partial_of(to));
     let empty = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == 0);
     if empty(to) && !empty(from) {
         let _ = fs::remove_file(to);
@@ -538,25 +640,166 @@ mod tests {
         assert_eq!(names(&d.b), [""; 0]);
     }
 
-    /// The folder does not let the file go: nothing changes, and the claimed name is free again.
+    /// The folder does not let the file go: nothing changes, the claimed name is free again, and it is
+    /// known before a byte is copied.
     #[cfg(unix)]
     #[test]
     fn a_locked_folder_keeps_its_file() {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |p: &Path, m| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
         for way in [Way::Rename, Way::Copy] {
             let (d, x, bytes) = dirs();
             mode(&d.a, 0o555);
             let to = claim(&d.b.join("X.MP4")).unwrap();
-            let r = relocate(&x, to, bytes.len() as u64, way, &GO, &mut |_| {});
+            let r = relocate(&x, to, bytes.len() as u64, way, &GO, &mut |n| {
+                panic!("copied {n} bytes for nothing")
+            });
             mode(&d.a, 0o755);
-            match way {
-                Way::Rename => assert!(matches!(r, Err(Stay::Io(_))), "{r:?}"),
-                Way::Copy => assert!(matches!(r, Err(Stay::NotDeleted(_))), "{r:?}"),
-            }
+            assert_eq!(r.unwrap_err().why(), LOCKED);
             assert_eq!(fs::read(&x).unwrap(), bytes);
             assert_eq!(names(&d.b), [""; 0]);
         }
+    }
+
+    /// The folder is locked while its file is copied: the checked copy goes, the original stays.
+    #[cfg(unix)]
+    #[test]
+    fn an_original_that_cannot_be_deleted_is_the_only_one() {
+        let (d, x, bytes) = dirs();
+        let to = claim(&d.b.join("X.MP4")).unwrap();
+        let r = relocate(&x, to, bytes.len() as u64, Way::Copy, &GO, &mut |_| {
+            mode(&d.a, 0o555)
+        });
+        mode(&d.a, 0o755);
+        assert!(matches!(r, Err(Stay::NotDeleted(_))), "{r:?}");
+        assert_eq!(fs::read(&x).unwrap(), bytes);
+        assert_eq!(names(&d.b), [""; 0]);
+    }
+
+    #[cfg(unix)]
+    fn mode(p: &Path, m: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn lock(p: &Path, on: bool) {
+        let flag = if on { "uchg" } else { "nouchg" };
+        let mut c = std::process::Command::new("chflags");
+        assert!(c.arg(flag).arg(p).status().unwrap().success());
+    }
+
+    /// "Locked" in the Finder. The lock went to the hidden copy too, which then could be neither named
+    /// nor deleted, and every later try said that the name is taken.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_locked_file_stays_and_leaves_no_copy() {
+        for way in [Way::Rename, Way::Copy] {
+            let (d, x, bytes) = dirs();
+            lock(&x, true);
+            for _ in 0..2 {
+                let to = claim(&d.b.join("X.MP4")).unwrap();
+                let r = relocate(&x, to, bytes.len() as u64, way, &GO, &mut |_| {});
+                assert_eq!(r.unwrap_err().why(), LOCKED);
+                assert_eq!(names(&d.b), [""; 0]);
+            }
+            lock(&x, false);
+            let to = claim(&d.b.join("X.MP4")).unwrap();
+            relocate(&x, to, bytes.len() as u64, way, &GO, &mut |_| {}).unwrap();
+            assert_eq!(names(&d.b), ["X.MP4"]);
+        }
+    }
+
+    /// A half copy that a crash left goes, also a locked one. What cannot go is named.
+    #[test]
+    fn an_old_half_copy_is_no_reason_to_stop() {
+        let (d, x, bytes) = dirs();
+        let part = partial_of(&d.b.join("X.MP4"));
+        fs::create_dir(&part).unwrap();
+        fs::write(part.join("in the way"), "").unwrap();
+        let go = || {
+            let to = claim(&d.b.join("X.MP4")).unwrap();
+            relocate(&x, to, bytes.len() as u64, Way::Copy, &GO, &mut |_| {})
+        };
+        let why = go().unwrap_err().why();
+        assert!(
+            why.contains("hidden half copy") && why.contains(".X.MP4"),
+            "{why}"
+        );
+        assert_eq!(names(&d.b).len(), 1);
+        fs::remove_dir_all(&part).unwrap();
+
+        fs::write(&part, "half").unwrap();
+        let mut p = fs::metadata(&part).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&part, p).unwrap();
+        #[cfg(target_os = "macos")]
+        lock(&part, true);
+        go().unwrap();
+        assert_eq!(names(&d.b), ["X.MP4"]);
+        assert_eq!(fs::read(d.b.join("X.MP4")).unwrap(), bytes);
+    }
+
+    /// The drive keeps other bytes than it was given, after they were flushed. Only a read from the
+    /// drive itself shows that: the computer's memory still has the right ones.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_copy_that_went_bad_on_the_drive_keeps_the_original() {
+        use super::super::drive::testing::{Image, KINDS, film};
+        for kind in KINDS {
+            let Some(image) = Image::new(kind) else {
+                continue;
+            };
+            let (d, x, _) = dirs();
+            let bytes = film(9 << 20);
+            fs::write(&x, &bytes).unwrap();
+            let half = bytes.len() as u64 / 2;
+            let (mut at_half, mut changed) = (0, 0);
+            let to = claim(&image.top.join("X.MP4")).unwrap();
+            let r = relocate(&x, to, bytes.len() as u64, Way::Copy, &GO, &mut |n| {
+                at_half += (n == half) as u32;
+                // The second time, the copy is whole and on the drive.
+                if n == half && at_half == 2 {
+                    changed = image.spoil(&bytes[8 << 20..(8 << 20) + 4096]);
+                }
+            });
+            assert_eq!(changed, 1, "{kind}");
+            assert!(matches!(r, Err(Stay::BadCopy)), "{kind}: {r:?}");
+            assert_eq!(fs::read(&x).unwrap(), bytes);
+            let left: Vec<String> = names(&image.top)
+                .into_iter()
+                .filter(|n| n.contains("X.MP4"))
+                .collect();
+            assert_eq!(left, [""; 0], "{kind}");
+            // Without the damage it goes there, and back.
+            let there = image.top.join("X.MP4");
+            relocate(
+                &x,
+                claim(&there).unwrap(),
+                bytes.len() as u64,
+                Way::Copy,
+                &GO,
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(names(&d.a), [""; 0]);
+            assert!(fs::read(&there).unwrap() == bytes, "{kind}");
+        }
+    }
+
+    #[test]
+    fn two_whole_files_become_one_only_when_they_are_the_same() {
+        let (d, x, bytes) = dirs();
+        let size = bytes.len() as u64;
+        let copy = d.b.join("X.MP4");
+        let mut other = bytes.clone();
+        *other.last_mut().unwrap() ^= 1;
+        fs::write(&copy, &other).unwrap();
+        assert!(is_twin(&x, &copy));
+        assert!(!finish(&x, &copy, size, &GO, &mut |_| {}).unwrap());
+        assert!(x.is_file() && copy.is_file());
+        fs::write(&copy, &bytes).unwrap();
+        assert!(finish(&x, &copy, size, &GO, &mut |_| {}).unwrap());
+        assert!(!x.exists());
+        assert!(fs::read(&copy).unwrap() == bytes);
     }
 
     #[test]

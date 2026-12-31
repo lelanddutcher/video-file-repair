@@ -139,9 +139,10 @@ holds only good clips, and the broken files are kept.
    | Files | Ticked at the start |
    |---|---|
    | Originals of recovered and partly recovered files. Their repaired files stay | Yes |
-   | Files that could not be repaired, also empty ones | Yes |
+   | Files that could not be repaired | Yes |
+   | Empty files: nothing was recorded in them | Yes |
    | Damaged files that are not repaired yet | No (yes when you picked them) |
-   | Files FootageFix does not support. They may be fine: FootageFix cannot tell | No |
+   | Files FootageFix does not support or does not recognize. They may be fine: FootageFix cannot tell | No |
 
 3. Check where they go. For the folder `Shoot` that is a new folder `Shoot_damaged` beside it, with
    the same folders inside. **Change…** takes another place. Then press **Move**.
@@ -159,10 +160,16 @@ Nothing moves unless you press that button, and never while files are read or re
   too.)
 
 **The same drive or another one.** On the same drive a file only gets a new place, at once. To
-another drive it must be copied. FootageFix then writes the copy, reads it back, compares it with
-the original byte by byte, and only then deletes the original. That takes about as long as copying
-the files and reading them twice more. The window says so before you start. **Stop**, a full
-drive or an error leaves the original where it is.
+another drive it must be copied. FootageFix then writes the copy, reads it back from the drive (not from
+the computer's memory), compares it with the original byte by byte, and only then deletes the
+original. That takes about as long as copying the files and reading them once more. The window says so
+before you start. **Stop**, a full drive or an error leaves the original where it is. When a drive
+does not let FootageFix read a copy back, nothing moves there, and you read why. For a network
+drive, the copy is read back from the server.
+
+A file that is locked, or in a folder FootageFix may not change, stays where it is. If the computer stops
+in the middle of a move, FootageFix puts things right the next time it starts: it deletes a half
+copy, or finishes the move when the copy is complete.
 
 **Put them back.** The line above the list says how many files moved. Click **Show or put back…**
 there to see every file with its old and new folder, and press **Put back**. For one file, use **Put

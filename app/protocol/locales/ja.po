@@ -54,9 +54,6 @@ msgstr "エージェントモードはオンです"
 msgid "Agent mode stopped by itself. Start it again to go on."
 msgstr "エージェントモードが予期せず停止しました。続けるには、もう一度開始してください。"
 
-msgid "Also files with nothing in them."
-msgstr "中身のないファイルも含みます。"
-
 msgid "An agent is connected. FootageFix cannot check what it can open."
 msgstr "エージェントが接続しています。何を開けるのか、FootageFixでは確認できません。"
 
@@ -2577,9 +2574,6 @@ msgstr "映像と音声がずれている可能性があります"
 msgid "The preview needs ffmpeg, which is missing from this install."
 msgstr "プレビューには ffmpeg が必要ですが、このインストールには含まれていません。"
 
-msgid "The recording is not in this file, so there is nothing to rebuild."
-msgstr "このファイルには録画が入っていないため、作り直せません。"
-
 msgid "The recording itself names this rate."
 msgstr "録画自体がこのフレームレートを示しています。"
 
@@ -3287,3 +3281,27 @@ msgstr "「元に戻す」で、すべてのファイルを元のフォルダに
 
 msgid "−{time} · held"
 msgstr "−{time} · 静止"
+
+msgid "Empty"
+msgstr "空"
+
+msgid "Empty files"
+msgstr "空のファイル"
+
+msgid "Nothing was recorded in them, so there is nothing to repair."
+msgstr "何も記録されていないため、修復するものがありません。"
+
+msgid "FootageFix tried, and the repair failed."
+msgstr "修復を試みましたが、失敗しました。"
+
+msgid "FootageFix does not recognize the data in this file, so it cannot tell whether the file is damaged."
+msgstr "このファイルのデータを認識できないため、破損しているかどうかを判断できません。"
+
+msgid "FootageFix cannot check a copy on that drive, so it does not move files there: {error}"
+msgstr "このドライブではコピーを確認できないため、FootageFix はファイルを移動しません: {error}"
+
+msgid "A hidden half copy from an earlier try is in the way there, and FootageFix cannot delete it: {name}"
+msgstr "以前の試行で残った不完全な隠しコピーがあり、FootageFix では削除できません: {name}"
+
+msgid "FootageFix finished a move that was interrupted."
+msgstr "中断されていた移動を FootageFix が完了しました。"
