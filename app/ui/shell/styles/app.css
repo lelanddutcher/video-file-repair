@@ -419,3 +419,29 @@ button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visi
 .alog time{font:400 11.5px var(--mono);color:var(--tx3);white-space:nowrap}
 .alog .bad p{padding:7px 2px 7px 25px;font-size:12px;color:var(--tx3)}
 .alog pre{margin:0 0 9px;max-height:320px;overflow:auto}
+
+/* ===== Move damaged files ===== */
+.sheet.move{width:min(580px,calc(100% - 40px))}
+.move p{font:400 12.5px/1.5 var(--font);color:var(--tx2);margin:6px 0}
+.move .err{color:var(--c-failed)}
+.move .mk{flex:1;font:500 12.5px var(--font)}
+.move .mn{text-align:right;font:600 12.5px var(--mono);white-space:nowrap}
+.move .mn small{font:400 11px var(--mono)}
+.mplace{display:flex;align-items:flex-start;gap:12px}
+.mplace>div{flex:1;min-width:0}
+.mplace .btn{flex:none}
+.mplace code{display:block;font:400 11.5px/1.5 var(--mono);color:var(--tx);overflow-wrap:anywhere}
+.mnotes{list-style:none;margin:2px 0 0;padding:10px 12px;border-radius:9px;background:var(--well);display:grid;gap:7px;font:400 12px/1.45 var(--font);color:var(--tx)}
+.mnotes:empty{display:none}
+.mnotes li{display:flex;gap:8px}
+.mnotes svg{width:14px;height:14px;flex:none;margin-top:1px;color:var(--tx3)}
+.move .prog{margin:14px 0 6px}
+.move .mdone{display:flex;align-items:center;gap:8px;font:600 13px var(--font);color:var(--tx)}
+.mdone svg{width:16px;height:16px;color:var(--c-full)}
+.mlst{list-style:none;margin:0;padding:8px 12px;max-height:240px;overflow:auto;border-radius:8px;background:var(--well);display:grid;gap:8px}
+.mlst li{display:grid;font:400 11.5px/1.45 var(--font);color:var(--tx2);overflow-wrap:anywhere}
+.mlst b{font:600 12px var(--mono);color:var(--tx)}
+.advb .mlist{margin-right:auto}
+.sr .mv{display:inline-flex;align-items:center;gap:4px;align-self:center;flex:none;padding:1px 6px;border-radius:5px;background:color-mix(in srgb,var(--tx) 8%,transparent);color:var(--tx2);font:500 10.5px var(--font)}
+.sr .mv svg{width:12px;height:12px}
+.z2 .sr .mv{font-size:0;padding:0;background:none;gap:0}

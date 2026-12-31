@@ -1006,6 +1006,10 @@ pub fn fix_file_with_source(
     on_progress: &mut dyn FnMut(FixProgress),
 ) -> AppResult<FixOutcome> {
     preflight(input, output)?;
+    // A Canon name can hold the recording time. A file that got another name when it was moved out
+    // of the way still has its own.
+    let was = footagefix_core::moved::origin(input)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
     let opts = FixOptions {
         output: Some(output.to_path_buf()),
         out_dir: Some(volume::parent_dir(output)),
@@ -1014,6 +1018,10 @@ pub fn fix_file_with_source(
         cancel: Some(cancel.clone()),
         repair: footagefix_core::repair::RepairOptions {
             force_reference: force && matches!(reference, ReferenceSource::File(_)),
+            hint: was.map(|name| footagefix_core::repair::RecordingHint {
+                name: Some(name),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         frame_rate,

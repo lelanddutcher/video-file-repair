@@ -392,6 +392,7 @@ mod tests {
                 progress: 0.0,
                 recording: None,
                 spans: Vec::new(),
+                moved: false,
             };
             let detail = FileDetail {
                 path: secret.into(),

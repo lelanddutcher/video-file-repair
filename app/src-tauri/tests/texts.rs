@@ -46,6 +46,8 @@ fn every_sentence_for_the_page_has_a_translation() {
         "anyway, as asked",
         "[job]",
         "[clips]",
+        "Moved to ",
+        "Put back to ",
         "an unused name",
         "bad message",
         "cannot use",
@@ -93,6 +95,8 @@ fn every_sentence_for_the_page_has_a_translation() {
         "engine/output.rs",
         "job/mod.rs",
         "job/clips.rs",
+        "job/moving.rs",
+        "job/relocate.rs",
     ] {
         let s = std::fs::read_to_string(src.join(f)).unwrap();
         bad.extend(
@@ -111,6 +115,7 @@ fn every_sentence_for_the_page_has_a_translation() {
         "FootageFix closed before this job finished. 2 files will start again when you press Resume. 1 had started; its partial file was deleted.",
         "Plays in VLC (checked here: the first and last seconds decode).",
         "Plays in QuickTime Player, but the sound does not play; the picture may stutter (checked here).",
+        "C0001.MP4 was not put back. Another file has its name there now.",
         "Same camera and mode (3840 × 2160, 25 fps); reads these files (an exported copy)",
     ] {
         if !i18n::message_in(i18n::Lang::De, t).1 {

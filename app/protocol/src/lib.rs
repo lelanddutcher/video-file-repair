@@ -148,6 +148,10 @@ pub struct FileRow {
     /// Where time is missing, in seconds of the recording. Small: a few per file at most.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
+    /// The original is not in the folder it was found in: the person moved it out of the way
+    /// ("Move damaged files").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 /// What kind of loss a [`Span`] or a [`Lost`] is.
@@ -388,6 +392,148 @@ pub struct JobView {
     /// a back-end that does not say: the page asks the web view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_language: Option<i18n::Lang>,
+    /// Damaged files are being moved, or put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<MovingView>,
+    /// Folders that hold files of this job that were moved out of the way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moved_to: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Moving damaged files out of the way
+// ---------------------------------------------------------------------------------------------
+
+/// A kind of damaged file the person can move. The order is the order on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveKind {
+    /// The original of a file that is fully recovered.
+    Repaired,
+    /// The original of a file that is recovered in part.
+    Partly,
+    /// The repair failed, or there is nothing in the file.
+    Failed,
+    /// Damaged and not repaired yet.
+    Open,
+    /// FootageFix does not support it, so it cannot say whether it is damaged.
+    Unsupported,
+}
+
+impl MoveKind {
+    pub const ALL: [MoveKind; 5] = [
+        MoveKind::Repaired,
+        MoveKind::Partly,
+        MoveKind::Failed,
+        MoveKind::Open,
+        MoveKind::Unsupported,
+    ];
+
+    /// Chosen when the window opens: the files FootageFix is done with.
+    pub fn usual(self) -> bool {
+        matches!(
+            self,
+            MoveKind::Repaired | MoveKind::Partly | MoveKind::Failed
+        )
+    }
+
+    /// The kind of a file by its status alone; `None` for a file that is never moved. (An empty
+    /// file has the status Unsupported and the kind Failed; only the back-end sees that.)
+    pub fn of(s: Status) -> Option<MoveKind> {
+        match s {
+            Status::Recovered => Some(MoveKind::Repaired),
+            Status::Partly => Some(MoveKind::Partly),
+            Status::Failed => Some(MoveKind::Failed),
+            Status::Ready | Status::NeedsClip => Some(MoveKind::Open),
+            Status::Unsupported => Some(MoveKind::Unsupported),
+            Status::Reading
+            | Status::Unread
+            | Status::Healthy
+            | Status::Waiting
+            | Status::Repairing => None,
+        }
+    }
+}
+
+/// What the person asks to move.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MoveAsk {
+    pub kinds: Vec<MoveKind>,
+    /// Only these files; `None` for the whole job.
+    pub ids: Option<Vec<FileId>>,
+    /// The folder the person chose; `None` for a new folder beside each dropped one.
+    pub folder: Option<String>,
+}
+
+/// How many files of one kind can move.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveGroup {
+    pub kind: MoveKind,
+    pub files: u32,
+    pub bytes: u64,
+}
+
+/// What a move would do. Nothing has moved yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MovePlan {
+    /// Every kind that has files, chosen or not.
+    pub groups: Vec<MoveGroup>,
+    /// Files of the chosen kinds.
+    pub files: u32,
+    /// Where they go.
+    pub folders: Vec<String>,
+    /// Files that go to another drive, and their size: each is copied, checked and then deleted.
+    pub copies: u32,
+    pub copy_bytes: u64,
+    /// Damaged files on a memory card. They stay.
+    pub on_card: u32,
+    /// Files in a camera's folder tree that has a list of its clips (AVCHD, XDCAM, P2, M4ROOT).
+    pub listed: u32,
+    /// Files moved earlier.
+    pub moved: u32,
+    /// Why nothing can move to that folder (one sentence).
+    pub problem: Option<String>,
+}
+
+/// A move at work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovingView {
+    /// The files go back to where they were.
+    pub back: bool,
+    pub done: u32,
+    pub total: u32,
+    /// 0.0 to 1.0, by bytes when files are copied.
+    pub fraction: f64,
+}
+
+/// One file that is not where it was found.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedFile {
+    pub id: FileId,
+    pub now: String,
+    pub before: String,
+}
+
+/// A file that did not move.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stayed {
+    pub name: String,
+    /// One sentence.
+    pub why: String,
+}
+
+/// What a move, or putting files back, did.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MoveReport {
+    pub moved: u32,
+    pub stayed: Vec<Stayed>,
 }
 
 /// What the back-end streams to the page.
@@ -550,6 +696,9 @@ pub struct RateChoice {
 pub struct FileDetail {
     pub id: FileId,
     pub path: String,
+    /// Where the original was before the person moved it out of the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
     pub headline: String,
     pub explanation: String,
     /// "MP4 video", "Canon .DAT recording".
@@ -823,6 +972,7 @@ mod tests {
                 line: String::new(),
                 recording: None,
                 spans: Vec::new(),
+                moved: false,
             }],
         };
         let s = serde_json::to_string(&ev).unwrap();

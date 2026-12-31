@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::FileRec;
 
-const CSV_HEADER: [&str; 11] = [
+const CSV_HEADER: [&str; 12] = [
     "name",
     "folder",
     "path",
@@ -22,6 +22,7 @@ const CSV_HEADER: [&str; 11] = [
     "detail",
     "output",
     "output_notice",
+    "moved_from",
 ];
 
 fn field(s: &str) -> String {
@@ -30,6 +31,11 @@ fn field(s: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// Where a file was before it was moved out of the way.
+fn moved_from(f: &FileRec) -> Option<String> {
+    f.moved_from.as_ref().map(|p| p.from.display().to_string())
 }
 
 /// The CSV report.
@@ -53,6 +59,7 @@ pub fn csv(files: &[FileRec]) -> Vec<u8> {
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
             f.output_notice.clone().unwrap_or_default(),
+            moved_from(f).unwrap_or_default(),
         ];
         let line: Vec<String> = cells.iter().map(|c| field(c)).collect();
         out.push_str(&line.join(","));
@@ -75,6 +82,7 @@ struct JsonFile<'a> {
     detail: &'a str,
     output: Option<String>,
     output_notice: Option<&'a str>,
+    moved_from: Option<String>,
     score: Option<u32>,
     recovered_seconds: Option<f64>,
     expected_seconds: Option<f64>,
@@ -113,6 +121,7 @@ pub fn json(files: &[FileRec], detail: &dyn Fn(FileId) -> Option<FileDetail>) ->
                 detail: &f.row.line,
                 output: f.output.as_ref().map(|p| p.display().to_string()),
                 output_notice: f.output_notice.as_deref(),
+                moved_from: moved_from(f),
                 score: o.as_ref().and_then(|o| o.score),
                 recovered_seconds: o.as_ref().and_then(|o| o.picture_seconds()),
                 expected_seconds: o.as_ref().and_then(|o| o.expected_seconds),
@@ -151,6 +160,7 @@ mod tests {
                 line: "Mostly recovered".into(),
                 recording: None,
                 spans: Vec::new(),
+                moved: false,
             },
             path: PathBuf::from("/x").join(name),
             dropped: false,
@@ -172,6 +182,7 @@ mod tests {
             frame_rate: None,
             others: Vec::new(),
             read_tries: 0,
+            moved_from: None,
         }
     }
 

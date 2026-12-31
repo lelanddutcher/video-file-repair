@@ -22,6 +22,7 @@ fn rec(id: FileId, folder: &str, status: Status) -> FileRec {
             line: String::new(),
             recording: None,
             spans: Vec::new(),
+            moved: false,
         },
         path: PathBuf::from(format!("/nowhere/{folder}/F{id}.MP4")),
         dropped: false,
@@ -43,6 +44,7 @@ fn rec(id: FileId, folder: &str, status: Status) -> FileRec {
         frame_rate: None,
         others: Vec::new(),
         read_tries: 0,
+        moved_from: None,
     }
 }
 

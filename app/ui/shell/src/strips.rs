@@ -540,6 +540,9 @@ fn StripRow(id: FileId, at: usize) -> impl IntoView {
             if let Some(n) = &r.note {
                 t.push_str(&format!(" · {}", message(n)));
             }
+            if r.moved {
+                t.push_str(&format!(" · {}", t!("moved out of the folder")));
+            }
             t
         })
     };
@@ -563,7 +566,9 @@ fn StripRow(id: FileId, at: usize) -> impl IntoView {
                 let sub = format!("{} · {}", message(&r.camera), model::folder_tail(&r.folder));
                 view! {
                     <span class="st">{icon(icons::status_icon(st), spin)}</span>
-                    <span class="nm" role="gridcell"><b>{r.name.clone()}</b><span>{sub}</span></span>
+                    <span class="nm" role="gridcell"><b>{r.name.clone()}</b>
+                        {r.moved.then(|| view! { <em class="mv">{icon(icons::AWAY, "")}{t!("Moved")}</em> })}
+                        <span>{sub}</span></span>
                     <span class="mt" role="gridcell">
                         <span class="d">{len}</span>
                         {tag.map(|(t, cut)| view! { <span class="tg" class:cut=cut>{t}</span> })}

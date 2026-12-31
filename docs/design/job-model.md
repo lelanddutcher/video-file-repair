@@ -148,7 +148,10 @@ settings and the folder "Show in Finder" opens.
 | `job_set_clip(camera, clip)` | Uses a clip for a camera group (the slot's "Use"). Files of the group that need or want one are read again with it; failed files, and files a clip helps that came back in part, repair again |
 | `job_use_clip(camera, path)`, `job_choose_clip(camera)` | Checks a dropped or chosen clip against the group and uses it only when it fits; returns `ClipCheck { ok, why }` |
 | `job_retry_with_clip(ids)` | Asks for one clip, checks it against each camera group of the chosen files, uses it where it fits and repairs those files again |
-| `job_action(id, action)` | Runs a button the inspector offers for one file (`FileDetail::actions`). Today only `use_clip_anyway:<n>`: see "Use this clip anyway" below |
+| `job_action(id, action)` | Runs a button the inspector offers for one file (`FileDetail::actions`). For example `use_clip_anyway:<n>` ("Use this clip anyway" below) or `put_back` |
+| `job_move_plan(ask)` | What "Move damaged files" would do with these kinds, files and folder; moves nothing |
+| `job_move(ask)`, `job_put_back(ids?)`, `job_move_stop` | Moves files out of the way, or back; answers at the end with `MoveReport` (how many moved, which stayed and why). Progress is in `JobView::moving` |
+| `job_moved`, `job_move_folder` | The moved files with both places; the folder dialog |
 | `job_clear` | A new, empty job (refused while repairs run) |
 | `job_export(format, ids?)`, `job_export_to(format, path, ids?)` | CSV or JSON report of every file, or of the chosen ones, written by the back-end |
 | `file_detail(id)`, `file_previews(id)` | The inspector; its two frames are made on request, after the repair |
@@ -170,6 +173,53 @@ rule is the same as DATfix's (`engine/output.rs`).
 
 Each output is planned when its repair starts, so the space checks are current. Two repairs never
 get the same name: names in work are held in a shared set.
+
+## Moving damaged files
+
+"Move damaged files" (`job/moving.rs`, `job/relocate.rs`; the page's `moving.rs`) takes damaged originals
+out of a folder and can put them back. It changes where an original is, never what is in it.
+
+**When.** Only on the person's command, and only in the phases Ready and Done. While it runs
+(`Job::moving`) no worker takes a file, "New job" is refused, and closing the app stops it.
+
+**Which files** (`MoveKind`). Recovered, Partly and Failed files are chosen at the start; empty files count
+as Failed. Ready and Needs clip can be added. Unsupported can be added too, but is never chosen for the
+person: FootageFix does not know whether a RAW recording it cannot read is damaged. Healthy and Not
+read files never move. A Recovered or Partly original moves only while its repaired file is there.
+
+**Where to.** `<name>_damaged` beside the dropped folder, with the same folders inside. Beside, not
+inside: a folder dropped again, or imported into an editing app, must not hold the damaged files. Beside is
+also the same drive. When nothing can be made there (the top of a drive, a parent that takes no files) it is
+inside. In a folder the person chose, the same `<name>_damaged` is made.
+
+**Cards.** A file on a camera card, or on a card image that is open as a drive, stays
+(`output::card_root`, and `M4ROOT`, `AVCHD`, `XDROOT` or `BPAV` at the top of a drive). In a copy of a card
+that has a clip list, files can move, and the window says that the list will still name them.
+
+**One file** (`relocate`):
+
+1. It must be an ordinary file of the size that was read. A link stays.
+2. The new name is claimed with an empty file, made only if there is none. `rename` on macOS and Linux
+   replaces silently; so it only ever replaces that empty file. A taken name gives `<stem>-2.<ext>`.
+3. A line goes into the record (below) and is flushed.
+4. Same drive: `rename`. Another drive, only after the window said so: copy to a hidden name, flush, read
+   back past the system's cache (macOS only), compare every byte with the original, give it the
+   claimed name, flush, delete the original. If the original cannot be deleted, the copy goes.
+5. On every error and on Stop, the claimed name and the copy are deleted and the original stays.
+
+**The record** (`footagefix_core::moved`) is `Moved by FootageFix.txt` in the `_damaged` folder: one JSON
+line per file with its place there and its old place, relative when both folders are neighbours. It is
+in the folder, not in the app's data, because three readers need it: undo, also in a later job; a
+person; and the engine. `nearby_clips`, `template_clip` and the Canon strategy look for healthy
+clips around the old place (`moved::home`), then around the new one. The job uses the old place
+too: for the camera's name and for the repaired file's folder and name (`FileRec::first_path`).
+
+**After a crash** the disk is right, not the saved job. The job file names the folders it moved to
+(`Saved::move_folders`, written before the first file goes). `moving::reconcile` reads their records at
+start-up, corrects the paths and deletes empty and half files, only where the original is at its place.
+
+**Undo** claims the old name in the same way. A taken name or a missing folder leaves the file, with the
+reason. The `_damaged` folder goes when it is empty.
 
 ## The player
 

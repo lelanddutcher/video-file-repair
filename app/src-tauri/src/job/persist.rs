@@ -16,7 +16,7 @@
 //!   small.
 //! - `settings.json` (in the config folder): the person's settings.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -48,6 +48,9 @@ pub struct Saved {
     pub auto_repair: bool,
     #[serde(default)]
     pub on_card: bool,
+    /// Folders that damaged files were moved to ([`super::moving`]).
+    #[serde(default)]
+    pub move_folders: BTreeSet<PathBuf>,
 }
 
 /// [`Saved`] with borrowed parts, so a save does not copy the job.
@@ -63,6 +66,7 @@ pub struct SavedRef<'a> {
     pub files: Vec<&'a FileRec>,
     pub auto_repair: bool,
     pub on_card: bool,
+    pub move_folders: &'a BTreeSet<PathBuf>,
 }
 
 /// Writes `bytes` to `file` through a temporary file and a rename.

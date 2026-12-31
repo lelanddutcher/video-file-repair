@@ -74,6 +74,9 @@ pub struct MenuState {
     pub selected: bool,
     /// Something was repaired (there is an output to show).
     pub output: bool,
+    /// Damaged files can be moved, or moved ones put back.
+    #[serde(default)]
+    pub movable: bool,
 }
 
 impl MenuState {
@@ -90,6 +93,7 @@ impl MenuState {
             ("pause-resume", self.repairing),
             ("stop", self.repairing),
             ("retry-failed", self.failed && !self.repairing),
+            ("move-damaged", self.movable),
         ]
     }
 
@@ -379,6 +383,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             )?,
             "retry-failed",
         ))
+        .item(&keep(
+            item(app, "move-damaged", t!("Move Damaged Files…"), None)?,
+            "move-damaged",
+        ))
         .separator()
         .item(&item(app, "agent", t!("Private Agent Mode…"), None)?)
         .build()?;
@@ -648,6 +656,7 @@ mod tests {
         assert!(
             off.contains(&"repair") && off.contains(&"pause-resume") && off.contains(&"export-csv")
         );
+        assert!(off.contains(&"move-damaged"));
         let running = MenuState {
             files: true,
             repairing: true,

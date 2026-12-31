@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use job_protocol::i18n::{self, message};
 use job_protocol::{
-    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, PlayResult, Preview,
-    ReportText, Settings, ThumbEvent, Waveform,
+    CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, MoveAsk, MovePlan,
+    MoveReport, MovedFile, PlayResult, Preview, ReportText, Settings, ThumbEvent, Waveform,
 };
 use job_protocol::{t, tf};
 use tauri::ipc::Channel;
@@ -169,6 +169,53 @@ pub async fn job_retry_with_clip(
     })
     .await
     .map_err(err)
+}
+
+/// What "Move damaged files" would do with these choices. Moves nothing.
+#[tauri::command]
+pub async fn job_move_plan(job: State<'_, JobHandle>, ask: MoveAsk) -> Result<MovePlan, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.move_plan(&ask))
+        .await
+        .map_err(err)
+}
+
+/// Moves the damaged files the person chose. Answers when it is done.
+#[tauri::command]
+pub async fn job_move(job: State<'_, JobHandle>, ask: MoveAsk) -> Result<MoveReport, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.move_files(&ask))
+        .await
+        .map_err(err)?
+}
+
+/// Puts moved files back: these, or all of them.
+#[tauri::command]
+pub async fn job_put_back(
+    job: State<'_, JobHandle>,
+    ids: Option<Vec<FileId>>,
+) -> Result<MoveReport, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.put_back(ids.as_deref()))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+pub fn job_move_stop(job: State<'_, JobHandle>) {
+    job.stop_moving();
+}
+
+/// The files that were moved, with both places.
+#[tauri::command]
+pub fn job_moved(job: State<'_, JobHandle>) -> Vec<MovedFile> {
+    job.moved_files()
+}
+
+/// Opens "Choose a folder for the damaged files" and returns the choice.
+#[tauri::command]
+pub async fn job_move_folder(app: AppHandle) -> Result<Option<String>, String> {
+    pick_folder(app, t!("Choose a folder for the damaged files")).await
 }
 
 /// Starts a new, empty job. False while repairs run.
@@ -509,10 +556,14 @@ pub fn previews_clear(media: State<'_, Media>) -> CacheInfo {
 /// Opens "Choose a folder for repaired files" and returns the choice.
 #[tauri::command]
 pub async fn settings_choose_folder(app: AppHandle) -> Result<Option<String>, String> {
+    pick_folder(app, t!("Choose a folder for repaired files")).await
+}
+
+async fn pick_folder(app: AppHandle, title: &'static str) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title(t!("Choose a folder for repaired files"))
+            .set_title(title)
             .blocking_pick_folder()
             .and_then(|p| p.into_path().ok())
             .map(|p| p.display().to_string())

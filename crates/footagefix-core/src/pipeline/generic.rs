@@ -197,13 +197,13 @@ fn video_files(dir: &Path) -> Vec<PathBuf> {
 
 /// The clip whose settings the rebuild uses: the user's clip, the first healthy clip in the
 /// user's folder, or (automatic) the first healthy clip with the same extension next to the
-/// input.
+/// input (or next to the place FootageFix moved it from).
 pub fn template_clip(d: &Diagnosis, reference: &ReferenceSource) -> Option<PathBuf> {
     match reference {
         ReferenceSource::File(p) => Some(p.clone()),
         ReferenceSource::Dir(dir) => video_files(dir).into_iter().find(|p| healthy_clip(p)),
         ReferenceSource::Auto => {
-            let dir = crate::volume::parent_dir(&d.path);
+            let dir = crate::moved::home(&d.path);
             let ext = d.extension.clone().unwrap_or_default();
             let me = d.path.canonicalize().ok();
             video_files(&dir).into_iter().find(|p| {

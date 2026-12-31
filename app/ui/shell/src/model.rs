@@ -285,6 +285,9 @@ pub fn spoken(r: &FileRow) -> String {
     } else if cut > 0.05 {
         parts.push(tf!("ends early by {time}", time = secs(cut)));
     }
+    if r.moved {
+        parts.push(t!("moved out of the folder").to_string());
+    }
     parts.push(message(&r.camera));
     parts.push(tf!("folder {name}", name = folder_tail(&r.folder)));
     parts.join(", ")
@@ -1231,6 +1234,7 @@ mod tests {
             line: String::new(),
             recording: None,
             spans: Vec::new(),
+            moved: false,
         }
     }
 

@@ -1672,11 +1672,16 @@ fn is_card_folder(name: &str) -> bool {
 
 /// Healthy-clip candidates near `input`, nearest first: its folder, sibling folders, and the
 /// card root when the file sits in a camera folder tree. Never `input` itself, files in
-/// `out_dir`'s work folders, or FootageFix outputs.
+/// `out_dir`'s work folders, or FootageFix outputs. For a file FootageFix moved out of the way,
+/// "near" is where it came from ([`crate::moved::home`]), then the folder it is in now.
 pub fn nearby_clips(input: &Path, out_dir: &Path) -> Vec<PathBuf> {
     let me = input.canonicalize().ok();
-    let dir = crate::volume::parent_dir(input);
+    let dir = crate::moved::home(input);
     let mut out: Vec<PathBuf> = clip_files(&dir);
+    let now = crate::volume::parent_dir(input);
+    if now != dir {
+        out.extend(clip_files(&now));
+    }
     if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
         for s in subdirs(parent) {
             if s != dir {

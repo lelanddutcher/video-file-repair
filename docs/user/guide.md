@@ -127,6 +127,59 @@ The repaired video is a new file named `<name>_repaired.MP4`, next to the broken
 somewhere else, click **Change…** before you press **Repair**. If the folder is read-only (for
 example a locked card), FootageFix asks where to save before it starts.
 
+### Move damaged files out of the way
+
+When FootageFix is done, you can move the damaged originals to a folder of their own. Your folder then
+holds only good clips, and the broken files are kept.
+
+1. Click **Move damaged…** at the bottom, or choose **Job → Move Damaged Files…**. To move only some
+   files, pick them in the list first and click **Move damaged…** in the bar that appears.
+2. Choose which files go. Healthy files never move.
+
+   | Files | Ticked at the start |
+   |---|---|
+   | Originals of recovered and partly recovered files. Their repaired files stay | Yes |
+   | Files that could not be repaired, also empty ones | Yes |
+   | Damaged files that are not repaired yet | No (yes when you picked them) |
+   | Files FootageFix does not support. They may be fine: FootageFix cannot tell | No |
+
+3. Check where they go. For the folder `Shoot` that is a new folder `Shoot_damaged` beside it, with
+   the same folders inside. **Change…** takes another place. Then press **Move**.
+
+Nothing moves unless you press that button, and never while files are read or repaired.
+
+**Your files are safe.**
+
+- A move changes where a file is, not what is in it.
+- A file is never written over. If `A.MP4` is there already, the next one becomes `A-2.MP4`.
+- A file that cannot move stays where it is. The window names it and says why.
+- An original stays when its repaired file is not where FootageFix saved it.
+- Nothing on a memory card moves, and nothing moves to one. Copy the card first. (A drive counts as a
+  card when its top folder holds camera folders such as `DCIM` or `PRIVATE`. A mounted card image does
+  too.)
+
+**The same drive or another one.** On the same drive a file only gets a new place, at once. To
+another drive it must be copied. FootageFix then writes the copy, reads it back, compares it with
+the original byte by byte, and only then deletes the original. That takes about as long as copying
+the files and reading them twice more. The window says so before you start. **Stop**, a full
+drive or an error leaves the original where it is.
+
+**Put them back.** The line above the list says how many files moved. Click **Show or put back…**
+there to see every file with its old and new folder, and press **Put back**. For one file, use **Put
+back** in its details. When another file has its old name now, it stays, and you read why.
+
+**Repair them later.** Moved files stay in the list, marked **Moved**, and you can repair or retry
+them as before. FootageFix still looks for a healthy clip where the file came from, and saves the repaired
+file there. This also works another day: open the `_damaged` folder in FootageFix. It knows the old
+places from the text file `Moved by FootageFix.txt` in it, so keep that file.
+
+What a move does not do:
+
+- Small files that belong to a clip (`.THM`, `.XML`, `.LRV`) stay in the folder.
+- Some cameras keep a list of their clips (AVCHD, XDCAM, P2, `M4ROOT`). In a copy of such a card, the list
+  still names a moved file. FootageFix tells you, and does not change the list.
+- A project in an editing app that uses a moved file asks you where it is.
+
 ### Private agent mode
 
 You have many broken videos that you do not want to show anyone? An AI agent such as Claude Code can do
@@ -176,7 +229,7 @@ tour** (or Esc) to close it. It does not start by itself again. To see it again,
 | File | Open Folder…, Open Recent, Add Files…, Show Output in Finder (Explorer), Export Report as CSV… or JSON…, Settings… (Windows; on macOS it is in the FootageFix menu), Close Window |
 | Edit | Select All, Copy Details (the selected file's details, for a bug report), Find… |
 | View | Strips, List, Denser Rows, Roomier Rows, Theme, Show or Hide Sidebar, Show or Hide Inspector, Actual Size, Zoom In, Zoom Out |
-| Job | Repair All, Pause (Resume), Stop, Retry Failed, Private Agent Mode… |
+| Job | Repair All, Pause (Resume), Stop, Retry Failed, Move Damaged Files…, Private Agent Mode… |
 | Help | Show Walkthrough, FootageFix User Guide, Report an Issue…, Check for Updates… |
 
 Items that cannot act now are grey. For example, **Pause** works only while repairs run.
@@ -239,7 +292,7 @@ battery died, the card was removed, or the camera stopped with an error such as 
 repairs that `.DAT` into a new `.MP4` you can play and edit, on your own computer, with no
 re-encoding.
 
-Your `.DAT` is only read. FootageFix never changes or deletes it. FootageFix is verified on the Canon EOS
+Your `.DAT` is only read. A repair never changes or deletes it. FootageFix is verified on the Canon EOS
 R5 Mark II, EOS R5 and EOS R3. The [supported cameras](../../README.md#canon-dat-cameras) table
 lists each mode and what it was tested with.
 

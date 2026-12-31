@@ -54,6 +54,9 @@ msgstr "El modo agente está activo"
 msgid "Agent mode stopped by itself. Start it again to go on."
 msgstr "El modo agente se detuvo solo. Inícialo de nuevo para continuar."
 
+msgid "Also files with nothing in them."
+msgstr "También los archivos vacíos."
+
 msgid "An agent is connected. FootageFix cannot check what it can open."
 msgstr "Hay un agente conectado. FootageFix no puede comprobar qué puede abrir."
 
@@ -69,8 +72,14 @@ msgstr "Hay un agente conectado. El sistema no le deja entrar en tus carpetas."
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "Un agente de IA repara tus vídeos a través de FootageFix, que nunca se los muestra. Recibes los archivos reparados con sus nombres reales."
 
+msgid "and {n} more"
+msgstr "y {n} más"
+
 msgid "Another agent program"
 msgstr "Otro programa de agente"
+
+msgid "Another file has its name there now."
+msgstr "Ahora hay allí otro archivo con su nombre."
 
 msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
 msgstr "Cualquier programa compatible con MCP puede conectarse con estos ajustes. Antes desactiva sus comandos, sus herramientas de archivos y sus otros servidores. FootageFix no puede comprobarlo."
@@ -83,6 +92,9 @@ msgstr "La última vez que se usó:"
 
 msgid "Blackmagic RAW pictures are not scanned yet"
 msgstr "Las imágenes Blackmagic RAW aún no se analizan"
+
+msgid "Choose a folder for the damaged files"
+msgstr "Elija una carpeta para los archivos dañados"
 
 msgid "Choose a folder with healthy videos from the same cameras"
 msgstr "Elige una carpeta con vídeos sanos de las mismas cámaras"
@@ -126,6 +138,12 @@ msgstr "falta un fragmento en el medio; se conservan los posteriores"
 msgid "Copy these commands, all of them, and run them there. Claude Code must be installed."
 msgstr "Copia estos comandos, todos, y ejecútalos allí. Claude Code debe estar instalado."
 
+msgid "Damaged files that are not repaired yet"
+msgstr "Archivos dañados aún sin reparar"
+
+msgid "Each file keeps its folders inside it."
+msgstr "Dentro, cada archivo conserva sus carpetas."
+
 msgid "Earlier session…"
 msgstr "Sesión anterior…"
 
@@ -144,6 +162,12 @@ msgstr "Archivos y registro"
 msgid "Files and results"
 msgstr "Archivos y resultados"
 
+msgid "Files FootageFix does not support"
+msgstr "Archivos que FootageFix no admite"
+
+msgid "Files that could not be repaired"
+msgstr "Archivos que no se pudieron reparar"
+
 msgid "Folder for the repaired files"
 msgstr "Carpeta para los archivos reparados"
 
@@ -159,14 +183,23 @@ msgstr "FootageFix todavía no puede reconstruir Blackmagic RAW."
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFix no puede repararlo: {reason}."
 
+msgid "FootageFix cannot save in {folder}. Choose another folder."
+msgstr "FootageFix no puede guardar en {folder}. Elija otra carpeta."
+
 msgid "FootageFix cannot show the commands: the folder that the app is in has a hidden character or a line break in its name. Stop agent mode, move the app to another folder, and start it from there."
 msgstr "FootageFix no puede mostrar los comandos: el nombre de la carpeta de la aplicación contiene un carácter oculto o un salto de línea. Detén el modo agente, mueve la aplicación a otra carpeta e iníciala desde allí."
+
+msgid "FootageFix cannot tell whether these are damaged. Some may be fine."
+msgstr "FootageFix no puede saber si están dañados. Algunos pueden estar bien."
 
 msgid "FootageFix controls only what its own tools send. An agent that can run commands or open files could open your folder itself. So connect it with the commands that FootageFix shows you: they start an agent without such tools."
 msgstr "FootageFix solo controla lo que envían sus propias herramientas. Un agente que pueda ejecutar comandos o abrir archivos podría abrir tu carpeta por su cuenta. Por eso, conéctalo con los comandos que te muestra FootageFix: inician un agente sin esas herramientas."
 
 msgid "FootageFix has no permission to open or write to one of the folders."
 msgstr "FootageFix no tiene permiso para abrir una de las carpetas o escribir en ella."
+
+msgid "FootageFix is still reading or repairing. Move the files when it is done."
+msgstr "FootageFix aún está leyendo o reparando. Mueva los archivos cuando termine."
 
 msgid "FootageFix needs a healthy clip from the same camera with the same settings."
 msgstr "FootageFix necesita un clip en buen estado de la misma cámara con los mismos ajustes."
@@ -228,6 +261,9 @@ msgstr "en algunos puntos"
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "No se decodificó la imagen, porque no se encontró FFmpeg o no se pidió."
 
+msgid "Its repaired file is not where FootageFix saved it, so the original stays."
+msgstr "Su archivo reparado no está donde FootageFix lo guardó, así que el original se queda."
+
 msgid "Its start decodes, but its end does not decode cleanly: the file may be cut short."
 msgstr "El principio se decodifica, pero el final no lo hace sin errores: el archivo puede estar cortado."
 
@@ -243,8 +279,56 @@ msgstr "Conserva el archivo: otros servicios sí pueden, y una muestra ayudaría
 msgid "Many repairs need one. They only lend their settings."
 msgstr "Muchas reparaciones necesitan uno. Solo prestan sus ajustes."
 
+msgid "Move damaged files"
+msgstr "Mover archivos dañados"
+
+msgid "Move Damaged Files…"
+msgstr "Mover archivos dañados…"
+
+msgid "Move damaged…"
+msgstr "Mover dañados…"
+
+msgid "Move the damaged ones of the selected files out of the folder"
+msgstr "Mover fuera de la carpeta los archivos dañados de la selección"
+
+msgid "Move the damaged originals out of the folder, so it holds only good clips"
+msgstr "Mover los originales dañados fuera de la carpeta, para que solo queden clips buenos"
+
+msgid "Move the original back to the folder it was in."
+msgstr "Devuelve el original a la carpeta en la que estaba."
+
 msgid "Move the picture and sound into a new file"
 msgstr "Pasar la imagen y el sonido a un archivo nuevo"
+
+msgid "Move {n} file"
+msgstr "Mover {n} archivo"
+
+msgid "Move {n} files"
+msgstr "Mover {n} archivos"
+
+msgid "Moved files are in {n} folder."
+msgstr "Los archivos movidos están en {n} carpeta."
+
+msgid "Moved files are in {n} folders."
+msgstr "Los archivos movidos están en {n} carpetas."
+
+msgid "Moved files"
+msgstr "Archivos movidos"
+
+msgid "Moved from"
+msgstr "Movido desde"
+
+msgid "moved out of the folder"
+msgstr "movido fuera de la carpeta"
+
+msgid "Moved"
+msgstr "Movido"
+
+msgid "Moves damaged originals out of the folder, so it holds only good clips. The files themselves are not changed, and you can put them back."
+msgstr "Mueve los originales dañados fuera de la carpeta, para que solo queden clips buenos. Los archivos no cambian y puede devolverlos a su sitio."
+
+msgid "Moving files"
+msgstr "Moviendo archivos"
 
 msgid "New, no id yet"
 msgstr "Nuevo, aún sin id"
@@ -270,6 +354,9 @@ msgstr "Sin elegir"
 msgid "Not read yet"
 msgstr "Aún sin leer"
 
+msgid "now in {folder}"
+msgstr "ahora en {folder}"
+
 msgid "Off in this session"
 msgstr "Desactivado en esta sesión"
 
@@ -291,6 +378,18 @@ msgstr "Abre una ventana de terminal, no una dentro de un editor."
 msgid "Open PowerShell, not a terminal inside an editor."
 msgstr "Abre PowerShell, no un terminal dentro de un editor."
 
+msgid "Original moved, not changed · nothing uploaded"
+msgstr "Original movido, sin cambios · nada subido"
+
+msgid "Originals moved, not changed"
+msgstr "Originales movidos, sin cambios"
+
+msgid "Originals of partly recovered files"
+msgstr "Originales de archivos recuperados en parte"
+
+msgid "Originals of recovered files"
+msgstr "Originales de archivos recuperados"
+
 msgid "Other users of this computer can enter your folders now. The guide shows how to close them."
 msgstr "Ahora mismo, otros usuarios de este ordenador pueden entrar en tus carpetas. La guía explica cómo cerrarlas."
 
@@ -305,6 +404,12 @@ msgstr "Modo agente privado…"
 
 msgid "Progress"
 msgstr "Progreso"
+
+msgid "Put back"
+msgstr "Devolver"
+
+msgid "Putting files back"
+msgstr "Devolviendo archivos"
 
 msgid "Reading the files…"
 msgstr "Leyendo los archivos…"
@@ -339,6 +444,9 @@ msgstr "Números menos precisos, sin el fabricante de la cámara y 8 intentos po
 msgid "Run the agent as another user of this computer, in a container or on another computer. Then it cannot open your folders, even if it can run commands."
 msgstr "Ejecuta el agente como otro usuario de este ordenador, en un contenedor o en otro ordenador. Así no puede abrir tus carpetas, aunque pueda ejecutar comandos."
 
+msgid "Same drive: the files only change their place. Nothing is copied or deleted."
+msgstr "La misma unidad: los archivos solo cambian de sitio. No se copia ni se borra nada."
+
 msgid "Sent to the agent"
 msgstr "Enviado al agente"
 
@@ -350,6 +458,9 @@ msgstr "Mostrar más (quedan {n})"
 
 msgid "Show older messages"
 msgstr "Mostrar mensajes anteriores"
+
+msgid "Show or put back…"
+msgstr "Ver o devolver…"
 
 msgid "Show the folder"
 msgstr "Mostrar la carpeta"
@@ -378,6 +489,12 @@ msgstr "Más seguro: que el sistema impida el acceso al agente"
 msgid "Tell the agent less"
 msgstr "Decirle menos al agente"
 
+msgid "That drive cannot hold files of 4 GB or more. Choose another folder."
+msgstr "Esa unidad no admite archivos de 4 GB o más. Elija otra carpeta."
+
+msgid "That folder is on a memory card. Choose a folder on your computer's drive."
+msgstr "Esa carpeta está en una tarjeta de memoria. Elija una carpeta en la unidad de su ordenador."
+
 msgid "The accepted repaired files and your originals stay."
 msgstr "Los archivos reparados aceptados y tus originales se conservan."
 
@@ -393,14 +510,47 @@ msgstr "La cámara se detuvo antes de escribir el índice; la imagen y el sonido
 msgid "The camera stopped before it wrote the index; the pictures are still there."
 msgstr "La cámara se detuvo antes de escribir el índice; las imágenes siguen ahí."
 
+msgid "The computer could not move it: {error}"
+msgstr "El ordenador no pudo moverlo: {error}"
+
+msgid "The copy was not the same as the original, so the copy was deleted."
+msgstr "La copia no era igual que el original, así que se borró la copia."
+
 msgid "The drive for the repaired files is full."
 msgstr "La unidad para los archivos reparados está llena."
+
+msgid "The drive it should go to is full."
+msgstr "La unidad de destino está llena."
+
+msgid "The file changed since FootageFix read it."
+msgstr "El archivo ha cambiado desde que FootageFix lo leyó."
+
+msgid "The file is not there any more."
+msgstr "El archivo ya no está ahí."
 
 msgid "The first line holds the key to this session. Give it to nobody else."
 msgstr "La primera línea contiene la clave de esta sesión. No se la des a nadie más."
 
 msgid "The folder for repaired files must not be inside the folder with the broken videos, or the other way round. Choose another one."
 msgstr "La carpeta para los archivos reparados no puede estar dentro de la carpeta con los vídeos dañados, ni al revés. Elige otra."
+
+msgid "The folder it was in is not there any more."
+msgstr "La carpeta en la que estaba ya no existe."
+
+msgid "The folder it was in is on a memory card."
+msgstr "La carpeta en la que estaba está en una tarjeta de memoria."
+
+msgid "The folder or the file is locked, or FootageFix may not change it."
+msgstr "La carpeta o el archivo está bloqueado, o FootageFix no tiene permiso para cambiarlo."
+
+msgid "The new folder is on another drive."
+msgstr "La carpeta nueva está en otra unidad."
+
+msgid "The original could not be deleted, so the copy was deleted: {error}"
+msgstr "No se pudo borrar el original, así que se borró la copia: {error}"
+
+msgid "The repaired files stay in the folder."
+msgstr "Los archivos reparados se quedan en la carpeta."
 
 msgid "The saved session in this folder cannot be read. Forget it, or choose another folder."
 msgstr "No se puede leer la sesión guardada en esta carpeta. Olvídala o elige otra carpeta."
@@ -956,6 +1106,87 @@ msgstr "Los ajustes de imagen del clip sano no son los de esta grabación. Los d
 
 msgid "Find every frame without the healthy clip"
 msgstr "Buscar cada fotograma sin el clip sano"
+
+msgid "There are no damaged files to move here."
+msgstr "Aquí no hay archivos dañados que mover."
+
+msgid "There is not enough room: the files need {need}, and {free} is free. Choose another folder."
+msgstr "No hay espacio suficiente: los archivos necesitan {need} y hay {free} libres. Elija otra carpeta."
+
+msgid "This is a link to a file in another place."
+msgstr "Es un enlace a un archivo que está en otro sitio."
+
+msgid "was in {folder}"
+msgstr "estaba en {folder}"
+
+msgid "Where to"
+msgstr "A dónde"
+
+msgid "Which files"
+msgstr "Qué archivos"
+
+msgid "You can close this window. The files that have not moved yet stay where they are when you press Stop."
+msgstr "Puede cerrar esta ventana. Si pulsa «Detener», los archivos que aún no se han movido se quedan donde están."
+
+msgid "You can still repair them after the move."
+msgstr "Podrá repararlos también después de moverlos."
+
+msgid "You pressed Stop."
+msgstr "Pulsó «Detener»."
+
+msgid "{name} was not put back. {why}"
+msgstr "{name} no se devolvió. {why}"
+
+msgid "{n} damaged file is on a memory card and stays there. FootageFix changes nothing on a card."
+msgstr "{n} archivo dañado está en una tarjeta de memoria y se queda allí. FootageFix no cambia nada en una tarjeta."
+
+msgid "{n} damaged files are on a memory card and stay there. FootageFix changes nothing on a card."
+msgstr "{n} archivos dañados están en una tarjeta de memoria y se quedan allí. FootageFix no cambia nada en una tarjeta."
+
+msgid "{n} file goes to another drive ({size}). FootageFix copies it, compares the copy with the original byte by byte, and only then deletes the original. This takes time."
+msgstr "{n} archivo va a otra unidad ({size}). FootageFix lo copia, compara la copia con el original byte a byte y solo entonces borra el original. Esto lleva tiempo."
+
+msgid "{n} file is back where it was."
+msgstr "{n} archivo está otra vez en su sitio."
+
+msgid "{n} file is in a camera's own folders. The camera's list of clips will still name it, so an editing app that reads the list may miss it."
+msgstr "{n} archivo está en las carpetas propias de una cámara. La lista de clips de la cámara lo seguirá nombrando, así que un programa de edición que lea la lista puede echarlo en falta."
+
+msgid "{n} file is in another folder"
+msgstr "{n} archivo está en otra carpeta"
+
+msgid "{n} file is moved to “{folder}”."
+msgstr "{n} archivo está en «{folder}»."
+
+msgid "{n} file moved."
+msgstr "{n} archivo movido."
+
+msgid "{n} file stayed where it is"
+msgstr "{n} archivo se quedó donde está"
+
+msgid "{n} files are back where they were."
+msgstr "{n} archivos están otra vez en su sitio."
+
+msgid "{n} files are in a camera's own folders. The camera's list of clips will still name them, so an editing app that reads the list may miss them."
+msgstr "{n} archivos están en las carpetas propias de una cámara. La lista de clips de la cámara los seguirá nombrando, así que un programa de edición que lea la lista puede echarlos en falta."
+
+msgid "{n} files are in another folder"
+msgstr "{n} archivos están en otra carpeta"
+
+msgid "{n} files are moved to “{folder}”."
+msgstr "{n} archivos están en «{folder}»."
+
+msgid "{n} files go to another drive ({size}). FootageFix copies each one, compares the copy with the original byte by byte, and only then deletes the original. This takes time."
+msgstr "{n} archivos van a otra unidad ({size}). FootageFix copia cada uno, compara la copia con el original byte a byte y solo entonces borra el original. Esto lleva tiempo."
+
+msgid "{n} files moved."
+msgstr "{n} archivos movidos."
+
+msgid "{n} files stayed where they are"
+msgstr "{n} archivos se quedaron donde están"
+
+msgid "{n} moved before…"
+msgstr "{n} ya movidos…"
 
 msgid "{settings} (the healthy clip you chose does not fit this recording)"
 msgstr "{settings} (el clip sano que elegiste no encaja con esta grabación)"
@@ -3047,6 +3278,9 @@ msgstr "{time}: falta el sonido"
 
 msgid "~ {time} left"
 msgstr "quedan ~ {time}"
+
+msgid "“Put back” returns every file to the folder it was in. A file is never written over."
+msgstr "«Devolver» lleva cada archivo a la carpeta en la que estaba. Nunca se sobrescribe un archivo."
 
 msgid "−{time} · held"
 msgstr "−{time} · imagen fija"
