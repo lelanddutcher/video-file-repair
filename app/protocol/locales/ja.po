@@ -1575,6 +1575,9 @@ msgstr "ログ"
 msgid "Looking at the file…"
 msgstr "ファイルを調べています…"
 
+msgid "Looking at the files…"
+msgstr "ファイルを調べています…"
+
 msgid "Looking for a healthy clip…"
 msgstr "正常なクリップを探しています…"
 

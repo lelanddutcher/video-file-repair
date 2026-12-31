@@ -82,6 +82,22 @@ fn line_of(folder: &Path, m: &Moved) -> Option<Line> {
     })
 }
 
+/// A network share (`\\server\share`) other than the one the record is on. Windows signs in to a
+/// server as soon as a program looks at such a path, so a record from a stranger must not name one.
+fn foreign_share(from: &Path, folder: &Path) -> bool {
+    use std::path::Prefix;
+    let drive = |p: &Path| match p.components().next() {
+        Some(Component::Prefix(p)) => Some(p.as_os_str().to_ascii_lowercase()),
+        _ => None,
+    };
+    let share = matches!(
+        from.components().next(),
+        Some(Component::Prefix(p))
+            if !matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    share && drive(from) != drive(folder)
+}
+
 fn parse(folder: &Path, text: &str) -> Vec<Moved> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
@@ -89,7 +105,8 @@ fn parse(folder: &Path, text: &str) -> Vec<Moved> {
         .filter_map(|l| {
             let from = match l.from.strip_prefix("../") {
                 Some(rel) => below(folder.parent()?, rel)?,
-                None => Some(PathBuf::from(&l.from)).filter(|p| p.is_absolute())?,
+                None => Some(PathBuf::from(&l.from))
+                    .filter(|p| p.is_absolute() && !foreign_share(p, folder))?,
             };
             Some(Moved {
                 file: below(folder, &l.file)?,
@@ -254,6 +271,23 @@ mod tests {
         tidy(&dir).unwrap();
         assert!(!dir.join(RECORD).exists());
         tidy(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_elsewhere_is_never_looked_at() {
+        let line = |from: &str| {
+            format!(
+                "{{\"file\":\"A.MP4\",\"from\":{}}}",
+                serde_json::to_string(from).unwrap()
+            )
+        };
+        let here = Path::new(r"D:\Bad");
+        assert_eq!(parse(here, &line(r"\\evil\s\A.MP4")), []);
+        assert_eq!(parse(here, &line(r"\\?\UNC\evil\s\A.MP4")), []);
+        assert_eq!(parse(here, &line(r"C:\S\A.MP4")).len(), 1);
+        let nas = Path::new(r"\\nas\work\Bad");
+        assert_eq!(parse(nas, &line(r"\\NAS\work\x\A.MP4")).len(), 1);
     }
 
     /// The record can come from anywhere (a folder somebody sent). A line must not name a file

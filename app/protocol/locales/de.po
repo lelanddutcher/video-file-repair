@@ -1575,6 +1575,9 @@ msgstr "Protokoll"
 msgid "Looking at the file…"
 msgstr "Die Datei wird untersucht …"
 
+msgid "Looking at the files…"
+msgstr "Die Dateien werden untersucht …"
+
 msgid "Looking for a healthy clip…"
 msgstr "Intakter Clip wird gesucht…"
 

@@ -1575,6 +1575,9 @@ msgstr "Registro"
 msgid "Looking at the file…"
 msgstr "Examinando el archivo…"
 
+msgid "Looking at the files…"
+msgstr "Examinando los archivos…"
+
 msgid "Looking for a healthy clip…"
 msgstr "Buscando un clip sano…"
 

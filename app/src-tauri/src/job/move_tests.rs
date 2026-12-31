@@ -296,6 +296,28 @@ fn nothing_moves_while_files_are_read_or_repaired() {
     assert!(s.h.move_files(&ask(&USUAL)).is_err());
 }
 
+/// A folder from somebody else, with a record that wants a file at a place of its own choice.
+#[test]
+fn a_foreign_record_cannot_put_another_kind_of_file_back() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = t.path().join("Sent_damaged");
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("A.MP4");
+    for (from, ok) in [
+        ("Start/run.plist", false),
+        ("Start/.A.MP4", false),
+        ("Start/A.MP4", true),
+    ] {
+        let from = t.path().join(from);
+        let m = moved::Moved {
+            file: file.clone(),
+            from,
+        };
+        moved::note(&folder, &m).unwrap();
+        assert_eq!(moving::place_of(&file).is_some(), ok, "{m:?}");
+    }
+}
+
 /// A crash between the move and the saved job, and one before the file moved.
 #[test]
 fn after_a_crash_the_job_agrees_with_the_disk() {

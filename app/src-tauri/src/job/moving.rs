@@ -42,9 +42,15 @@ pub struct Place {
     pub folder: PathBuf,
 }
 
-/// The place of a file that FootageFix moved, from the record beside it.
+/// The place of a file that FootageFix moved, from the record beside it. The record can come from
+/// somebody else, so it may only name a video of the same type: "Put back" must not be a way to put
+/// another kind of file into a folder of this computer.
 pub(super) fn place_of(path: &Path) -> Option<Place> {
     let (folder, m) = moved::find(path)?;
+    let kind = |p: &Path| p.extension().map(|e| e.to_ascii_lowercase());
+    if kind(&m.from) != kind(path) || !walk::is_video_name(&file_name(&m.from)) {
+        return None;
+    }
     Some(Place {
         from: m.from,
         folder,
@@ -281,7 +287,10 @@ pub(super) fn reconcile(job: &mut Job) {
         .collect();
     for folder in &job.move_folders.clone() {
         for m in moved::read(folder) {
-            relocate::clear_leftovers(&m.from, &m.file);
+            // A file the job knows to be there is no leftover, also when it is empty.
+            if !at.contains_key(&m.file) {
+                relocate::clear_leftovers(&m.from, &m.file);
+            }
             if let Some(id) = at.get(&m.from)
                 && m.file.is_file()
                 && !m.from.exists()
