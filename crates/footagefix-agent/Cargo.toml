@@ -19,6 +19,8 @@ clap.workspace = true
 # Who is at the other end of a local socket, and the session lock.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The mark in the socket's folder (MIT or Apache-2.0).
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile.workspace = true

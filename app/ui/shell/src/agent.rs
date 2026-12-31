@@ -131,6 +131,9 @@ fn problem(word: &str) -> &'static str {
             "This folder already has a session for other videos. Choose another folder for the repaired files."
         ),
         "in_use" => t!("Agent mode already runs on this folder, in another window or a terminal."),
+        "still_used" => t!(
+            "The session is deleted, but another program still uses one of its temporary folders. Agent mode deletes that folder when it starts again with the same folder for repaired files."
+        ),
         "damaged" => t!(
             "The saved session in this folder cannot be read. Forget it, or choose another folder."
         ),
@@ -914,6 +917,7 @@ mod tests {
             "folders_overlap",
             "other_inputs",
             "in_use",
+            "still_used",
             "damaged",
             "not_found",
             "no_permission",

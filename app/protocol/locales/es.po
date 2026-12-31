@@ -408,6 +408,9 @@ msgstr "No se puede leer la sesión guardada en esta carpeta. Olvídala o elige 
 msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
 msgstr "La sesión de esta carpeta se creó con otra versión de FootageFix y no puede continuar. Los archivos reparados se conservan. Olvídala o elige otra carpeta."
 
+msgid "The session is deleted, but another program still uses one of its temporary folders. Agent mode deletes that folder when it starts again with the same folder for repaired files."
+msgstr "La sesión se ha eliminado, pero otro programa todavía usa una de sus carpetas temporales. El modo agente elimina esa carpeta cuando se vuelve a activar con la misma carpeta para los archivos reparados."
+
 msgid "The session is deleted."
 msgstr "La sesión se ha eliminado."
 

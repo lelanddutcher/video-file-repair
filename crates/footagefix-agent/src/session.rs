@@ -342,6 +342,9 @@ pub struct Session {
     pub link_name: String,
     /// That folder was made. When it is gone, its name is not used again.
     pub(crate) socket_made: bool,
+    /// Shows that the folder is this session's own: a file in it is made from this secret. A
+    /// session of version 0.3.0 or older has none.
+    pub(crate) socket_mark: Option<String>,
     /// The key for 127.0.0.1, which goes with [`Session::port`].
     pub(crate) port_key: String,
     /// The private folder of the last run: links and scratch files.
@@ -541,6 +544,7 @@ impl Session {
                 key: random_hex(),
                 link_name: crate::links::random_name(),
                 socket_made: false,
+                socket_mark: Some(random_hex()),
                 port_key: random_hex(),
                 private_dir: None,
                 private_mark: None,
@@ -616,7 +620,8 @@ impl Session {
     /// Reads the session in `out`.
     pub fn load(out: &Path) -> Result<Session, OpenError> {
         let folder = Session::folder_in(out);
-        let text = read_own(&folder).map_err(|e| OpenError::Io("cannot read the session", e))?;
+        let text = read_own(&folder, "session.json")
+            .map_err(|e| OpenError::Io("cannot read the session", e))?;
         #[derive(Deserialize)]
         struct Version {
             version: u32,
@@ -672,6 +677,7 @@ impl Session {
         let good = hex(&self.key)
             && hex(&self.port_key)
             && self.private_mark.as_deref().is_none_or(hex)
+            && self.socket_mark.as_deref().is_none_or(hex)
             && crate::links::is_socket_name(&self.link_name)
             && (1..=crate::MAX_ATTEMPTS).contains(&self.limit)
             && self.roots.iter().all(|r| is_full(r.path()))
@@ -769,6 +775,7 @@ impl Session {
         self.link_name = crate::links::random_name();
         self.key = random_hex();
         self.socket_made = false;
+        self.socket_mark = Some(random_hex());
     }
 
     /// A new port gets a new key.
@@ -1119,9 +1126,20 @@ pub(crate) fn unlock(f: &std::fs::File) {
     unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
 }
 
+/// A file whose lock this program holds. The lock ends with this value ([`unlock`]). On Windows the
+/// open file is the lock.
+pub(crate) struct Lock(#[cfg_attr(not(unix), allow(dead_code))] pub(crate) std::fs::File);
+
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        unlock(&self.0);
+    }
+}
+
 /// Whether another holds the lock of `f`. Leaves no lock behind.
 #[cfg(unix)]
-fn is_locked(f: &std::fs::File) -> bool {
+pub(crate) fn is_locked(f: &std::fs::File) -> bool {
     let free = try_lock(f);
     if free {
         unlock(f);
@@ -1142,6 +1160,15 @@ pub(crate) fn try_lock(f: &std::fs::File) -> bool {
     use std::os::fd::AsRawFd;
     // SAFETY: `f` is an open file.
     unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// [`try_lock`] for a moment: a broker that is just ending, or `names`, can still hold it.
+#[cfg(unix)]
+pub(crate) fn lock_soon(f: &std::fs::File) -> bool {
+    (0..5u64).any(|n| {
+        std::thread::sleep(std::time::Duration::from_millis(20 * n.min(1)));
+        try_lock(f)
+    })
 }
 
 impl KnownIds for Session {
@@ -1195,17 +1222,13 @@ pub(crate) fn new_file(p: &Path) -> io::Result<std::fs::File> {
     own_file(p, std::fs::OpenOptions::new().write(true).create_new(true))
 }
 
-/// `session.json` in the session folder.
-pub(crate) fn read_own(folder: &Path) -> io::Result<Vec<u8>> {
+/// A file of the session folder.
+pub(crate) fn read_own(folder: &Path, name: &str) -> io::Result<Vec<u8>> {
     if !folder.symlink_metadata()?.is_dir() {
         return Err(io::Error::other("the session folder is a link"));
     }
     let mut text = Vec::new();
-    own_file(
-        &folder.join("session.json"),
-        std::fs::OpenOptions::new().read(true),
-    )?
-    .read_to_end(&mut text)?;
+    own_file(&folder.join(name), std::fs::OpenOptions::new().read(true))?.read_to_end(&mut text)?;
     Ok(text)
 }
 

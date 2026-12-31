@@ -21,7 +21,7 @@ use crate::precision::{Grid, Level};
 use crate::protect;
 use crate::schema;
 use crate::session::{
-    Attempt, Decision, File, Item, ItemState, Job, Now, OpenError, PathText, Request, Root,
+    Attempt, Decision, File, Item, ItemState, Job, Lock, Now, OpenError, PathText, Request, Root,
     Session, Settings, Stamp, drive_of, fingerprint, look, now_at, really_under, settle, stamp,
 };
 use crate::tools::{Place, Refusal, place};
@@ -74,7 +74,8 @@ pub(crate) struct Inner {
     changed: AtomicBool,
     folders: Vec<PathBuf>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
-    _lock: std::fs::File,
+    /// After `links`: the session is free when its private folder is gone.
+    _lock: Lock,
 }
 
 /// How far the running attempt is. An answer shows the value of the last full step of time
@@ -318,6 +319,9 @@ impl Broker {
 
     /// Stops the running attempt and the worker, and removes the links and the socket. Its folder
     /// stays ([`Links::close`]). Unfinished jobs can be resumed in the next run.
+    ///
+    /// It does not wait for the worker, which can still write a scratch file. Before the process
+    /// ends, use [`Broker::finish`].
     pub fn close(&self) {
         self.0.closing.store(true, Ordering::Relaxed);
         self.stop_running();
@@ -531,6 +535,10 @@ impl Broker {
                 .ok()
         }))
         .unwrap_or(None);
+        // Ctrl-C stops ffprobe too. The file is read again in the next run.
+        if self.0.closing.load(Ordering::Relaxed) {
+            return;
+        }
         let val = match &d {
             Some(d) => facts::facts(d, level),
             None => facts::unreadable(size, level),
@@ -1158,8 +1166,8 @@ pub(crate) fn open_for_repair(s: &Session, f: &File) -> bool {
     f.decision == Decision::Open && f.used < s.limit && !s.roots[f.root].clips_only
 }
 
-/// Holds `p` as long as the returned file lives, against a second broker.
-pub(crate) fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
+/// Holds `p` as long as the returned value lives, against a second broker.
+pub(crate) fn lock(p: &Path) -> Result<Lock, OpenError> {
     let mut o = std::fs::OpenOptions::new();
     o.create(true).write(true).truncate(false);
     #[cfg(windows)]
@@ -1170,22 +1178,29 @@ pub(crate) fn lock(p: &Path) -> Result<std::fs::File, OpenError> {
         Err(e) => return Err(OpenError::Io("cannot open the session folder", e)),
     };
     #[cfg(unix)]
-    {
-        // `names` holds it for a moment, to see whether a broker runs.
-        let mut tries = (0..5).map(|n| {
-            std::thread::sleep(Duration::from_millis(20 * n.min(1)));
-            crate::session::try_lock(&f)
-        });
-        if !tries.any(|locked| locked) {
-            return Err(OpenError::InUse);
-        }
+    if !crate::session::lock_soon(&f) {
+        return Err(OpenError::InUse);
     }
-    Ok(f)
+    Ok(Lock(f))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A process that another thread is starting has a copy of every open file for a moment.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_is_free_at_once_while_a_copy_of_its_lock_is_open() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("lock");
+        let held = lock(&p).unwrap();
+        let copy = held.0.try_clone().unwrap();
+        assert!(matches!(lock(&p), Err(OpenError::InUse)));
+        drop(held);
+        assert!(lock(&p).is_ok());
+        drop(copy);
+    }
 
     #[test]
     fn progress_shows_only_full_steps() {
