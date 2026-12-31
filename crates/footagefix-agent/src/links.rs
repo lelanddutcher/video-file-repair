@@ -28,13 +28,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[cfg(unix)]
+use crate::session::PathText;
+use crate::session::Session;
+#[cfg(unix)]
 use crate::session::{Lock, is_locked, lock_soon, own_file, read_own, try_lock};
-use crate::session::{PathText, Session};
 use crate::wire::{Id, IdKind};
 
 /// Names the folder that holds these folders, instead of `/tmp`.
 pub const BASE_ENV: &str = "FOOTAGEFIX_AGENT_TMP";
 
+#[cfg(unix)]
 fn above() -> PathBuf {
     std::env::var_os(BASE_ENV).map_or_else(|| "/tmp".into(), PathBuf::from)
 }
@@ -59,11 +62,6 @@ fn is_mine(dir: &Path) -> bool {
     dir.symlink_metadata()
         // SAFETY: no arguments, cannot fail.
         .is_ok_and(|m| m.is_dir() && m.uid() == unsafe { libc::geteuid() })
-}
-
-#[cfg(not(unix))]
-fn is_mine(_: &Path) -> bool {
-    false
 }
 
 #[cfg(unix)]
