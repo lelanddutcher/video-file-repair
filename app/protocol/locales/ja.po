@@ -3317,3 +3317,15 @@ msgstr "FootageFix は {name} の移動を完了できませんでした。{why}
 
 msgid "This file holds only an index. The index says that the video is in another file, so FootageFix cannot check it."
 msgstr "このファイルにはインデックスしかありません。インデックスによると映像は別のファイルにあるため、FootageFix では確認できません。"
+
+msgid "one damaged picture left out"
+msgstr "壊れた画像1枚を除外"
+
+msgid "The first {time} are lost: the start of the file is empty or overwritten. The new file starts at the first picture after it that can be shown."
+msgstr "最初の{time}は失われています。ファイルの先頭が空か、上書きされています。新しいファイルは、その後で表示できる最初の画像から始まります。"
+
+msgid "The first {time} ({n} frames) are lost: the start of the file is empty or overwritten. The new file starts at the first picture after it that can be shown."
+msgstr "最初の{time}（{n}フレーム）は失われています。ファイルの先頭が空か、上書きされています。新しいファイルは、その後で表示できる最初の画像から始まります。"
+
+msgid "The first {time} are lost: the start of the file is empty or overwritten."
+msgstr "最初の{time}は失われています。ファイルの先頭が空か、上書きされています。"

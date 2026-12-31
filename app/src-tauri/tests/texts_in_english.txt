@@ -265,3 +265,10 @@ unreadable data
 video frames start at byte 7
 the fragments cannot be put in one index: 7
 settings: 7 of 7 candidates fit, 7 kind(s) of tones left; taken: 7
+7, so no player can open it. Its index at the end of the file is still there and says where every picture is. Only the first moments are lost.
+7: the file header and the decoder settings were lost. The rest of this 7 is still there, and small indexes in it say where every picture is. Rebuilding it needs the settings of a healthy clip from the same camera or app, unless the recording repeats them.
+AV1 sequence headers (7x7)
+The first 7 of 7 are zeros
+The pictures and the sound are still there. FootageFix needs a healthy file from the same app or camera, recorded with the same settings, to rebuild it.
+The start of 7 is damaged
+the start of the file is gone, but its index at the end is whole

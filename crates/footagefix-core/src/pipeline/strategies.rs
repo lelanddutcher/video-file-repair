@@ -387,21 +387,21 @@ pub(super) fn write_plan(
 
 /// The part of a recording before the first picture that can be shown.
 fn lost_beginning(seconds: f64, frames: usize) -> Loss {
-    let frames = if frames > 0 {
-        format!(" ({frames} frames)")
-    } else {
-        String::new()
-    };
-    Loss::new(
-        Some(seconds),
+    let lost = clock(seconds);
+    let text = if frames > 0 {
         format!(
-            "The first {}{frames} are lost: the start of the file is empty or overwritten. The new \
-             file starts at the first picture after it that can be shown.",
-            clock(seconds)
-        ),
-    )
-    .kind(LossKind::Damaged)
-    .with_span(0.0, seconds)
+            "The first {lost} ({frames} frames) are lost: the start of the file is empty or \
+             overwritten. The new file starts at the first picture after it that can be shown."
+        )
+    } else {
+        format!(
+            "The first {lost} are lost: the start of the file is empty or overwritten. The new file \
+             starts at the first picture after it that can be shown."
+        )
+    };
+    Loss::new(Some(seconds), text)
+        .kind(LossKind::Damaged)
+        .with_span(0.0, seconds)
 }
 
 /// Writes a fragmented file cut inside its last fragment: every complete fragment, and the part
