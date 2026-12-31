@@ -175,6 +175,7 @@ trying 7 healthy clip(s) found nearby
 7 has no file header: it starts directly with media data.
 7 has no video track (it may be an audio-only file).
 7 holds data that FootageFix does not recognize, so it cannot tell whether this is a damaged video.
+7 holds only an index. It says that the video is in another file, so FootageFix cannot check it.
 7 holds only zero bytes where the recording should be. The data is not in this file. Search the card it came from (`footagefix fix <card image>`).
 7 is 7, and its start does not decode (7). FootageFix cannot repair these files yet.
 7 is 7, but FFmpeg finds no picture stream it knows in it, only sound or data. FootageFix cannot check or repair its picture.

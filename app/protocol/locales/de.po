@@ -3305,3 +3305,12 @@ msgstr "Eine versteckte halbe Kopie von einem früheren Versuch ist dort im Weg,
 
 msgid "FootageFix finished a move that was interrupted."
 msgstr "FootageFix hat ein unterbrochenes Verschieben abgeschlossen."
+
+msgid "The same file is in both folders, and both stay: FootageFix could not delete the one that should go."
+msgstr "Dieselbe Datei liegt in beiden Ordnern, und beide bleiben: FootageFix konnte die überzählige nicht löschen."
+
+msgid "FootageFix could not finish moving {name}. {why}"
+msgstr "FootageFix konnte das Verschieben von {name} nicht abschließen. {why}"
+
+msgid "This file holds only an index. The index says that the video is in another file, so FootageFix cannot check it."
+msgstr "Diese Datei enthält nur einen Index. Laut Index liegt das Video in einer anderen Datei, daher kann FootageFix sie nicht prüfen."

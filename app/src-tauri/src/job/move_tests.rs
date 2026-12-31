@@ -232,6 +232,19 @@ fn a_file_of_unknown_state_is_never_chosen_at_the_start() {
             [&ftyp[..], b"\0\0\0\x08free", &noise].concat(),
             Status::Unsupported,
         ),
+        // A box that an app may fill with anything, and zeros for the recording.
+        (
+            "NOTE.MP4",
+            [
+                &ftyp[..],
+                b"\0\x06\x1a\x88uuid",
+                &noise,
+                b"\0\x20\0\x08mdat",
+                &zeros,
+            ]
+            .concat(),
+            Status::Unsupported,
+        ),
         ("LATE.MP4", [zeros, noise].concat(), Status::Unsupported),
         ("WORDS.MP4", b"words ".repeat(900), Status::Unsupported),
         ("RAW.BRAW", b"words ".repeat(900), Status::Unsupported),
@@ -252,7 +265,7 @@ fn a_file_of_unknown_state_is_never_chosen_at_the_start() {
     .collect();
     let plan = s.h.move_plan(&ask(&start));
     let groups: Vec<(MoveKind, u32)> = plan.groups.iter().map(|g| (g.kind, g.files)).collect();
-    assert_eq!(groups, [(MoveKind::Empty, 3), (MoveKind::Unsupported, 4)]);
+    assert_eq!(groups, [(MoveKind::Empty, 3), (MoveKind::Unsupported, 5)]);
     assert_eq!(plan.files, 3);
     assert_eq!(s.h.move_files(&ask(&start)).unwrap().moved, 3);
     for (id, status) in files {
@@ -429,16 +442,50 @@ fn after_a_crash_the_job_agrees_with_the_disk() {
     assert!(!j.files[&gone].row.moved && j.view().moved_to.is_empty());
 }
 
+/// The app after a crash, over the job as it was saved. `on_its_way`: the file that was being moved.
+fn crash(s: &Shoot, h: &JobHandle, on_its_way: Option<moving::InFlight>) -> JobHandle {
+    let dir = s.tmp.path().join("app data");
+    match on_its_way {
+        Some(f) => persist::note_flight(&dir, &f),
+        None => persist::clear_flight(&dir),
+    }
+    let saved = serde_json::from_slice(&save_bytes(&h.lock())).unwrap();
+    let mut j = Job::default();
+    restore(&mut j, saved);
+    moving::find_cut_off(&mut j, &dir);
+    let h = tests::handle(j, dir.clone());
+    h.finish_move();
+    assert!(persist::load_flight(&dir).is_none());
+    h
+}
+
+/// The note of a real move names its file, and it is gone after the move. A crash just before the end is
+/// made here by putting the original back.
+#[test]
+fn a_file_on_its_way_is_noted_until_it_is_there() {
+    let s = Shoot::new();
+    let id = s.add("A.MP4", Status::Failed, "lost");
+    let to = s.at("Shoot_damaged/A.MP4");
+    std::fs::create_dir(s.at("Shoot_damaged")).unwrap();
+    let note = s.h.carry_away(id, &to);
+    assert!(!s.at("Shoot/A.MP4").exists());
+    std::fs::copy(&to, s.at("Shoot/A.MP4")).unwrap();
+    let h = crash(&s, &s.h, Some(note));
+    assert_eq!(h.path_of(id), Some(to));
+    assert!(!s.at("Shoot/A.MP4").exists());
+}
+
 /// The computer stopped between the checked copy and the end of its move: both files are whole. The
-/// move is finished after the restart, or by the next Move or Put back, without a second copy.
+/// move of that file is finished after the restart, without a second copy. No other pair is touched.
 #[test]
 fn a_move_stopped_just_before_its_end_is_finished() {
     let s = Shoot::new();
     let same = s.add("a/A.MP4", Status::Failed, "lost");
     let other = s.add("a/B.MP4", Status::Failed, "lost");
+    let mine = s.add("a/C.MP4", Status::Failed, "lost");
     let folder = s.at("Shoot_damaged");
     std::fs::create_dir_all(folder.join("a")).unwrap();
-    for (n, bytes) in [("A.MP4", "lost"), ("B.MP4", "LOST")] {
+    for (n, bytes) in [("A.MP4", "lost"), ("B.MP4", "LOST"), ("C.MP4", "lost")] {
         let m = moved::Moved {
             file: folder.join("a").join(n),
             from: s.at("Shoot/a").join(n),
@@ -447,39 +494,88 @@ fn a_move_stopped_just_before_its_end_is_finished() {
         std::fs::write(&m.file, bytes).unwrap();
     }
     s.h.lock().move_folders.insert(folder.clone());
-    let again = |h: &JobHandle, cut_off: bool| {
-        // The job as it was saved while the files were on their way.
-        h.lock().moving = cut_off.then(Default::default);
-        let saved = serde_json::from_slice(&save_bytes(&h.lock())).unwrap();
-        let mut j = Job::default();
-        restore(&mut j, saved);
-        let h = tests::handle(j, s.tmp.path().join("job"));
-        h.finish_moves();
-        h
+    let away = |id, n: &str| {
+        let from = s.at("Shoot/a").join(n);
+        let place = moving::Place {
+            from: from.clone(),
+            folder: folder.clone(),
+        };
+        Some(moving::InFlight::new(
+            id,
+            from,
+            folder.join("a").join(n),
+            Some(place),
+        ))
     };
     // No move was running: then somebody made the second file, and nothing goes by itself.
     let before = s.tree();
-    let h = again(&s.h, false);
+    let h = crash(&s, &s.h, None);
     assert_eq!(h.path_of(same), Some(s.at("Shoot/a/A.MP4")));
     assert_eq!(s.tree(), before);
+    // Another file with the name, of the same size: both stay.
+    let h = crash(&s, &h, away(other, "B.MP4"));
+    assert_eq!(h.path_of(other), Some(s.at("Shoot/a/B.MP4")));
+    assert_eq!(s.tree(), before);
 
-    let h = again(&s.h, true);
+    // Only the file that was on its way: the person made the second `C.MP4`.
+    let h = crash(&s, &h, away(same, "A.MP4"));
     assert_eq!(h.path_of(same), Some(folder.join("a/A.MP4")));
     assert!(h.lock().files[&same].row.moved && h.lock().notice.is_some());
     assert!(!s.at("Shoot/a/A.MP4").exists());
-    // Another file with the name, of the same size: both stay.
-    assert_eq!(h.path_of(other), Some(s.at("Shoot/a/B.MP4")));
-    assert_eq!(std::fs::read(folder.join("a/B.MP4")).unwrap(), b"LOST");
+    assert_eq!(h.path_of(mine), Some(s.at("Shoot/a/C.MP4")));
+    for p in [s.at("Shoot/a/C.MP4"), folder.join("a/C.MP4")] {
+        assert_eq!(std::fs::read(p).unwrap(), b"lost");
+    }
 
     // Stopped on the way back.
     std::fs::copy(folder.join("a/A.MP4"), s.at("Shoot/a/A.MP4")).unwrap();
-    let kept = again(&h, false);
-    assert_eq!(kept.path_of(same), Some(folder.join("a/A.MP4")));
+    let h = crash(&s, &h, None);
+    assert_eq!(h.path_of(same), Some(folder.join("a/A.MP4")));
     assert!(folder.join("a/A.MP4").exists());
-    let h = again(&h, true);
+    let back = moving::InFlight::new(same, folder.join("a/A.MP4"), s.at("Shoot/a/A.MP4"), None);
+    // The original cannot go: both stay, and the app says so.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| {
+            std::fs::set_permissions(folder.join("a"), std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(0o555);
+        let h = crash(&s, &h, Some(back.clone()));
+        mode(0o755);
+        let notice = h.lock().notice.clone().unwrap();
+        assert!(notice.contains("A.MP4") && notice.contains("both stay"));
+        assert!(folder.join("a/A.MP4").exists() && s.at("Shoot/a/A.MP4").exists());
+    }
+    let h = crash(&s, &h, Some(back));
     assert_eq!(h.path_of(same), Some(s.at("Shoot/a/A.MP4")));
     assert!(!h.lock().files[&same].row.moved);
     assert!(!folder.join("a/A.MP4").exists());
+}
+
+/// The file on its way and "its copy" are one file, because one folder is a link to the other. It was
+/// deleted at the next start, without a click.
+#[cfg(unix)]
+#[test]
+fn a_restart_never_deletes_the_only_copy() {
+    let s = Shoot::new();
+    let id = s.add("a/A.MP4", Status::Failed, "the only copy");
+    let (old, folder) = (s.at("Shoot/a/A.MP4"), s.at("Shoot_damaged"));
+    std::os::unix::fs::symlink(s.at("Shoot"), &folder).unwrap();
+    let m = moved::Moved {
+        file: folder.join("a/A.MP4"),
+        from: old.clone(),
+    };
+    moved::note(&folder, &m).unwrap();
+    s.h.lock().move_folders.insert(folder.clone());
+    let place = moving::Place {
+        from: old.clone(),
+        folder,
+    };
+    let flight = moving::InFlight::new(id, old.clone(), m.file, Some(place));
+    let h = crash(&s, &s.h, Some(flight));
+    assert_eq!(h.path_of(id), Some(old.clone()));
+    assert_eq!(std::fs::read(old).unwrap(), b"the only copy");
 }
 
 /// On exFAT, macOS keeps the tags of a file or folder in a `._` file beside it. When its file is gone it
@@ -611,6 +707,41 @@ fn film(seconds: &str, out: &Path) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     })
+}
+
+/// A real index whose video is in another file. Its samples end after this file, so it looked cut off,
+/// and a repair that has to fail would have made it a file to move.
+#[test]
+fn a_reference_movie_is_neither_empty_nor_damaged() {
+    use footagefix_core::mp4::atom::{Atom, parse_atoms};
+    let s = Shoot::new();
+    let id = s.add("REF.MP4", Status::Reading, "");
+    let path = s.path(id);
+    if !film("2", &s.at("A002.MP4")) {
+        eprintln!("skipped: no ffmpeg with x264");
+        return;
+    }
+    let mut boxes = parse_atoms(&std::fs::read(s.at("A002.MP4")).unwrap()).unwrap();
+    boxes.retain(|b| [*b"ftyp", *b"moov"].contains(&b.kind.0));
+    let moov = boxes.last_mut().unwrap();
+    let dref = moov
+        .find_mut(&[b"trak", b"mdia", b"minf", b"dinf", b"dref"])
+        .unwrap();
+    let own = Atom::leaf(b"url ", b"\0\0\0\0A002.MP4\0".to_vec()).to_bytes();
+    *dref = Atom::leaf(b"dref", [&[0, 0, 0, 0, 0, 0, 0, 1], &own[..]].concat());
+    let bytes: Vec<u8> = boxes.iter().flat_map(Atom::to_bytes).collect();
+    std::fs::write(&path, bytes).unwrap();
+
+    let d = crate::engine::general::diagnose_for_job(&path, None).unwrap();
+    let mut j = s.h.lock();
+    let f = j.files.get_mut(&id).unwrap();
+    let detail = apply_diagnosis(f, Ok(d));
+    assert_eq!(f.row.status, Status::Unsupported, "{}", detail.headline);
+    assert!(
+        detail.headline.contains("in another file"),
+        "{}",
+        detail.headline
+    );
 }
 
 fn wait(h: &JobHandle, what: &str, ok: impl Fn(&Job) -> bool) {

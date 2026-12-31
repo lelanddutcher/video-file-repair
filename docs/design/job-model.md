@@ -30,7 +30,7 @@ dropped / found ─▶ Reading ─▶ Ready ─────────▶ Waiti
 | Ready | Diagnosed and repairable | the diagnosis |
 | Needs clip | Repairable only with a healthy clip from the same camera | the diagnosis |
 | Unsupported | A format or damage FootageFix cannot repair yet, data it does not recognize, not a video. It says nothing about damage: the file may be fine | the diagnosis |
-| Empty | Nothing was recorded into the file, for sure: no bytes, only zeros, or a file header and only zeros after it. The diagnosis read every byte (`diagnose/empty.rs`) | the diagnosis |
+| Empty | Nothing was recorded into the file, for sure: no bytes, only zeros, or a file header (at most 4 KB, no index) and only zeros after it. The diagnosis read every byte (`diagnose/empty.rs`) | the diagnosis |
 | Healthy | Nothing to repair | the diagnosis, or a repair that found nothing to do |
 | Waiting | In the repair queue | Repair, Retry, a restart |
 | Repairing | Being repaired; the row shows a percentage | a repair worker |
@@ -227,8 +227,15 @@ too: for the camera's name and for the repaired file's folder and name (`FileRec
 **After a crash** the disk is right, not the saved job. The job file names the folders it moved to
 (`Saved::move_folders`, written before the first file goes). `moving::reconcile` reads their records at
 start-up, corrects the paths and deletes empty and half files, only where the original is at its place. A
-crash between the copy's name and the end of the original leaves two whole files: `finish_moves`
-compares them again on their drives and ends the move, or leaves both when they differ.
+crash between the copy's name and the end of the original leaves two whole files. Only one file can be in
+that state: `job/moving.json` names the file that is on its way to another drive, for as long as it is.
+`finish_move` compares that pair again on their drives and ends the move, or leaves both when they
+differ. Any other pair stays: the person may have made the second file.
+
+**Two paths, one file.** A linked folder, a folder with a new name or a hard link can make "the
+original" and "the copy" one file. So before `finish` deletes, both paths must be two files (device and
+file number, file index on Windows). Not known counts as one file. `finish` never deletes the other
+file: when the original cannot go, both stay and the app says so. Only a copy that this move has just made is deleted again.
 
 **Undo** claims the old name in the same way. A taken name or a missing folder leaves the file, with the
 reason. The `_damaged` folder goes when it is empty; the `._` files that macOS makes on exFAT for tags go

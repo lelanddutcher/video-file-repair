@@ -1157,6 +1157,7 @@ dependencies = [
  "libc",
  "objc2",
  "objc2-foundation",
+ "same-file",
  "serde",
  "serde_json",
  "sys-locale",

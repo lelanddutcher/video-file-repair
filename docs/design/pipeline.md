@@ -190,7 +190,8 @@ decodes it slower than real time, see `playability.md` section 6), `MissingIndex
 `Empty`, `NotAVideo`, `CardImage`, `Unsupported`.
 
 `Empty` is a promise: every byte of the file was read, and there are none, only zeros, or a file header
-and only zeros after it (`diagnose/empty.rs`). A header or a blank start with unknown data after it is
+of at most 4 KB and only zeros after it (`diagnose/empty.rs`). A file with an index is never `Empty`; when
+the index names another file for its video (a reference movie), it is `Unsupported`. A header or a blank start with unknown data after it is
 `Unsupported`: FootageFix cannot tell whether that is a damaged video.
 
 Advice comes only from the research doc (§1–§4): Sony pro "Restore Media" (in camera, before

@@ -459,6 +459,8 @@ pub fn method_label(s: StrategyId) -> &'static str {
 
 /// In place of who uses a format: the file is of no format FootageFix knows.
 const UNKNOWN_DATA: &str = "unknown-data";
+/// The same, for an index whose video is in another file.
+const OTHER_FILE: &str = "other-file";
 
 /// The plain name of a format FootageFix cannot repair yet, if the file is one.
 fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
@@ -515,6 +517,8 @@ fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
             });
             if raw {
                 ("Apple ProRes RAW", "Atomos recorders and some cameras")
+            } else if d.data_elsewhere() {
+                return Some((d.container.describe().to_string(), OTHER_FILE));
             } else if d.holds_unknown_data() {
                 return Some((d.container.describe().to_string(), UNKNOWN_DATA));
             } else if d.verdict.kind == VerdictKind::Unsupported {
@@ -596,6 +600,10 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
         message: if used_by == UNKNOWN_DATA {
             "FootageFix does not recognize the data in this file, so it cannot tell whether the \
              file is damaged."
+                .to_string()
+        } else if used_by == OTHER_FILE {
+            "This file holds only an index. The index says that the video is in another file, so \
+             FootageFix cannot check it."
                 .to_string()
         } else if used_by == "this file" {
             format!("FootageFix can't repair this kind of file ({fmt_name}) yet.")

@@ -293,8 +293,8 @@ pub struct Job {
     /// Folders this job moved files to. Saved before the first file goes, so that a crash in the
     /// middle can be put right ([`moving::reconcile`]).
     move_folders: BTreeSet<PathBuf>,
-    /// Moves to end after a restart ([`JobHandle::finish_moves`]).
-    unfinished: Vec<moving::Unfinished>,
+    /// The move to end after a restart ([`JobHandle::finish_move`]).
+    unfinished: Option<moving::InFlight>,
 }
 
 impl Job {
@@ -868,6 +868,7 @@ impl JobHandle {
         if let Some(saved) = persist::load(&dir) {
             rewalk = restore(&mut job, saved);
         }
+        moving::find_cut_off(&mut job, &dir);
         let h = JobHandle(Arc::new(Shared {
             job: Mutex::new(job),
             work: Condvar::new(),
@@ -927,12 +928,12 @@ impl JobHandle {
         if !rewalk.is_empty() {
             h.walk_roots(rewalk);
         }
-        if !h.lock().unfinished.is_empty() {
+        if h.lock().unfinished.is_some() {
             let m = h.clone();
             std::thread::Builder::new()
-                .name("job-finish-moves".into())
-                .spawn(move || m.finish_moves())
-                .expect("spawn the thread that ends moves");
+                .name("job-finish-move".into())
+                .spawn(move || m.finish_move())
+                .expect("spawn the thread that ends a move");
         }
         h
     }
@@ -2606,7 +2607,6 @@ fn save_bytes(j: &Job) -> Vec<u8> {
         auto_repair: j.auto_repair,
         on_card: j.on_card,
         move_folders: &j.move_folders,
-        moving: j.moving.is_some() || !j.unfinished.is_empty(),
     })
     .unwrap_or_default()
 }
@@ -2622,7 +2622,6 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
     job.on_card = saved.on_card;
     job.move_folders = saved.move_folders;
     job.auto_check = true;
-    let cut_off = saved.moving;
     let mut again = Vec::new();
     let mut interrupted = 0;
     for mut f in saved.files {
@@ -2656,7 +2655,7 @@ fn restore(job: &mut Job, saved: persist::Saved) -> Vec<PathBuf> {
         job.by_path.insert(f.path.clone());
         job.files.insert(id, f);
     }
-    moving::reconcile(job, cut_off);
+    moving::reconcile(job);
     if !again.is_empty() {
         job.paused = true;
         job.enqueue(&again);
@@ -3385,7 +3384,6 @@ mod tests {
             auto_repair: false,
             on_card: false,
             move_folders: BTreeSet::new(),
-            moving: false,
         };
         let mut j = Job::default();
         let rewalk = restore(&mut j, saved);

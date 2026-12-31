@@ -3305,3 +3305,12 @@ msgstr "以前の試行で残った不完全な隠しコピーがあり、Footag
 
 msgid "FootageFix finished a move that was interrupted."
 msgstr "中断されていた移動を FootageFix が完了しました。"
+
+msgid "The same file is in both folders, and both stay: FootageFix could not delete the one that should go."
+msgstr "FootageFix が不要な方を削除できなかったため、同じファイルが両方のフォルダに残っています。"
+
+msgid "FootageFix could not finish moving {name}. {why}"
+msgstr "FootageFix は {name} の移動を完了できませんでした。{why}"
+
+msgid "This file holds only an index. The index says that the video is in another file, so FootageFix cannot check it."
+msgstr "このファイルにはインデックスしかありません。インデックスによると映像は別のファイルにあるため、FootageFix では確認できません。"

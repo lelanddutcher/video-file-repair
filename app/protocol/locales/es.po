@@ -3305,3 +3305,12 @@ msgstr "Allí estorba una media copia oculta de un intento anterior y FootageFix
 
 msgid "FootageFix finished a move that was interrupted."
 msgstr "FootageFix terminó de mover archivos que se habían quedado a medias."
+
+msgid "The same file is in both folders, and both stay: FootageFix could not delete the one that should go."
+msgstr "El mismo archivo está en las dos carpetas y se conservan los dos: FootageFix no pudo borrar el que sobra."
+
+msgid "FootageFix could not finish moving {name}. {why}"
+msgstr "FootageFix no pudo terminar de mover {name}. {why}"
+
+msgid "This file holds only an index. The index says that the video is in another file, so FootageFix cannot check it."
+msgstr "Este archivo solo contiene un índice. El índice indica que el vídeo está en otro archivo, así que FootageFix no puede comprobarlo."

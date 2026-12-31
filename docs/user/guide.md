@@ -169,7 +169,8 @@ drive, the copy is read back from the server.
 
 A file that is locked, or in a folder FootageFix may not change, stays where it is. If the computer stops
 in the middle of a move, FootageFix puts things right the next time it starts: it deletes a half
-copy, or finishes the move when the copy is complete.
+copy, or finishes the move when the copy is complete. If it cannot delete the original then, both files
+stay and FootageFix tells you.
 
 **Put them back.** The line above the list says how many files moved. Click **Show or put back…**
 there to see every file with its old and new folder, and press **Put back**. For one file, use **Put

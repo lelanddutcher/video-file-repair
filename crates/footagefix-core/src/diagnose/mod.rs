@@ -442,8 +442,8 @@ pub struct Diagnosis {
     pub head_zero_bytes: u64,
     /// Where the media data starts, when there is no usable index.
     pub payload_offset: Option<u64>,
-    /// Nothing was recorded into the file, for sure: it has no bytes, only zeros, or a file header
-    /// and only zeros after it ([`empty`]). Unknown data is not "nothing".
+    /// Nothing was recorded into the file, for sure: it has no bytes, only zeros, or a short file
+    /// header and only zeros after it ([`empty`]). Unknown data is not "nothing".
     #[serde(skip)]
     pub nothing_recorded: bool,
     pub verdict: Verdict,
@@ -460,6 +460,21 @@ pub struct Diagnosis {
     pub moov: Option<Atom>,
     #[serde(skip)]
     pub ftyp: Option<Vec<u8>>,
+}
+
+/// Reads a `dref` box: does an entry name another file? Bit 0 of an entry's flags says "this file".
+/// Some writers forget it and give an empty name, so there must be a name too.
+fn names_another_file(dref: &[u8]) -> bool {
+    let mut at = 8;
+    while let Some(head) = dref.get(at..at + 12) {
+        let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let end = at.saturating_add(size.max(12)).min(dref.len());
+        if head[11] & 1 == 0 && dref[at + 12..end].iter().any(|&b| b != 0) {
+            return true;
+        }
+        at = end;
+    }
+    false
 }
 
 impl Diagnosis {
@@ -480,12 +495,35 @@ impl Diagnosis {
         match (self.container, &self.mp4) {
             (Container::Unknown, _) => self.head_zero_bytes >= 4096,
             (Container::Mp4 | Container::Mov, Some(m)) => {
-                m.moov == MoovState::Absent
-                    && !m.fragmented
-                    && m.mdat.as_ref().is_none_or(|x| x.payload_in_file == 0)
+                m.moov == MoovState::Absent && !m.fragmented && !self.has_media(m)
             }
             _ => false,
         }
+    }
+
+    /// There is something other than zeros in the box for the recording.
+    fn has_media(&self, m: &Mp4Facts) -> bool {
+        let end = self.file_size.saturating_sub(self.tail_zero_bytes);
+        m.mdat
+            .as_ref()
+            .is_some_and(|x| x.payload_in_file > 0 && end > x.offset.saturating_add(x.header_len))
+    }
+
+    /// The file has an index and no recording, and the index says that the video is in another file
+    /// (a reference movie). Nothing is wrong with it as far as anybody can see here.
+    pub fn data_elsewhere(&self) -> bool {
+        let video = |t: &&Atom| {
+            let kind = t.find(&[b"mdia", b"hdlr"]).and_then(Atom::payload);
+            t.kind.0 == *b"trak" && kind.and_then(|p| p.get(8..12)) == Some(b"vide")
+        };
+        self.mp4.as_ref().is_some_and(|m| !self.has_media(m))
+            && self.moov.as_ref().is_some_and(|m| {
+                m.children()
+                    .iter()
+                    .filter(video)
+                    .filter_map(|t| t.find(&[b"mdia", b"minf", b"dinf", b"dref"])?.payload())
+                    .any(names_another_file)
+            })
     }
 
     /// A complete decode found damage that the packets do not show.
@@ -872,15 +910,7 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
     if d.unfinished.is_some() && d.container == Container::Unknown {
         d.container = Container::Headerless;
     }
-    let no_data = |m: &Mp4Facts| {
-        let data_end = len.saturating_sub(d.tail_zero_bytes);
-        // A damaged index can claim the bytes of the recording as its own.
-        !m.fragmented
-            && matches!(m.moov, MoovState::Present | MoovState::Absent)
-            && m.mdat.as_ref().is_none_or(|x| {
-                x.payload_in_file == 0 || data_end <= x.offset.saturating_add(x.header_len)
-            })
-    };
+    let no_data = |m: &Mp4Facts| !m.fragmented && m.moov == MoovState::Absent && !d.has_media(m);
     let looks_empty =
         len == 0 || d.container == Container::Empty || (iso && d.mp4.as_ref().is_some_and(no_data));
     if looks_empty && d.canon.is_none() && d.unfinished.is_none() {
@@ -1868,6 +1898,15 @@ fn verdict(d: &Diagnosis) -> Verdict {
                      in this file. Search the card it came from (`footagefix fix <card image>`)."
                 )
             },
+        );
+    }
+    if d.data_elsewhere() {
+        return v(
+            K::Unsupported,
+            format!(
+                "{name} holds only an index. It says that the video is in another file, so \
+                 FootageFix cannot check it."
+            ),
         );
     }
     if d.holds_unknown_data() {

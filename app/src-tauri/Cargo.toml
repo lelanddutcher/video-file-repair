@@ -43,6 +43,8 @@ job-protocol = { path = "../protocol" }
 sys-locale = "0.3"
 # Parallel folder walk with ignore rules (the walker inside ripgrep).
 ignore = "0.4"
+# Are two paths one file? (job/relocate.rs; `ignore` uses it too)
+same-file = "1"
 
 # Low-priority worker threads (job/priority.rs), and reading from the drive (job/drive.rs).
 [target.'cfg(unix)'.dependencies]

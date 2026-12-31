@@ -53,6 +53,9 @@ pub enum Stay {
     Leftover(String),
     /// The copy is good, but the original could not be deleted. The copy was deleted again.
     NotDeleted(io::Error),
+    /// Two whole files of an earlier move, and the original cannot be deleted. FootageFix cannot know
+    /// who made the other one, so it deletes neither.
+    Both,
     Stopped,
     Io(io::Error),
 }
@@ -82,6 +85,9 @@ impl Stay {
             Stay::NotDeleted(e) => {
                 format!("The original could not be deleted, so the copy was deleted: {e}")
             }
+            Stay::Both => "The same file is in both folders, and both stay: FootageFix could not \
+                           delete the one that should go."
+                .into(),
             Stay::Stopped => "You pressed Stop.".into(),
             Stay::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => LOCKED.into(),
             Stay::Io(e) if e.kind() == io::ErrorKind::StorageFull => {
@@ -306,7 +312,8 @@ fn copy_over(
     drop(out);
     on_bytes(size / 2);
 
-    if done != size || !same_bytes(from, &temp.0, cancel, &mut |n| on_bytes(size / 2 + n / 2))? {
+    let mut told = |n| on_bytes(size / 2 + n / 2);
+    if done != size || !same_bytes(from, &temp.0, size, cancel, &mut told)? {
         return Err(Stay::BadCopy);
     }
     unchanged(from, &before)?;
@@ -327,7 +334,8 @@ fn unchanged(from: &Path, before: &fs::Metadata) -> Result<(), Stay> {
     Ok(())
 }
 
-/// Deletes the original, now that `copy` was checked. When it cannot go, the copy goes.
+/// Deletes the original, now that `copy`, which this move made, was checked. When it cannot go, the
+/// copy goes.
 fn let_go(from: &Path, copy: &Path, size: u64) -> Result<(), Stay> {
     let Err(e) = delete(from) else {
         return Ok(());
@@ -342,13 +350,21 @@ fn let_go(from: &Path, copy: &Path, size: u64) -> Result<(), Stay> {
 }
 
 /// Two whole files where a move should leave one: the computer stopped after the copy got its name
-/// and before the original was deleted.
+/// and before the original was deleted. One file with two paths (a linked folder, a folder that got
+/// another name, a hard link) is no such pair: deleting "the original" would delete the only copy.
 pub fn is_twin(from: &Path, copy: &Path) -> bool {
     matches!((size_of(from), size_of(copy)), (Ok(a), Ok(b)) if a.len() == b.len() && a.len() > 0)
+        && two_files(from, copy)
+}
+
+/// True when the paths are two files for sure: another drive or another number on it.
+fn two_files(a: &Path, b: &Path) -> bool {
+    same_file::is_same_file(a, b).is_ok_and(|same| !same)
 }
 
 /// Ends such a move: when `copy` has every byte of the original on its drive, the original goes.
-/// `false`, and nothing is changed, when it is another file.
+/// `false`, and nothing is changed, when it is another file, or the same one by another path.
+/// `copy` is never changed: somebody else may have made it.
 pub fn finish(
     from: &Path,
     copy: &Path,
@@ -360,12 +376,19 @@ pub fn finish(
     if before.len() != size || !is_twin(from, copy) {
         return Ok(false);
     }
-    may_leave(from)?;
-    if !same_bytes(from, copy, cancel, on_bytes)? {
+    if !same_bytes(from, copy, size, cancel, on_bytes)? {
         return Ok(false);
     }
+    may_leave(from).map_err(|_| Stay::Both)?;
     unchanged(from, &before)?;
-    let_go(from, copy, size)?;
+    // Asked again: comparing a long recording takes minutes.
+    if !is_twin(from, copy) {
+        return Ok(false);
+    }
+    // A network drive can report an error for a file that it did delete.
+    if delete(from).is_err() && !matches!(size_of(from), Err(Stay::Gone)) {
+        return Err(Stay::Both);
+    }
     flush_dir(from);
     Ok(true)
 }
@@ -464,10 +487,12 @@ fn keep_facts(from: &Path, to: &Path, meta: &fs::Metadata, out: &File) {
     let _ = out.set_times(times);
 }
 
-/// Compares a copy, as it is on its drive, with the original.
+/// Compares a copy, as it is on its drive, with the original. True only when all `size` bytes of both
+/// were read and are the same.
 fn same_bytes(
     from: &Path,
     copy: &Path,
+    size: u64,
     cancel: &AtomicBool,
     on_bytes: &mut dyn FnMut(u64),
 ) -> Result<bool, Stay> {
@@ -483,7 +508,7 @@ fn same_bytes(
             return Ok(false);
         }
         if x.is_empty() {
-            return Ok(true);
+            return Ok(done == size);
         }
         done += x.len() as u64;
         on_bytes(done);
@@ -801,6 +826,81 @@ mod tests {
         assert!(finish(&x, &copy, size, &GO, &mut |_| {}).unwrap());
         assert!(!x.exists());
         assert!(fs::read(&copy).unwrap() == bytes);
+    }
+
+    /// The reviewer's case: the second path led to the same file, so the only copy was deleted.
+    #[test]
+    fn one_file_with_two_paths_is_never_deleted() {
+        let (d, x, bytes) = dirs();
+        let size = bytes.len() as u64;
+        let hard = d.b.join("X.MP4");
+        fs::hard_link(&x, &hard).unwrap();
+        let mut others = vec![hard, x.clone(), d.b.join("../a/X.MP4")];
+        #[cfg(unix)]
+        {
+            let link = d.b.join("link");
+            std::os::unix::fs::symlink(&d.a, &link).unwrap();
+            others.push(link.join("X.MP4"));
+        }
+        // A drive that takes capital and small letters as one.
+        let caps = d.a.join("x.mp4");
+        if caps.exists() {
+            others.push(caps);
+        }
+        for other in others {
+            assert!(!is_twin(&x, &other), "{other:?}");
+            for (from, to) in [(&x, &other), (&other, &x)] {
+                let r = finish(from, to, size, &GO, &mut |_| {});
+                assert!(matches!(r, Ok(false)), "{other:?}: {r:?}");
+            }
+            assert!(fs::read(&x).unwrap() == bytes, "{other:?}");
+            assert!(fs::read(&other).unwrap() == bytes, "{other:?}");
+        }
+    }
+
+    /// The second file may be one that the person made: it stays, whatever happens to the first.
+    #[cfg(unix)]
+    #[test]
+    fn when_the_original_cannot_go_both_files_stay() {
+        let (d, x, bytes) = dirs();
+        let size = bytes.len() as u64;
+        let copy = d.b.join("X.MP4");
+        fs::write(&copy, &bytes).unwrap();
+        let both = |r: Result<bool, Stay>| {
+            assert!(matches!(r, Err(Stay::Both)), "{r:?}");
+            assert!(fs::read(&x).unwrap() == bytes && fs::read(&copy).unwrap() == bytes);
+        };
+        // Locked before, and locked while the files are compared.
+        mode(&d.a, 0o555);
+        both(finish(&x, &copy, size, &GO, &mut |_| {}));
+        mode(&d.a, 0o755);
+        both(finish(&x, &copy, size, &GO, &mut |_| mode(&d.a, 0o555)));
+        mode(&d.a, 0o755);
+        #[cfg(target_os = "macos")]
+        for locked in [&x, &copy] {
+            lock(locked, true);
+            let r = finish(&x, &copy, size, &GO, &mut |_| {});
+            lock(locked, false);
+            if locked == &x {
+                both(r);
+            } else {
+                assert!(r.unwrap() && !x.exists());
+            }
+        }
+        assert!(fs::read(&copy).unwrap() == bytes);
+    }
+
+    #[test]
+    fn only_every_byte_makes_two_files_the_same() {
+        let (d, x, bytes) = dirs();
+        let copy = d.b.join("X.MP4");
+        fs::write(&copy, &bytes).unwrap();
+        let size = bytes.len() as u64;
+        let same = |size| same_bytes(&x, &copy, size, &GO, &mut |_| {}).unwrap();
+        assert!(same(size));
+        assert!(!same(size + 1) && !same(size - 1));
+        fs::write(&copy, &bytes[..bytes.len() - 1]).unwrap();
+        assert!(!same(size) && !same(size - 1));
     }
 
     #[test]

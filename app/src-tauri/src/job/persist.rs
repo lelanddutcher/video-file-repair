@@ -14,6 +14,8 @@
 //! - `job/files/<id>.json`: the inspector's detail for one file (diagnosis, result, log),
 //!   written once when the diagnosis or the repair finishes. Kept apart so the job file stays
 //!   small.
+//! - `job/moving.json`: the one file that is on its way to another drive ([`InFlight`]). There only
+//!   while it is copied, so after a start it names the file whose move was cut off.
 //! - `settings.json` (in the config folder): the person's settings.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +26,7 @@ use job_protocol::{FileDetail, FileId, Settings};
 use serde::{Deserialize, Serialize};
 
 use super::FileRec;
+use super::moving::InFlight;
 
 /// The format version of `job.json`. A file with another version is ignored.
 pub const VERSION: u32 = 1;
@@ -51,9 +54,6 @@ pub struct Saved {
     /// Folders that damaged files were moved to ([`super::moving`]).
     #[serde(default)]
     pub move_folders: BTreeSet<PathBuf>,
-    /// Files were on their way when this was saved. Still true after a start: the move was cut off.
-    #[serde(default)]
-    pub moving: bool,
 }
 
 /// [`Saved`] with borrowed parts, so a save does not copy the job.
@@ -70,7 +70,6 @@ pub struct SavedRef<'a> {
     pub auto_repair: bool,
     pub on_card: bool,
     pub move_folders: &'a BTreeSet<PathBuf>,
-    pub moving: bool,
 }
 
 /// Writes `bytes` to `file` through a temporary file and a rename.
@@ -113,8 +112,29 @@ pub fn load_detail(dir: &Path, id: FileId) -> Option<FileDetail> {
     serde_json::from_slice(&bytes).ok()
 }
 
+fn flight_file(dir: &Path) -> PathBuf {
+    dir.join("moving.json")
+}
+
+/// Notes the file that is about to be copied. Without the note a crash leaves two whole files, and
+/// nothing is deleted at the next start: so an error here is no reason to stop.
+pub fn note_flight(dir: &Path, f: &InFlight) {
+    if let Ok(bytes) = serde_json::to_vec(f) {
+        let _ = write_atomic(&flight_file(dir), &bytes);
+    }
+}
+
+pub fn load_flight(dir: &Path) -> Option<InFlight> {
+    serde_json::from_slice(&std::fs::read(flight_file(dir)).ok()?).ok()
+}
+
+pub fn clear_flight(dir: &Path) {
+    let _ = std::fs::remove_file(flight_file(dir));
+}
+
 /// Deletes the saved job and its details (a new job).
 pub fn clear(dir: &Path) {
+    clear_flight(dir);
     let _ = std::fs::remove_file(job_file(dir));
     let _ = std::fs::remove_dir_all(dir.join("files"));
 }

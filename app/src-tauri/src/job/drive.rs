@@ -22,11 +22,14 @@ pub const BLOCK: usize = 4 << 20;
 const ALIGN: usize = 4096;
 
 /// A file read in blocks, from the drive.
-pub struct FromDrive {
-    file: File,
+pub struct FromDrive<R = File> {
+    file: R,
     buf: Vec<u8>,
     start: usize,
-    end: bool,
+    /// The size of the file when it was opened. Only this many bytes are its end: a read that gives
+    /// less than it was asked for is not.
+    len: u64,
+    pos: u64,
 }
 
 impl FromDrive {
@@ -48,42 +51,54 @@ impl FromDrive {
                 .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN)
                 .open(path)?
         };
-        Ok(FromDrive::of(file))
+        FromDrive::of(file)
     }
 
     /// From the drive when that is possible, else as every program reads. For an original: reading it
     /// again from its drive also finds a mistake of the first reading.
     pub fn open_or_plain(path: &Path) -> io::Result<FromDrive> {
-        FromDrive::open(path).or_else(|_| File::open(path).map(FromDrive::of))
+        FromDrive::open(path).or_else(|_| File::open(path).and_then(FromDrive::of))
     }
 
-    fn of(file: File) -> FromDrive {
+    fn of(file: File) -> io::Result<FromDrive> {
+        let len = file.metadata()?.len();
+        Ok(FromDrive::new(file, len))
+    }
+}
+
+impl<R: Read> FromDrive<R> {
+    fn new(file: R, len: u64) -> FromDrive<R> {
         let buf = vec![0u8; BLOCK + ALIGN];
         let start = buf.as_ptr().align_offset(ALIGN);
         FromDrive {
             file,
             buf,
             start,
-            end: false,
+            len,
+            pos: 0,
         }
     }
 
-    /// The next [`BLOCK`] bytes, fewer at the end of the file, none after it.
+    /// The next [`BLOCK`] bytes, fewer at the end of the file, none after it. An error when the file
+    /// ends before its size, or a read goes past it. (Growth after the last read is for the caller.)
     pub fn block(&mut self) -> io::Result<&[u8]> {
         let buf = &mut self.buf[self.start..self.start + BLOCK];
         let mut n = 0;
-        while n < BLOCK && !self.end {
+        while n < BLOCK && self.pos < self.len {
+            // After a part of a sector in the middle of a file, Windows refuses the next read. That
+            // is an error like any other here, never the end.
             match self.file.read(&mut buf[n..]) {
-                Ok(0) => self.end = true,
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(k) => {
                     n += k;
-                    // Only the end of a file gives a part of a sector, and Windows refuses to read
-                    // on from there.
-                    self.end = cfg!(windows) && n % ALIGN != 0;
+                    self.pos += k as u64;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
             }
+        }
+        if self.pos > self.len {
+            return Err(io::Error::other("the file became longer while it was read"));
         }
         Ok(&buf[..n])
     }
@@ -378,14 +393,68 @@ pub mod testing {
 mod tests {
     use super::*;
 
-    fn all(mut r: FromDrive) -> Vec<u8> {
+    fn read_all<R: Read>(mut r: FromDrive<R>) -> io::Result<Vec<u8>> {
         let mut out = Vec::new();
         loop {
-            let b = r.block().unwrap();
+            let b = r.block()?;
             if b.is_empty() {
-                return out;
+                return Ok(out);
             }
             out.extend_from_slice(b);
+        }
+    }
+
+    fn all(r: FromDrive) -> Vec<u8> {
+        read_all(r).unwrap()
+    }
+
+    /// A drive that gives `part` bytes at a time, and after `stop` bytes nothing, or an error.
+    struct Slow<'a> {
+        bytes: &'a [u8],
+        part: usize,
+        stop: usize,
+        refuses: bool,
+        at: usize,
+    }
+
+    impl Read for Slow<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.at == self.stop && self.refuses {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let n = self.part.min(buf.len()).min(self.stop - self.at);
+            buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+    }
+
+    /// A drive may give less than it is asked for, also a part of a sector. That was taken for the end
+    /// of the file on Windows, so the rest was never compared.
+    #[test]
+    fn a_short_read_is_not_the_end() {
+        let bytes: Vec<u8> = (0..BLOCK + 70_001).map(|i| (i * 7 / 3) as u8).collect();
+        let len = bytes.len();
+        let read = |part, stop, refuses, len: usize| {
+            let slow = Slow {
+                bytes: &bytes,
+                part,
+                stop,
+                refuses,
+                at: 0,
+            };
+            read_all(FromDrive::new(slow, len as u64))
+        };
+        for part in [1000, 4096, 5000, BLOCK - 1, BLOCK] {
+            assert!(read(part, len, false, len).unwrap() == bytes, "{part}");
+            // It gives nothing more, or refuses to go on (Windows), before the end.
+            for stop in [5000, BLOCK, len - 1] {
+                assert!(read(part, stop, false, len).is_err(), "{part} {stop}");
+                assert!(read(part, stop, true, len).is_err(), "{part} {stop}");
+            }
+            // It got longer: never more than its size.
+            let r = read(part, len, false, len - 1);
+            assert!(r.is_err() || r.unwrap() == bytes[..len - 1], "{part}");
         }
     }
 

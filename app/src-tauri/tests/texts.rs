@@ -116,6 +116,7 @@ fn every_sentence_for_the_page_has_a_translation() {
         "Plays in VLC (checked here: the first and last seconds decode).",
         "Plays in QuickTime Player, but the sound does not play; the picture may stutter (checked here).",
         "C0001.MP4 was not put back. Another file has its name there now.",
+        "FootageFix could not finish moving C0001.MP4. The same file is in both folders, and both stay: FootageFix could not delete the one that should go.",
         "Same camera and mode (3840 × 2160, 25 fps); reads these files (an exported copy)",
     ] {
         if !i18n::message_in(i18n::Lang::De, t).1 {

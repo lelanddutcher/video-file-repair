@@ -83,17 +83,56 @@ struct Target {
     way: Way,
 }
 
-/// A move that the computer stopped just before its end: the copy has its name, and the original is
-/// still there ([`Job::unfinished`]).
-#[derive(Debug)]
-pub(super) struct Unfinished {
+/// A file on its way to another drive. It is saved for as long as it is ([`persist::note_flight`]),
+/// so after a crash it is known which file the person was moving. No other is ever finished.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InFlight {
     id: FileId,
-    /// Where the job has the file: the original, which was about to go.
+    /// Where the job has the file: the original.
     old: PathBuf,
     /// The copy.
     new: PathBuf,
     /// The file's place after the move; none when it was on its way back.
     place: Option<Place>,
+}
+
+#[cfg(test)]
+impl JobHandle {
+    /// Carries a file as a move to another drive does. Gives what a crash would find in the middle.
+    pub fn carry_away(&self, id: FileId, to: &Path) -> InFlight {
+        let path = self.path_of(id).unwrap();
+        let f = Candidate {
+            id,
+            size: std::fs::metadata(&path).unwrap().len(),
+            path,
+            kind: MoveKind::Open,
+            output: None,
+        };
+        let place = Place {
+            from: f.path.clone(),
+            folder: volume::parent_dir(to),
+        };
+        let mut seen = None;
+        let to = relocate::claim(to).unwrap();
+        let go = AtomicBool::new(false);
+        let mut look = |_| seen = persist::load_flight(&self.0.dir);
+        self.carry(&f, to, Way::Copy, Some(&place), &go, &mut look)
+            .unwrap();
+        assert!(persist::load_flight(&self.0.dir).is_none());
+        seen.unwrap()
+    }
+}
+
+#[cfg(test)]
+impl InFlight {
+    pub fn new(id: FileId, old: PathBuf, new: PathBuf, place: Option<Place>) -> InFlight {
+        InFlight {
+            id,
+            old,
+            new,
+            place,
+        }
+    }
 }
 
 /// What can move, and what cannot.
@@ -303,9 +342,9 @@ impl Job {
 }
 
 /// After a restart: makes the job agree with the disk. A crash can come between a move and the
-/// saved job, or in the middle of a copy. `cut_off`: a move was running when the job was saved last. Only
-/// then two whole files are an unfinished move; else the person may have made the second one.
-pub(super) fn reconcile(job: &mut Job, cut_off: bool) {
+/// saved job, or in the middle of a copy. Two whole files both stay here: the person may have made the
+/// second one ([`find_cut_off`] knows the one file that was on its way).
+pub(super) fn reconcile(job: &mut Job) {
     let at: HashMap<PathBuf, FileId> = job
         .files
         .iter()
@@ -320,19 +359,11 @@ pub(super) fn reconcile(job: &mut Job, cut_off: bool) {
             let Some(&id) = at.get(&moved::key(&m.from)) else {
                 continue;
             };
-            let twin = cut_off && relocate::is_twin(&m.from, &m.file);
-            let place = Place {
-                from: m.from.clone(),
-                folder: folder.clone(),
-            };
-            if twin && !at.contains_key(&moved::key(&m.file)) {
-                job.unfinished.push(Unfinished {
-                    id,
-                    old: m.from,
-                    new: m.file,
-                    place: Some(place),
-                });
-            } else if m.file.is_file() && !m.from.exists() {
+            if m.file.is_file() && !m.from.exists() {
+                let place = Place {
+                    from: m.from,
+                    folder: folder.clone(),
+                };
                 job.relabel(id, m.file, Some(place));
             }
         }
@@ -346,18 +377,24 @@ pub(super) fn reconcile(job: &mut Job, cut_off: bool) {
         relocate::clear_leftovers(&now, &from);
         if !now.exists() && from.is_file() {
             job.relabel(id, from, None);
-        } else if cut_off && relocate::is_twin(&now, &from) && !at.contains_key(&moved::key(&from))
-        {
-            job.unfinished.push(Unfinished {
-                id,
-                old: now,
-                new: from,
-                place: None,
-            });
         }
     }
     for folder in &job.move_folders {
         let _ = moved::tidy(folder);
+    }
+}
+
+/// Finds the file whose move a crash or a power cut stopped after the copy was complete and before the
+/// original was deleted: both are whole. Call it after [`reconcile`].
+pub(super) fn find_cut_off(job: &mut Job, dir: &Path) {
+    let Some(f) = persist::load_flight(dir) else {
+        return;
+    };
+    let its = job.files.get(&f.id).is_some_and(|r| r.path == f.old);
+    if its && !job.by_path.contains(&f.new) && relocate::is_twin(&f.old, &f.new) {
+        job.unfinished = Some(f);
+    } else {
+        persist::clear_flight(dir);
     }
 }
 
@@ -381,62 +418,64 @@ impl Drop for Hold<'_> {
 }
 
 impl JobHandle {
-    /// Ends the moves that a crash or a power cut stopped after the copy was complete
-    /// ([`reconcile`] found them). The person had pressed Move or Put back for these files. The copy
-    /// is compared again, on its drive, before the original goes; two different files both stay.
-    pub(super) fn finish_moves(&self) {
-        let hold = loop {
-            if self.0.shutdown.load(Ordering::Relaxed) || self.lock().unfinished.is_empty() {
+    /// Ends the move that a crash or a power cut stopped after the copy was complete ([`find_cut_off`]
+    /// found it). The person had pressed Move or Put back for this file. The copy is compared again, on
+    /// its drive, before the original goes; two different files both stay.
+    pub(super) fn finish_move(&self) {
+        let (hold, u) = loop {
+            let Some(u) = self.lock().unfinished.clone() else {
+                return;
+            };
+            if self.0.shutdown.load(Ordering::Relaxed) {
                 return;
             }
-            let back = self.lock().unfinished.iter().all(|u| u.place.is_none());
-            match self.hold(back) {
-                Ok(h) => break h,
+            match self.hold(u.place.is_none()) {
+                Ok(h) => break (h, u),
                 Err(_) => std::thread::sleep(Duration::from_millis(500)),
             }
         };
-        let all = std::mem::take(&mut self.lock().unfinished);
-        self.flush();
-        let (mut files, mut targets) = (Vec::new(), Vec::new());
-        for u in &all {
-            files.push(Candidate {
-                id: u.id,
-                path: u.old.clone(),
-                size: std::fs::metadata(&u.old).map_or(0, |m| m.len()),
-                kind: MoveKind::Open,
-                output: None,
-            });
-            targets.push(Target {
-                folder: PathBuf::new(),
-                dir: PathBuf::new(),
-                way: Way::Copy,
-            });
-        }
+        self.lock().unfinished = None;
+        let files = [Candidate {
+            id: u.id,
+            path: u.old.clone(),
+            size: std::fs::metadata(&u.old).map_or(0, |m| m.len()),
+            kind: MoveKind::Open,
+            output: None,
+        }];
+        let targets = [Target {
+            folder: PathBuf::new(),
+            dir: PathBuf::new(),
+            way: Way::Copy,
+        }];
         let mut run = Progress::new(self, &files, &targets);
-        let mut done = 0;
-        for (u, f) in all.into_iter().zip(&files) {
-            let same = self
-                .lock()
-                .files
-                .get(&u.id)
-                .is_some_and(|f| f.path == u.old);
-            let r = same.then(|| {
-                relocate::finish(&u.old, &u.new, f.size, &hold.cancel, &mut |n| run.bytes(n))
+        // The person can have moved it in the meantime.
+        if self.path_of(u.id).as_ref() == Some(&u.old) {
+            let r = relocate::finish(&u.old, &u.new, files[0].size, &hold.cancel, &mut |n| {
+                run.bytes(n)
             });
-            if let Some(Ok(true)) = r {
-                relocate::drop_companion(&u.old);
-                self.placed(u.id, u.new, u.place);
-                done += 1;
+            let notice = match r {
+                Ok(true) => {
+                    relocate::drop_companion(&u.old);
+                    self.placed(u.id, u.new, u.place);
+                    for folder in &self.lock().move_folders {
+                        let _ = moved::tidy(folder);
+                    }
+                    Some("FootageFix finished a move that was interrupted.".into())
+                }
+                // The app closes: the next start goes on.
+                Err(Stay::Stopped) if self.0.shutdown.load(Ordering::Relaxed) => return,
+                Ok(false) | Err(Stay::Stopped) => None,
+                Err(e) => Some(format!(
+                    "FootageFix could not finish moving {}. {}",
+                    file_name(&u.old),
+                    e.why()
+                )),
+            };
+            if notice.is_some() {
+                self.lock().notice = notice;
             }
-            run.next();
         }
-        if done > 0 {
-            let mut j = self.lock();
-            for folder in &j.move_folders {
-                let _ = moved::tidy(folder);
-            }
-            j.notice = Some("FootageFix finished a move that was interrupted.".into());
-        }
+        persist::clear_flight(&self.0.dir);
         drop(hold);
         self.flush();
     }
@@ -616,14 +655,42 @@ impl JobHandle {
             from: f.path.clone(),
         };
         moved::note(&t.folder, &line).map_err(|e| why(Stay::Io(e)))?;
-        let now = relocate::relocate(&f.path, to, f.size, t.way, cancel, &mut |n| run.bytes(n))
-            .map_err(why)?;
         let place = Place {
             from: f.path.clone(),
             folder: t.folder.clone(),
         };
+        let mut told = |n| run.bytes(n);
+        let now = self
+            .carry(f, to, t.way, Some(&place), cancel, &mut told)
+            .map_err(why)?;
         self.placed(f.id, now, Some(place));
         Ok(())
+    }
+
+    /// [`relocate::relocate`], with a note of the file for as long as it is on its way to another drive.
+    fn carry(
+        &self,
+        f: &Candidate,
+        to: relocate::Claim,
+        way: Way,
+        place: Option<&Place>,
+        cancel: &AtomicBool,
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> Result<PathBuf, Stay> {
+        if way == Way::Copy {
+            let flight = InFlight {
+                id: f.id,
+                old: f.path.clone(),
+                new: to.path().to_path_buf(),
+                place: place.cloned(),
+            };
+            persist::note_flight(&self.0.dir, &flight);
+        }
+        let r = relocate::relocate(&f.path, to, f.size, way, cancel, on_bytes);
+        if way == Way::Copy {
+            persist::clear_flight(&self.0.dir);
+        }
+        r
     }
 
     /// Records a file's new place in the job and in its log.
@@ -692,9 +759,7 @@ impl JobHandle {
                             .and_then(|same| same.then(|| from.clone()).ok_or(Stay::Taken))
                     }
                     Err(e) => Err(e),
-                    Ok(to) => {
-                        relocate::relocate(&f.path, to, f.size, t.way, &hold.cancel, &mut told)
-                    }
+                    Ok(to) => self.carry(f, to, t.way, None, &hold.cancel, &mut told),
                 }
                 .map_err(|e| e.why())
             };
