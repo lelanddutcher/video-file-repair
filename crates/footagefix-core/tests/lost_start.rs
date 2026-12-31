@@ -83,6 +83,11 @@ fn run(name: &str, args: &[&str], clip: Clip, least: f64) {
         slack: 60,
         ..Expect::default()
     };
+    // The same recording with its start in place is healthy.
+    let d = diagnose::diagnose(&original).unwrap();
+    assert!(d.is_healthy(), "{name}: {:#?}", d.verdict);
+    let index = d.mp4.as_ref().and_then(|m| m.data_check.as_ref());
+    assert!(index.is_none_or(|c| !c.is_damaged()), "{name}: {index:#?}");
     run_on(&original, &original, &healthy, clip, expect);
 }
 
@@ -94,7 +99,7 @@ fn run_on(file: &Path, original: &Path, healthy: &Path, clip: Clip, expect: Expe
     for (damage, bytes) in damaged(&std::fs::read(file).unwrap()) {
         let what = format!("{name}, {damage}");
         let input = format!("{damage}-{name}");
-        if clip == Clip::Needed {
+        if clip == Clip::Needed && damage == "zeros" {
             // Nothing in the file says how to decode it. It must say so, and write nothing wrong.
             let r = fix(dir, &input, &bytes, ReferenceSource::Builtin);
             assert_eq!(r.result, FixResult::Failed, "{what}: {:#?}", r.summary);

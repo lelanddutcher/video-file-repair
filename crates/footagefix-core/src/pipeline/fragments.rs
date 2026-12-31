@@ -86,7 +86,9 @@ pub(super) fn rebuild(
         .collect();
     let zeros = d.mp4.as_ref().and_then(|m| m.lost_start);
     let mut check = datacheck::check_for(&src, &flat.moov, &tables, src.size(), None);
-    datacheck::add_lost_start(&mut check, &tables, zeros.unwrap_or(0));
+    if let Some(lost) = zeros {
+        datacheck::add_lost_start(&mut check, &tables, lost);
+    }
 
     // Fragments count from the start of the recording, so the first one says how much is lost before
     // it. A piece cut out of a longer stream counts from the start of that: nothing is lost there.

@@ -801,7 +801,9 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
                     .collect();
                 if tracks.iter().any(|t| t.handler.0 == *b"vide") {
                     let mut c = datacheck::check_for(src, m, &tracks, len, data_limit);
-                    datacheck::add_lost_start(&mut c, &tracks, lost_start.unwrap_or(0));
+                    if let Some(lost) = lost_start {
+                        datacheck::add_lost_start(&mut c, &tracks, lost);
+                    }
                     facts.data_check = Some(c);
                 }
             }
