@@ -553,7 +553,7 @@ may be the reason. Each bit is tried; those after which the strict check reads t
 and the decoder confirms.
 
 **Measured** with single flipped bits in clips of x264, x265 and Apple's encoder: of 119 wrong H.264 pictures ffmpeg reported
-79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 38 encoder settings was called
+79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 35 encoder settings was called
 broken.
 
 **Not seen:** H.264 with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes, AV1 and VP9, get witness 2 only. For
