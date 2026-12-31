@@ -89,13 +89,20 @@ More rules that follow from this:
 - **Scratch files.** To test a sound track, the engine writes it to a scratch file and gives that to
   ffprobe; the Canon engine does the same with the first pictures. `/tmp` on Linux is open to every
   user. So each run gets a new temporary folder that only the person can open, and the broker
-  refuses to work with an open one. The links are in it too. A run that is stopped with Ctrl-C
+  refuses to work with an open one. The links are in it too. When the broker ends, it first
+  waits for the running work to stop, for at most 10 seconds, and then deletes the folder. Ctrl-C, SIGTERM and
+  SIGHUP (a closed terminal window) end it in the same way; a second signal ends it at once. A run that was killed
   leaves the folder behind, still closed; the next `start`, or `forget`, deletes it.
 - **Other programs.** The one other program that the broker starts, `/bin/ls` on macOS (§8), gets the folder as its
   working directory, which other users cannot see.
-- **Socket folder.** It holds the socket and nothing else, because a container gets this folder and
+- **Socket folder.** It holds the socket, a mark and nothing else, because a container gets this folder and
   its administrator can open everything in it. It stays when the broker ends, and only `forget` deletes it. So
-  nobody else can listen at the address that an agent has in its settings.
+  nobody else can listen at the address that an agent has in its settings. While a broker runs, it holds a lock on this
+  folder. The lock ends with the broker, also after a crash. The mark is the SHA-256 of a secret in the saved session.
+  Only the session with that secret uses the folder again or deletes it, and only when nobody has the lock. Otherwise
+  `start` makes a new place with a new key. A session of version 0.3.0 or older has no such secret, so it gets a new
+  place at its first start. Its old folder is deleted when it holds one socket at which nobody listens and nothing else;
+  otherwise it stays.
 
 ## 5. Rule 2: numbers are coarse
 
@@ -318,7 +325,11 @@ full disk cut is marked there, and the next one starts on a new line.
   writing to it. It deletes a folder outside the output folder only when its name has the generated form, it is a real folder
   of this user, and only the program's own files are in it. It knows its private folder by a random mark that is in the folder
   and in the session, so `forget` also works after the output folder was moved. While a broker uses that folder, nobody
-  else deletes it.
+  else deletes it. The mark is deleted last, so a folder that could not be emptied is found again. A temporary folder
+  that another program still uses is noted in the session folder (`left.json`): each start and each `forget` tries again,
+  and `forget` tells the person. Only the lock counts as use: what somebody else put into a folder of the session is deleted
+  with it. `forget` names only folders that it saw, and shows no text from that note. A broker deletes its own folder only when the mark in it is the file that it has locked. A folder of version 1
+  has no mark: it is deleted only when its link leads to the session's own folder of attempts.
 
 ## 12. In the app
 

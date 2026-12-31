@@ -43,6 +43,8 @@ pub mod protect;
 mod quality;
 pub mod schema;
 pub mod session;
+#[cfg(unix)]
+mod signals;
 mod tools;
 mod transport;
 pub mod vocab;
@@ -58,7 +60,10 @@ pub use transport::{Address, Contact, News, Rules, Ticket, relay};
 
 /// Deletes a session: the names, the log, the results that were not accepted. Accepted files
 /// stay. Refuses while a broker runs on it: that broker would go on without a log.
-pub fn forget(out: &std::path::Path) -> std::io::Result<()> {
+///
+/// Returns the temporary folders of the session that another program still uses. They stay, and
+/// the session's folder stays with a note of them: the next `forget` or start deletes them.
+pub fn forget(out: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
     let folder = session::Session::folder_in(out);
     if folder.is_symlink() {
         return Err(std::io::Error::other("the session folder is a link"));
@@ -67,8 +72,23 @@ pub fn forget(out: &std::path::Path) -> std::io::Result<()> {
         session::OpenError::Io(_, e) => e,
         e => std::io::Error::other(format!("{e}. Stop it first")),
     })?;
-    if let Some(l) = links::Links::of(&folder) {
-        l.remove();
+    #[cfg(unix)]
+    {
+        let left = links::clean_up(&folder);
+        if !left.is_empty() {
+            for e in std::fs::read_dir(&folder)?.flatten() {
+                if e.file_name() == "lock" {
+                    continue;
+                }
+                if e.file_type()?.is_dir() {
+                    std::fs::remove_dir_all(e.path())?;
+                } else {
+                    std::fs::remove_file(e.path())?;
+                }
+            }
+            links::write_left(&folder, &left)?;
+            return Ok(left.iter().flat_map(links::Left::folders).collect());
+        }
     }
     // Windows does not delete an open file.
     #[cfg(windows)]
@@ -76,5 +96,5 @@ pub fn forget(out: &std::path::Path) -> std::io::Result<()> {
     std::fs::remove_dir_all(folder)?;
     #[cfg(not(windows))]
     drop(lock);
-    Ok(())
+    Ok(Vec::new())
 }

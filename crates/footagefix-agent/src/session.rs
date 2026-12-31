@@ -342,6 +342,9 @@ pub struct Session {
     pub link_name: String,
     /// That folder was made. When it is gone, its name is not used again.
     pub(crate) socket_made: bool,
+    /// Shows that the folder is this session's own: a file in it is made from this secret. A
+    /// session of version 0.3.0 or older has none.
+    pub(crate) socket_mark: Option<String>,
     /// The key for 127.0.0.1, which goes with [`Session::port`].
     pub(crate) port_key: String,
     /// The private folder of the last run: links and scratch files.
@@ -541,6 +544,7 @@ impl Session {
                 key: random_hex(),
                 link_name: crate::links::random_name(),
                 socket_made: false,
+                socket_mark: Some(random_hex()),
                 port_key: random_hex(),
                 private_dir: None,
                 private_mark: None,
@@ -616,7 +620,8 @@ impl Session {
     /// Reads the session in `out`.
     pub fn load(out: &Path) -> Result<Session, OpenError> {
         let folder = Session::folder_in(out);
-        let text = read_own(&folder).map_err(|e| OpenError::Io("cannot read the session", e))?;
+        let text = read_own(&folder, "session.json")
+            .map_err(|e| OpenError::Io("cannot read the session", e))?;
         #[derive(Deserialize)]
         struct Version {
             version: u32,
@@ -635,11 +640,7 @@ impl Session {
     /// Tests everything in a saved session that a later step relies on. The folder may come from
     /// another computer, so the file can say anything.
     fn check(&mut self) -> Option<()> {
-        let hex = |k: &str| {
-            k.len() == 64
-                && k.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        };
+        let hex = is_hex;
         let request = |q: &Request| {
             let method = q.method.as_deref();
             method.is_none_or(|m| crate::vocab::methods().contains(&m))
@@ -672,6 +673,7 @@ impl Session {
         let good = hex(&self.key)
             && hex(&self.port_key)
             && self.private_mark.as_deref().is_none_or(hex)
+            && self.socket_mark.as_deref().is_none_or(hex)
             && crate::links::is_socket_name(&self.link_name)
             && (1..=crate::MAX_ATTEMPTS).contains(&self.limit)
             && self.roots.iter().all(|r| is_full(r.path()))
@@ -769,6 +771,7 @@ impl Session {
         self.link_name = crate::links::random_name();
         self.key = random_hex();
         self.socket_made = false;
+        self.socket_mark = Some(random_hex());
     }
 
     /// A new port gets a new key.
@@ -1104,13 +1107,50 @@ fn is_running(folder: &Path) -> bool {
     }
     let p = folder.join("lock");
     match own_file(&p, std::fs::OpenOptions::new().read(true)) {
-        Ok(f) => !try_lock(&f),
+        Ok(f) => is_locked(&f),
         // Windows: the broker shares it with nobody.
         Err(_) => cfg!(windows) && p.exists(),
     }
 }
 
-/// Takes the file's lock without waiting. It lasts until the file is closed.
+/// Releases the lock of `f`. Closing the file is not enough: a process that another thread is just
+/// starting has a copy of it for a moment, and the lock would last as long as that copy.
+#[cfg(unix)]
+pub(crate) fn unlock(f: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `f` is an open file.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
+}
+
+/// A file whose lock this program holds. The lock ends with this value ([`unlock`]). On Windows the
+/// open file is the lock.
+pub(crate) struct Lock(#[cfg_attr(not(unix), allow(dead_code))] pub(crate) std::fs::File);
+
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        unlock(&self.0);
+    }
+}
+
+/// Whether another holds the lock of `f`. Leaves no lock behind.
+#[cfg(unix)]
+pub(crate) fn is_locked(f: &std::fs::File) -> bool {
+    let free = try_lock(f);
+    if free {
+        unlock(f);
+    }
+    !free
+}
+
+/// On Windows an open file is the lock.
+#[cfg(not(unix))]
+fn is_locked(_: &std::fs::File) -> bool {
+    false
+}
+
+/// Takes the file's lock without waiting. It lasts until [`unlock`], or until the file and every
+/// copy of it are closed.
 #[cfg(unix)]
 pub(crate) fn try_lock(f: &std::fs::File) -> bool {
     use std::os::fd::AsRawFd;
@@ -1118,10 +1158,13 @@ pub(crate) fn try_lock(f: &std::fs::File) -> bool {
     unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
 }
 
-/// On Windows an open file is the lock.
-#[cfg(not(unix))]
-fn try_lock(_: &std::fs::File) -> bool {
-    true
+/// [`try_lock`] for a moment: a broker that is just ending, or `names`, can still hold it.
+#[cfg(unix)]
+pub(crate) fn lock_soon(f: &std::fs::File) -> bool {
+    (0..5u64).any(|n| {
+        std::thread::sleep(std::time::Duration::from_millis(20 * n.min(1)));
+        try_lock(f)
+    })
 }
 
 impl KnownIds for Session {
@@ -1175,18 +1218,20 @@ pub(crate) fn new_file(p: &Path) -> io::Result<std::fs::File> {
     own_file(p, std::fs::OpenOptions::new().write(true).create_new(true))
 }
 
-/// `session.json` in the session folder.
-pub(crate) fn read_own(folder: &Path) -> io::Result<Vec<u8>> {
+/// A file of the session folder.
+pub(crate) fn read_own(folder: &Path, name: &str) -> io::Result<Vec<u8>> {
     if !folder.symlink_metadata()?.is_dir() {
         return Err(io::Error::other("the session folder is a link"));
     }
     let mut text = Vec::new();
-    own_file(
-        &folder.join("session.json"),
-        std::fs::OpenOptions::new().read(true),
-    )?
-    .read_to_end(&mut text)?;
+    own_file(&folder.join(name), std::fs::OpenOptions::new().read(true))?.read_to_end(&mut text)?;
     Ok(text)
+}
+
+/// Whether `k` has the form of [`random_hex`].
+pub(crate) fn is_hex(k: &str) -> bool {
+    let digit = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    k.len() == 64 && k.bytes().all(digit)
 }
 
 pub(crate) fn random_hex() -> String {

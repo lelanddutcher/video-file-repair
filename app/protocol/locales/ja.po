@@ -555,6 +555,9 @@ msgstr "このフォルダに保存されたセッションを読み取れませ
 msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
 msgstr "このフォルダのセッションは別のバージョンのFootageFixで作られたため、続行できません。修復済みのファイルは残ります。セッションを削除するか、別のフォルダを選んでください。"
 
+msgid "The session is deleted, but another program still uses one of its temporary folders. Agent mode deletes that folder when it starts again with the same folder for repaired files."
+msgstr "セッションは消去しましたが、一時フォルダの1つを別のプログラムがまだ使用しています。このフォルダは、修復済みファイル用の同じフォルダでエージェントモードを次に開始したときに削除されます。"
+
 msgid "The session is deleted."
 msgstr "セッションを消去しました。"
 

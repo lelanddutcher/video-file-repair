@@ -3,9 +3,9 @@
 Rules for anyone, human or coding agent, who changes this repo. `PLAN.md` holds the goal,
 milestones and status. `CONTRIBUTING.md` holds the contributor workflow.
 
-FootageFix repairs broken camera video: MP4 and MOV files whose index is missing or cut short,
-Canon `.DAT` files, and recordings left on a card image. It began as DATfix, a Canon `.DAT`
-repair tool; that code is the `canon_repi` and `builtin_profile` strategies here.
+FootageFix repairs broken video: MP4 and MOV files whose index is missing or cut short, Canon `.DAT`,
+Sony `.RSV`, AVCHD, MXF, MKV, WebM and AVI files, and recordings left on a card image. It began as
+DATfix, a Canon `.DAT` repair tool. Both now share its engine, the crate `canon-dat`.
 
 Maintainers: private operational notes live outside the repo.
 
@@ -54,6 +54,22 @@ A repair counts only when all of these pass:
 `footagefix fix` runs checks 1–3 itself and scores every candidate out of 1000
 (`docs/design/pipeline.md` §5).
 
+## What we may claim
+
+- **Works** needs a real broken file that passed every check above. A copy that we damaged is **Lab**.
+- A guessed value (camera, frame rate) never rejects a file, and the app shows it as a guess.
+- A label never promises more than was measured. `scripts/quality-gate.py` compares every engine change with
+  the last accepted results. Accept a worse case only with a reason you can defend
+  (`docs/testing/quality-gate.md`).
+- Before a release that changes the engine, compare it with the last public version on real camera files, with
+  and without a healthy clip.
+
+## Private agent mode
+
+`footagefix agent` lets an AI agent repair files it must not see. Every answer it gets is made of fixed words, ids
+and rounded numbers. Do not add free text, names, paths or error messages to an answer. A change here needs
+a security review (`docs/design/agent-privacy.md`).
+
 ## Dev loop
 
 GitHub runs the checks below on every pull request and on `main`, on macOS, Windows and Linux
@@ -83,8 +99,8 @@ The app has dev hooks for scripted runs and screenshots (`FOOTAGEFIX_DEV_AUTORUN
 ## Layout
 
 - `crates/footagefix-core` — the repair engine (Rust library). `pipeline/` diagnoses and runs
-  the strategies; `scan/` finds samples in a file with no index; `repi.rs`/`repair.rs` are the
-  Canon `.DAT` engine; `carve.rs` scans card images.
+  the strategies; `scan/` finds samples in a file with no index. The Canon `.DAT` engine is the crate
+  `canon-dat`, a pinned git dependency from the DATfix repository: change it there, then move the pin.
 - `crates/footagefix` — the `footagefix` CLI.
 - `app/` — the Tauri desktop app: `src-tauri` (Rust back-end, `job/` model), `ui` (Rust
   interface: Leptos compiled to WebAssembly), `protocol` (types both share).

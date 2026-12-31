@@ -33,7 +33,7 @@ use crate::{Broker, Contact, Rules};
 const FIRST_LOOK: Duration = Duration::from_secs(3);
 
 /// How long the running attempt may take to stop.
-const STOP: Duration = Duration::from_secs(10);
+pub(crate) const STOP: Duration = Duration::from_secs(10);
 /// How often the session is saved for the app while files are read.
 const SAVE: Duration = Duration::from_secs(3);
 
@@ -116,6 +116,15 @@ pub(crate) fn serve(a: &StartArgs) {
         Ok(b) => b,
         Err(e) => return say(&Line::Failed(why(&e).into())),
     };
+    #[cfg(unix)]
+    {
+        let b = broker.clone();
+        let _ = crate::signals::before_the_end(move || {
+            b.finish(STOP);
+            std::mem::forget(b.state());
+            end();
+        });
+    }
     let rules = Rules {
         require_separate_user: a.require_separate_user,
     };

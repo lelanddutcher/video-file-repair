@@ -138,7 +138,13 @@ impl Private {
             Private::Names(out) => names(&full(out)),
             Private::Log(out) => log(&full(out)),
             Private::Forget(out) => crate::forget(&full(out))
-                .map(|()| println!("The session is deleted. Accepted files are still there."))
+                .map(|left| {
+                    println!("The session is deleted. Accepted files are still there.");
+                    for p in left {
+                        println!("Another program still uses a temporary folder of it: {}", p.display());
+                        println!("When that program has ended, run this command again to delete the folder.");
+                    }
+                })
                 .map_err(|e| format!("cannot delete the session: {e}")),
         }
     }
@@ -251,10 +257,27 @@ fn start(a: &StartArgs) -> Result<(), String> {
             e.to_string()
         }
     })?;
+    #[cfg(unix)]
+    {
+        let (b, say) = (broker.clone(), !a.stdio);
+        let end = move || {
+            if say {
+                // The terminal can be gone.
+                let _ = writeln!(
+                    std::io::stdout(),
+                    "Stopping. Press Ctrl-C again to stop at once."
+                );
+            }
+            b.finish(host::STOP);
+            // A result that is being saved is saved first; nothing starts after it.
+            std::mem::forget(b.state());
+        };
+        crate::signals::before_the_end(end).map_err(|e| format!("cannot start: {e}"))?;
+    }
     if a.stdio {
         eprintln!("FootageFix agent mode: {}", protect::sentence("none"));
         let r = broker.serve_stdio();
-        broker.close();
+        broker.finish(host::STOP);
         return r.map_err(|_| "the connection or the log failed".into());
     }
     let rules = Rules {
@@ -278,8 +301,10 @@ fn start(a: &StartArgs) -> Result<(), String> {
             println!("  {}", protect::sentence(p));
         }
     });
-    let ticket =
-        listen(&broker, a, rules, news).map_err(|e| format!("cannot listen for the agent: {e}"))?;
+    let ticket = listen(&broker, a, rules, news).map_err(|e| {
+        broker.finish(host::STOP);
+        format!("cannot listen for the agent: {e}")
+    })?;
     print_start(&broker, a, &ticket);
     broker.on_audit(Box::new(show));
     loop {

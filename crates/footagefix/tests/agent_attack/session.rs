@@ -79,7 +79,11 @@ impl Saved {
     /// Starts with a socket, and returns the ticket.
     #[cfg(unix)]
     fn listen(&self) -> (Running, String, Receiver<String>) {
-        let mut c = self.start(&[]);
+        self.listen_with(self.start(&[]))
+    }
+
+    #[cfg(unix)]
+    fn listen_with(&self, mut c: Command) -> (Running, String, Receiver<String>) {
         let mut p = Running(c.stdout(Stdio::piped()).spawn().unwrap());
         let lines = keep(p.0.stdout.take().unwrap(), Arc::default());
         loop {
@@ -609,6 +613,288 @@ fn the_key_does_not_go_to_a_new_place() {
     assert!(!last.1.parent().unwrap().exists(), "forget leaves nothing");
 }
 
+#[cfg(unix)]
+impl Saved {
+    fn connects(&self, ticket: &str) -> bool {
+        let mut c = self.command(&["agent", "connect"]);
+        c.env("FOOTAGEFIX_AGENT_TICKET", ticket);
+        c.stdin(Stdio::null()).output().unwrap().status.success()
+    }
+}
+
+/// The folder of the socket that a ticket names.
+#[cfg(unix)]
+fn place(ticket: &str) -> &Path {
+    let socket = Path::new(ticket.split_once('@').unwrap().1);
+    socket.parent().unwrap()
+}
+
+/// The place of a session stays, whatever another session does, while a broker runs and after it
+/// was killed. The session's own `forget` frees it.
+#[cfg(unix)]
+#[test]
+fn the_place_of_a_session_stays() {
+    let s = saved();
+    let (p, ticket, _) = s.listen();
+    let mut p = Some(p);
+    let other = s.tmp.path().join("other");
+    for running in [true, false] {
+        for start in [true, false] {
+            // With another mark, none (as version 0.3.0), and a copy of the session's own.
+            for mark in [
+                json!("b".repeat(64)),
+                Value::Null,
+                s.json()["socket_mark"].clone(),
+            ] {
+                if !running && mark == s.json()["socket_mark"] {
+                    continue;
+                }
+                let mut v = s.json();
+                v["private_dir"] = Value::Null;
+                v["private_mark"] = Value::Null;
+                v["socket_mark"] = mark;
+                let at = other.join(".footagefix-agent");
+                let _ = fs::remove_dir_all(&other);
+                fs::create_dir_all(&at).unwrap();
+                fs::write(at.join("session.json"), v.to_string()).unwrap();
+                let mut c = if start {
+                    let mut c = s.command(&["agent", "start", "--stdio"]);
+                    c.arg(&s.films).arg("--out");
+                    c
+                } else {
+                    s.command(&["agent", "forget"])
+                };
+                let o = c.arg(&other).stdin(Stdio::null()).output().unwrap();
+                assert!(o.status.success(), "{o:?}");
+                assert!(
+                    place(&ticket).is_dir(),
+                    "running: {running}, start: {start}"
+                );
+                assert_eq!(s.connects(&ticket), running, "start: {start}");
+            }
+        }
+        // Killed, so the socket's file is still there.
+        drop(p.take());
+        assert!(place(&ticket).join("s").symlink_metadata().is_ok());
+    }
+    let (p, again, _) = s.listen();
+    drop(p);
+    assert_eq!(again, ticket);
+    assert!(s.forget());
+    assert!(!place(&ticket).exists());
+}
+
+/// Another program holds the lock of the socket's folder. The person hears that the folder stays,
+/// and the next `forget` deletes it when the lock is gone.
+#[cfg(unix)]
+#[test]
+fn forget_says_what_stays_and_deletes_it_later() {
+    let s = saved();
+    let (p, first, _) = s.listen();
+    drop(p);
+    let held = fs::File::open(place(&first)).unwrap();
+    held.try_lock().unwrap();
+    // The start uses a new place and keeps the old one in mind.
+    let (p, second, _) = s.listen();
+    drop(p);
+    assert_ne!(place(&first), place(&second));
+    let forget = || {
+        let mut c = s.command(&["agent", "forget"]);
+        let o = c.arg(&s.out).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    for _ in 0..2 {
+        let said = forget();
+        assert!(said.contains(place(&first).to_str().unwrap()), "{said}");
+        assert!(said.contains("run this command again"), "{said}");
+        assert!(place(&first).is_dir() && !place(&second).exists());
+        // Nothing of the session is left but the note.
+        let left = fs::read_dir(s.folder()).unwrap().flatten();
+        let mut left: Vec<_> = left.map(|e| e.file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["left.json", "lock"]);
+    }
+    drop(held);
+    assert!(!forget().contains("still uses"));
+    assert!(!s.folder().exists());
+    assert_eq!(ours_in(s.tmp.path()), Vec::<PathBuf>::new());
+}
+
+/// `forget` says only what it saw itself. The note of the folders that stay can come from another
+/// computer, and its text is not shown.
+#[cfg(unix)]
+#[test]
+fn forget_shows_no_text_of_a_saved_file() {
+    let s = saved();
+    let (mark, name) = ("b".repeat(64), "footagefix-agent-bcdfghjkmn");
+    let folder = |dir: String| json!({ "private_dir": dir, "private_mark": mark });
+    let mut all: Vec<_> = (0..30)
+        .map(|n| folder(format!("/x/\u{1b}[31mANNA{n}\nerror: ANNA")))
+        .collect();
+    all.push(folder(format!("/ANNA/{name}-p")));
+    all.push(json!({ "link_name": "ANNA", "socket_mark": mark }));
+    // One that is there and in use, below a folder with a strange name.
+    let there = s
+        .tmp
+        .path()
+        .join("\u{1b}[31mANNA")
+        .join(format!("{name}-p"));
+    fs::create_dir_all(&there).unwrap();
+    fs::write(there.join("mark"), &mark).unwrap();
+    let held = fs::File::open(there.join("mark")).unwrap();
+    held.try_lock().unwrap();
+    all.push(folder(there.to_str().unwrap().into()));
+    let forget = || {
+        let mut c = s.command(&["agent", "forget"]);
+        let o = c.arg(&s.out).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    fs::write(s.folder().join("left.json"), json!(all).to_string()).unwrap();
+    let said = forget();
+    assert!(
+        !said.contains("ANNA") && !said.contains('\u{1b}'),
+        "{said:?}"
+    );
+    assert_eq!(said.matches(name).count(), 1, "{said}");
+    drop(held);
+    let said = forget();
+    assert!(!said.contains(name) && !there.exists(), "{said}");
+    assert!(!s.folder().exists());
+}
+
+/// Something else put a file into the socket's folder of a stopped session. That is not a program
+/// that uses the folder.
+#[cfg(unix)]
+#[test]
+fn a_stray_file_does_not_keep_the_socket_folder() {
+    let s = saved();
+    let (p, ticket, _) = s.listen();
+    drop(p);
+    let stray = place(&ticket).join("stray");
+    fs::write(&stray, b"x").unwrap();
+    let (p, again, _) = s.listen();
+    drop(p);
+    assert_eq!(again, ticket);
+    assert!(!stray.exists());
+    fs::write(&stray, b"x").unwrap();
+    let mut c = s.command(&["agent", "forget"]);
+    let o = c.arg(&s.out).output().unwrap();
+    let said = String::from_utf8(o.stdout).unwrap();
+    assert!(!said.contains("still uses"), "{said}");
+    assert!(!place(&ticket).exists() && !s.folder().exists());
+}
+
+/// A session of version 0.3.0 gets a new place at its first start, or is deleted. Its old folder,
+/// with the socket of a run that has ended, goes too.
+#[cfg(unix)]
+#[test]
+fn the_old_place_of_an_earlier_version_goes() {
+    for start in [true, false] {
+        let s = saved();
+        let (p, ticket, _) = s.listen();
+        drop(p);
+        // As version 0.3.0 leaves it.
+        fs::remove_file(place(&ticket).join("mark")).unwrap();
+        s.edit(|v| v["socket_mark"] = Value::Null);
+        assert!(if start { s.try_start().0 } else { s.forget() });
+        assert!(!place(&ticket).exists(), "start: {start}");
+    }
+}
+
+/// The private folder of a killed run cannot be deleted at the next start. It is not lost: a later
+/// one deletes it.
+#[cfg(unix)]
+#[test]
+fn an_old_private_folder_is_not_lost() {
+    use std::os::unix::fs::PermissionsExt;
+    for by_start in [true, false] {
+        let s = saved();
+        let (p, _, _) = s.listen();
+        let old = PathBuf::from(s.json()["private_dir"].as_str().unwrap());
+        drop(p);
+        let stuck = old.join("stuck");
+        fs::create_dir(&stuck).unwrap();
+        fs::write(stuck.join("sound"), b"x").unwrap();
+        let mode = |m| fs::set_permissions(&stuck, fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        assert!(s.try_start().0 && s.try_start().0);
+        assert!(
+            stuck.join("sound").is_file(),
+            "this user can delete anything"
+        );
+        mode(0o700);
+        assert!(if by_start {
+            s.try_start().0
+        } else {
+            s.forget()
+        });
+        assert!(!old.exists(), "by a start: {by_start}");
+    }
+}
+
+/// Ctrl-C, the end of the client or of the login session, and a closed terminal window.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_the_program_as_usual() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    unsafe extern "C" {
+        #[link_name = "signal"]
+        fn signal_reaction(signal: i32, reaction: usize) -> usize;
+    }
+    let private = |t: &Path| {
+        let all = ours_in(t).into_iter();
+        all.filter(|p| p.to_string_lossy().ends_with("-p")).count()
+    };
+    let end = |p: &mut Child, signal: &str| {
+        let id = p.id().to_string();
+        let kill = Command::new("kill").args([signal, &id]).status();
+        assert!(kill.unwrap().success());
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(x) = p.try_wait().unwrap() {
+                return x.signal();
+            }
+            assert!(Instant::now() < end, "{signal}: it still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let s = saved();
+    let mut tickets = std::collections::BTreeSet::new();
+    for (signal, n) in [("-INT", 2), ("-TERM", 15), ("-HUP", 1)] {
+        let mut start = s.start(&[]);
+        // A script that runs these tests in the background makes them ignore Ctrl-C.
+        // SAFETY: `signal` is safe between fork and exec. 0 is the usual reaction.
+        unsafe {
+            start.pre_exec(|| {
+                signal_reaction(2, 0);
+                Ok(())
+            })
+        };
+        let (mut p, ticket, _) = s.listen_with(start);
+        assert_eq!(private(s.tmp.path()), 1);
+        assert_eq!(end(&mut p.0, signal), Some(n));
+        assert_eq!(private(s.tmp.path()), 0, "{signal}");
+        tickets.insert(ticket);
+    }
+    assert_eq!(tickets.len(), 1);
+
+    // While a repair runs: the job can go on in the next run.
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    let args = json!({ "file": broken, "clip": clip });
+    let job = c.ok("try_repair", args)["job"].clone();
+    until(&mut c, "job_status", json!({ "job": job }), |v| {
+        v["state"] == "running"
+    });
+    assert_eq!(end(&mut c.child, "-TERM"), Some(15));
+    assert_eq!(private(s.tmp.path()), 0);
+    let state = &s.json()["jobs"][job.as_str().unwrap()]["items"][0]["state"];
+    assert_ne!(state, "running");
+}
+
 /// The person sees when an agent is gone, and how the others are protected.
 #[cfg(unix)]
 #[test]
@@ -801,6 +1087,25 @@ fn a_finished_video_stays_when_the_drive_goes() {
     until(&mut c, "session_info", json!({}), |v| v["files"] == 2);
     c.ok("accept", json!({ "attempt": item["attempt"] }));
     c.end();
+}
+
+/// The client goes away while a repair runs. The program lets the repair stop before it ends, so its
+/// scratch files are gone and the job can go on in the next run.
+#[test]
+fn the_end_of_input_waits_for_the_running_repair() {
+    let Some(s) = small() else { return };
+    let mut c = Client::new(s.start());
+    let (broken, clip) = c.pair();
+    let args = json!({ "file": broken, "clip": clip });
+    let job = c.ok("try_repair", args)["job"].clone();
+    until(&mut c, "job_status", json!({ "job": job }), |v| {
+        v["state"] == "running"
+    });
+    c.end();
+    let state = &s.json()["jobs"][job.as_str().unwrap()]["items"][0]["state"];
+    assert_ne!(state, "running", "the program ended first");
+    let private = |p: &PathBuf| p.to_string_lossy().ends_with("-p");
+    assert!(!s.left().iter().any(private), "{:?}", s.left());
 }
 
 /// `forget` knows the private folder also after the output folder got another name.
