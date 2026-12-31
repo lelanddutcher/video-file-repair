@@ -1129,6 +1129,7 @@ fn is_locked(f: &std::fs::File) -> bool {
     !free
 }
 
+/// On Windows an open file is the lock.
 #[cfg(not(unix))]
 fn is_locked(_: &std::fs::File) -> bool {
     false
@@ -1141,12 +1142,6 @@ pub(crate) fn try_lock(f: &std::fs::File) -> bool {
     use std::os::fd::AsRawFd;
     // SAFETY: `f` is an open file.
     unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
-}
-
-/// On Windows an open file is the lock.
-#[cfg(not(unix))]
-fn try_lock(_: &std::fs::File) -> bool {
-    true
 }
 
 impl KnownIds for Session {
