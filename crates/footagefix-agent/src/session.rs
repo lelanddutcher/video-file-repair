@@ -1104,13 +1104,38 @@ fn is_running(folder: &Path) -> bool {
     }
     let p = folder.join("lock");
     match own_file(&p, std::fs::OpenOptions::new().read(true)) {
-        Ok(f) => !try_lock(&f),
+        Ok(f) => is_locked(&f),
         // Windows: the broker shares it with nobody.
         Err(_) => cfg!(windows) && p.exists(),
     }
 }
 
-/// Takes the file's lock without waiting. It lasts until the file is closed.
+/// Releases the lock of `f`. Closing the file is not enough: a process that another thread is just
+/// starting has a copy of it for a moment, and the lock would last as long as that copy.
+#[cfg(unix)]
+pub(crate) fn unlock(f: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `f` is an open file.
+    unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
+}
+
+/// Whether another holds the lock of `f`. Leaves no lock behind.
+#[cfg(unix)]
+fn is_locked(f: &std::fs::File) -> bool {
+    let free = try_lock(f);
+    if free {
+        unlock(f);
+    }
+    !free
+}
+
+#[cfg(not(unix))]
+fn is_locked(_: &std::fs::File) -> bool {
+    false
+}
+
+/// Takes the file's lock without waiting. It lasts until [`unlock`], or until the file and every
+/// copy of it are closed.
 #[cfg(unix)]
 pub(crate) fn try_lock(f: &std::fs::File) -> bool {
     use std::os::fd::AsRawFd;

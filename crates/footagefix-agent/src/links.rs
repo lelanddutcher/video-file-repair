@@ -26,7 +26,7 @@ use std::sync::Mutex;
 
 use crate::session::{PathText, Session};
 #[cfg(unix)]
-use crate::session::{own_file, try_lock};
+use crate::session::{own_file, try_lock, unlock};
 use crate::wire::{Id, IdKind};
 
 /// Names the folder that holds these folders, instead of `/tmp`.
@@ -331,7 +331,9 @@ impl Links {
     pub fn close(&self) {
         #[cfg(unix)]
         {
-            drop(self.held.lock().unwrap_or_else(|e| e.into_inner()).take());
+            if let Some(f) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                unlock(&f);
+            }
             if let Some(p) = &self.private {
                 remove_private(p, self.mark.as_deref(), &self.attempts);
             }
@@ -364,7 +366,13 @@ impl Links {
     #[cfg(unix)]
     fn in_use(&self) -> bool {
         let file = (self.private.as_ref()).and_then(|p| marked(p, self.mark.as_ref()?));
-        file.is_some_and(|f| !try_lock(&f))
+        file.is_some_and(|f| {
+            let free = try_lock(&f);
+            if free {
+                unlock(&f);
+            }
+            !free
+        })
     }
 
     /// The folders that the session in `folder` used last.
@@ -483,7 +491,7 @@ mod tests {
         assert!(try_lock(&held));
         remove_private(&p, Some(&mark), t.path());
         assert!(p.join("deep").is_dir());
-        drop(held);
+        unlock(&held);
         let films = t.path().join("Films-p");
         std::fs::rename(&p, &films).unwrap();
         remove_private(&films, Some(&mark), t.path());
