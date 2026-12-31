@@ -30,6 +30,9 @@
 //! - `useAnyway`: after the repair, select the first file that offers "Use this clip anyway",
 //!   show it (`use-anyway`), press the button, and show the file again when its repair ends
 //!   (`use-anyway-done`).
+//! - `moveDamaged`: "Move damaged files" after the job: the window before and after the move, the
+//!   list with a moved file selected, then the files put back (`move-ask`, `move-done`,
+//!   `move-strips`, `move-inspector`, `move-back`). It moves real files: use a copy.
 //! - `previewSoak`: a long preview session over a large folder (see `preview_soak`).
 //! - `players`: file names; each is selected in the List and shown with its inspector at the
 //!   Players section (`players-1`, …).
@@ -71,6 +74,7 @@ struct JobRun {
     tour: bool,
     use_found: bool,
     use_anyway: bool,
+    move_damaged: bool,
     /// "Repair as files are found": screens while the scan and the repairs run together
     /// (`during-scan-1` …, each with its counts), then `during-scan-done`.
     during_scan: bool,
@@ -370,6 +374,9 @@ async fn run_job(store: Store, layout: Memo<Layout>, run: JobRun) {
     if run.use_anyway {
         use_anyway_screens(store, layout, &run).await;
     }
+    if run.move_damaged {
+        move_screens(store, layout, &run).await;
+    }
     if run.preview_progress {
         store.previews.set(true);
         // Each theme at a new place in the list, so frames are being made when it is shown.
@@ -546,6 +553,67 @@ async fn during_scan_screens(store: Store, run: &JobRun) {
     .await;
     report(serde_json::json!({ "duringScanDone": counts() }));
     show(store, run, "during-scan-done").await;
+}
+
+/// Presses a button of the page as a person does.
+fn press(selector: &str) -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(selector).ok().flatten())
+        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        .map(|e| e.click())
+        .is_some()
+}
+
+async fn move_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {
+    let moved = || store.job.with_untracked(|j| j.moved_to.clone());
+    store.selected.set(None);
+    store.group.set(GroupBy::Flat);
+    press(".foot .away");
+    until(|| {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| {
+                d.query_selector(".move .btn.pri:not([disabled])")
+                    .ok()
+                    .flatten()
+            })
+            .is_some()
+    })
+    .await;
+    show(store, run, "move-ask").await;
+    press(".move .btn.pri");
+    until(|| !moved().is_empty() && store.job.with_untracked(|j| j.moving.is_none())).await;
+    report(serde_json::json!({ "movedTo": moved() }));
+    show(store, run, "move-done").await;
+    store.move_open.set(None);
+    show(store, run, "move-strips").await;
+    let id = layout.with_untracked(|l| {
+        l.rows
+            .iter()
+            .copied()
+            .find(|&id| store.row(id).is_some_and(|r| r.with_untracked(|r| r.moved)))
+    });
+    if let Some(id) = id {
+        store.view.set(View::List);
+        crate::select_and_show(store, layout, id);
+        sleep(1500).await;
+        if let Some(e) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.query_selector(".insp .acts").ok().flatten())
+        {
+            e.scroll_into_view_with_bool(false);
+        }
+        show(store, run, "move-inspector").await;
+        store.selected.set(None);
+        store.view.set(View::Strips);
+    }
+    store.move_open.set(Some(crate::moving::Open::List));
+    sleep(800).await;
+    press(".move .btn.back");
+    until(|| moved().is_empty() && store.job.with_untracked(|j| j.moving.is_none())).await;
+    show(store, run, "move-back").await;
+    store.move_open.set(None);
 }
 
 async fn use_anyway_screens(store: Store, layout: Memo<Layout>, run: &JobRun) {

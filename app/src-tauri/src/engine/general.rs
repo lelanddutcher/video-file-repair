@@ -367,14 +367,9 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
     let d = pipeline::diagnose_and_plan(path, reference).map_err(|e| map_error_for(e, path))?;
     let view = describe(&d, clip);
     let mut tags = Vec::new();
-    let mdat_empty = d
-        .mp4
-        .as_ref()
-        .and_then(|m| m.mdat.as_ref())
-        .is_some_and(|m| m.payload_in_file == 0);
     if view.unsupported.is_some() {
         tags.push("Format not supported".to_string());
-    } else if mdat_empty {
+    } else if d.nothing_recorded && d.mp4.is_some() {
         tags.push("No recording data".to_string());
     } else {
         let tag = match d.verdict.kind {
@@ -419,7 +414,7 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
         .as_deref()
         .and_then(footagefix_core::diagnose::device::ftyp_signature);
     Ok(JobDiagnosis {
-        nothing_recorded: mdat_empty || d.verdict.kind == VerdictKind::Empty,
+        nothing_recorded: d.nothing_recorded,
         signature,
         // A file exported by an app names the app ("Exported with FFmpeg").
         camera: d.camera.clone().or_else(|| d.device.name()),
@@ -461,6 +456,11 @@ pub fn method_label(s: StrategyId) -> &'static str {
         StrategyId::Rewrap => "Move the picture and sound into a new file",
     }
 }
+
+/// In place of who uses a format: the file is of no format FootageFix knows.
+const UNKNOWN_DATA: &str = "unknown-data";
+/// The same, for an index whose video is in another file.
+const OTHER_FILE: &str = "other-file";
 
 /// The plain name of a format FootageFix cannot repair yet, if the file is one.
 fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
@@ -517,6 +517,10 @@ fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
             });
             if raw {
                 ("Apple ProRes RAW", "Atomos recorders and some cameras")
+            } else if d.data_elsewhere() {
+                return Some((d.container.describe().to_string(), OTHER_FILE));
+            } else if d.holds_unknown_data() {
+                return Some((d.container.describe().to_string(), UNKNOWN_DATA));
             } else if d.verdict.kind == VerdictKind::Unsupported {
                 return Some((d.container.describe().to_string(), "this file"));
             } else {
@@ -593,7 +597,15 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
         unsupported_format(d)
     };
     let unsupported = unsupported.map(|(fmt_name, used_by)| Unsupported {
-        message: if used_by == "this file" {
+        message: if used_by == UNKNOWN_DATA {
+            "FootageFix does not recognize the data in this file, so it cannot tell whether the \
+             file is damaged."
+                .to_string()
+        } else if used_by == OTHER_FILE {
+            "This file holds only an index. The index says that the video is in another file, so \
+             FootageFix cannot check it."
+                .to_string()
+        } else if used_by == "this file" {
             format!("FootageFix can't repair this kind of file ({fmt_name}) yet.")
         } else {
             format!(
@@ -606,11 +618,6 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
         link: SAMPLES_ISSUE_URL.to_string(),
     });
 
-    let mdat_empty = d
-        .mp4
-        .as_ref()
-        .and_then(|m| m.mdat.as_ref())
-        .is_some_and(|m| m.payload_in_file == 0);
     let what = if d.container == Container::CanonDat {
         "the camera"
     } else {
@@ -642,6 +649,8 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
                 "empty",
                 if d.file_size == 0 {
                     "This file is empty: it has no recorded data at all.".to_string()
+                } else if d.mp4.is_some() {
+                    "This file has a header but none of the recording's data.".to_string()
                 } else {
                     "This file holds only zeros: the recording was never written into it."
                         .to_string()
@@ -674,9 +683,7 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
                 "FootageFix can search it for recordings.".to_string(),
             ),
             kind => {
-                let headline = if mdat_empty {
-                    "This file has a header but none of the recording's data.".to_string()
-                } else if d.container == Container::Headerless || d.head_zero_bytes > 0 {
+                let headline = if d.container == Container::Headerless || d.head_zero_bytes > 0 {
                     "The start of this file is missing or blank, so players can't open it."
                         .to_string()
                 } else {
@@ -699,9 +706,7 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
                         _ => d.verdict.message.clone(),
                     }
                 };
-                let explanation = if mdat_empty {
-                    "The recording is not in this file, so there is nothing to rebuild.".to_string()
-                } else if can_repair {
+                let explanation = if can_repair {
                     match kind {
                         VerdictKind::MinorFault => "It plays as it is in the players checked. A \
                                                     repair is optional: it rebuilds the index so \
@@ -1006,6 +1011,10 @@ pub fn fix_file_with_source(
     on_progress: &mut dyn FnMut(FixProgress),
 ) -> AppResult<FixOutcome> {
     preflight(input, output)?;
+    // A Canon name can hold the recording time. A file that got another name when it was moved out
+    // of the way still has its own.
+    let was = footagefix_core::moved::origin(input)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
     let opts = FixOptions {
         output: Some(output.to_path_buf()),
         out_dir: Some(volume::parent_dir(output)),
@@ -1014,6 +1023,10 @@ pub fn fix_file_with_source(
         cancel: Some(cancel.clone()),
         repair: footagefix_core::repair::RepairOptions {
             force_reference: force && matches!(reference, ReferenceSource::File(_)),
+            hint: was.map(|name| footagefix_core::repair::RecordingHint {
+                name: Some(name),
+                ..Default::default()
+            }),
             ..Default::default()
         },
         frame_rate,
@@ -2215,11 +2228,22 @@ mod tests {
             ("empty.MP4", Vec::new(), true),
             ("zeros.MP4", vec![0u8; 1 << 20], true),
             ("notes.MP4", b"just some words in a file".repeat(100), false),
+            (
+                "unknown.MP4",
+                [
+                    &b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x08free"[..],
+                    &b"no box".repeat(9000),
+                ]
+                .concat(),
+                false,
+            ),
         ] {
             let p = dir.path().join(name);
             std::fs::write(&p, bytes).unwrap();
             let d = diagnose_for_job(&p, None).unwrap();
             assert_eq!(d.nothing_recorded, nothing, "{name}: {}", d.view.headline);
+            let said = d.view.headline.contains("only zeros") || d.view.headline.contains("empty");
+            assert_eq!(said, nothing, "{name}: {}", d.view.headline);
         }
     }
 

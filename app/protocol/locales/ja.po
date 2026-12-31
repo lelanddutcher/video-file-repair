@@ -69,8 +69,14 @@ msgstr "エージェントが接続しています。システムがフォルダ
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "AIエージェントがFootageFixを通じて動画を修復します。FootageFixが動画をエージェントに見せることはありません。修復したファイルは元の名前で受け取れます。"
 
+msgid "and {n} more"
+msgstr "ほか {n} 個"
+
 msgid "Another agent program"
 msgstr "ほかのエージェントプログラム"
+
+msgid "Another file has its name there now."
+msgstr "そこには今、同じ名前の別のファイルがあります。"
 
 msgid "Any program that speaks MCP can connect with these settings. First turn off its commands, its file tools and its other servers. FootageFix cannot check that."
 msgstr "MCPに対応したプログラムなら、この設定で接続できます。先に、コマンド実行、ファイル用ツール、ほかのサーバーをオフにしてください。FootageFixでは確認できません。"
@@ -83,6 +89,9 @@ msgstr "最後に使ったとき:"
 
 msgid "Blackmagic RAW pictures are not scanned yet"
 msgstr "Blackmagic RAW の映像はまだスキャンできません"
+
+msgid "Choose a folder for the damaged files"
+msgstr "破損ファイルの移動先フォルダを選択"
 
 msgid "Choose a folder with healthy videos from the same cameras"
 msgstr "同じカメラの正常な動画があるフォルダを選択"
@@ -126,6 +135,12 @@ msgstr "途中のフラグメントが失われています。その後のフラ
 msgid "Copy these commands, all of them, and run them there. Claude Code must be installed."
 msgstr "次のコマンドをすべてコピーし、そこで実行します。Claude Codeのインストールが必要です。"
 
+msgid "Damaged files that are not repaired yet"
+msgstr "まだ修復していない破損ファイル"
+
+msgid "Each file keeps its folders inside it."
+msgstr "その中で、各ファイルは元のフォルダ構成を保ちます。"
+
 msgid "Earlier session…"
 msgstr "以前のセッション…"
 
@@ -144,6 +159,12 @@ msgstr "ファイルとログ"
 msgid "Files and results"
 msgstr "ファイルと結果"
 
+msgid "Files FootageFix does not support"
+msgstr "FootageFix が対応していないファイル"
+
+msgid "Files that could not be repaired"
+msgstr "修復できなかったファイル"
+
 msgid "Folder for the repaired files"
 msgstr "修復したファイルの保存先"
 
@@ -159,14 +180,23 @@ msgstr "FootageFix はまだ Blackmagic RAW を再構築できません。"
 msgid "FootageFix cannot repair it: {reason}."
 msgstr "FootageFixでは修復できません: {reason}。"
 
+msgid "FootageFix cannot save in {folder}. Choose another folder."
+msgstr "{folder} には保存できません。別のフォルダを選んでください。"
+
 msgid "FootageFix cannot show the commands: the folder that the app is in has a hidden character or a line break in its name. Stop agent mode, move the app to another folder, and start it from there."
 msgstr "コマンドを表示できません。アプリが入っているフォルダの名前に、見えない文字または改行が含まれています。エージェントモードを停止し、アプリを別のフォルダに移して、そこから起動してください。"
+
+msgid "FootageFix cannot tell whether these are damaged. Some may be fine."
+msgstr "破損しているかどうか FootageFix には判断できません。問題のないファイルもあり得ます。"
 
 msgid "FootageFix controls only what its own tools send. An agent that can run commands or open files could open your folder itself. So connect it with the commands that FootageFix shows you: they start an agent without such tools."
 msgstr "FootageFixが管理できるのは、自身のツールが送る内容だけです。コマンドの実行やファイルを開くことができるエージェントは、フォルダを直接開くおそれがあります。FootageFixが表示するコマンドで接続してください。そうしたツールを持たないエージェントが起動します。"
 
 msgid "FootageFix has no permission to open or write to one of the folders."
 msgstr "いずれかのフォルダを開く、または書き込む権限がありません。"
+
+msgid "FootageFix is still reading or repairing. Move the files when it is done."
+msgstr "FootageFix はまだ読み取り中か修復中です。終わってから移動してください。"
 
 msgid "FootageFix needs a healthy clip from the same camera with the same settings."
 msgstr "FootageFix には、同じカメラ・同じ設定で撮影した正常なクリップが必要です。"
@@ -228,6 +258,9 @@ msgstr "ところどころ"
 msgid "Its picture was not decoded, because no FFmpeg was found or it was not asked for."
 msgstr "FFmpeg が見つからないか、指定されなかったため、映像はデコードしていません。"
 
+msgid "Its repaired file is not where FootageFix saved it, so the original stays."
+msgstr "修復したファイルが保存した場所にないため、元のファイルは移動しません。"
+
 msgid "Its start decodes, but its end does not decode cleanly: the file may be cut short."
 msgstr "先頭はデコードできますが、末尾は正しくデコードできません。ファイルが途中で切れている可能性があります。"
 
@@ -243,8 +276,56 @@ msgstr "ファイルは保管してください。他のサービスなら修復
 msgid "Many repairs need one. They only lend their settings."
 msgstr "多くの修復で必要です。設定を参照するだけです。"
 
+msgid "Move damaged files"
+msgstr "破損ファイルを移動"
+
+msgid "Move Damaged Files…"
+msgstr "破損ファイルを移動…"
+
+msgid "Move damaged…"
+msgstr "破損分を移動…"
+
+msgid "Move the damaged ones of the selected files out of the folder"
+msgstr "選択したファイルのうち破損したものをフォルダの外へ移します"
+
+msgid "Move the damaged originals out of the folder, so it holds only good clips"
+msgstr "破損した元データをフォルダの外へ移し、正常なクリップだけを残します"
+
+msgid "Move the original back to the folder it was in."
+msgstr "元のファイルを元のフォルダに戻します。"
+
 msgid "Move the picture and sound into a new file"
 msgstr "映像と音声を新しいファイルに移す"
+
+msgid "Move {n} file"
+msgstr "{n} 個を移動"
+
+msgid "Move {n} files"
+msgstr "{n} 個を移動"
+
+msgid "Moved files are in {n} folder."
+msgstr "移動したファイルは {n} 個のフォルダにあります。"
+
+msgid "Moved files are in {n} folders."
+msgstr "移動したファイルは {n} 個のフォルダにあります。"
+
+msgid "Moved files"
+msgstr "移動したファイル"
+
+msgid "Moved from"
+msgstr "移動元"
+
+msgid "moved out of the folder"
+msgstr "フォルダの外へ移動済み"
+
+msgid "Moved"
+msgstr "移動済み"
+
+msgid "Moves damaged originals out of the folder, so it holds only good clips. The files themselves are not changed, and you can put them back."
+msgstr "破損した元データをフォルダの外へ移し、正常なクリップだけを残します。ファイルの中身は変わらず、元の場所に戻せます。"
+
+msgid "Moving files"
+msgstr "ファイルを移動中"
 
 msgid "New, no id yet"
 msgstr "新しいファイル（IDはまだありません）"
@@ -270,6 +351,9 @@ msgstr "未選択"
 msgid "Not read yet"
 msgstr "未読み取り"
 
+msgid "now in {folder}"
+msgstr "現在の場所: {folder}"
+
 msgid "Off in this session"
 msgstr "このセッションではオフ"
 
@@ -291,6 +375,18 @@ msgstr "ターミナルのウインドウを開きます。エディタ内のタ
 msgid "Open PowerShell, not a terminal inside an editor."
 msgstr "PowerShellを開きます。エディタ内のターミナルは使わないでください。"
 
+msgid "Original moved, not changed · nothing uploaded"
+msgstr "元のファイルは移動のみ、変更なし · アップロードなし"
+
+msgid "Originals moved, not changed"
+msgstr "元のファイルは移動のみ、変更なし"
+
+msgid "Originals of partly recovered files"
+msgstr "一部だけ復元できたファイルの元データ"
+
+msgid "Originals of recovered files"
+msgstr "復元できたファイルの元データ"
+
 msgid "Other users of this computer can enter your folders now. The guide shows how to close them."
 msgstr "現在、このコンピュータのほかのユーザーがフォルダに入れます。閉じる方法はガイドにあります。"
 
@@ -305,6 +401,12 @@ msgstr "プライベートエージェントモード…"
 
 msgid "Progress"
 msgstr "進行状況"
+
+msgid "Put back"
+msgstr "元に戻す"
+
+msgid "Putting files back"
+msgstr "ファイルを元に戻しています"
 
 msgid "Reading the files…"
 msgstr "ファイルを読み取り中…"
@@ -339,6 +441,9 @@ msgstr "数値をさらに大まかにし、カメラメーカーを伝えず、
 msgid "Run the agent as another user of this computer, in a container or on another computer. Then it cannot open your folders, even if it can run commands."
 msgstr "エージェントを、このコンピュータの別のユーザー、コンテナ、または別のコンピュータで実行します。コマンドを実行できても、フォルダは開けません。"
 
+msgid "Same drive: the files only change their place. Nothing is copied or deleted."
+msgstr "同じドライブ内なので、場所が変わるだけです。コピーも削除もしません。"
+
 msgid "Sent to the agent"
 msgstr "エージェントへ送信"
 
@@ -350,6 +455,9 @@ msgstr "さらに表示 (残り{n}件)"
 
 msgid "Show older messages"
 msgstr "以前のメッセージを表示"
+
+msgid "Show or put back…"
+msgstr "表示または元に戻す…"
 
 msgid "Show the folder"
 msgstr "フォルダを表示"
@@ -378,6 +486,12 @@ msgstr "より強力: システムでエージェントを締め出す"
 msgid "Tell the agent less"
 msgstr "エージェントに伝える情報を減らす"
 
+msgid "That drive cannot hold files of 4 GB or more. Choose another folder."
+msgstr "そのドライブには 4 GB 以上のファイルを保存できません。別のフォルダを選んでください。"
+
+msgid "That folder is on a memory card. Choose a folder on your computer's drive."
+msgstr "そのフォルダはメモリーカード上にあります。コンピュータのドライブにあるフォルダを選んでください。"
+
 msgid "The accepted repaired files and your originals stay."
 msgstr "採用された修復済みファイルと元のファイルは残ります。"
 
@@ -393,14 +507,47 @@ msgstr "カメラがインデックスを書き込む前に停止しましたが
 msgid "The camera stopped before it wrote the index; the pictures are still there."
 msgstr "カメラがインデックスを書き込む前に停止しましたが、映像は残っています。"
 
+msgid "The computer could not move it: {error}"
+msgstr "コンピュータが移動できませんでした: {error}"
+
+msgid "The copy was not the same as the original, so the copy was deleted."
+msgstr "コピーが元のファイルと一致しなかったため、コピーを削除しました。"
+
 msgid "The drive for the repaired files is full."
 msgstr "修復したファイルの保存先ドライブがいっぱいです。"
+
+msgid "The drive it should go to is full."
+msgstr "移動先のドライブに空きがありません。"
+
+msgid "The file changed since FootageFix read it."
+msgstr "FootageFix が読み取った後にファイルが変更されました。"
+
+msgid "The file is not there any more."
+msgstr "ファイルがもうそこにありません。"
 
 msgid "The first line holds the key to this session. Give it to nobody else."
 msgstr "1行目には、このセッションの鍵が含まれます。ほかの人に渡さないでください。"
 
 msgid "The folder for repaired files must not be inside the folder with the broken videos, or the other way round. Choose another one."
 msgstr "保存先と壊れた動画のフォルダは、一方が他方の中にあってはいけません。別のフォルダを選択してください。"
+
+msgid "The folder it was in is not there any more."
+msgstr "元のフォルダがもうありません。"
+
+msgid "The folder it was in is on a memory card."
+msgstr "元のフォルダはメモリーカード上にあります。"
+
+msgid "The folder or the file is locked, or FootageFix may not change it."
+msgstr "フォルダまたはファイルがロックされているか、FootageFix に変更の権限がありません。"
+
+msgid "The new folder is on another drive."
+msgstr "移動先のフォルダは別のドライブにあります。"
+
+msgid "The original could not be deleted, so the copy was deleted: {error}"
+msgstr "元のファイルを削除できなかったため、コピーを削除しました: {error}"
+
+msgid "The repaired files stay in the folder."
+msgstr "修復したファイルはフォルダに残ります。"
 
 msgid "The saved session in this folder cannot be read. Forget it, or choose another folder."
 msgstr "このフォルダに保存されたセッションを読み取れません。消去するか、別のフォルダを選択してください。"
@@ -960,6 +1107,87 @@ msgstr "正常なクリップの映像設定はこの録画のものではあり
 msgid "Find every frame without the healthy clip"
 msgstr "正常なクリップを使わずにすべてのコマを探す"
 
+msgid "There are no damaged files to move here."
+msgstr "ここには移動する破損ファイルがありません。"
+
+msgid "There is not enough room: the files need {need}, and {free} is free. Choose another folder."
+msgstr "空き容量が足りません。必要な容量は {need}、空きは {free} です。別のフォルダを選んでください。"
+
+msgid "This is a link to a file in another place."
+msgstr "これは別の場所にあるファイルへのリンクです。"
+
+msgid "was in {folder}"
+msgstr "元の場所: {folder}"
+
+msgid "Where to"
+msgstr "移動先"
+
+msgid "Which files"
+msgstr "対象のファイル"
+
+msgid "You can close this window. The files that have not moved yet stay where they are when you press Stop."
+msgstr "このウインドウは閉じてもかまいません。「停止」を押すと、まだ移動していないファイルは今の場所に残ります。"
+
+msgid "You can still repair them after the move."
+msgstr "移動した後でも修復できます。"
+
+msgid "You pressed Stop."
+msgstr "「停止」が押されました。"
+
+msgid "{name} was not put back. {why}"
+msgstr "{name} は元に戻せませんでした。{why}"
+
+msgid "{n} damaged file is on a memory card and stays there. FootageFix changes nothing on a card."
+msgstr "{n} 個の破損ファイルはメモリーカード上にあるため、そのまま残します。FootageFix はカードを変更しません。"
+
+msgid "{n} damaged files are on a memory card and stay there. FootageFix changes nothing on a card."
+msgstr "{n} 個の破損ファイルはメモリーカード上にあるため、そのまま残します。FootageFix はカードを変更しません。"
+
+msgid "{n} file goes to another drive ({size}). FootageFix copies it, compares the copy with the original byte by byte, and only then deletes the original. This takes time."
+msgstr "{n} 個のファイルが別のドライブに移ります ({size})。FootageFix はコピーを作り、元のファイルと 1 バイトずつ比較し、その後で初めて元のファイルを削除します。時間がかかります。"
+
+msgid "{n} file is back where it was."
+msgstr "{n} 個のファイルを元の場所に戻しました。"
+
+msgid "{n} file is in a camera's own folders. The camera's list of clips will still name it, so an editing app that reads the list may miss it."
+msgstr "{n} 個のファイルはカメラ独自のフォルダにあります。カメラのクリップ一覧には名前が残るため、一覧を読む編集アプリでは見つからないと表示されることがあります。"
+
+msgid "{n} file is in another folder"
+msgstr "{n} 個のファイルが別のフォルダにあります"
+
+msgid "{n} file was moved to “{folder}”."
+msgstr "{n} 個のファイルを「{folder}」に移動しました。"
+
+msgid "{n} file moved."
+msgstr "{n} 個のファイルを移動しました。"
+
+msgid "{n} file stayed where it is"
+msgstr "{n} 個のファイルは移動しませんでした"
+
+msgid "{n} files are back where they were."
+msgstr "{n} 個のファイルを元の場所に戻しました。"
+
+msgid "{n} files are in a camera's own folders. The camera's list of clips will still name them, so an editing app that reads the list may miss them."
+msgstr "{n} 個のファイルはカメラ独自のフォルダにあります。カメラのクリップ一覧には名前が残るため、一覧を読む編集アプリでは見つからないと表示されることがあります。"
+
+msgid "{n} files are in another folder"
+msgstr "{n} 個のファイルが別のフォルダにあります"
+
+msgid "{n} files were moved to “{folder}”."
+msgstr "{n} 個のファイルを「{folder}」に移動しました。"
+
+msgid "{n} files go to another drive ({size}). FootageFix copies each one, compares the copy with the original byte by byte, and only then deletes the original. This takes time."
+msgstr "{n} 個のファイルが別のドライブに移ります ({size})。FootageFix は 1 つずつコピーを作り、元のファイルと 1 バイトずつ比較し、その後で初めて元のファイルを削除します。時間がかかります。"
+
+msgid "{n} files moved."
+msgstr "{n} 個のファイルを移動しました。"
+
+msgid "{n} files stayed where they are"
+msgstr "{n} 個のファイルは移動しませんでした"
+
+msgid "{n} moved before…"
+msgstr "移動済み {n} 個…"
+
 msgid "{settings} (the healthy clip you chose does not fit this recording)"
 msgstr "{settings}（選んだ正常なクリップはこの録画に合いません）"
 
@@ -1345,6 +1573,9 @@ msgid "Log"
 msgstr "ログ"
 
 msgid "Looking at the file…"
+msgstr "ファイルを調べています…"
+
+msgid "Looking at the files…"
 msgstr "ファイルを調べています…"
 
 msgid "Looking for a healthy clip…"
@@ -2346,9 +2577,6 @@ msgstr "映像と音声がずれている可能性があります"
 msgid "The preview needs ffmpeg, which is missing from this install."
 msgstr "プレビューには ffmpeg が必要ですが、このインストールには含まれていません。"
 
-msgid "The recording is not in this file, so there is nothing to rebuild."
-msgstr "このファイルには録画が入っていないため、作り直せません。"
-
 msgid "The recording itself names this rate."
 msgstr "録画自体がこのフレームレートを示しています。"
 
@@ -3051,5 +3279,41 @@ msgstr "{time}：音声なし"
 msgid "~ {time} left"
 msgstr "残り約{time}"
 
+msgid "“Put back” returns every file to the folder it was in. A file is never written over."
+msgstr "「元に戻す」で、すべてのファイルを元のフォルダに戻します。ほかのファイルを上書きすることはありません。"
+
 msgid "−{time} · held"
 msgstr "−{time} · 静止"
+
+msgid "Empty"
+msgstr "空"
+
+msgid "Empty files"
+msgstr "空のファイル"
+
+msgid "Nothing was recorded in them, so there is nothing to repair."
+msgstr "何も記録されていないため、修復するものがありません。"
+
+msgid "FootageFix tried, and the repair failed."
+msgstr "修復を試みましたが、失敗しました。"
+
+msgid "FootageFix does not recognize the data in this file, so it cannot tell whether the file is damaged."
+msgstr "このファイルのデータを認識できないため、破損しているかどうかを判断できません。"
+
+msgid "FootageFix cannot check a copy on that drive, so it does not move files there: {error}"
+msgstr "このドライブではコピーを確認できないため、FootageFix はファイルを移動しません: {error}"
+
+msgid "A hidden half copy from an earlier try is in the way there, and FootageFix cannot delete it: {name}"
+msgstr "以前の試行で残った不完全な隠しコピーがあり、FootageFix では削除できません: {name}"
+
+msgid "FootageFix finished a move that was interrupted."
+msgstr "中断されていた移動を FootageFix が完了しました。"
+
+msgid "The same file is in both folders, and both stay: FootageFix could not delete the one that should go."
+msgstr "FootageFix が不要な方を削除できなかったため、同じファイルが両方のフォルダに残っています。"
+
+msgid "FootageFix could not finish moving {name}. {why}"
+msgstr "FootageFix は {name} の移動を完了できませんでした。{why}"
+
+msgid "This file holds only an index. The index says that the video is in another file, so FootageFix cannot check it."
+msgstr "このファイルにはインデックスしかありません。インデックスによると映像は別のファイルにあるため、FootageFix では確認できません。"

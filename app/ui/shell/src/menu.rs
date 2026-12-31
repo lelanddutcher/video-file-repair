@@ -10,7 +10,7 @@
 
 use std::cell::Cell;
 
-use job_protocol::{ExportFormat, FileDetail, FileId, Phase, Status};
+use job_protocol::{ExportFormat, FileDetail, FileId, MoveKind, Phase, Status};
 use job_protocol::{t, tf};
 use leptos::prelude::*;
 
@@ -39,6 +39,8 @@ pub struct MenuState {
     pub failed: bool,
     pub selected: bool,
     pub output: bool,
+    /// Damaged files can be moved, or moved ones put back.
+    pub movable: bool,
 }
 
 /// The menu state for a job: its phase, whether it is paused, its counts by status, and
@@ -58,6 +60,10 @@ pub fn state_of(
         failed: count(Status::Failed) + count(Status::Unread) > 0,
         selected,
         output: count(Status::Recovered) + count(Status::Partly) > 0,
+        movable: matches!(phase, Phase::Ready | Phase::Done)
+            && Status::ALL
+                .into_iter()
+                .any(|s| MoveKind::of(s).is_some() && count(s) > 0),
     }
 }
 
@@ -170,6 +176,9 @@ pub fn act(store: Store, layout: Memo<Layout>, id: &str) {
                 );
             }
         }
+        "move-damaged" if matches!(phase, Phase::Ready | Phase::Done) => {
+            store.move_open.set(Some(crate::moving::Open::Ask(None)))
+        }
         "agent" => crate::agent::open(store),
         "advice" => store.advice_open.set(true),
         "recent-missing" => store.say(t!("That folder or file is no longer there."), false),
@@ -262,8 +271,11 @@ mod tests {
         let c = |s: Status| counts.get(&s).copied().unwrap_or(0);
         let s = state_of(Phase::Ready, false, c, 4, false);
         assert!(s.files && s.ready && s.failed && !s.repairing && !s.output && !s.selected);
+        assert!(s.movable);
         let s = state_of(Phase::Repairing, true, c, 4, true);
-        assert!(s.repairing && s.paused && s.selected);
+        assert!(s.repairing && s.paused && s.selected && !s.movable);
+        let healthy = |s: Status| usize::from(s == Status::Healthy);
+        assert!(!state_of(Phase::Ready, false, healthy, 1, false).movable);
         // "Paused" means nothing outside a repair.
         assert!(!state_of(Phase::Done, true, c, 4, false).paused);
         assert_eq!(

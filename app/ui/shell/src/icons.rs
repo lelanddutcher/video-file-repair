@@ -11,6 +11,8 @@ pub const ROWS: &str = r#"<rect x="2" y="3" width="12" height="4" rx="1"/><rect 
 pub const LIST: &str = r#"<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>"#;
 pub const PARTLY: &str = r#"<circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 0 0 12.4z" fill="currentColor"/>"#;
 pub const UNSUP: &str = r#"<circle cx="8" cy="8" r="6.2"/><circle cx="5.2" cy="8" r=".6" fill="currentColor"/><circle cx="8" cy="8" r=".6" fill="currentColor"/><circle cx="10.8" cy="8" r=".6" fill="currentColor"/>"#;
+pub const EMPTY: &str =
+    r#"<circle cx="8" cy="8" r="6.2" stroke-dasharray="2.4 2"/><path d="M5.6 8h4.8"/>"#;
 pub const FAILED: &str =
     r#"<circle cx="8" cy="8" r="6.2"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"/>"#;
 pub const NEEDS: &str =
@@ -23,6 +25,8 @@ pub const QUEUED: &str = r#"<circle cx="8" cy="8" r="6.2" stroke-dasharray="1.6 
 pub const ACTIVE: &str = r#"<path d="M8 1.8a6.2 6.2 0 0 1 6.2 6.2" stroke-width="2"/><circle cx="8" cy="8" r="6.2" opacity=".25"/>"#;
 pub const HEALTHY: &str = r#"<circle cx="8" cy="8" r="6.2"/><path d="M5.2 8.2l2 2 3.6-4"/>"#;
 pub const FOLDER: &str = r#"<path d="M2 4.4a1 1 0 0 1 1-1h3l1.4 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>"#;
+/// Out of the way, into another folder.
+pub const AWAY: &str = r#"<path d="M14 7V5.9a1 1 0 0 0-1-1H7.4L6 3.4H3a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1h4"/><path d="M9 11h5M12 8.9l2.1 2.1-2.1 2.1"/>"#;
 pub const CHEV: &str = r#"<path d="M6 4l4 4-4 4"/>"#;
 pub const X: &str = r#"<path d="M4 4l8 8M12 4l-8 8"/>"#;
 pub const SEARCH: &str = r#"<circle cx="7" cy="7" r="4.3"/><path d="M10.2 10.2L13.5 13.5"/>"#;
@@ -63,6 +67,7 @@ pub fn status_icon(s: Status) -> &'static str {
         Status::Ready => READY,
         Status::NeedsClip => NEEDS,
         Status::Unsupported => UNSUP,
+        Status::Empty => EMPTY,
         Status::Healthy => HEALTHY,
         Status::Waiting => QUEUED,
         Status::Repairing => ACTIVE,
@@ -79,7 +84,7 @@ pub fn status_color(s: Status) -> &'static str {
         Status::Unread => "var(--c-queued)",
         Status::Ready => "var(--c-ready)",
         Status::NeedsClip => "var(--c-needs)",
-        Status::Unsupported => "var(--c-unsup)",
+        Status::Unsupported | Status::Empty => "var(--c-unsup)",
         Status::Healthy => "var(--c-full)",
         Status::Waiting => "var(--c-queued)",
         Status::Repairing => "var(--c-active)",

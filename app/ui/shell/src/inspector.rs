@@ -53,14 +53,14 @@ pub fn Inspector() -> impl IntoView {
     let detail: RwSignal<Option<FileDetail>> = RwSignal::new(None);
     let previews: RwSignal<Vec<Preview>> = RwSignal::new(Vec::new());
 
-    // The selected row's status: a new status reloads the detail.
+    // The selected row's status and place: a new one reloads the detail.
     let key = Memo::new(move |_| {
         let id = store.selected.get()?;
         let row = store.row(id)?;
-        Some((id, row.with(|r| r.status)))
+        Some((id, row.with(|r| (r.status, r.moved))))
     });
     Effect::new(move |_| {
-        let Some((id, status)) = key.get() else {
+        let Some((id, (status, _))) = key.get() else {
             return;
         };
         leptos::task::spawn_local(async move {
@@ -347,6 +347,7 @@ pub fn Inspector() -> impl IntoView {
                 <dt>{t!("Size")}</dt><dd>{model::size_text(r.size)}</dd>
                 <dt>{t!("Length")}</dt><dd>{r.seconds.map(model::length_text).unwrap_or_else(|| "—".into())}</dd>
                 <dt>{t!("Original")}</dt><dd>{d.path.clone()}</dd>
+                {d.moved_from.clone().map(|p| view! { <dt>{t!("Moved from")}</dt><dd>{p}</dd> })}
                 {clip_line}
                 {d.output.clone().map(|o| view! { <dt>{t!("Output")}</dt><dd>{o}</dd> })}
                 {d.outcome.as_ref().map(|o| view! {
@@ -366,7 +367,11 @@ pub fn Inspector() -> impl IntoView {
                 {crate::report::wanted(r.status).then(|| view! { <crate::report::Button id=id/> })}
             </div>
             {hints}
-            <div class="safe">{icon(icons::LOCK, "")}{t!("Original untouched · nothing uploaded")}</div>
+            <div class="safe">{icon(icons::LOCK, "")}{if r.moved {
+                t!("Original moved, not changed · nothing uploaded")
+            } else {
+                t!("Original untouched · nothing uploaded")
+            }}</div>
         })
     };
 

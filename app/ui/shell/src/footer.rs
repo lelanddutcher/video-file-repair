@@ -13,6 +13,20 @@ use crate::model::{self, thousands};
 use crate::store::Store;
 use crate::{Derived, tauri};
 
+/// What happened to the originals: nothing, or (when the person asked) a new place.
+#[component]
+pub fn Safe() -> impl IntoView {
+    let d = expect_context::<Derived>();
+    let text = move || {
+        if d.counts.with(|c| c.moved > 0) {
+            t!("Originals moved, not changed")
+        } else {
+            t!("Originals untouched")
+        }
+    };
+    view! { <div class="badge">{icon(icons::SHIELD, "")}{text}</div> }
+}
+
 #[component]
 pub fn Footer() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -31,8 +45,6 @@ pub fn Footer() -> impl IntoView {
                 .unwrap_or_else(|| fallback.to_string()),
         })
     };
-    let safe =
-        || view! { <div class="badge">{icon(icons::SHIELD, "")}{t!("Originals untouched")}</div> };
     let count = move |s: Status| d.counts.with(|c| c.by_status.get(&s).copied().unwrap_or(0));
     // "Repair as files are found" for this job; shown while files are still being found.
     let auto_toggle = move || {
@@ -76,12 +88,13 @@ pub fn Footer() -> impl IntoView {
                 view! {
                     <button class="save" title=t!("Where repaired files go") on:click=move |_| store.settings_open.update(|o| *o = !*o)>
                         <b>{t!("Save to")}</b><span>{save_place}</span></button>
-                    {safe()}
+                    <Safe/>
                     <div class="sp"></div>
                     {(nc > 0).then(|| view! { <span class="badge" style="color:var(--ac-tx)">{icon(icons::NEEDS, "")}{tn!(nc, "{n} waiting on a clip", "{n} waiting on a clip")}</span> })}
                     {(n == 0 && j.repair.total > 0).then(|| view! {
                         <button class="btn" on:click=move |_| export(ExportFormat::Csv)>{icon(icons::DOWN, "")}{t!("Report CSV")}</button>
                     })}
+                    {(j.repair.total > 0).then(|| view! { <crate::moving::Button/> })}
                     <button class="btn" title=t!("Start a new, empty job") on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>{t!("New job")}</button>
                     <button class="btn pri lg" disabled=n == 0 on:click=move |_| tauri::fire("job_start", tauri::NoArgs {})>
                         {tf!("Repair {n}", n = thousands(n))}</button>
@@ -135,8 +148,9 @@ pub fn Footer() -> impl IntoView {
                     <div class="sum">{icon(icons::FULL, "")}
                         <span>{results}</span>
                         {(j.repair.elapsed_seconds > 0).then(|| view! { <span style="color:var(--tx3)">{format!("· {took}")}</span> })}</div>
-                    {safe()}
+                    <Safe/>
                     <div class="sp"></div>
+                    <crate::moving::Button/>
                     <button class="btn" title=t!("Start a new, empty job") on:click=move |_| tauri::fire("job_clear", tauri::NoArgs {})>{t!("New job")}</button>
                     <button class="btn" on:click=move |_| export(ExportFormat::Csv)>{icon(icons::DOWN, "")}{t!("Report CSV")}</button>
                     <button class="btn pri lg" on:click=move |_| {

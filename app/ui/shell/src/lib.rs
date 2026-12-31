@@ -11,6 +11,7 @@
 //! | [`inspector`] | Overview, Strategies and Log of the selected file |
 //! | [`footer`] | The state's actions: save place, progress, Pause, Stop, reports |
 //! | [`empty`] | The drop card |
+//! | [`moving`] | "Move damaged files" and the way back |
 //! | [`agent`] | Private agent mode, in place of the job |
 //!
 //! [`model`] holds the logic with no web code (filter, sort, layout, formats); [`store`] holds
@@ -33,6 +34,7 @@ mod inspector;
 mod list;
 pub mod menu;
 pub mod model;
+pub(crate) mod moving;
 pub(crate) mod player;
 mod progress;
 mod rail;
@@ -73,6 +75,10 @@ pub struct Counts {
     pub seconds: f64,
     /// Files that can show preview frames (repaired, or healthy).
     pub previewable: usize,
+    /// Files FootageFix is done with whose damaged originals are still in the folder.
+    pub movable: usize,
+    /// Files moved out of the way.
+    pub moved: usize,
 }
 
 /// Values derived from the store, shared by the components.
@@ -240,6 +246,11 @@ fn Shell(config: AppConfig) -> impl IntoView {
                 if thumbs::eligible(r.status) {
                     c.previewable += 1;
                 }
+                if r.moved {
+                    c.moved += 1;
+                } else if job_protocol::MoveKind::of(r.status).is_some_and(|k| k.usual()) {
+                    c.movable += 1;
+                }
                 c.seconds += r.seconds.unwrap_or(0.0);
                 *cams.entry(r.camera.clone()).or_default() += 1;
                 folders.insert(r.folder.clone());
@@ -385,6 +396,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
             <Show when=move || store.advice_open.get()>
                 <advice::Sheet/>
             </Show>
+            {move || store.move_open.get().map(|open| view! { <moving::Sheet open=open/> })}
             // What screen readers hear: the selected file, and the job's milestones.
             <div class="sr-only" aria-live="polite" aria-atomic="true">{move || store.live.get()}</div>
         </div>

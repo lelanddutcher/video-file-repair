@@ -43,10 +43,14 @@ job-protocol = { path = "../protocol" }
 sys-locale = "0.3"
 # Parallel folder walk with ignore rules (the walker inside ripgrep).
 ignore = "0.4"
+# Are two paths one file? (job/relocate.rs; `ignore` uses it too)
+same-file = "1"
 
-# Low-priority worker threads (job/priority.rs).
-[target.'cfg(target_os = "macos")'.dependencies]
+# Low-priority worker threads (job/priority.rs), and reading from the drive (job/drive.rs).
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 # The Sparkle bridge (updater.rs): Objective-C messages to Sparkle.framework.
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString"] }

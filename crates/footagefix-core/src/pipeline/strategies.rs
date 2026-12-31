@@ -752,7 +752,14 @@ impl Strategy for CanonRepi {
         out: &Path,
         events: &mut dyn FnMut(&PipelineEvent),
     ) -> Result<Outcome> {
-        run_canon(self.id(), &ctx.reference, d, ctx, out, events)
+        // A file FootageFix moved out of the way: the clips beside its old place, then built in.
+        let moved = matches!(ctx.reference, ReferenceSource::Auto)
+            .then(|| crate::moved::home(&d.path))
+            .filter(|h| *h != crate::volume::parent_dir(&d.path))
+            .filter(|h| !super::settings::clips_in(h, 0).is_empty())
+            .map(ReferenceSource::Dir);
+        let reference = moved.as_ref().unwrap_or(&ctx.reference);
+        run_canon(self.id(), reference, d, ctx, out, events)
     }
 }
 
