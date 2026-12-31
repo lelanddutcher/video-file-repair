@@ -640,11 +640,7 @@ impl Session {
     /// Tests everything in a saved session that a later step relies on. The folder may come from
     /// another computer, so the file can say anything.
     fn check(&mut self) -> Option<()> {
-        let hex = |k: &str| {
-            k.len() == 64
-                && k.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        };
+        let hex = is_hex;
         let request = |q: &Request| {
             let method = q.method.as_deref();
             method.is_none_or(|m| crate::vocab::methods().contains(&m))
@@ -1230,6 +1226,12 @@ pub(crate) fn read_own(folder: &Path, name: &str) -> io::Result<Vec<u8>> {
     let mut text = Vec::new();
     own_file(&folder.join(name), std::fs::OpenOptions::new().read(true))?.read_to_end(&mut text)?;
     Ok(text)
+}
+
+/// Whether `k` has the form of [`random_hex`].
+pub(crate) fn is_hex(k: &str) -> bool {
+    let digit = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    k.len() == 64 && k.bytes().all(digit)
 }
 
 pub(crate) fn random_hex() -> String {

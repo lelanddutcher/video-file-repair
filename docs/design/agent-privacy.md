@@ -101,7 +101,8 @@ More rules that follow from this:
   folder. The lock ends with the broker, also after a crash. The mark is the SHA-256 of a secret in the saved session.
   Only the session with that secret uses the folder again or deletes it, and only when nobody has the lock. Otherwise
   `start` makes a new place with a new key. A session of version 0.3.0 or older has no such secret, so it gets a new
-  place at its first start, and its old folder stays.
+  place at its first start. Its old folder is deleted when it holds one socket at which nobody listens and nothing else;
+  otherwise it stays.
 
 ## 5. Rule 2: numbers are coarse
 
@@ -326,7 +327,8 @@ full disk cut is marked there, and the next one starts on a new line.
   and in the session, so `forget` also works after the output folder was moved. While a broker uses that folder, nobody
   else deletes it. The mark is deleted last, so a folder that could not be emptied is found again. A temporary folder
   that another program still uses is noted in the session folder (`left.json`): each start and each `forget` tries again,
-  and `forget` tells the person. A broker deletes its own folder only when the mark in it is the file that it has locked. A folder of version 1
+  and `forget` tells the person. Only the lock counts as use: what somebody else put into a folder of the session is deleted
+  with it. `forget` names only folders that it saw, and shows no text from that note. A broker deletes its own folder only when the mark in it is the file that it has locked. A folder of version 1
   has no mark: it is deleted only when its link leads to the session's own folder of attempts.
 
 ## 12. In the app

@@ -721,6 +721,88 @@ fn forget_says_what_stays_and_deletes_it_later() {
     assert_eq!(ours_in(s.tmp.path()), Vec::<PathBuf>::new());
 }
 
+/// `forget` says only what it saw itself. The note of the folders that stay can come from another
+/// computer, and its text is not shown.
+#[cfg(unix)]
+#[test]
+fn forget_shows_no_text_of_a_saved_file() {
+    let s = saved();
+    let (mark, name) = ("b".repeat(64), "footagefix-agent-bcdfghjkmn");
+    let folder = |dir: String| json!({ "private_dir": dir, "private_mark": mark });
+    let mut all: Vec<_> = (0..30)
+        .map(|n| folder(format!("/x/\u{1b}[31mANNA{n}\nerror: ANNA")))
+        .collect();
+    all.push(folder(format!("/ANNA/{name}-p")));
+    all.push(json!({ "link_name": "ANNA", "socket_mark": mark }));
+    // One that is there and in use, below a folder with a strange name.
+    let there = s
+        .tmp
+        .path()
+        .join("\u{1b}[31mANNA")
+        .join(format!("{name}-p"));
+    fs::create_dir_all(&there).unwrap();
+    fs::write(there.join("mark"), &mark).unwrap();
+    let held = fs::File::open(there.join("mark")).unwrap();
+    held.try_lock().unwrap();
+    all.push(folder(there.to_str().unwrap().into()));
+    let forget = || {
+        let mut c = s.command(&["agent", "forget"]);
+        let o = c.arg(&s.out).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    fs::write(s.folder().join("left.json"), json!(all).to_string()).unwrap();
+    let said = forget();
+    assert!(
+        !said.contains("ANNA") && !said.contains('\u{1b}'),
+        "{said:?}"
+    );
+    assert_eq!(said.matches(name).count(), 1, "{said}");
+    drop(held);
+    let said = forget();
+    assert!(!said.contains(name) && !there.exists(), "{said}");
+    assert!(!s.folder().exists());
+}
+
+/// Something else put a file into the socket's folder of a stopped session. That is not a program
+/// that uses the folder.
+#[cfg(unix)]
+#[test]
+fn a_stray_file_does_not_keep_the_socket_folder() {
+    let s = saved();
+    let (p, ticket, _) = s.listen();
+    drop(p);
+    let stray = place(&ticket).join("stray");
+    fs::write(&stray, b"x").unwrap();
+    let (p, again, _) = s.listen();
+    drop(p);
+    assert_eq!(again, ticket);
+    assert!(!stray.exists());
+    fs::write(&stray, b"x").unwrap();
+    let mut c = s.command(&["agent", "forget"]);
+    let o = c.arg(&s.out).output().unwrap();
+    let said = String::from_utf8(o.stdout).unwrap();
+    assert!(!said.contains("still uses"), "{said}");
+    assert!(!place(&ticket).exists() && !s.folder().exists());
+}
+
+/// A session of version 0.3.0 gets a new place at its first start, or is deleted. Its old folder,
+/// with the socket of a run that has ended, goes too.
+#[cfg(unix)]
+#[test]
+fn the_old_place_of_an_earlier_version_goes() {
+    for start in [true, false] {
+        let s = saved();
+        let (p, ticket, _) = s.listen();
+        drop(p);
+        // As version 0.3.0 leaves it.
+        fs::remove_file(place(&ticket).join("mark")).unwrap();
+        s.edit(|v| v["socket_mark"] = Value::Null);
+        assert!(if start { s.try_start().0 } else { s.forget() });
+        assert!(!place(&ticket).exists(), "start: {start}");
+    }
+}
+
 /// The private folder of a killed run cannot be deleted at the next start. It is not lost: a later
 /// one deletes it.
 #[cfg(unix)]
