@@ -203,7 +203,7 @@ pub struct VideoScanner {
 }
 
 /// Splits an `avcC`/`hvcC` payload into its parameter set NAL units.
-fn config_nals(kind: VideoKind, cfg: &[u8]) -> (Option<u8>, Vec<Vec<u8>>) {
+pub(crate) fn config_nals(kind: VideoKind, cfg: &[u8]) -> (Option<u8>, Vec<Vec<u8>>) {
     let mut out = Vec::new();
     let get = |i: usize| cfg.get(i).copied();
     match kind {

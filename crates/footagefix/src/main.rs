@@ -103,8 +103,8 @@ enum Command {
     /// Let an AI agent repair a folder of videos without seeing names, paths or contents.
     #[command(subcommand)]
     Agent(footagefix_agent::cli::AgentCommand),
-    /// Find recordings on a card image or device: 0-byte, deleted or missing .DAT files whose
-    /// data is still on the card. Reads only; image the card first (see `docs/format/card-carving.md`).
+    /// Find lost recordings on a card image or device: 0-byte, deleted, missing or unfinished MP4, MOV,
+    /// Sony .RSV and Canon .DAT files whose data is still on the card. Reads only; image the card first (see `docs/format/card-carving.md`).
     Scan(scan::ScanArgs),
     /// Find hidden temporary files left by repairs that were killed, and delete them with --yes.
     Clean {

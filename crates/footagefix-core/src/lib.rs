@@ -37,6 +37,7 @@
 //! The input file is only ever opened for reading.
 
 pub mod bank;
+pub mod card;
 pub mod codec;
 pub mod container;
 pub mod diagnose;

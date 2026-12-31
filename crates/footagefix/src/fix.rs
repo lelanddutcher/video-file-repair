@@ -343,7 +343,7 @@ pub fn run_fix(args: &FixArgs, json: bool) -> footagefix_core::Result<bool> {
     Ok(!failed(&report) && !report.children.iter().any(failed))
 }
 
-fn printer(json: bool) -> impl FnMut(&PipelineEvent) {
+pub fn printer(json: bool) -> impl FnMut(&PipelineEvent) {
     let tty = std::io::stderr().is_terminal();
     move |ev: &PipelineEvent| {
         if json {
@@ -401,7 +401,7 @@ fn printer(json: bool) -> impl FnMut(&PipelineEvent) {
     }
 }
 
-fn print_report(r: &FixReport, depth: usize) {
+pub fn print_report(r: &FixReport, depth: usize) {
     let pad = "  ".repeat(depth);
     if depth > 0 || r.result == FixResult::Collection {
         println!("{pad}{}", r.input.display());

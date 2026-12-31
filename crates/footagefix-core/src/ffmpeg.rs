@@ -528,6 +528,40 @@ pub fn picture_check(
         .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
         .args(["-map", "0:v:0", "-f", "null", "-"]);
     let out = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)).ok()?;
+    Some(count_picture_errors(&out))
+}
+
+/// [`picture_check`], and the brightness of each picture as `side` by `side` points, one byte each,
+/// in display order. At most [`SMALL_FRAMES`] pictures.
+pub fn picture_check_with_view(
+    hevc: bool,
+    stream: Vec<u8>,
+    side: usize,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Option<(PictureCheck, Vec<u8>)> {
+    let mut cmd = Command::new(ffmpeg_path()?);
+    cmd.args([
+        "-hide_banner",
+        "-nostats",
+        "-v",
+        "level+info",
+        "-threads",
+        "1",
+    ])
+    .args(["-f", if hevc { "hevc" } else { "h264" }, "-i", "pipe:0"])
+    .args(["-map", "0:v:0", "-fps_mode", "passthrough"])
+    .args([
+        "-vf",
+        &format!("scale={side}:{side}:flags=area,format=gray"),
+    ])
+    .args(["-frames:v", &SMALL_FRAMES.to_string()])
+    .args(["-c:v", "rawvideo", "-f", "image2pipe", "-"]);
+    let out = run_with_input(&mut cmd, Some(stream), timeout, Some(cancel)).ok()?;
+    Some((count_picture_errors(&out), out.stdout))
+}
+
+fn count_picture_errors(out: &Output) -> PictureCheck {
     let mut c = PictureCheck {
         errors: !out.status.success() as u32,
         missing_blocks: 0,
@@ -546,7 +580,7 @@ pub fn picture_check(
             c.missing_blocks = c.missing_blocks.max(n);
         }
     }
-    Some(c)
+    c
 }
 
 /// Where the decoder first loses its place in the first picture, from [`first_break`].

@@ -198,6 +198,12 @@ pub struct ExpandedItem {
     pub path: PathBuf,
     pub hint: Option<RecordingHint>,
     pub reference: ReferenceSource,
+    /// The output, when the usual name would be another item's too.
+    pub output: Option<PathBuf>,
+    /// How it was found, in plain sentences, for the top of its report.
+    pub found: Vec<String>,
+    /// Those of them that say what may be missing or damaged.
+    pub doubts: Vec<String>,
 }
 
 /// What a strategy produced.
@@ -560,20 +566,7 @@ pub fn fix_with(
     if let Some(items) = report.expanded.take() {
         let child_strategies = default_strategies();
         for item in items {
-            events(&PipelineEvent::Input {
-                path: item.path.clone(),
-            });
-            let child = FixOptions {
-                output: None,
-                out_dir: Some(crate::volume::parent_dir(&item.path)),
-                reference: Some(item.reference.clone()),
-                repair: RepairOptions {
-                    hint: item.hint.clone(),
-                    ..opts.repair.clone()
-                },
-                ..opts.clone()
-            };
-            match fix_with(&item.path, &child, &child_strategies, events) {
+            match fix_item_with(&item, opts, &child_strategies, events) {
                 Ok(r) => report.children.push(r),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(e) => report.children.push(FixReport::error(&item.path, &e)),
@@ -582,6 +575,39 @@ pub fn fix_with(
         report.finish_expanded();
     }
     Ok(report)
+}
+
+/// Repairs a recording that was found inside another input (on a card).
+pub fn fix_item(
+    item: &ExpandedItem,
+    opts: &FixOptions,
+    events: &mut dyn FnMut(&PipelineEvent),
+) -> Result<FixReport> {
+    fix_item_with(item, opts, &default_strategies(), events)
+}
+
+fn fix_item_with(
+    item: &ExpandedItem,
+    opts: &FixOptions,
+    strategies: &[Box<dyn Strategy>],
+    events: &mut dyn FnMut(&PipelineEvent),
+) -> Result<FixReport> {
+    events(&PipelineEvent::Input {
+        path: item.path.clone(),
+    });
+    let own = FixOptions {
+        output: item.output.clone(),
+        out_dir: Some(crate::volume::parent_dir(&item.path)),
+        reference: Some(item.reference.clone()),
+        repair: RepairOptions {
+            hint: item.hint.clone(),
+            ..opts.repair.clone()
+        },
+        ..opts.clone()
+    };
+    let mut r = fix_with(&item.path, &own, strategies, events)?;
+    r.found_on_card(item);
+    Ok(r)
 }
 
 fn check_output(input: &Path, output: &Path, overwrite: bool) -> Result<()> {

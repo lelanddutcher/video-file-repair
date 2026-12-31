@@ -1,7 +1,12 @@
 # Card carving: recovering recordings the file system lost
 
-Status: implemented in `footagefix scan` (core module `carve`), tested on synthetic exFAT and FAT32
-card images with corpus `.DAT` files (2026-11-26).
+Status: two searches run in one reading of the card.
+
+- **Canon `.DAT`** (crate `canon-dat`, module `carve`): sections 1 to 8. Tested on synthetic exFAT and
+  FAT32 card images with corpus `.DAT` files (2026-11-26).
+- **MP4, MOV and Sony `.RSV` of every other camera** (`footagefix-core`, module `card`; after version
+  0.3.1): section 9. **Lab** only: tested on card images that we built, with recordings made by ffmpeg.
+  We have no image of a real camera's card yet.
 
 ## 1. The problem
 
@@ -41,12 +46,12 @@ Scanning the device directly (`/dev/rdisk4`, `/dev/sdX`, `\\.\PhysicalDriveN`) a
 needs administrator rights. It is read-only, but an image protects against a card that dies
 during a second read.
 
-The desktop app runs the same scan ("Recover from a memory card"); see the user guide.
+The desktop app has no screen for this search yet. `footagefix fix card.img` finds and repairs in one step.
 
 ```text
 footagefix scan card.img                       # report only
-footagefix scan card.img -o recovered          # save each recording as <card name>.DAT or recovered_<offset>.DAT
-footagefix scan card.img -o recovered --repair # also write the repaired .MP4 next to each .DAT
+footagefix scan card.img -o recovered          # save each recording under its card name or as recovered_<offset>
+footagefix scan card.img -o recovered --repair # also write the repaired .MP4 next to each one
            [--clips] [--fragments] [--no-stitch] [--json]
 ```
 
@@ -55,7 +60,7 @@ footagefix scan card.img -o recovered --repair # also write the repaired .MP4 ne
 - `--clips` saves every finished Canon clip found, including deleted ones.
 - `--fragments` saves headerless pieces (section 5) as `fragment_<offset>.DAT`.
 - `--json` prints newline-delimited events (`phase`, `progress`, `found`, `result`) like
-  `repair`.
+  `repair`. In the result, `scan` holds the Canon recordings and `other_cameras` the rest.
 
 `<offset>` is the byte offset in the image where the recording starts.
 
@@ -216,3 +221,91 @@ headers) plus three 8 MiB blocks.
   100 MiB + 384 KiB, with random data between): the joined `.DAT` is byte-identical to the
   original. A video-only R3 `.DAT` split the same way is not joined and is reported partial with
   the continuation's offset.
+
+## 9. Other cameras: MP4, MOV and `.RSV`
+
+GoPro, DJI, Sony, Insta360, dash cameras and phones write no recovery index into their data. What can
+be known is where a file starts, what its index says when it has one, and what pictures and sound of
+that camera look like when it has none.
+
+### 9.1 What is found
+
+| State on the card | What comes back |
+|---|---|
+| Deleted, in one piece | The file, byte for byte. |
+| Deleted, main and preview copy written in turn (GoPro `.LRV`, DJI `.LRF`, a second lens) | Both files, byte for byte, when every piece is found. The index says which pictures to expect. |
+| Formatted card (the list is new, the data is old) | The same, named by place. |
+| 0 bytes, or no entry, after a power loss | The data that was written, up to its last whole picture; `fix` and `--repair` make an MP4 of it. This needs a healthy clip of the same settings on the card, or built-in settings that fit. |
+| The same, main and preview copy in turn | Both, taken apart. |
+| `.RSV` with 0 bytes, or still listed | As above, by Sony's block layout. |
+| Partly taken by newer files | What is left, with zeros for the rest. The report says how much is gone. |
+
+A file that is listed and has its index is never reported. The search does not look at the space of
+listed files, except for ones the camera never finished.
+
+### 9.2 How it works
+
+1. **One reading.** A listener on the Canon search's reading notes every `ftyp`, `mdat` and Sony block
+   at a sector start, and every `moov` (`card/signs.rs`).
+2. **Free space.** The directory and the allocation table say which clusters listed files own. The rest
+   is searched as one long stretch, in card order (`card/space.rs`). exFAT keeps a deleted file's size, first
+   cluster and often its chain; they are tried first. FAT32 wipes the chain and the first letter of the
+   name, and Windows also wipes half of the first cluster's number, so that such a file has no name.
+3. **With an index** (`card/finished.rs`): a picture is in place when the lengths of its NAL units add up to the
+   size that the index gives. Where that stops, a whole number of clusters belongs to another file. The search
+   finds the number of clusters to skip that puts the next pictures in place again.
+4. **Without an index** (`card/unfinished.rs`): the scanner of `generic_scan` follows pictures and sound with the
+   settings of the nearest fitting clip. Where nothing fits, it looks for the next cluster at which the cut-off
+   picture ends right and others follow.
+5. **Where exactly a piece ends** (`card/stream.rs`). The lengths only show that the break lies inside one
+   picture, and a large picture spans many clusters. FootageFix builds the picture for each possible place and
+   decodes it with those before it. **No decoding error is not enough**: an HEVC decoder often reads another
+   file's bytes without an error and shows a smear. So the picture must also differ from the one before it no
+   more than its neighbours do. Places where another file starts, and pieces as long as those before, are
+   tried first. A place counts as proven when it is clearly the best; otherwise the report says that it
+   is not.
+
+Each file found is taken out of the free space, and files that were in pieces around it get another
+try. The card is only read. Copies go to a new file; a name that is taken by something else is not reused.
+
+### 9.3 What the report says
+
+Each recording says why it was missing, in how many pieces it lay, how many joins are not proven, how much
+is gone, and whether it may go on somewhere else ("Other data follows where it ends"). With such a doubt, the
+report lists it as a loss and does not say that nothing is missing, even when every byte that was found decodes. When exactly one empty
+entry and one nameless unfinished recording are left, the recording gets that name, and the report calls it a guess.
+
+### 9.4 Limits
+
+- **Data that was overwritten is gone.** After a full format that erases the card, or when the card itself
+  clears deleted data (TRIM), nothing is left to find.
+- **Many small pieces are hopeless without an index.** On a card that was filled and partly deleted many
+  times, pieces of many old recordings of the same camera lie side by side. Lengths and likeness cannot always tell
+  them apart. FootageFix then stops at the last piece it can show to fit.
+- **Pieces must lie in order**, as cameras write them. A piece in front of the start is not found.
+- **Start needed.** A recording whose first cluster was overwritten is not found.
+- **Without ffmpeg** the places of breaks inside a picture are not proven, and the report says so.
+- **Small clusters** cost time and proof. With 512-byte clusters (a 260 MB image) 3 of 15 breaks of
+  one recording could not be proven. SD cards from a camera have clusters of 16 KB or more.
+- **All deleted recordings come back**, also ones deleted long ago. The output folder needs room for them; what does
+  not fit is named and left out.
+- **Not searched:** AVCHD (`.MTS`), MXF, MKV, AVI, `.braw`, `.crm`, photos. Use a general recovery tool, then
+  give the files to FootageFix.
+- exFAT and FAT32 only. On another file system everything with an index is listed, healthy files too, and
+  the report says so.
+
+### 9.5 Measured
+
+| Test | Version 0.3.1 | Now |
+|---|---|---|
+| Card image formatted by macOS, exFAT with 32 KB clusters: one deleted clip, a deleted main and preview pair, an unfinished main and preview pair (HEVC and H.264, 1 MiB and 128 KiB in turn), healthy files between | 0 of 5 found | 5 of 5, every byte right, every place proven |
+| The same on FAT32 with 32 KB clusters (2.2 GB) | 0 of 5 | 5 of 5, every byte right, every place proven |
+| The same on FAT32 with 512-byte clusters | 0 of 5 | 5 of 5; the finished ones right, the unfinished pair with 3 unproven places and its end not found |
+
+The search added about 30 s for the pair in 40 pieces: it decodes a group of pictures for each possible
+place. A card without breaks takes the time of one reading.
+
+`crates/footagefix-core/tests/card_carve.rs` builds FAT32 and exFAT cards cluster by cluster and compares each
+recovered picture with the original: deleted, 0 bytes, no entry, formatted, partly overwritten, pairs in turn (also
+with equal settings), an older recording behind the lost one, two cards with equal names. A card with
+healthy files only must give nothing. `tests/sony_rsv.rs` does it for `.RSV`.

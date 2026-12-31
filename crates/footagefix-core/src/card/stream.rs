@@ -1,0 +1,452 @@
+//! A recording as it lies on the card: file positions, and the free space they map to.
+//!
+//! A camera that writes two files at once (the recording and a small preview copy) gives each a
+//! few clusters in turn. In the free space from the recording's start on, its data therefore comes
+//! in pieces with the other file's pieces between them. [`Stream`] holds the pieces found so far.
+//! Its last piece is open: it goes on to the end of the free space until a break is found.
+
+use std::io;
+use std::ops::Range;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use super::space::{Extent, Joined};
+use crate::codec::{avc, hevc};
+use crate::ffmpeg;
+use crate::read_at::ReadAt;
+use crate::scan::video::config_nals;
+use crate::scan::{ScanKind, VideoKind};
+
+/// Longest a decode of one group of pictures may take.
+const DECODE_LIMIT: Duration = Duration::from_secs(120);
+/// Places tried for one break.
+const MAX_PLACES: usize = 32;
+/// Most data handed to the decoder for one check.
+const MAX_DECODE: u64 = 192 << 20;
+
+/// A stretch of the output file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Piece {
+    /// Where it lies in the image. `None`: that part is gone, and zeros stand for it.
+    pub offset: Option<u64>,
+    pub length: u64,
+}
+
+/// The mapping from file positions to the free space.
+#[derive(Clone)]
+pub struct Stream<'a> {
+    space: std::sync::Arc<Joined<'a>>,
+    /// `(file position, place in the free space)` of each piece, in order.
+    segs: Vec<(u64, u64)>,
+}
+
+impl<'a> Stream<'a> {
+    pub fn new(space: Joined<'a>) -> Self {
+        Stream {
+            space: std::sync::Arc::new(space),
+            segs: vec![(0, 0)],
+        }
+    }
+
+    pub fn space(&self) -> &Joined<'a> {
+        &self.space
+    }
+
+    pub fn pieces(&self) -> usize {
+        self.segs.len()
+    }
+
+    /// The place of file position `x` in the free space.
+    pub fn place(&self, x: u64) -> u64 {
+        let i = self.segs.partition_point(|s| s.0 <= x).max(1) - 1;
+        self.segs[i].1 + (x - self.segs[i].0)
+    }
+
+    /// The start of the open piece.
+    pub fn last_break(&self) -> u64 {
+        self.segs.last().map_or(0, |s| s.0)
+    }
+
+    /// Lengths of the finished pieces, the newest first.
+    pub fn lengths(&self) -> Vec<u64> {
+        self.segs
+            .windows(2)
+            .map(|w| w[1].0 - w[0].0)
+            .rev()
+            .collect()
+    }
+
+    /// The same stream, going on at `skip` bytes further from file position `at`.
+    pub fn with_break(&self, at: u64, skip: u64) -> Stream<'a> {
+        let place = self.place(at) + skip;
+        let mut s = self.clone();
+        s.segs.retain(|x| x.0 < at);
+        s.segs.push((at, place));
+        s
+    }
+
+    /// The stretches of the image behind the file range `r`.
+    pub fn extents(&self, r: Range<u64>) -> Vec<Extent> {
+        let mut out: Vec<Extent> = Vec::new();
+        for (i, s) in self.segs.iter().enumerate() {
+            let end = self.segs.get(i + 1).map_or(u64::MAX, |n| n.0);
+            let (a, z) = (r.start.max(s.0), r.end.min(end));
+            if a >= z {
+                continue;
+            }
+            for e in self.space.extents(s.1 + a - s.0, s.1 + z - s.0) {
+                match out.last_mut() {
+                    Some(l) if l.end() == e.offset => l.length += e.length,
+                    _ => out.push(e),
+                }
+            }
+        }
+        out
+    }
+}
+
+impl ReadAt for Stream<'_> {
+    fn size(&self) -> u64 {
+        let (at, place) = self.segs[self.segs.len() - 1];
+        at + self.space.size().saturating_sub(place)
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        let i = self.segs.partition_point(|s| s.0 <= offset).max(1) - 1;
+        let room = self
+            .segs
+            .get(i + 1)
+            .map_or(u64::MAX, |n| n.0 - offset)
+            .min(buf.len() as u64) as usize;
+        self.space
+            .read_at(&mut buf[..room], self.segs[i].1 + (offset - self.segs[i].0))
+    }
+}
+
+/// How the pictures of a track are recognized and decoded.
+#[derive(Clone, Debug)]
+pub enum Look {
+    /// H.264 and HEVC: units with their length in front.
+    Units {
+        hevc: bool,
+        prefix: usize,
+        /// The parameter sets of the sample entry.
+        sets: Vec<Vec<u8>>,
+    },
+    ProRes,
+    Jpeg,
+}
+
+impl Look {
+    pub fn of(kind: &ScanKind, codec: &[u8; 4]) -> Option<Look> {
+        match (kind, codec) {
+            (ScanKind::Video { kind, config, .. }, _) => {
+                let (prefix, sets) = config
+                    .as_deref()
+                    .map_or((None, Vec::new()), |c| config_nals(*kind, c));
+                Some(Look::Units {
+                    hevc: *kind == VideoKind::Hevc,
+                    prefix: prefix.unwrap_or(4) as usize,
+                    sets,
+                })
+            }
+            (_, b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x") => Some(Look::ProRes),
+            (_, b"jpeg" | b"mjpa" | b"mjpb") => Some(Look::Jpeg),
+            _ => None,
+        }
+    }
+
+    /// Whether a picture of exactly `size` bytes starts at `at`. The lengths of its units must add
+    /// up to the byte: that does not happen by chance.
+    pub fn fits(&self, src: &dyn ReadAt, at: u64, size: u32) -> bool {
+        let mut b = [0u8; 8];
+        match self {
+            Look::Units { prefix, .. } => {
+                let end = at + size as u64;
+                let mut pos = at;
+                for _ in 0..4096 {
+                    if pos == end {
+                        return true;
+                    }
+                    let n = prefix + 1;
+                    if pos + n as u64 > end || src.read_exact_at(&mut b[..n], pos).is_err() {
+                        return false;
+                    }
+                    let len = b[..*prefix].iter().fold(0u64, |a, &x| a << 8 | x as u64);
+                    if len == 0 || b[*prefix] & 0x80 != 0 {
+                        return false;
+                    }
+                    pos += *prefix as u64 + len;
+                    if pos > end {
+                        return false;
+                    }
+                }
+                false
+            }
+            Look::ProRes => {
+                src.read_exact_at(&mut b, at).is_ok()
+                    && b[..4] == size.to_be_bytes()
+                    && b[4..] == *b"icpf"
+            }
+            Look::Jpeg => {
+                src.read_exact_at(&mut b[..3], at).is_ok() && b[..3] == [0xff, 0xd8, 0xff]
+            }
+        }
+    }
+
+    /// The units of the picture at `at`: `(position after the prefix, length)`.
+    fn units(&self, src: &dyn ReadAt, at: u64, size: u32) -> Vec<(u64, u64)> {
+        let Look::Units { prefix, .. } = self else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let (mut pos, end) = (at, at + size as u64);
+        let mut b = [0u8; 4];
+        while pos + (*prefix as u64) < end && out.len() < 4096 {
+            if src.read_exact_at(&mut b[..*prefix], pos).is_err() {
+                break;
+            }
+            let len = b[..*prefix].iter().fold(0u64, |a, &x| a << 8 | x as u64);
+            pos += *prefix as u64;
+            out.push((pos, len.min(end - pos)));
+            pos += len;
+        }
+        out
+    }
+
+    /// Whether a decoder can start at this picture.
+    pub fn is_key(&self, src: &dyn ReadAt, at: u64, size: u32) -> bool {
+        let Look::Units { hevc, .. } = self else {
+            return true;
+        };
+        self.units(src, at, size).iter().any(|&(p, _)| {
+            let mut b = [0u8; 1];
+            src.read_exact_at(&mut b, p).is_ok()
+                && if *hevc {
+                    (16..=21).contains(&hevc::nal_type(b[0]))
+                } else {
+                    avc::is_vcl(b[0] & 31) && b[0] & 31 == 5
+                }
+        })
+    }
+}
+
+/// Errors a decoder reports for `pictures` (file position and size, the first one a keyframe).
+/// `None` when nothing can tell: no ffmpeg, a codec it is not asked about, too much data.
+pub fn decode_errors(
+    src: &dyn ReadAt,
+    look: &Look,
+    pictures: &[(u64, u32)],
+    cancel: &AtomicBool,
+) -> Option<u32> {
+    let (hevc, stream) = raw_stream(src, look, pictures)?;
+    let c = ffmpeg::picture_check(hevc, stream, DECODE_LIMIT, cancel)?;
+    Some(c.errors + c.missing_blocks)
+}
+
+/// The pictures as a raw stream, and whether it is HEVC.
+fn raw_stream(src: &dyn ReadAt, look: &Look, pictures: &[(u64, u32)]) -> Option<(bool, Vec<u8>)> {
+    let Look::Units { hevc, sets, .. } = look else {
+        return None;
+    };
+    let total: u64 = pictures.iter().map(|p| p.1 as u64).sum();
+    if pictures.is_empty() || total > MAX_DECODE || ffmpeg::ffmpeg_path().is_none() {
+        return None;
+    }
+    let mut stream = Vec::with_capacity(total as usize + 4096);
+    for s in sets {
+        stream.extend_from_slice(&[0, 0, 0, 1]);
+        stream.extend_from_slice(s);
+    }
+    for &(at, size) in pictures {
+        for (p, n) in look.units(src, at, size) {
+            stream.extend_from_slice(&[0, 0, 0, 1]);
+            stream.extend(src.read_vec(p, n as usize).ok()?);
+        }
+    }
+    Some((*hevc, stream))
+}
+
+/// What decoded pictures look like.
+#[derive(Clone, Copy, Debug)]
+pub struct Judged {
+    pub errors: u32,
+    /// The largest change from one picture to the next in any strip of the picture.
+    pub change: f64,
+    /// The usual change.
+    pub usual: f64,
+}
+
+impl Judged {
+    /// No picture stands out.
+    pub fn is_calm(&self) -> bool {
+        self.errors == 0 && self.change <= self.usual * 1.6 + 2.0
+    }
+
+    /// Clearly better than `other`.
+    fn beats(&self, other: &Judged) -> bool {
+        self.errors < other.errors
+            || (self.errors == other.errors && self.change * 1.25 + 0.5 < other.change)
+    }
+}
+
+/// Decodes `pictures` (see [`decode_errors`]) and looks at them. A decoder does not notice every wrong
+/// byte: in HEVC above all, foreign data often reads as blocks like any others. But those blocks have
+/// nothing to do with the picture before.
+pub fn judge(
+    src: &dyn ReadAt,
+    look: &Look,
+    pictures: &[(u64, u32)],
+    cancel: &AtomicBool,
+) -> Option<Judged> {
+    const SIDE: usize = 96;
+    const STRIP: usize = SIDE * 6;
+    if pictures.len() > ffmpeg::SMALL_FRAMES {
+        return None;
+    }
+    let (hevc, stream) = raw_stream(src, look, pictures)?;
+    let (c, view) = ffmpeg::picture_check_with_view(hevc, stream, SIDE, DECODE_LIMIT, cancel)?;
+    let shown: Vec<&[u8]> = view.chunks_exact(SIDE * SIDE).collect();
+    let mut changes: Vec<f64> = shown
+        .windows(2)
+        .map(|w| {
+            (w[0].chunks(STRIP).zip(w[1].chunks(STRIP)))
+                .map(|(a, b)| {
+                    let sum: u64 = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as u64).sum();
+                    sum as f64 / STRIP as f64
+                })
+                .fold(0.0, f64::max)
+        })
+        .collect();
+    changes.sort_by(f64::total_cmp);
+    Some(Judged {
+        errors: c.errors + c.missing_blocks,
+        change: changes.last().copied()?,
+        usual: changes[(changes.len() - 1) / 2],
+    })
+}
+
+/// Where a piece ends inside `(low, high]`.
+pub struct BreakPlace {
+    pub at: u64,
+    /// Only one place was possible, or one gave clearly better pictures than all others.
+    pub proven: bool,
+}
+
+/// What is known about a break.
+pub struct Break<'b> {
+    /// The break lies after `low` and at `high` or before.
+    pub low: u64,
+    pub high: u64,
+    /// Bytes to skip.
+    pub skip: u64,
+    /// Pictures from a keyframe on. The last one may hold the break.
+    pub pictures: &'b [(u64, u32)],
+    /// Places in the free space where another file is known to start.
+    pub starts: &'b [u64],
+}
+
+/// Finds the place of a break. Files change on a cluster, so only whole clusters are possible. When
+/// there are several, the right one is the one whose picture decodes best: a foreign cluster inside a
+/// compressed picture gives errors, or blocks that have nothing to do with the scene.
+pub fn place_break(
+    s: &Stream,
+    look: Option<&Look>,
+    b: &Break,
+    unit: u64,
+    decode: bool,
+    cancel: &AtomicBool,
+) -> Option<BreakPlace> {
+    let first = (b.low / unit + 1) * unit;
+    let mut places: Vec<u64> = (first..=b.high).step_by(unit as usize).collect();
+    if places.len() <= 1 {
+        return places.pop().map(|at| BreakPlace { at, proven: true });
+    }
+    // The likely ones first: where another file starts, a piece as long as the ones before, then
+    // the roundest number, because cards are filled in large blocks.
+    let lengths = s.lengths();
+    let from = s.last_break();
+    places.sort_by_key(|&p| {
+        let known = b.starts.contains(&s.place(p));
+        let usual = lengths.iter().take(4).position(|&l| l == p - from);
+        (
+            !known,
+            usual.unwrap_or(usize::MAX),
+            std::cmp::Reverse((p - from).trailing_zeros()),
+            p,
+        )
+    });
+    let guess = BreakPlace {
+        at: places[0],
+        proven: false,
+    };
+    let (Some(look), Some(&(at, size)), true) = (look, b.pictures.last(), decode) else {
+        return Some(guess);
+    };
+    let end = at + size as u64;
+    // Behind the picture every place gives the same pictures; the first of them stands for all.
+    let after: Vec<u64> = places.iter().copied().filter(|&p| p >= end).collect();
+    let expected =
+        |p: u64| b.starts.contains(&s.place(p)) || lengths.iter().take(4).any(|&l| l == p - from);
+    let mut best: Option<(u64, Judged)> = None;
+    let mut clear = true;
+    let few = places
+        .into_iter()
+        .filter(|p| *p < end || Some(p) == after.first());
+    for p in few.take(MAX_PLACES) {
+        let j = judge(&s.with_break(p, b.skip), look, b.pictures, cancel);
+        super::debug(|| format!("  a break at {p}: {j:?} in {} pictures", b.pictures.len()));
+        let Some(j) = j else {
+            return Some(guess);
+        };
+        if expected(p) && j.is_calm() {
+            (best, clear) = (Some((p, j)), true);
+            break;
+        }
+        match &best {
+            Some((_, had)) if j.beats(had) => (best, clear) = (Some((p, j)), true),
+            // As good as the best one: nothing tells them apart.
+            Some((_, had)) => clear &= had.beats(&j),
+            None => best = Some((p, j)),
+        }
+    }
+    let (p, _) = best?;
+    Some(BreakPlace {
+        at: p,
+        proven: clear && (p < end || after.len() == 1),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_skips_the_other_files_pieces() {
+        let img: Vec<u8> = (0..100).collect();
+        let free = Joined::new(
+            &img,
+            &[
+                Extent {
+                    offset: 10,
+                    length: 20,
+                },
+                Extent {
+                    offset: 50,
+                    length: 40,
+                },
+            ],
+        );
+        let s = Stream::new(free).with_break(8, 4).with_break(16, 10);
+        // 10..18, then 22..30, then 60..
+        assert_eq!(s.size(), 16 + 40 - 10);
+        assert_eq!(
+            s.read_vec(6, 12).unwrap(),
+            [16, 17, 22, 23, 24, 25, 26, 27, 28, 29, 60, 61]
+        );
+        let e = |offset, length| Extent { offset, length };
+        assert_eq!(s.extents(0..18), [e(10, 8), e(22, 8), e(60, 2)]);
+        assert_eq!(s.lengths(), [8, 8]);
+        assert_eq!(s.place(16), 30);
+    }
+}

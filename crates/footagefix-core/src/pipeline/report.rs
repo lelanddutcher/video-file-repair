@@ -331,13 +331,30 @@ impl FixReport {
         r
     }
 
+    /// Adds how a recording was found on a card. What may be missing counts as a loss: the label must
+    /// not promise a whole recording.
+    pub fn found_on_card(&mut self, item: &ExpandedItem) {
+        // "Nothing that was recorded is missing" is only known of the copy.
+        if !item.doubts.is_empty() {
+            for s in &mut self.summary {
+                *s = s.replace(
+                    " Nothing that was recorded is missing.",
+                    " That is all of what was found.",
+                );
+            }
+        }
+        self.summary.extend(item.found.iter().cloned());
+        self.lost
+            .extend(item.doubts.iter().map(|d| Loss::new(None, d.clone())));
+    }
+
     /// Summary after a card image's recordings were repaired.
     pub fn finish_expanded(&mut self) {
         let n = self.children.len();
         self.summary.insert(
             0,
             if n == 0 {
-                "No interrupted recordings were found on the card.".into()
+                "No lost recordings were found on the card.".into()
             } else {
                 format!(
                     "Found {n} recording(s) on the card. {}",

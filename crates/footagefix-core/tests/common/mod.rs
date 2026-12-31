@@ -4,6 +4,7 @@
 
 #![allow(dead_code)]
 
+pub mod card;
 pub mod fixtures;
 
 use footagefix_core::mp4::atom::Atom;
