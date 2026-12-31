@@ -161,6 +161,13 @@ fn the_engines_sentences_have_a_translation() {
             }
         }
     }
+    // The rest of `share.rs` speaks to maintainers, on the command line.
+    use footagefix_core::share::Refusal;
+    for r in [Refusal::Format, Refusal::NotHealthy, Refusal::Codec] {
+        if !i18n::message_in(i18n::Lang::De, r.message()).1 {
+            bad.push(r.message().to_string());
+        }
+    }
     bad.sort();
     bad.dedup();
     bad.retain(|t| !known.contains(t.replace('\n', "\\n").as_str()));

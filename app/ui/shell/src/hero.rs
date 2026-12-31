@@ -213,6 +213,9 @@ fn HeroFor(id: FileId) -> impl IntoView {
                     q.filter(|_| done).map(|q| view! { <crate::rate::Ask id=id q=q/> })
                 }}
                 <div class="ofs">{tiles}{frames}</div>
+                {move || detail.with(|d| d.as_ref().is_some_and(|d| d.can_share)).then(|| view! {
+                    <div class="acts"><crate::share::Button id=id/></div>
+                })}
             </div>
         </div>
         <footer class="foot">{foot}</footer>

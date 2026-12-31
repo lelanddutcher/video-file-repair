@@ -89,6 +89,12 @@ part or is not supported has a **Report this…** button.
 
 FootageFix sends nothing by itself. The form is public, so read it before you post it.
 
+### Share your camera's settings
+
+A healthy MP4 or MOV file has a **Share camera settings…** button. It makes a short text that helps
+FootageFix repair files from that camera when no healthy clip is left. The text has no picture, sound,
+file name, date or place: [what is in it, and how to send it](camera-profiles.md).
+
 ### A folder of many files
 
 When you drop a folder, FootageFix looks inside every folder in it, at any depth: camera card
@@ -472,6 +478,7 @@ footagefix profiles
 
 Each profile holds decoder settings only: no video, thumbnails or location data.
 `footagefix profiles harvest <folder>` builds a new set from your own healthy camera clips.
+`footagefix profiles export <clip>` makes a profile you can [send to us](camera-profiles.md).
 
 ### Remove leftovers from a stopped repair
 

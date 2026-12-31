@@ -756,6 +756,9 @@ pub struct FileDetail {
     /// Results of other methods that can be compared with this one.
     #[serde(default)]
     pub others: u32,
+    /// A camera profile can be made from this healthy file (`file_profile`).
+    #[serde(default)]
+    pub can_share: bool,
 }
 
 /// What the player can show for one file (`player_open`): the kept result first, then the results
@@ -790,6 +793,23 @@ pub struct ReportText {
     pub text: String,
     /// The issue form, for `open_report_form`.
     pub form: String,
+}
+
+/// "Share camera settings": the camera profile of a healthy file, safe to post in public
+/// (`footagefix_core::share` builds it).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileText {
+    /// All of it, in English.
+    pub text: String,
+    /// The issue form, for `open_report_form`.
+    pub form: String,
+    /// The app has these settings already: no need to send them.
+    pub known: bool,
+    /// The file names no camera, so the person must write it in the form.
+    pub unnamed: bool,
+    /// The app that seems to have written the file. A camera's own file has none.
+    pub exported_with: Option<String>,
 }
 
 /// One player family in [`FileDetail::players`].

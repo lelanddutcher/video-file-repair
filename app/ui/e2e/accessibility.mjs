@@ -163,6 +163,21 @@ for (const engine of (process.env.ENGINES || "chromium").split(",")) {
     await page.close();
   }
   {
+    // "Share camera settings" shows the profile, copies exactly that, and opens a form with nothing in it.
+    const { page } = await draw(browser, site.url, scenarios.heroHealthy, {
+      answers: "navigator.clipboard && Object.defineProperty(navigator.clipboard, 'writeText', { value: async (t) => { window.__copied = t; } })",
+    });
+    await page.click(".shr");
+    await page.waitForFunction(() => document.querySelector(".report pre").textContent.includes("footagefix_camera_profile"));
+    const shown = await page.textContent(".report pre");
+    await page.click(".report .btn.pri");
+    await page.waitForTimeout(80);
+    const [copied, sent] = await page.evaluate(() => [window.__copied, window.__calls.filter((c) => c[0] === "open_report_form")]);
+    expect(copied === shown, "the copied profile is the shown profile");
+    expect(JSON.stringify(sent.map((c) => c[1])) === '[{"form":"camera-profile.yml"}]', "the form opens once, without the profile in its address");
+    await page.close();
+  }
+  {
     // Private agent mode: the way in and out, what is copied, a drop, and what is asked for.
     const { page } = await draw(browser, site.url, scenarios.agentWorking, {
       answers: "navigator.clipboard && Object.defineProperty(navigator.clipboard, 'writeText', { value: async (t) => { window.__copied = t; } })",

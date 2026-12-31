@@ -270,6 +270,7 @@ built and what the app sends: [code signing policy](docs/code-signing-policy.md)
 The most useful thing you can send is a real broken file from a format marked "Needs
 community samples", with one healthy clip from the same camera:
 [open a sample issue](https://github.com/lelanddutcher/video-file-repair/issues/new?template=broken-sample.yml).
+You can also help without sending any video: [share your camera's settings](docs/user/camera-profiles.md).
 Code contributions are welcome too: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security
 problems as described in [SECURITY.md](SECURITY.md).
 

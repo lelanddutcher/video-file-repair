@@ -44,6 +44,70 @@ CLIPS = {
 }
 
 
+# A camera profile of a test picture, as `footagefix profiles export` writes it.
+POSTED = json.loads(
+    r"""
+{
+ "footagefix_camera_profile": 1,
+ "make": "Example",
+ "model": "Camera One",
+ "summary": "H.264 1920x1080 25 fps, mp4a 2ch 48000",
+ "file_type": [
+  "isom",
+  "isom",
+  "iso2",
+  "avc1",
+  "mp41"
+ ],
+ "clock": 48000,
+ "bytes_per_frame": 1457,
+ "tracks": [
+  {
+   "kind": "vide",
+   "codec": "avc1",
+   "picture": "1920x1080",
+   "settings": {
+    "avcC": "01640028ffe1001b67640028acd940780227e5c044000003000400000300c83c60c65801000668ebe3cb22c0fdf8f800",
+    "btrt": "000000000004725500000000",
+    "pasp": "0000000100000001"
+   },
+   "clock": 12800,
+   "sample_ticks": "2x512",
+   "starts_at": 1024,
+   "reordered": true,
+   "layout": [
+    "0: 11783 1292",
+    "13376: 511",
+    "14591: 556"
+   ]
+  },
+  {
+   "kind": "soun",
+   "codec": "mp4a",
+   "sound": {
+    "channels": 2,
+    "bits": 16,
+    "rate": 48000
+   },
+   "settings": {
+    "btrt": "000000000001f4000001ef74",
+    "esds": "000000000380808025000000048080801740150000000001f4000001ef740580808005119056e500068080800102"
+   },
+   "clock": 48000,
+   "sample_ticks": "2x1024",
+   "starts_at": 1024,
+   "group": 1,
+   "layout": [
+    "13075: 301",
+    "13887: 392 312",
+    "15147: 314 320"
+   ]
+  }
+ ]
+}
+"""
+)
+
 def make(path, video, sound, more):
     size = "128x96" if "prores" not in video else "64x64"
     if "svtav1" in video:
@@ -120,6 +184,10 @@ def main():
             one = json.dumps({"version": bank["version"], "profiles": [p]}).encode()
             put("saved_files", "general-%d" % i, b"\0" + one)
             put("saved_files", "canon-%d" % i, b"\1" + one)
+        put("saved_files", "posted", b"\4" + json.dumps(POSTED).encode())
+        for t in POSTED["tracks"]:
+            for name, body in t["settings"].items():
+                put("saved_files", "box-" + name, b"\5" + name.encode() + bytes.fromhex(body))
         put("saved_files", "settings", b"\2{}")
         put("saved_files", "detail", b'\3{"id":1,"log":[]}')
     finally:

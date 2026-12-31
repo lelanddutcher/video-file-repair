@@ -11,6 +11,7 @@ use std::time::Duration;
 
 mod fix;
 mod private;
+mod profiles;
 mod scan;
 
 use clap::{Parser, Subcommand};
@@ -145,6 +146,13 @@ enum ProfilesAction {
         #[arg(short, long)]
         out: PathBuf,
     },
+    /// Make a camera profile from a healthy clip, to read and post in a GitHub issue. It holds the
+    /// camera's settings in readable JSON: no picture, sound, name, date, place or serial number.
+    Export(profiles::ExportArgs),
+    /// Read a posted camera profile (the JSON, or the text of the whole issue) and say what it is.
+    Check(profiles::CheckArgs),
+    /// Check a posted camera profile and put it into the built-in bank (for maintainers).
+    Add(profiles::AddArgs),
 }
 
 fn main() -> ExitCode {
@@ -180,6 +188,9 @@ fn main() -> ExitCode {
         }
         Command::Diagnose(args) => fix::run_diagnose(&args, json),
         Command::Profiles { action } => match action.unwrap_or(ProfilesAction::List) {
+            ProfilesAction::Export(a) => return done(profiles::export(&a, json), json),
+            ProfilesAction::Check(a) => return done(profiles::check(&a, json), json),
+            ProfilesAction::Add(a) => return done(profiles::add(&a, json), json),
             ProfilesAction::List => run_profiles_list(json),
             ProfilesAction::Harvest { paths, out } => run_harvest(&paths, &out, json),
             ProfilesAction::HarvestGeneral { list, out } => run_harvest_general(&list, &out),
@@ -246,6 +257,14 @@ fn main() -> ExitCode {
             }
             ExitCode::FAILURE
         }
+    }
+}
+
+fn done(r: Result<(), String>, json: bool) -> ExitCode {
+    if profiles::report(r, json) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

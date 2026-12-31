@@ -365,6 +365,7 @@ pub fn Inspector() -> impl IntoView {
                 })}
                 {extra}
                 {crate::report::wanted(r.status).then(|| view! { <crate::report::Button id=id/> })}
+                {d.can_share.then(|| view! { <crate::share::Button id=id/> })}
             </div>
             {hints}
             <div class="safe">{icon(icons::LOCK, "")}{if r.moved {

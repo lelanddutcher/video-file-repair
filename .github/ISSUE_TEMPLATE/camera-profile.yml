@@ -1,0 +1,48 @@
+name: Camera settings (no video needed)
+description: Send your camera's settings from a healthy clip, so FootageFix can repair files from that camera without one.
+title: "[profile] <camera>"
+labels: ["camera-profile"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A camera profile is a short text that FootageFix makes from a healthy clip. It
+        holds the camera's settings: codec, picture size, frame rate, sound format, and where the
+        camera puts its data. It has no picture, sound, file name, date, place or serial number.
+
+        **In the app:** drop a healthy clip, then press **Share camera settings…**.
+        **On the command line:** `footagefix profiles export <clip>`.
+
+        Use a clip straight from the camera, not one that an editing app saved or a website
+        converted. **This issue is public:** read the text before you post it. Do not attach video.
+  - type: input
+    id: camera
+    attributes:
+      label: Camera, phone, drone or dashcam
+      description: Maker and model.
+      placeholder: Fujifilm X-T5
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: Camera profile
+      description: Paste the whole text and do not change it. FootageFix refuses a text that was changed.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Recording mode
+      description: Optional. What the camera's menu calls it.
+      placeholder: "4K 29.97p, HEVC 10-bit, F-Log2"
+  - type: checkboxes
+    id: agree
+    attributes:
+      label: Before you post
+      options:
+        - label: The clip came straight from the camera, and I have read the profile.
+          required: true
+        - label: FootageFix may include this profile under its MIT license.
+          required: true

@@ -177,6 +177,56 @@ const failed = file(3, "C0007_interview_with_a_rather_long_file_name.MP4", "fail
   },
 });
 
+// A healthy file, and what `footagefix profiles export` makes of a test picture.
+const healthyDetail = {
+  headline: "Healthy.",
+  explanation: "",
+  tags: [],
+  methods: [],
+  repair: "notNeeded",
+  log: [],
+  canShare: true,
+};
+const healthy = file(6, "DJI_0092.MP4", "healthy", { camera: "DJI Mini 4 Pro", line: "Nothing to repair: the file is healthy", folder: "Harbour film/Drone", detail: healthyDetail });
+const profileExample = {
+  footagefix_camera_profile: 1,
+  make: "Example",
+  model: "Camera One",
+  summary: "H.264 1920x1080 25 fps, mp4a 2ch 48000",
+  file_type: ["isom", "isom", "iso2", "avc1", "mp41"],
+  clock: 48000,
+  bytes_per_frame: 1457,
+  tracks: [
+    {
+      kind: "vide",
+      codec: "avc1",
+      picture: "1920x1080",
+      settings: {"avcC": "01640028ffe1001b67640028acd940780227e5c044000003000400000300c83c60c65801000668ebe3cb22c0fdf8f800", "btrt": "000000000004725500000000", "pasp": "0000000100000001"},
+      clock: 12800,
+      sample_ticks: "2x512",
+      starts_at: 1024,
+      reordered: true,
+      keyframes: "1",
+      layout: ["0: 11783 1292", "13376: 511", "14591: 556", "15781: 436", "16882: 1246", "18804: 618", "20097: 528", "21298: 488", "22488: 1198", "24031: 591", "25310: 570", "26552: 547", "27769: 868", "29344: 624"],
+    },
+    {
+      kind: "soun",
+      codec: "mp4a",
+      sound: {"channels": 2, "bits": 16, "rate": 48000},
+      settings: {"btrt": "000000000001f4000001ef74", "esds": "000000000380808025000000048080801740150000000001f4000001ef740580808005119056e500068080800102"},
+      clock: 48000,
+      sample_ticks: "2x1024",
+      starts_at: 1024,
+      group: 1,
+      layout: ["13075: 301", "13887: 392 312", "15147: 314 320", "16217: 322 343", "18128: 330 346", "19422: 329 346", "20625: 325 348", "21786: 355 347", "23686: 345", "24622: 345 343", "25880: 339 333", "27099: 340 330", "28637: 356 351"],
+    },
+  ],
+};
+const sharing = (more = {}) => ({
+  ...scenario("ready", [healthy]),
+  profile: { text: JSON.stringify(profileExample, null, 2), form: "camera-profile.yml", known: false, unnamed: false, exportedWith: null, ...more },
+});
+
 const all = [
   fullRepair,
   partly,
@@ -187,7 +237,7 @@ const all = [
     line: "This is an MXF file, a format used by Sony, Canon and broadcast cameras. FootageFix can't repair MXF files yet.",
     detail: { repair: "notYet" },
   }),
-  file(6, "DJI_0092.MP4", "healthy", { camera: "DJI Mini 4 Pro", line: "Nothing to repair: the file is healthy", folder: "Harbour film/Drone" }),
+  healthy,
   file(7, "DJI_0093.MP4", "recovered", {
     camera: "DJI Mini 4 Pro",
     folder: "Harbour film/Drone",
@@ -441,6 +491,13 @@ export const scenarios = {
   moved: { data: () => moveScene({}, true) },
   movedList: { data: () => moveScene({}, true), open: "list,row:3" },
   report: { data: () => scenario("done", [failed]), open: ".rep" },
+  // "Share camera settings" of a healthy file: in the details, and in the one-file view with a hint.
+  healthy: { data: () => scenario("done", all), open: "row:6" },
+  heroHealthy: { data: () => sharing() },
+  share: { data: () => sharing(), open: ".shr" },
+  shareKnown: { data: () => sharing({ known: true }), open: ".shr" },
+  shareExported: { data: () => sharing({ exportedWith: "an editing app" }), open: ".shr" },
+  shareUnnamed: { data: () => sharing({ unnamed: true }), open: ".shr" },
   player: { data: () => playing(false), open: ".btn.play" },
   // The web view says it can play the file but cannot: segments take over.
   playerFallback: { data: () => playing(true), open: ".btn.play" },

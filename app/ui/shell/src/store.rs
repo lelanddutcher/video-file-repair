@@ -109,6 +109,8 @@ pub struct Store {
     pub playing: RwSignal<Option<FileId>>,
     /// The file whose "Report this" window is open (`report.rs`).
     pub report: RwSignal<Option<FileId>>,
+    /// The file whose "Share camera settings" window is open (`share.rs`).
+    pub sharing: RwSignal<Option<FileId>>,
     /// "What to do right now" is open (`advice.rs`).
     pub advice_open: RwSignal<bool>,
     pub card_notice_hidden: RwSignal<bool>,
@@ -222,6 +224,7 @@ impl Store {
             agent: RwSignal::new(Default::default()),
             playing: RwSignal::new(None),
             report: RwSignal::new(None),
+            sharing: RwSignal::new(None),
             advice_open: RwSignal::new(false),
             card_notice_hidden: RwSignal::new(false),
             move_open: RwSignal::new(None),

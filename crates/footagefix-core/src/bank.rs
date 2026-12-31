@@ -9,7 +9,8 @@
 //! matrix and zeroed times.
 //!
 //! The embedded bank (`profiles/general.json`) is built from healthy camera originals with
-//! `footagefix profiles harvest-general`. `FOOTAGEFIX_PROFILE_BANK` names another bank file
+//! `footagefix profiles harvest-general`, and from profiles that people send ([`crate::share`],
+//! `footagefix profiles add`). `FOOTAGEFIX_PROFILE_BANK` names another bank file
 //! (tests use it to leave a mode out).
 
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 
 use crate::mp4::atom::{self, Atom};
-use crate::mp4::reference::{Reference, TrackKind};
+use crate::mp4::reference::{RefTrack, Reference, TrackKind};
 use crate::mp4::tables;
 
 const BANK_JSON: &str = include_str!("../profiles/general.json");
@@ -109,7 +110,7 @@ pub fn bank() -> &'static [GeneralProfile] {
     })
 }
 
-fn from_hex(s: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn from_hex(s: &str) -> Result<Vec<u8>, String> {
     if s.len() % 2 != 0 {
         return Err("odd hex length".into());
     }
@@ -122,7 +123,7 @@ fn from_hex(s: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-fn to_hex(b: &[u8]) -> String {
+pub(crate) fn to_hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -302,6 +303,25 @@ pub fn harvest(path: &Path, make: &str, model: &str) -> Result<GeneralProfile, S
         .collect();
     let layouts = layout_tables(&r);
     finish_strip(&mut moov, &means, &layouts)?;
+    Ok(label(
+        &r,
+        &v,
+        &moov,
+        [make, model],
+        v.timescale as f64 / delta.max(1e-9),
+        varies && aim.is_some(),
+    ))
+}
+
+/// A profile from its parts: `r` gives the tracks, `v` the picture track, `moov` the stripped index.
+pub(crate) fn label(
+    r: &Reference,
+    v: &RefTrack,
+    moov: &Atom,
+    [make, model]: [&str; 2],
+    fps: f64,
+    varies: bool,
+) -> GeneralProfile {
     let audio = r
         .tracks
         .iter()
@@ -317,7 +337,6 @@ pub fn harvest(path: &Path, make: &str, model: &str) -> Result<GeneralProfile, S
         })
         .collect::<Vec<_>>()
         .join(" + ");
-    let fps = v.timescale as f64 / delta.max(1e-9);
     let (w, h) = v
         .video
         .as_ref()
@@ -349,7 +368,7 @@ pub fn harvest(path: &Path, make: &str, model: &str) -> Result<GeneralProfile, S
         crate::layout::fps_text(fps).replace('.', "_"),
         audio_slug
     );
-    Ok(GeneralProfile {
+    GeneralProfile {
         id,
         make: make.to_string(),
         model: model.to_string(),
@@ -362,8 +381,8 @@ pub fn harvest(path: &Path, make: &str, model: &str) -> Result<GeneralProfile, S
         ftyp: to_hex(&r.ftyp),
         moov: to_hex(&moov.to_bytes()),
         sources: 1,
-        varies: varies && aim.is_some(),
-    })
+        varies,
+    }
 }
 
 /// Adds `p` to the bank, or counts one more source when the same bytes are there.

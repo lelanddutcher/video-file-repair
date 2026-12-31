@@ -389,7 +389,7 @@ const CODES: [&[u8; 4]; 128] = [
 ];
 
 /// `c` when this program knows it, else [`UNLISTED`].
-fn code(c: FourCC) -> FourCC {
+pub(crate) fn code(c: FourCC) -> FourCC {
     if CODES.iter().any(|k| **k == c.0) {
         c
     } else {
@@ -398,7 +398,7 @@ fn code(c: FourCC) -> FourCC {
 }
 
 /// `b` when it is a standard brand or a maker's code this program knows, else [`UNLISTED`].
-fn brand(b: FourCC) -> FourCC {
+pub(crate) fn brand(b: FourCC) -> FourCC {
     if STANDARD_BRANDS.iter().any(|k| k.as_bytes() == b.0)
         || MAKER_BRANDS.iter().any(|k| **k == b.0)
     {

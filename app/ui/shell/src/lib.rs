@@ -42,6 +42,7 @@ pub(crate) mod rate;
 mod repaint;
 pub(crate) mod report;
 mod settings;
+mod share;
 pub mod store;
 mod strips;
 pub mod tauri;
@@ -393,6 +394,7 @@ fn Shell(config: AppConfig) -> impl IntoView {
             </Show>
             {move || store.playing.get().map(|id| view! { <player::Sheet id=id/> })}
             {move || store.report.get().map(|id| view! { <report::Sheet id=id/> })}
+            {move || store.sharing.get().map(|id| view! { <share::Sheet id=id/> })}
             <Show when=move || store.advice_open.get()>
                 <advice::Sheet/>
             </Show>
