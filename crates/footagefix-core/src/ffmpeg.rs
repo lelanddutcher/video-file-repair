@@ -475,16 +475,14 @@ pub fn first_frame(path: &Path) -> Option<DecodeCheck> {
 /// [`first_frame`] with its own time limit.
 pub fn first_frame_within(path: &Path, timeout: Duration) -> Option<DecodeCheck> {
     let ffmpeg = ffmpeg_path()?;
+    // One thread: with more, ffmpeg already decodes the next pictures, and their errors would count
+    // against the first one, on some computers and not on others.
     let out = run_with_timeout(
-        ffmpeg_cmd(&ffmpeg).arg("-i").arg(path).args([
-            "-map",
-            "0:v:0",
-            "-frames:v",
-            "1",
-            "-f",
-            "null",
-            "-",
-        ]),
+        ffmpeg_cmd(&ffmpeg)
+            .args(["-threads", "1"])
+            .arg("-i")
+            .arg(path)
+            .args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]),
         timeout,
     );
     // A busy computer or a slow drive can make the check time out. That is not a verdict:

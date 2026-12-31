@@ -21,6 +21,7 @@ pub mod picture;
 pub mod rate;
 pub mod report;
 pub mod rewrap;
+pub mod salvage;
 pub mod score;
 pub mod settings;
 pub mod strategies;
@@ -84,7 +85,9 @@ impl StrategyId {
                 "find every frame in the data and rebuild the index without the healthy clip"
             }
             StrategyId::CardCarve => "search the card image for recordings",
-            StrategyId::Salvage => "keep only the parts that decode",
+            StrategyId::Salvage => {
+                "decode the recording and leave out the pictures and sounds that are broken"
+            }
             StrategyId::Rewrap => {
                 "read the picture and sound packets that are left and write them into a new file"
             }
@@ -348,7 +351,7 @@ pub fn default_strategies() -> Vec<Box<dyn Strategy>> {
         Box::new(generic::GenericScan),
         Box::new(generic::BuiltinScan),
         Box::new(strategies::CardCarve),
-        Box::new(strategies::Salvage),
+        Box::new(salvage::Salvage),
         Box::new(rewrap::Rewrap),
     ]
 }
@@ -648,6 +651,7 @@ fn run(
 ) -> Result<FixReport> {
     let mut attempts: Vec<Attempt> = Vec::new();
     let mut scored: Vec<(Candidate, Score)> = Vec::new();
+    let mut nothing_broken_inside = false;
     for (s, planned) in strategies.iter().zip(&d.strategies) {
         if ctx.cancelled() {
             return Err(Error::Cancelled);
@@ -690,7 +694,11 @@ fn run(
         let with_clip = |ok: &dyn Fn(&Candidate, &Score) -> bool| {
             (scored.iter()).any(|(c, sc)| c.strategy == StrategyId::GenericScan && ok(c, sc))
         };
-        let skip = if s.id() != StrategyId::BuiltinScan {
+        let skip = if s.id() == StrategyId::Salvage {
+            // It decodes the whole recording to find what else is broken.
+            (!opts.try_all && nothing_broken_inside)
+                .then(|| "every picture that was kept decodes".to_string())
+        } else if s.id() != StrategyId::BuiltinScan {
             None
         } else if opts.repair.force_reference && with_clip(&|_, sc| sc.passed_gates) {
             Some("you chose to use this clip anyway".to_string())
@@ -715,7 +723,7 @@ fn run(
         });
         let out = ctx.work_dir.join(format!("{}.mp4", s.id().name()));
         match s.run(d, ctx, &out, events) {
-            Ok(Outcome::Candidate(c)) => {
+            Ok(Outcome::Candidate(mut c)) => {
                 events(&PipelineEvent::Phase {
                     strategy: s.id(),
                     message: "Checking that the result plays".into(),
@@ -726,7 +734,11 @@ fn run(
                     cleanup(&scored);
                     return Err(Error::Cancelled);
                 }
-                let sc = score::score(&m, &c.expected, d.estimate.as_ref());
+                let mut sc = score::score(&m, &c.expected, d.estimate.as_ref());
+                let clean = sc.passed_gates && sc.decode.as_ref().is_some_and(|d| d.damage == 0);
+                if s.id() == StrategyId::Remux && clean {
+                    nothing_broken_inside = no_quiet_damage(d, ctx, opts, &mut c, &mut sc);
+                }
                 events(&PipelineEvent::Scored {
                     strategy: s.id(),
                     score: Box::new(sc.clone()),
@@ -852,6 +864,33 @@ fn run(
     let mut r = FixReport::from_run(d.clone(), attempts, winner.map(|w| &scored[w]), output_path);
     r.alternatives = alternatives;
     Ok(r)
+}
+
+/// Decoders keep quiet about many broken pictures. Whether the recording has none that its new index
+/// still lists; when it has some, the result says so and a strategy that leaves them out wins. In a
+/// large file only parts are looked at, as in every other check.
+fn no_quiet_damage(
+    d: &Diagnosis,
+    ctx: &Context,
+    opts: &FixOptions,
+    c: &mut Candidate,
+    sc: &mut Score,
+) -> bool {
+    let all = opts.score.decode == DecodeMode::Full
+        || std::fs::metadata(&d.path).is_ok_and(|m| m.len() <= ffmpeg::FULL_DECODE_LIMIT);
+    if !all {
+        return true;
+    }
+    let read = diagnose::read_strictly(d, &ctx.cancel).and_then(|r| r.damaged());
+    if read == Some(true) {
+        const WHY: &str = "Some pictures or sounds in the file are broken, though decoders do not report \
+                           it. Players show them with errors.";
+        c.losses.push(Loss::new(None, WHY).kind(LossKind::Damaged));
+        sc.complete = false;
+        sc.total /= 2;
+        sc.explain.push(WHY.into());
+    }
+    !read.unwrap_or(d.hides_damage())
 }
 
 fn cleanup(scored: &[(Candidate, Score)]) {

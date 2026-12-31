@@ -164,6 +164,10 @@ pub struct TrackFact {
     pub sample_rate: Option<u32>,
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// What the MP4/MOV box tree shows.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Mp4Facts {
@@ -189,6 +193,13 @@ pub struct Mp4Facts {
     pub chunk_offsets: Option<String>,
     /// 32-bit offsets wrapped around 4 GiB.
     pub offsets_wrapped: bool,
+    /// Damaged values in the index that were corrected ([`crate::mp4::mend`]). The other facts and
+    /// [`Diagnosis::moov`] are those of the corrected index.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub index_fixes: u64,
+    /// After the corrections the index still contradicts itself about when each picture shows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub index_times_in_doubt: bool,
     /// Samples the index lists beyond the end of the file.
     pub samples_past_end: u64,
     /// Tracks other than video that could not be read (`soun: no stsz`). Players skip them.
@@ -544,6 +555,30 @@ impl Diagnosis {
         };
     }
 
+    /// Decoders of this codec show some broken pictures without a message.
+    pub(crate) fn hides_damage(&self) -> bool {
+        let codec = self.video.as_ref().map(|v| v.codec.clone()).or_else(|| {
+            let s = self.decode.streams.as_ref()?;
+            s.video.as_ref().map(|v| v.codec.clone())
+        });
+        codec.is_some_and(|c| c.to_ascii_uppercase().contains("HEVC"))
+    }
+
+    /// The index with every sample in it: that of the file, or one made from its fragments.
+    pub(crate) fn whole_moov(
+        &self,
+        src: &crate::read_at::FileSource,
+    ) -> std::result::Result<crate::mp4::atom::Atom, String> {
+        let own = self.moov.as_ref().ok_or("no index")?;
+        if !self.mp4.as_ref().is_some_and(|m| m.fragmented) {
+            return Ok(own.clone());
+        }
+        let boxes = crate::mp4::flatten::all_boxes(src).map_err(|e| e.to_string())?;
+        crate::mp4::flatten::flatten(src, own, &boxes)
+            .map(|f| f.moov)
+            .map_err(|e| format!("the fragments cannot be put in one index: {e}"))
+    }
+
     /// The video track of the index, if any.
     pub fn video_track(&self) -> Option<&TrackFact> {
         self.mp4
@@ -769,6 +804,12 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
                     facts.data_check = Some(datacheck::check_for(src, m, &tracks, len, data_limit));
                 }
             }
+        }
+        if facts.index_fixes > 0 {
+            d.notes.push(format!(
+                "Damaged values in the index that were corrected: {}.",
+                facts.index_fixes
+            ));
         }
         for t in &facts.skipped_tracks {
             d.notes.push(format!(
@@ -1545,11 +1586,6 @@ fn decode_support(d: &mut Diagnosis) {
 /// as long as decoding does, so a plain diagnosis leaves it out.
 pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::AtomicBool) {
     use crate::ffmpeg::{DecodeCoverage, LineClass};
-    let stream = match &d.decode.streams {
-        Some(s) => s.video.as_ref().map(|v| v.codec.clone()),
-        None => None,
-    };
-    let codec = d.video.as_ref().map(|v| v.codec.clone()).or(stream);
     let seconds = d
         .video_track()
         .map(|t| t.seconds)
@@ -1559,7 +1595,7 @@ pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::A
     let mut out = WholeFile {
         coverage: DecodeCoverage::FirstFrame,
         damaged: Vec::new(),
-        hides_damage: codec.is_some_and(|c| c.to_ascii_uppercase().contains("HEVC")),
+        hides_damage: d.hides_damage(),
         unchecked: None,
     };
     let Some(c) = crate::ffmpeg::decode_check_until(&d.path, seconds, full, Some(cancel)) else {
@@ -1631,7 +1667,86 @@ pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::A
         _ if c.open_failed => out.unchecked = Some("ffmpeg stopped without saying why".into()),
         _ => {}
     }
+    // What the decoder said nothing clear about, a reader of the coded data can still find.
+    if out.damaged.is_empty() && c.coverage == DecodeCoverage::Full {
+        if let Some(StrictRead { all, places }) = read_strictly(d, cancel) {
+            out.hides_damage &= !all;
+            if let Some(&(first, _)) = places.first() {
+                d.verdict = Verdict {
+                    kind: VerdictKind::DamagedData,
+                    message: format!(
+                        "This {} looks complete, but its pictures or sound are damaged in {} \
+                         place(s), the first at about {}. Players show broken pictures there, \
+                         mostly without a message.",
+                        what_it_is(d),
+                        places.len(),
+                        secs(first)
+                    ),
+                };
+                d.playability.decision = decision_of(d);
+                d.advice = advice(d);
+            }
+            if !places.is_empty() {
+                out.unchecked = None;
+            }
+            out.damaged = places;
+        }
+    }
     d.decode.whole_file = Some(out);
+}
+
+/// What [`read_strictly`] found.
+#[derive(Debug, Default)]
+pub(crate) struct StrictRead {
+    /// Every picture in the file was read.
+    all: bool,
+    /// Broken places in seconds, of pictures and sound the diagnosis did not know of.
+    places: Vec<(f64, f64)>,
+}
+
+impl StrictRead {
+    /// Whether something is broken that the diagnosis did not know of. `None`: it cannot tell.
+    pub(crate) fn damaged(&self) -> Option<bool> {
+        (self.all || !self.places.is_empty()).then_some(!self.places.is_empty())
+    }
+}
+
+/// Reads the coded data of an MP4 or MOV to its last bit ([`crate::codec::strict`]).
+pub(crate) fn read_strictly(
+    d: &Diagnosis,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<StrictRead> {
+    let src = crate::read_at::FileSource::open(&d.path).ok()?;
+    let moov = d.whole_moov(&src).ok()?;
+    let tracks: Vec<_> = crate::mp4::remux::read_tracks(&moov, src.size())
+        .into_iter()
+        .flatten()
+        .collect();
+    let known = d.mp4.as_ref().and_then(|m| m.data_check.as_ref());
+    let known = |id: u32, s: u32| {
+        known.is_some_and(|c| c.damaged.iter().any(|(t, v)| *t == id && v.contains(&s)))
+    };
+    let mut out = StrictRead::default();
+    let mut times = Vec::new();
+    let read = crate::codec::strict::read(&src, &moov, &tracks, cancel);
+    for r in read.iter().filter(|r| r.trusted()) {
+        let t = tracks.iter().find(|t| t.track_id == r.track_id)?;
+        out.all |= t.handler.0 == *b"vide" && r.known == r.inside;
+        let clock = t.timescale.max(1) as f64;
+        times.extend(
+            (r.broken.iter())
+                .filter(|&&s| !known(r.track_id, s))
+                .map(|&s| t.duration_of(s as usize) as f64 / clock),
+        );
+    }
+    times.sort_by(f64::total_cmp);
+    for at in times {
+        match out.places.last_mut() {
+            Some(p) if at - p.1 < 0.5 => p.1 = at,
+            _ => out.places.push((at, at)),
+        }
+    }
+    Some(out)
 }
 
 /// Containers the "VLC-class" check reads. A Canon `.DAT`, a file without a header and a card
@@ -2117,6 +2232,17 @@ fn verdict(d: &Diagnosis) -> Verdict {
             }
             if let Some(c) = m.data_check.as_ref().filter(|c| c.is_damaged()) {
                 return v(K::DamagedData, damaged_data_message(&what, c));
+            }
+            if m.index_fixes > 0 {
+                return v(
+                    K::DamagedIndex,
+                    format!(
+                        "This {what} has an index with {} damaged value(s), so players show broken \
+                         pictures, stop or do not open it. The rest of the index and the recording \
+                         say what the values were. FootageFix can write a copy with a correct index.",
+                        m.index_fixes
+                    ),
+                );
             }
             if let Some(first) = m.lost_fragments.first() {
                 let seconds: f64 = m.lost_fragments.iter().map(|l| l[1] - l[0]).sum();

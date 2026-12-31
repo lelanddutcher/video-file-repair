@@ -1159,7 +1159,7 @@ fn forward(ev: &PipelineEvent, on_progress: &mut dyn FnMut(FixProgress)) {
                 done: *done,
                 total: *total,
                 unit: match stage.as_str() {
-                    "analyzing_video" => "frames",
+                    "analyzing_video" | "checking" => "frames",
                     "picture_size" => "tries",
                     _ => "bytes",
                 },
@@ -1189,6 +1189,7 @@ fn stage_label(stage: &str) -> &'static str {
         "checking_reference" => "Checking the healthy clip",
         "analyzing_video" => "Reading the video frames",
         "scanning" => "Finding the video frames",
+        "checking" => "Playing the recording to find the broken pictures",
         "writing" => "Writing the repaired video",
         "picture_size" => "Working out the picture size",
         _ => "Working",

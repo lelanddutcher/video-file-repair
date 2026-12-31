@@ -469,7 +469,8 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
         }
         if i == video {
             let sync = sync_samples(&moov.children()[t.moov_index]);
-            gaps = drop_damaged_gops(t, &mut masks[i], &list, sync.as_deref());
+            let alone = |s: usize| nothing_builds_on(src, t, s);
+            gaps = drop_damaged_gops(t, &mut masks[i], &list, sync.as_deref(), &alone);
         } else {
             for &s in &list {
                 if let Some(m) = masks[i].get_mut(s as usize) {
@@ -570,20 +571,46 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
 }
 
 /// 1-based keyframe numbers from a `trak`'s `stss`; `None` when every sample is a keyframe.
-fn sync_samples(trak: &Atom) -> Option<Vec<u32>> {
+pub(crate) fn sync_samples(trak: &Atom) -> Option<Vec<u32>> {
     let stss = trak
         .find(&[b"mdia", b"minf", b"stbl", b"stss"])?
         .payload()?;
     tables::parse_stss(stss).ok()
 }
 
+/// True for an H.264 picture that says no other picture refers to it (`nal_ref_idc` 0): when it is
+/// broken, it goes alone.
+fn nothing_builds_on<R: ReadAt + ?Sized>(src: &R, t: &TrackTables, s: usize) -> bool {
+    if !matches!(&t.codec.0, b"avc1" | b"avc3") {
+        return false;
+    }
+    let (mut at, end) = (t.offsets[s], t.offsets[s] + t.sizes[s] as u64);
+    for _ in 0..16 {
+        let Ok(h) = src.read_vec(at, 5) else {
+            return false;
+        };
+        let next = at + 4 + u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+        if next > end || next < at + 5 {
+            return false;
+        }
+        match h[4] & 0x1f {
+            // The header of a plain slice nothing refers to is exactly 1.
+            1 => return h[4] == 1,
+            2..=5 => return false,
+            _ => at = next,
+        }
+    }
+    false
+}
+
 /// Clears the mask for every damaged frame and the frames that depend on it. Returns the
-/// dropped runs as `[first, end)` sample ranges.
+/// dropped runs as `[first, end)` sample ranges. `alone`: whether no other frame depends on one.
 fn drop_damaged_gops(
     t: &TrackTables,
     mask: &mut [bool],
     damaged: &[u32],
     sync: Option<&[u32]>,
+    alone: &dyn Fn(usize) -> bool,
 ) -> Vec<(usize, usize)> {
     let n = mask.len();
     let is_sync = |i: usize| sync.is_none_or(|s| s.binary_search(&(i as u32 + 1)).is_ok());
@@ -600,7 +627,7 @@ fn drop_damaged_gops(
             continue;
         }
         let mut e = d + 1;
-        if sync.is_some() {
+        if sync.is_some() && !alone(d) {
             while e < n && !is_sync(e) {
                 e += 1;
             }
@@ -718,12 +745,26 @@ fn cut_trak(
     let removed = t.duration_of(t.len()) - media_duration;
     let cut = super::writer::rescale(removed, ts, movie_ts);
     let mut edits_kept = false;
+    // Where the first picture shows in the new media. When the start was left out, the edit begins
+    // there: ffmpeg shows the first picture at the start of the edit, wherever the media puts it.
+    let mut at = 0i64;
+    let mut shown = i64::MAX;
+    for (&i, &d) in kept.iter().zip(&durations).take(64) {
+        shown = shown.min(at + t.composition.get(i).copied().unwrap_or(0));
+        at += d as i64;
+    }
+    let from_first_picture = |media_time: i64| {
+        let gap = (shown - media_time).max(0);
+        let gap_movie = super::writer::rescale(gap as u64, ts, movie_ts);
+        (media_time + gap, gap_movie)
+    };
     if let Some(elst) = trak.find_mut(&[b"edts", b"elst"]) {
         if let Some(p) = elst.payload() {
             if let Some((segment, media_time)) = single_edit(p) {
                 let seg = segment.saturating_sub(cut);
                 *elst = if lead_movie > 0 {
-                    build_elst_entries(&[(lead_movie, -1), (seg, media_time)])
+                    let (from, gap) = from_first_picture(media_time);
+                    build_elst_entries(&[(lead_movie + gap, -1), (seg.saturating_sub(gap), from)])
                 } else {
                     tables::build_elst(seg, media_time)
                 };
@@ -739,11 +780,13 @@ fn cut_trak(
             .iter()
             .position(|a| a.kind.0 == *b"mdia")
             .unwrap_or(0);
+        let all = super::writer::rescale(media_duration, ts, movie_ts);
+        let (from, gap) = from_first_picture(0);
         let edts = Atom::container(
             b"edts",
             vec![build_elst_entries(&[
-                (lead_movie, -1),
-                (super::writer::rescale(media_duration, ts, movie_ts), 0),
+                (lead_movie + gap, -1),
+                (all.saturating_sub(gap), from),
             ])],
         );
         trak.children_mut().insert(pos, edts);
@@ -1104,12 +1147,17 @@ mod tests {
         let mut t = tables(vec![0, 2, -1, -1, 2, -1, -1, 2]);
         t.durations = vec![1; 8];
         let mut mask = vec![true; 8];
-        let runs = drop_damaged_gops(&t, &mut mask, &[1], Some(&[1, 5]));
+        let runs = drop_damaged_gops(&t, &mut mask, &[1], Some(&[1, 5]), &|_| false);
         assert_eq!(runs, vec![(1, 4)]);
         assert_eq!(mask, [true, false, false, false, true, false, false, true]);
         // Without stss every frame is a keyframe: only the damaged one goes.
         let mut mask = vec![true; 8];
-        drop_damaged_gops(&t, &mut mask, &[6], None);
+        drop_damaged_gops(&t, &mut mask, &[6], None, &|_| false);
+        assert_eq!(mask.iter().filter(|&&k| !k).count(), 1);
+        // So does a frame no other one refers to.
+        let mut mask = vec![true; 8];
+        let runs = drop_damaged_gops(&t, &mut mask, &[2], Some(&[1, 5]), &|s| s == 2);
+        assert_eq!(runs, vec![(2, 3)]);
         assert_eq!(mask.iter().filter(|&&k| !k).count(), 1);
     }
 

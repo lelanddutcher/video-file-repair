@@ -1,0 +1,1776 @@
+//! Corrects flipped bits in an index (`moov`).
+//!
+//! An index says many things twice. A box's length must lead to the next box. A table's length
+//! gives its number of entries. The pieces of all tracks lie side by side in the file, so the end
+//! of one piece is the start of another, and the sample sizes of a piece add up to the distance
+//! between them. The lengths of all pictures add up to the length of the track. When one value
+//! breaks such a rule and exactly one change makes it hold again, that change is the correction.
+//!
+//! [`mend`] never guesses in a healthy index: a value that breaks no rule is not looked at, and a
+//! value that breaks one stays as it is unless the correction makes the rule hold *exactly*. Values
+//! with one possible meaning only (a version byte, an entry count) are written as they must be.
+//!
+//! What it cannot see: a flipped bit in a value nothing else depends on (a name, a date, a colour
+//! tag). Damage in the decoder's settings shows only in a decoder; [`crate::pipeline::salvage`]
+//! looks there.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::codec::{avc, hevc};
+use crate::read_at::ReadAt;
+
+/// A corrected index.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mended {
+    /// The whole `moov` box, as long as before.
+    pub bytes: Vec<u8>,
+    pub fixes: Vec<Fix>,
+    /// The tables that say when each picture shows still contradict each other.
+    pub times_in_doubt: bool,
+}
+
+/// One corrected value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    /// Position in the `moov`.
+    pub at: usize,
+    pub len: usize,
+    /// What the value says, for the technical report.
+    pub what: &'static str,
+}
+
+/// Values corrected in one index, at most. With more, the index is not "a few flipped bits".
+const MOST_FIXES: usize = 64;
+/// Steps of the search for a readable box structure.
+const MOST_STEPS: u32 = 300_000;
+/// Box headers corrected inside one box, at most.
+const MOST_HEADERS: u32 = 3;
+/// Keyframes looked up in the media data, at most.
+const MOST_LOOKUPS: usize = 64;
+/// Share of the pieces that must touch another one before their places are used as a rule. Some
+/// cameras leave room between pieces.
+const TILED: f64 = 0.8;
+
+type Kind = [u8; 4];
+
+const MOOV: &[&Kind] = &[
+    b"mvhd", b"trak", b"udta", b"meta", b"iods", b"mvex", b"cmov", b"uuid", b"free", b"skip",
+    b"wide",
+];
+const TRAK: &[&Kind] = &[
+    b"tkhd", b"mdia", b"edts", b"tref", b"tapt", b"load", b"udta", b"meta", b"uuid", b"free",
+    b"skip", b"wide", b"trgr",
+];
+const MDIA: &[&Kind] = &[
+    b"mdhd", b"hdlr", b"minf", b"elng", b"udta", b"free", b"skip",
+];
+const MINF: &[&Kind] = &[
+    b"vmhd", b"smhd", b"gmhd", b"nmhd", b"hmhd", b"sthd", b"dinf", b"hdlr", b"stbl", b"free",
+    b"skip",
+];
+const STBL: &[&Kind] = &[
+    b"stsd", b"stts", b"ctts", b"cslg", b"stss", b"stps", b"stsc", b"stsz", b"stz2", b"stco",
+    b"co64", b"sdtp", b"sgpd", b"sbgp", b"saio", b"saiz", b"subs", b"padb", b"stdp", b"stsh",
+    b"free", b"skip",
+];
+const EDTS: &[&Kind] = &[b"elst"];
+const DINF: &[&Kind] = &[b"dref"];
+
+/// The boxes a container holds, and those it cannot do without.
+fn children_of(kind: &Kind) -> Option<(&'static [&'static Kind], &'static [&'static Kind])> {
+    Some(match kind {
+        b"moov" => (MOOV, &[b"mvhd", b"trak"]),
+        b"trak" => (TRAK, &[b"tkhd", b"mdia"]),
+        b"mdia" => (MDIA, &[b"mdhd", b"hdlr", b"minf"]),
+        b"minf" => (MINF, &[b"stbl"]),
+        b"stbl" => (STBL, &[b"stsd", b"stts", b"stsc", b"stsz", b"stco"]),
+        b"edts" => (EDTS, &[b"elst"]),
+        b"dinf" => (DINF, &[b"dref"]),
+        _ => return None,
+    })
+}
+
+/// Bytes of one entry of a sample table, and where its entries start in the payload.
+fn table(kind: &Kind) -> Option<(usize, usize)> {
+    Some(match kind {
+        b"stts" | b"ctts" | b"co64" => (8, 8),
+        b"stsc" => (12, 8),
+        b"stco" | b"stss" | b"stps" => (4, 8),
+        b"stsz" => (4, 12),
+        _ => return None,
+    })
+}
+
+fn be32(b: &[u8], at: usize) -> u32 {
+    b.get(at..at + 4)
+        .map_or(0, |x| u32::from_be_bytes([x[0], x[1], x[2], x[3]]))
+}
+
+fn be64(b: &[u8], at: usize) -> u64 {
+    (be32(b, at) as u64) << 32 | be32(b, at + 4) as u64
+}
+
+fn one_bit(a: u64, b: u64) -> bool {
+    (a ^ b).count_ones() == 1
+}
+
+fn near(a: &Kind, b: &Kind) -> bool {
+    one_bit(u32::from_be_bytes(*a) as u64, u32::from_be_bytes(*b) as u64)
+}
+
+fn printable(k: &Kind) -> bool {
+    k.iter().all(|&c| (0x20..0x7f).contains(&c) || c == 0xa9)
+}
+
+/// A box in the `moov`: where its header, its payload and its end are.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    kind: Kind,
+    at: usize,
+    body: usize,
+    end: usize,
+}
+
+/// A header the structure search changes.
+#[derive(Clone, Copy, Debug)]
+struct Header {
+    at: usize,
+    size: u32,
+    kind: Kind,
+}
+
+/// Which box types [`chain`] takes without a change.
+#[derive(Clone, Copy, PartialEq)]
+enum Types {
+    /// Those that belong here.
+    Known,
+    /// Also ones nobody knows (a camera maker's own). Not one that belongs somewhere else: a length
+    /// that is 8 too large hides the header of the next box and leads to the first box inside it.
+    Own,
+    Any,
+}
+
+/// Belongs in a box of an index, whichever.
+fn belongs(k: &Kind) -> bool {
+    [MOOV, TRAK, MDIA, MINF, STBL, EDTS, DINF]
+        .iter()
+        .any(|l| l.contains(&k))
+}
+
+/// Finds headers so that the boxes from `pos` on end exactly at `end`, with `budget` changes.
+#[allow(clippy::too_many_arguments)]
+fn chain(
+    b: &[u8],
+    pos: usize,
+    end: usize,
+    known: &[&Kind],
+    types: Types,
+    budget: u32,
+    steps: &mut u32,
+    out: &mut Vec<Header>,
+) -> bool {
+    if end - pos < 8 {
+        return b[pos..end].iter().all(|&x| x == 0);
+    }
+    *steps += 1;
+    if *steps > MOST_STEPS {
+        return false;
+    }
+    let size = be32(b, pos);
+    let kind: Kind = b[pos + 4..pos + 8].try_into().unwrap();
+    let is_known = known.iter().any(|k| **k == kind);
+    let room = end - pos;
+    let mut kinds: Vec<(Kind, u32)> = Vec::new();
+    let taken = match types {
+        Types::Known => false,
+        Types::Own => printable(&kind) && !belongs(&kind),
+        Types::Any => printable(&kind),
+    };
+    if is_known || taken {
+        kinds.push((kind, 0));
+    }
+    if !is_known && budget > 0 {
+        kinds.extend(known.iter().filter(|k| near(k, &kind)).map(|k| (**k, 1)));
+    }
+    let fits = |s: u32| (8..=room as u64).contains(&(s as u64));
+    for (k, kind_cost) in kinds {
+        // A size of 0 (up to the end) and 64-bit sizes do not occur inside an index worth mending.
+        let sizes = fits(size)
+            .then_some((size, 0))
+            .into_iter()
+            .chain((0..32).map(|i| (size ^ (1 << i), 1)).filter(|s| fits(s.0)));
+        for (s, size_cost) in sizes {
+            let cost = kind_cost + size_cost;
+            if cost > budget {
+                break;
+            }
+            let mark = out.len();
+            if cost > 0 {
+                out.push(Header {
+                    at: pos,
+                    size: s,
+                    kind: k,
+                });
+            }
+            if chain(
+                b,
+                pos + s as usize,
+                end,
+                known,
+                types,
+                budget - cost,
+                steps,
+                out,
+            ) {
+                return true;
+            }
+            out.truncate(mark);
+        }
+    }
+    false
+}
+
+/// The changes to the headers between `a` and `b` after which the boxes there can be read, fewest and
+/// least strange first.
+fn headers_that_fit(b: &[u8], a: usize, end: usize, known: &[&Kind]) -> Option<Vec<Header>> {
+    let mut steps = 0;
+    let mut order = vec![
+        (0, Types::Known),
+        (0, Types::Own),
+        (1, Types::Known),
+        (1, Types::Own),
+        (0, Types::Any),
+    ];
+    for budget in 2..=MOST_HEADERS {
+        order.extend([(budget, Types::Known), (budget, Types::Own)]);
+    }
+    order.into_iter().find_map(|(budget, types)| {
+        let mut out = Vec::new();
+        chain(b, a, end, known, types, budget, &mut steps, &mut out).then_some(out)
+    })
+}
+
+struct Mender<'a, R: ?Sized> {
+    b: Vec<u8>,
+    src: &'a R,
+    /// `[start, end)` of the media data.
+    media: &'a [(u64, u64)],
+    fixes: Vec<Fix>,
+}
+
+/// Corrects the values of `moov` (the whole box, header included) that contradict the rest of it.
+/// `media` holds the payloads of the file's `mdat` boxes. `None` when nothing was corrected.
+pub fn mend<R: ReadAt + ?Sized>(moov: &[u8], src: &R, media: &[(u64, u64)]) -> Option<Mended> {
+    if moov.len() < 16 || &moov[4..8] != b"moov" {
+        return None;
+    }
+    let mut m = Mender {
+        b: moov.to_vec(),
+        src,
+        media,
+        fixes: Vec::new(),
+    };
+    if !m.structure(b"moov", 8, moov.len()) {
+        return None;
+    }
+    let traks: Vec<Place> = m
+        .places(8, moov.len())
+        .into_iter()
+        .filter(|p| &p.kind == b"trak")
+        .collect();
+    for t in &traks {
+        m.headers(t);
+        m.handler(t);
+        m.entry(t);
+        m.counts(t);
+    }
+    m.pieces(&traks);
+    for t in &traks {
+        m.times(t);
+        m.keyframes(t);
+    }
+    m.clocks(&traks);
+    for t in &traks {
+        m.placement(t);
+    }
+    let times_in_doubt = traks.iter().any(|t| m.times_contradict(t));
+    (1..=MOST_FIXES).contains(&m.fixes.len()).then_some(Mended {
+        bytes: m.b,
+        fixes: m.fixes,
+        times_in_doubt,
+    })
+}
+
+/// The payloads of the media data boxes, for [`mend`].
+pub fn media_of(boxes: &[super::atom::TopBox], file_size: u64) -> Vec<(u64, u64)> {
+    boxes
+        .iter()
+        .filter(|b| b.kind.0 == *b"mdat")
+        .map(|b| {
+            (
+                b.offset + b.header_len,
+                b.offset.saturating_add(b.size).min(file_size),
+            )
+        })
+        .filter(|(a, b)| b > a)
+        .collect()
+}
+
+/// A track's tables, read as they stand.
+struct Tables {
+    sizes: Option<Place>,
+    fixed: u32,
+    n: usize,
+    /// (payload place, bytes of one offset)
+    offsets: Option<(Place, usize)>,
+    stsc: Option<Place>,
+    chunks: usize,
+}
+
+/// One piece (chunk) of a track.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    track: usize,
+    chunk: usize,
+    first: usize,
+    count: usize,
+    start: u64,
+    len: u64,
+}
+
+/// The pictures of a track in display order. Their display times are their decode times in another
+/// order, moved by a constant.
+struct Order {
+    shown: Vec<i64>,
+    /// The `ctts` row of each sample.
+    row: Vec<usize>,
+    /// Samples beside the pattern, or two in one place.
+    odd: Vec<usize>,
+    /// The places left empty, for each constant that fits many pictures.
+    empty: Vec<HashSet<i64>>,
+}
+
+impl Order {
+    /// `None` when the tables do not cover the same samples, or there are too few to tell.
+    fn of(decode: &[i64], rows: &[(u32, u32)]) -> Option<Order> {
+        let mut shown = Vec::with_capacity(decode.len());
+        let mut row = Vec::with_capacity(decode.len());
+        for (i, &(n, v)) in rows.iter().enumerate() {
+            for _ in 0..(n as usize).min(decode.len() - shown.len()) {
+                shown.push(decode[shown.len()] + v as i32 as i64);
+                row.push(i);
+            }
+        }
+        if shown.len() != decode.len() || shown.len() < 8 {
+            return None;
+        }
+        let mut sorted = shown.clone();
+        sorted.sort_unstable();
+        let mut votes: HashMap<i64, usize> = HashMap::new();
+        for (s, d) in sorted.iter().zip(decode) {
+            *votes.entry(s - d).or_default() += 1;
+        }
+        let mut votes: Vec<(usize, i64)> = votes.into_iter().map(|(k, n)| (n, k)).collect();
+        votes.sort_unstable_by(|a, b| b.cmp(a));
+        let mut seen: HashMap<i64, usize> = HashMap::new();
+        for s in &shown {
+            *seen.entry(*s).or_default() += 1;
+        }
+        // A picture far off its place moves the sorted ones by one place: the true constant can be
+        // one picture beside the one with the most votes.
+        let step = decode.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
+        let top = votes.first()?.1;
+        let mut shifts = vec![top, top - step, top + step];
+        shifts.extend(votes.iter().skip(1).take(2).map(|v| v.1));
+        let mut odd = Vec::new();
+        let mut empty = Vec::new();
+        for (k, shift) in shifts.into_iter().enumerate() {
+            let places: HashSet<i64> = decode.iter().map(|d| d + shift).collect();
+            let off: Vec<usize> = (0..shown.len())
+                .filter(|&i| !places.contains(&shown[i]) || seen[&shown[i]] > 1)
+                .collect();
+            if k == 0 {
+                odd = off;
+                if odd.is_empty() {
+                    break;
+                }
+            }
+            empty.push(
+                places
+                    .into_iter()
+                    .filter(|p| !seen.contains_key(p))
+                    .collect(),
+            );
+        }
+        Some(Order {
+            shown,
+            row,
+            odd,
+            empty,
+        })
+    }
+
+    /// More odd pictures than this are a stream with its own ideas about time, not a damaged one.
+    fn few(&self) -> usize {
+        (self.shown.len() / 10).max(4)
+    }
+
+    /// The row whose offset differs by one bit from one that puts its pictures into empty places.
+    fn correction(&self, decode: &[i64], rows: &[(u32, u32)]) -> Option<(usize, u32)> {
+        if self.odd.is_empty() || self.odd.len() > self.few() {
+            return None;
+        }
+        let mut tried: Vec<usize> = self.odd.iter().map(|&i| self.row[i]).collect();
+        tried.dedup();
+        // A picture whose neighbour is missing is beside the pattern too, with an offset like others.
+        let mut used: HashMap<u32, usize> = HashMap::new();
+        for r in rows {
+            *used.entry(r.1).or_default() += 1;
+        }
+        tried.retain(|&r| used[&rows[r].1] == 1);
+        // One picture and one place: they belong together, however many bits are wrong.
+        if let ([i], Some(empty)) = (self.odd.as_slice(), self.empty.first()) {
+            let r = self.row[*i];
+            if let (true, [place]) = (
+                tried.contains(&r) && rows[r].0 == 1,
+                empty.iter().collect::<Vec<_>>().as_slice(),
+            ) {
+                let v = i32::try_from(**place - decode[*i]).ok()? as u32;
+                if used.contains_key(&v) {
+                    return Some((r, v));
+                }
+            }
+        }
+        for empty in &self.empty {
+            for &r in &tried {
+                let first = self.row.partition_point(|&x| x < r);
+                let last = self.row.partition_point(|&x| x <= r);
+                let mut fit = (0..32).map(|b| rows[r].1 ^ (1 << b)).filter(|&v| {
+                    (first..last).all(|i| empty.contains(&(decode[i] + v as i32 as i64)))
+                });
+                if let (Some(v), None) = (fit.next(), fit.next()) {
+                    return Some((r, v));
+                }
+            }
+        }
+        None
+    }
+}
+
+impl<R: ReadAt + ?Sized> Mender<'_, R> {
+    fn put(&mut self, at: usize, new: &[u8], what: &'static str) {
+        if self.b.get(at..at + new.len()).is_none_or(|old| old == new) {
+            return;
+        }
+        self.b[at..at + new.len()].copy_from_slice(new);
+        self.fixes.push(Fix {
+            at,
+            len: new.len(),
+            what,
+        });
+    }
+
+    fn put32(&mut self, at: usize, v: u32, what: &'static str) {
+        self.put(at, &v.to_be_bytes(), what);
+    }
+
+    /// Writes `v` when the value there differs from it by one bit.
+    fn near32(&mut self, at: usize, v: u32, what: &'static str) {
+        if one_bit(be32(&self.b, at) as u64, v as u64) {
+            self.put32(at, v, what);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Boxes
+    // -----------------------------------------------------------------------------------------
+
+    /// The boxes between `a` and `b`, by their headers.
+    fn places(&self, a: usize, b: usize) -> Vec<Place> {
+        let mut out = Vec::new();
+        let mut at = a;
+        while b.saturating_sub(at) >= 8 {
+            let size = be32(&self.b, at) as usize;
+            if size < 8 || size > b - at {
+                break;
+            }
+            out.push(Place {
+                kind: self.b[at + 4..at + 8].try_into().unwrap(),
+                at,
+                body: at + 8,
+                end: at + size,
+            });
+            at += size;
+        }
+        out
+    }
+
+    fn find(&self, p: &Place, path: &[&Kind]) -> Option<Place> {
+        let mut cur = *p;
+        for k in path {
+            cur = self
+                .places(cur.body, cur.end)
+                .into_iter()
+                .find(|c| c.kind == **k)?;
+        }
+        Some(cur)
+    }
+
+    /// Makes the boxes inside `a..b` readable. False when they are not and no change helps.
+    fn structure(&mut self, kind: &Kind, a: usize, b: usize) -> bool {
+        let Some((known, needed)) = children_of(kind) else {
+            return true;
+        };
+        let Some(headers) = headers_that_fit(&self.b, a, b, known) else {
+            return false;
+        };
+        for h in headers {
+            self.put32(h.at, h.size, "box length");
+            self.put(h.at + 4, &h.kind, "box type");
+        }
+        self.names(a, b, known, needed);
+        self.places(a, b)
+            .iter()
+            .all(|p| self.structure(&p.kind, p.body, p.end))
+    }
+
+    /// Box types with one flipped bit: a type nobody knows, or one that is there twice while
+    /// another is missing (`stsc` and `stss` differ by one bit).
+    fn names(&mut self, a: usize, b: usize, known: &[&Kind], needed: &[&Kind]) {
+        let boxes = self.places(a, b);
+        let has = |k: &Kind| boxes.iter().filter(|p| p.kind == *k).count();
+        let missing = |k: &Kind| {
+            has(k) == 0
+                && match k {
+                    b"stsz" => has(b"stz2") == 0,
+                    b"stco" => has(b"co64") == 0,
+                    _ => true,
+                }
+        };
+        for m in needed.iter().filter(|m| missing(m)) {
+            let hit = boxes.iter().find(|p| {
+                near(&p.kind, m)
+                    && (!needed.contains(&&p.kind) || has(&p.kind) > 1)
+                    && self.fits_table(p, m)
+            });
+            if let Some(p) = hit {
+                self.put(p.at + 4, *m, "box type");
+                return self.names(a, b, known, needed);
+            }
+        }
+        for p in &boxes {
+            // A type that is there twice, on a table of another shape.
+            let twice =
+                has(&p.kind) > 1 && table(&p.kind).is_some() && !self.fits_table(p, &p.kind);
+            if known.contains(&&p.kind) && !twice {
+                continue;
+            }
+            let mut to = known.iter().filter(|k| {
+                near(&p.kind, k)
+                    && (has(k) == 0 || **k == b"trak")
+                    && self.fits_table(p, k)
+                    && !matches!(**k, b"free" | b"skip" | b"wide" | b"uuid")
+            });
+            if let (Some(k), None) = (to.next(), to.next()) {
+                self.put(p.at + 4, *k, "box type");
+            }
+        }
+        // `ctts` turned into a second `stts`: writers put the durations first.
+        let twice: Vec<&Place> = boxes.iter().filter(|p| &p.kind == b"stts").collect();
+        if let ([_, second], 0) = (twice.as_slice(), has(b"ctts")) {
+            self.put(second.at + 4, b"ctts", "box type");
+        }
+    }
+
+    /// Whether the box could be a table of type `kind`: its length gives a whole number of entries.
+    fn fits_table(&self, p: &Place, kind: &Kind) -> bool {
+        let Some((entry, first)) = table(kind) else {
+            return true;
+        };
+        let len = p.end - p.body;
+        if len < first {
+            return false;
+        }
+        let n = (len - first) / entry;
+        (len - first) % entry == 0 && be32(&self.b, p.body + first - 4) as usize == n
+            || kind == b"stsz" && len == 12
+    }
+
+    /// Version, flags and entry count of the boxes whose layout leaves one possible value.
+    fn headers(&mut self, t: &Place) {
+        let mdia = [b"mdia"];
+        let version_of = |size: usize, short: usize, long: usize| match size {
+            s if s == short => Some(0u8),
+            s if s == long => Some(1),
+            _ => None,
+        };
+        if let Some(p) = self.find(t, &[b"tkhd"]) {
+            if let Some(v) = version_of(p.end - p.body, 84, 96) {
+                self.put(p.body, &[v], "version");
+            }
+        }
+        if let Some(p) = self.find(t, &[mdia[0], b"mdhd"]) {
+            if let Some(v) = version_of(p.end - p.body, 24, 36) {
+                self.put(p.body, &[v, 0, 0, 0], "version");
+            }
+        }
+        if let Some(p) = self.find(t, &[b"edts", b"elst"]) {
+            let len = p.end - p.body;
+            let n = be32(&self.b, p.body + 4) as usize;
+            if len == 20 && (n == 1 || one_bit(n as u64, 1)) {
+                self.put(p.body, &[0, 0, 0, 0], "version");
+                self.put32(p.body + 4, 1, "entry count");
+            } else if len == 28 && (n == 1 || self.b[p.body] == 1 && one_bit(n as u64, 1)) {
+                self.put(p.body, &[1, 0, 0, 0], "version");
+                self.put32(p.body + 4, 1, "entry count");
+            }
+        }
+        let Some(stbl) = self.find(t, &[b"mdia", b"minf", b"stbl"]) else {
+            return;
+        };
+        for p in self.places(stbl.body, stbl.end) {
+            let Some((entry, first)) = table(&p.kind) else {
+                continue;
+            };
+            let len = p.end - p.body;
+            if len < first {
+                continue;
+            }
+            // Only `ctts` has a second version.
+            let version = if &p.kind == b"ctts" && self.b[p.body] == 1 {
+                1
+            } else {
+                0
+            };
+            self.near32(p.body, (version as u32) << 24, "version");
+            if &p.kind == b"stsz" && len == 12 {
+                continue;
+            }
+            let full = (len - first) / entry;
+            let says = be32(&self.b, p.body + first - 4) as usize;
+            // Some writers leave room behind a table; that room is empty.
+            let spare = (p.body + first).saturating_add(says.saturating_mul(entry));
+            let used = says > full || self.b[spare.min(p.end)..p.end].iter().any(|&x| x != 0);
+            if says != full && (len - first) % entry == 0 && used {
+                self.put32(p.body + first - 4, full as u32, "entry count");
+            }
+            if &p.kind == b"stsz" && full > 0 && be32(&self.b, p.body + 4).count_ones() == 1 {
+                // One size for all samples needs no list of sizes.
+                self.put32(p.body + 4, 0, "sample size");
+            }
+        }
+    }
+
+    /// The kind of track, from the header box that only this kind has.
+    fn handler(&mut self, t: &Place) {
+        let Some(h) = self.find(t, &[b"mdia", b"hdlr"]) else {
+            return;
+        };
+        let at = h.body + 8;
+        let Some(is) = self.b.get(at..at + 4).map(|x| <Kind>::try_from(x).unwrap()) else {
+            return;
+        };
+        let minf = self.find(t, &[b"mdia", b"minf"]);
+        let has = |k: &Kind| minf.is_some_and(|m| self.find(&m, &[k]).is_some());
+        let want: Option<&Kind> = if has(b"vmhd") {
+            Some(b"vide")
+        } else if has(b"smhd") {
+            Some(b"soun")
+        } else {
+            None
+        };
+        if let Some(w) = want.filter(|w| near(w, &is)) {
+            self.put(at, w, "track type");
+        }
+    }
+
+    /// The fixed parts of the first sample entry, and the boxes in it.
+    fn entry(&mut self, t: &Place) {
+        let Some(stsd) = self.find(t, &[b"mdia", b"minf", b"stbl", b"stsd"]) else {
+            return;
+        };
+        let len = stsd.end - stsd.body;
+        if len < 24 {
+            return;
+        }
+        self.near32(stsd.body, 0, "version");
+        let at = stsd.body + 8;
+        let whole = (len - 8) as u32;
+        if one_bit(be32(&self.b, stsd.body + 4) as u64, 1) && be32(&self.b, at) == whole {
+            self.put32(stsd.body + 4, 1, "entry count");
+        }
+        if be32(&self.b, stsd.body + 4) != 1 {
+            return;
+        }
+        self.near32(at, whole, "entry length");
+        let kind: Kind = self.b[at + 4..at + 8].try_into().unwrap();
+        let handler = self
+            .find(t, &[b"mdia", b"hdlr"])
+            .and_then(|h| self.b.get(h.body + 8..h.body + 12))
+            .map(|x| <Kind>::try_from(x).unwrap());
+        const PICTURE: &[&Kind] = &[
+            b"avc1", b"hvc1", b"hev1", b"av01", b"vp09", b"mp4v", b"apch", b"apcn", b"apcs",
+            b"apco", b"ap4h", b"ap4x", b"mjpa", b"jpeg", b"dvh1", b"dvhe",
+        ];
+        const SOUND: &[&Kind] = &[
+            b"mp4a", b"sowt", b"twos", b"lpcm", b"in24", b"in32", b"ipcm", b"ac-3", b"ec-3",
+            b"Opus", b"alac", b"fl32",
+        ];
+        const OTHER: &[&Kind] = &[b"avc3"];
+        let list = match handler.as_ref() {
+            Some(b"vide") => PICTURE,
+            Some(b"soun") => SOUND,
+            _ => return,
+        };
+        if !list.contains(&&kind) && !OTHER.contains(&&kind) {
+            let holds = |k: &[u8]| self.b[at..stsd.end].windows(4).any(|w| w == k);
+            let other = |k: &Kind| match k {
+                b"avc1" => holds(b"hvcC"),
+                b"hvc1" | b"hev1" => holds(b"avcC"),
+                _ => false,
+            };
+            let mut to = list.iter().filter(|k| near(k, &kind) && !other(k));
+            if let (Some(k), None) = (to.next(), to.next()) {
+                self.put(at + 4, *k, "codec");
+            }
+        }
+        // Six reserved bytes and the number of the data reference, when there is only one. Some
+        // writers leave the number 0, and nobody minds.
+        let own = be64(&self.b, at + 8);
+        let only = self
+            .find(t, &[b"mdia", b"minf", b"dinf", b"dref"])
+            .is_some_and(|p| be32(&self.b, p.body + 4) == 1);
+        if only && own != 0 && one_bit(own, 1) {
+            self.put(at + 8, &[0, 0, 0, 0, 0, 0, 0, 1], "data reference");
+        }
+        if handler.as_ref() == Some(b"vide") && len >= 8 + 86 {
+            const INSIDE: &[&Kind] = &[
+                b"avcC", b"hvcC", b"av1C", b"vpcC", b"esds", b"colr", b"pasp", b"btrt", b"fiel",
+                b"clap", b"gama", b"chrm", b"dvcC", b"dvvC", b"mdcv", b"clli", b"SmDm", b"CoLL",
+            ];
+            let (a, b) = (at + 86, stsd.end);
+            for h in headers_that_fit(&self.b, a, b, INSIDE).unwrap_or_default() {
+                self.put32(h.at, h.size, "box length");
+                self.put(h.at + 4, &h.kind, "box type");
+            }
+            self.names(a, b, INSIDE, &[]);
+            self.picture_size(t, at, b);
+        }
+        if handler.as_ref() == Some(b"soun") && len >= 8 + 36 {
+            // The clock of a sound track is its sample rate.
+            let clock_at = self.clock_at(t);
+            let c = self.clock_of(t);
+            let rate = be32(&self.b, at + 32);
+            const RATES: [u32; 9] = [8000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000];
+            if RATES.contains(&c) && c < 1 << 16 {
+                self.near32(at + 32, c << 16, "sample rate");
+            } else if rate & 0xffff == 0 && RATES.contains(&(rate >> 16)) {
+                self.near32(clock_at, rate >> 16, "clock");
+            }
+        }
+    }
+
+    /// Picture width and height, from the decoder's settings.
+    fn picture_size(&mut self, t: &Place, at: usize, end: usize) {
+        let config = self
+            .places(at + 86, end)
+            .into_iter()
+            .find_map(|p| match &p.kind {
+                b"avcC" => avc::AvcConfig::from_avcc(&self.b[p.body..p.end])
+                    .ok()?
+                    .sps
+                    .first()
+                    .map(|s| s.display),
+                b"hvcC" => hevc::HevcConfig::from_hvcc(&self.b[p.body..p.end])
+                    .ok()?
+                    .sps
+                    .first()
+                    .map(|s| s.display),
+                _ => None,
+            });
+        let Some((w, h)) = config else { return };
+        let want = (w << 16) | (h & 0xffff);
+        self.near32(at + 32, want, "picture size");
+        if be32(&self.b, at + 32) != want {
+            return;
+        }
+        // The shown size is the same, unless pixels are not square.
+        if let Some(p) = self.find(t, &[b"tkhd"]) {
+            self.near32(p.end - 8, w << 16, "shown width");
+            self.near32(p.end - 4, h << 16, "shown height");
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Sample tables
+    // -----------------------------------------------------------------------------------------
+
+    fn tables(&self, t: &Place) -> Option<Tables> {
+        let stbl = self.find(t, &[b"mdia", b"minf", b"stbl"])?;
+        let get = |k: &Kind| self.find(&stbl, &[k]).filter(|p| p.end - p.body >= 8);
+        let sizes = get(b"stsz").filter(|p| p.end - p.body >= 12);
+        let (fixed, count) = sizes.map_or((0, 0), |p| {
+            (
+                be32(&self.b, p.body + 4),
+                be32(&self.b, p.body + 8) as usize,
+            )
+        });
+        let listed = sizes.map_or(0, |p| (p.end - p.body - 12) / 4);
+        let offsets = get(b"co64")
+            .map(|p| (p, 8))
+            .or(get(b"stco").map(|p| (p, 4)));
+        let chunks = offsets.map_or(0, |(p, w)| {
+            (be32(&self.b, p.body + 4) as usize).min((p.end - p.body - 8) / w)
+        });
+        Some(Tables {
+            sizes,
+            fixed,
+            n: if fixed > 0 { count } else { count.min(listed) },
+            offsets,
+            stsc: get(b"stsc"),
+            chunks,
+        })
+    }
+
+    fn size_at(&self, t: &Tables, i: usize) -> u64 {
+        match t.sizes {
+            Some(p) if t.fixed == 0 => be32(&self.b, p.body + 12 + i * 4) as u64,
+            _ => t.fixed as u64,
+        }
+    }
+
+    /// `(count, value)` rows of an `stts` or `ctts`.
+    fn rows(&self, p: &Place) -> Vec<(u32, u32)> {
+        let n = (be32(&self.b, p.body + 4) as usize).min((p.end - p.body - 8) / 8);
+        (0..n)
+            .map(|i| {
+                (
+                    be32(&self.b, p.body + 8 + i * 8),
+                    be32(&self.b, p.body + 12 + i * 8),
+                )
+            })
+            .collect()
+    }
+
+    /// Samples in each chunk by the rows of an `stsc`. `None` when the rows make no sense.
+    fn per_chunk(rows: &[(u32, u32)], chunks: usize) -> Option<Vec<u32>> {
+        let mut out = Vec::with_capacity(chunks);
+        if rows.first()?.0 != 1 {
+            return None;
+        }
+        for (i, &(first, per)) in rows.iter().enumerate() {
+            let next = rows.get(i + 1).map_or(chunks as u64 + 1, |r| r.0 as u64);
+            if next <= first as u64 || next > chunks as u64 + 1 || per == 0 {
+                return None;
+            }
+            out.resize(next as usize - 1, per);
+        }
+        Some(out)
+    }
+
+    fn stsc_rows(&self, p: &Place) -> Vec<(u32, u32)> {
+        let n = (be32(&self.b, p.body + 4) as usize).min((p.end - p.body - 8) / 12);
+        (0..n)
+            .map(|i| {
+                (
+                    be32(&self.b, p.body + 8 + i * 12),
+                    be32(&self.b, p.body + 12 + i * 12),
+                )
+            })
+            .collect()
+    }
+
+    /// Counts in one table that another table contradicts.
+    fn counts(&mut self, t: &Place) {
+        let Some(tb) = self.tables(t) else { return };
+        let duration = self.media_duration(t);
+        // One description is all there is.
+        if let Some(p) = tb.stsc {
+            let one = self
+                .find(t, &[b"mdia", b"minf", b"stbl", b"stsd"])
+                .is_some_and(|s| be32(&self.b, s.body + 4) == 1);
+            for i in 0..self.stsc_rows(&p).len() {
+                if one {
+                    self.near32(p.body + 16 + i * 12, 1, "description number");
+                }
+            }
+        }
+        for k in [b"stts", b"ctts"] {
+            let Some(p) = self.find(t, &[b"mdia", b"minf", b"stbl", k]) else {
+                continue;
+            };
+            let rows = self.rows(&p);
+            let sum: u64 = rows.iter().map(|r| r.0 as u64).sum();
+            if sum == tb.n as u64 || tb.n == 0 {
+                continue;
+            }
+            let mut hits: Vec<(usize, u32)> = Vec::new();
+            for (i, r) in rows.iter().enumerate() {
+                let want = tb.n as i64 - (sum as i64 - r.0 as i64);
+                if want > 0 && want <= u32::MAX as i64 && one_bit(want as u64, r.0 as u64) {
+                    hits.push((i, want as u32));
+                }
+            }
+            // More samples than there are: whatever happened to it, the other rows say what is left.
+            let mut too_many = rows.iter().enumerate().filter(|(_, r)| r.0 as usize > tb.n);
+            if let (Some((i, r)), None, true) = (too_many.next(), too_many.next(), hits.is_empty())
+            {
+                let others = sum - r.0 as u64;
+                if others < tb.n as u64 {
+                    hits.push((i, (tb.n as u64 - others) as u32));
+                }
+            }
+            if hits.len() > 1 && k == b"stts" {
+                // The track's length tells which one.
+                let total: u64 = rows.iter().map(|r| r.0 as u64 * r.1 as u64).sum();
+                hits.retain(|&(i, c)| {
+                    let r = rows[i];
+                    total - r.0 as u64 * r.1 as u64 + c as u64 * r.1 as u64 == duration
+                });
+            }
+            if hits.len() > 1 && k == b"ctts" && hits.len() * tb.n < 1 << 26 {
+                // The one after which the pictures fill the places in display order.
+                let decode = self.decode_times(t);
+                let mut best = (usize::MAX, Vec::new());
+                for &h in &hits {
+                    let mut r = rows.clone();
+                    r[h.0].0 = h.1;
+                    let odd = Order::of(&decode, &r).map_or(usize::MAX, |o| o.odd.len());
+                    match odd.cmp(&best.0) {
+                        std::cmp::Ordering::Less => best = (odd, vec![h]),
+                        std::cmp::Ordering::Equal => best.1.push(h),
+                        _ => {}
+                    }
+                }
+                hits = best.1;
+            }
+            if let [(i, c)] = hits.as_slice() {
+                self.put32(p.body + 8 + i * 8, *c, "sample count");
+            }
+        }
+    }
+
+    /// The pieces of every track, and the ends and starts that touch nothing.
+    fn layout(&self, tables: &[Option<(Tables, Vec<u32>)>]) -> Vec<Piece> {
+        let mut out = Vec::new();
+        for (track, t) in tables.iter().enumerate() {
+            let Some((t, per)) = t else { continue };
+            let Some((co, width)) = t.offsets else {
+                continue;
+            };
+            let mut first = 0;
+            for (chunk, &count) in per.iter().enumerate().take(t.chunks) {
+                let count = (count as usize).min(t.n - first.min(t.n));
+                if count == 0 {
+                    break;
+                }
+                let at = co.body + 8 + chunk * width;
+                let start = if width == 8 {
+                    be64(&self.b, at)
+                } else {
+                    be32(&self.b, at) as u64
+                };
+                let len = if t.fixed > 0 {
+                    t.fixed as u64 * count as u64
+                } else {
+                    (first..first + count).map(|i| self.size_at(t, i)).sum()
+                };
+                out.push(Piece {
+                    track,
+                    chunk,
+                    first,
+                    count,
+                    start,
+                    len,
+                });
+                first += count;
+            }
+        }
+        out
+    }
+
+    /// Pieces that touch no other one at their start, and at their end.
+    fn loose(&self, pieces: &[Piece]) -> (HashSet<u64>, HashSet<u64>) {
+        let starts: HashSet<u64> = pieces
+            .iter()
+            .map(|p| p.start)
+            .chain(self.media.iter().map(|m| m.1))
+            .collect();
+        let ends: HashSet<u64> = pieces
+            .iter()
+            .map(|p| p.start.saturating_add(p.len))
+            .chain(self.media.iter().map(|m| m.0))
+            .collect();
+        let loose_starts = starts.difference(&ends).copied().collect();
+        let loose_ends = ends.difference(&starts).copied().collect();
+        (loose_starts, loose_ends)
+    }
+
+    /// Chunk offsets, sample sizes and samples per chunk: the pieces of all tracks lie side by side.
+    fn pieces(&mut self, traks: &[Place]) {
+        let read = |m: &Self| -> Vec<Option<(Tables, Vec<u32>)>> {
+            traks
+                .iter()
+                .map(|t| {
+                    let tb = m.tables(t)?;
+                    let rows = m.stsc_rows(&tb.stsc?);
+                    let per = Self::per_chunk(&rows, tb.chunks)?;
+                    (tb.n > 0).then_some((tb, per))
+                })
+                .collect()
+        };
+        self.samples_per_chunk(traks);
+        let tables = read(self);
+        if tables.iter().all(Option::is_none) {
+            return;
+        }
+        let mut tables = tables;
+        for _ in 0..MOST_FIXES {
+            let mut pieces = self.layout(&tables);
+            if pieces.len() < 2 {
+                return;
+            }
+            pieces.sort_by_key(|p| p.start);
+            let (starts, ends) = self.loose(&pieces);
+            if starts.is_empty() && ends.is_empty() {
+                return;
+            }
+            if (starts.len() + ends.len()) as f64 > 2.0 * pieces.len() as f64 * (1.0 - TILED) + 8.0
+            {
+                return;
+            }
+            let before = self.fixes.len();
+            if !self.move_a_piece(&pieces, &tables, &starts, &ends) {
+                self.resize_a_piece(&pieces, &tables, &starts, &ends);
+            }
+            if self.fixes.len() == before {
+                return;
+            }
+            tables = read(self);
+        }
+    }
+
+    /// A piece that touches nothing fits one gap: its offset was wrong.
+    fn move_a_piece(
+        &mut self,
+        pieces: &[Piece],
+        tables: &[Option<(Tables, Vec<u32>)>],
+        starts: &HashSet<u64>,
+        ends: &HashSet<u64>,
+    ) -> bool {
+        for p in pieces {
+            let end = p.start.saturating_add(p.len);
+            // In a sound index no two pieces overlap and none lies outside the media data.
+            if !starts.contains(&p.start) || self.free(pieces, p, p.start) {
+                continue;
+            }
+            // The offsets around it, in the order of the track.
+            let gaps: Vec<u64> = ends
+                .iter()
+                .copied()
+                .filter(|&g| g != end && starts.contains(&g.saturating_add(p.len)))
+                .collect();
+            let bits: Vec<u64> = gaps
+                .iter()
+                .copied()
+                .filter(|&g| one_bit(g, p.start))
+                .collect();
+            let to = match (bits.as_slice(), gaps.as_slice()) {
+                ([g], _) => *g,
+                ([], [g]) if ends.contains(&end) => *g,
+                _ => {
+                    // The last piece of the media data, or one beside another damaged one: one side
+                    // is enough when one flipped bit explains it.
+                    let to = |p: &Piece, start: u64| {
+                        one_bit(start, p.start) && self.free(pieces, p, start)
+                    };
+                    let mut one: Vec<u64> = ends
+                        .iter()
+                        .copied()
+                        .chain(starts.iter().filter_map(|s| s.checked_sub(p.len)))
+                        .filter(|&g| g != end && to(p, g))
+                        .collect();
+                    one.sort_unstable();
+                    one.dedup();
+                    match one.as_slice() {
+                        [g] if ends.contains(&end) => *g,
+                        _ => continue,
+                    }
+                }
+            };
+            let Some((
+                Tables {
+                    offsets: Some((co, w)),
+                    ..
+                },
+                _,
+            )) = &tables[p.track]
+            else {
+                continue;
+            };
+            let at = co.body + 8 + p.chunk * w;
+            if *w == 8 {
+                self.put(at, &to.to_be_bytes(), "position");
+            } else if to <= u32::MAX as u64 {
+                self.put32(at, to as u32, "position");
+            } else {
+                continue;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Whether `p` at `to` would overlap no other piece.
+    fn free(&self, pieces: &[Piece], p: &Piece, to: u64) -> bool {
+        let end = to + p.len;
+        self.media.iter().any(|m| m.0 <= to && end <= m.1)
+            && pieces
+                .iter()
+                .filter(|q| (q.track, q.chunk) != (p.track, p.chunk))
+                .all(|q| q.start >= end || q.start + q.len <= to)
+    }
+
+    /// A piece that starts in its place and ends in the wrong one: one of its sizes was wrong.
+    fn resize_a_piece(
+        &mut self,
+        pieces: &[Piece],
+        tables: &[Option<(Tables, Vec<u32>)>],
+        starts: &HashSet<u64>,
+        ends: &HashSet<u64>,
+    ) -> bool {
+        for p in pieces {
+            let end = p.start.saturating_add(p.len);
+            if !ends.contains(&end) || starts.contains(&p.start) {
+                continue;
+            }
+            let Some((t, _)) = &tables[p.track] else {
+                continue;
+            };
+            let Some(sizes) = t.sizes.filter(|_| t.fixed == 0) else {
+                continue;
+            };
+            // The next piece in the file starts where this one must end.
+            let next = pieces
+                .iter()
+                .map(|q| q.start)
+                .chain(self.media.iter().map(|m| m.1))
+                .filter(|&s| s > p.start)
+                .min();
+            let Some(next) = next.filter(|n| starts.contains(n)) else {
+                continue;
+            };
+            let want = next - p.start;
+            let last = !pieces.iter().any(|q| q.start == next);
+            let mut hits: Vec<(usize, u32)> = (p.first..p.first + p.count)
+                .filter_map(|i| {
+                    let is = self.size_at(t, i);
+                    let to = (want + is).checked_sub(p.len)?;
+                    (to > 0 && to <= u32::MAX as u64 && one_bit(is, to)).then_some((i, to as u32))
+                })
+                .collect();
+            if hits.is_empty() && p.count == 1 {
+                hits.push((p.first, want.min(u32::MAX as u64) as u32));
+            }
+            if hits.len() > 1 {
+                let score = |&(i, to): &(usize, u32)| self.boundaries(t, p, i, to);
+                let best = hits.iter().map(score).max().unwrap_or(0);
+                hits.retain(|h| score(h) == best);
+                let sum: u64 = (0..t.n.min(4096)).map(|i| self.size_at(t, i)).sum();
+                let mean = sum / t.n.min(4096) as u64;
+                hits.sort_by_key(|h| (h.1 as u64).abs_diff(mean));
+            }
+            if let Some(&(i, to)) = hits.first() {
+                // Room between two pieces can be there on purpose: then nothing speaks for a longer
+                // sample. Pieces that overlap are always wrong.
+                if want > p.len {
+                    let is = self.size_at(t, i) as u32;
+                    let better = self.boundaries(t, p, i, to) > self.boundaries(t, p, i, is);
+                    let gap = (want - p.len).min(4096) as usize;
+                    let empty = self
+                        .src
+                        .read_vec(p.start + p.len, gap)
+                        .is_ok_and(|b| b.iter().all(|&x| x == 0));
+                    let few = starts.len() + ends.len() <= (pieces.len() / 10).max(4);
+                    if !better && (last || empty || !few) {
+                        continue;
+                    }
+                }
+                self.put32(sizes.body + 12 + i * 4, to, "sample size");
+                return true;
+            }
+        }
+        false
+    }
+
+    /// How many samples of a piece end like a sample when sample `i` has the size `to`: with a
+    /// chain of NAL units, or with the end mark of an AAC frame.
+    fn boundaries(&self, t: &Tables, p: &Piece, i: usize, to: u32) -> usize {
+        let mut at = p.start;
+        let mut good = 0;
+        for k in p.first..p.first + p.count {
+            let size = if k == i {
+                to as u64
+            } else {
+                self.size_at(t, k)
+            };
+            let end = at + size;
+            let chained = {
+                let mut q = at;
+                let mut units = 0;
+                while q + 4 <= end && units < 64 {
+                    let Ok(h) = self.src.read_vec(q, 4) else {
+                        break;
+                    };
+                    let n = be32(&h, 0) as u64;
+                    if n == 0 || q + 4 + n > end {
+                        break;
+                    }
+                    q += 4 + n;
+                    units += 1;
+                }
+                q == end && units > 0
+            };
+            let aac = size >= 2
+                && self.src.read_vec(end - 2, 2).is_ok_and(|b| {
+                    let v = u16::from_be_bytes([b[0], b[1]]);
+                    v != 0 && v.trailing_zeros() < 8 && (v >> v.trailing_zeros()) & 7 == 7
+                });
+            good += if chained { 4 } else { aac as usize };
+            at = end;
+        }
+        good
+    }
+
+    /// Samples per chunk that do not add up to the number of samples.
+    fn samples_per_chunk(&mut self, traks: &[Place]) {
+        for t in traks {
+            let Some(tb) = self.tables(t) else { continue };
+            let Some(p) = tb.stsc.filter(|_| tb.n > 0 && tb.chunks > 0) else {
+                continue;
+            };
+            let sum = |rows: &[(u32, u32)]| {
+                Self::per_chunk(rows, tb.chunks).map(|v| v.iter().map(|&x| x as u64).sum::<u64>())
+            };
+            for _ in 0..3 {
+                let rows = self.stsc_rows(&p);
+                if sum(&rows) == Some(tb.n as u64) || rows.len() > 4096 {
+                    break;
+                }
+                let mut hits: Vec<(usize, bool, u32)> = Vec::new();
+                for i in 0..rows.len() {
+                    for bit in 0..32 {
+                        for first in [true, false] {
+                            let mut r = rows.clone();
+                            let v = if first { &mut r[i].0 } else { &mut r[i].1 };
+                            *v ^= 1 << bit;
+                            let new = *v;
+                            if sum(&r) == Some(tb.n as u64) {
+                                hits.push((i, first, new));
+                            }
+                        }
+                    }
+                }
+                // Several fit: the one after which the pieces lie side by side.
+                if hits.len() > 1 {
+                    let mut best = (usize::MAX, Vec::new());
+                    for &h in &hits {
+                        let mut r = rows.clone();
+                        if h.1 {
+                            r[h.0].0 = h.2;
+                        } else {
+                            r[h.0].1 = h.2;
+                        }
+                        let cost = self.gaps_with(traks, t, &r);
+                        match cost.cmp(&best.0) {
+                            std::cmp::Ordering::Less => best = (cost, vec![h]),
+                            std::cmp::Ordering::Equal => best.1.push(h),
+                            _ => {}
+                        }
+                    }
+                    hits = best.1;
+                }
+                if let [(i, first, v)] = hits.as_slice() {
+                    let at = p.body + if *first { 8 } else { 12 } + i * 12;
+                    self.put32(at, *v, "samples per piece");
+                    break;
+                }
+                // Two flipped rows: mend the one that breaks the order, then look again.
+                let Some((i, v)) = self.out_of_order(&rows, tb.chunks) else {
+                    break;
+                };
+                self.put32(p.body + 8 + i * 12, v, "samples per piece");
+            }
+        }
+    }
+
+    /// The row of an `stsc` whose first chunk is out of order, and the one value that is in order.
+    fn out_of_order(&self, rows: &[(u32, u32)], chunks: usize) -> Option<(usize, u32)> {
+        let i = (0..rows.len()).find(|&i| {
+            let before = i.checked_sub(1).map_or(0, |k| rows[k].0);
+            let after = rows.get(i + 1).map_or(chunks as u32 + 1, |r| r.0);
+            rows[i].0 <= before || rows[i].0 >= after && rows[i].0 as usize > chunks
+        })?;
+        let before = i.checked_sub(1).map_or(0, |k| rows[k].0);
+        let after = rows.get(i + 1).map_or(chunks as u32 + 1, |r| r.0);
+        let mut fit = (0..32)
+            .map(|b| rows[i].0 ^ (1 << b))
+            .filter(|&v| v > before && v < after);
+        match (fit.next(), fit.next()) {
+            (Some(v), None) => Some((i, v)),
+            _ => None,
+        }
+    }
+
+    /// Pieces that touch nothing when track `t` has the `stsc` rows `rows`.
+    fn gaps_with(&self, traks: &[Place], t: &Place, rows: &[(u32, u32)]) -> usize {
+        let tables: Vec<_> = traks
+            .iter()
+            .map(|q| {
+                let tb = self.tables(q)?;
+                let own;
+                let r = if q.at == t.at {
+                    rows
+                } else {
+                    own = self.stsc_rows(&tb.stsc?);
+                    &own
+                };
+                let per = Self::per_chunk(r, tb.chunks)?;
+                Some((tb, per))
+            })
+            .collect();
+        let (a, b) = self.loose(&self.layout(&tables));
+        a.len() + b.len()
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Times
+    // -----------------------------------------------------------------------------------------
+
+    fn media_duration(&self, t: &Place) -> u64 {
+        self.find(t, &[b"mdia", b"mdhd"]).map_or(0, |p| {
+            if self.b[p.body] == 1 {
+                be64(&self.b, p.body + 24)
+            } else {
+                be32(&self.b, p.body + 16) as u64
+            }
+        })
+    }
+
+    /// Lengths of pictures and their places in display order.
+    fn times(&mut self, t: &Place) {
+        let Some(p) = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"]) else {
+            return;
+        };
+        let rows = self.rows(&p);
+        let total: u64 = rows.iter().map(|r| r.0 as u64 * r.1 as u64).sum();
+        let duration = self.media_duration(t);
+        if total != duration && duration > 0 {
+            let mut hits: Vec<(usize, u32)> = Vec::new();
+            for (i, r) in rows.iter().enumerate().filter(|(_, r)| r.0 > 0) {
+                let others = total - r.0 as u64 * r.1 as u64;
+                let Some(own) = duration.checked_sub(others) else {
+                    continue;
+                };
+                let v = own / r.0 as u64;
+                if own % r.0 as u64 == 0 && v <= u32::MAX as u64 && one_bit(v, r.1 as u64) {
+                    hits.push((i, v as u32));
+                }
+            }
+            // The length of the track can be the wrong one: a length that others have too decides.
+            let common =
+                |v: u32, not: usize| rows.iter().enumerate().any(|(k, r)| k != not && r.1 == v);
+            if hits.len() > 1 {
+                hits.retain(|&(i, v)| common(v, i) && !common(rows[i].1, i));
+            }
+            let sure = |&(i, v): &(usize, u32)| {
+                if rows.len() > 1 {
+                    !common(rows[i].1, i) || common(v, i)
+                } else {
+                    // One length for all: does the rest of the index agree?
+                    self.seconds_elsewhere(t).is_some_and(|s| {
+                        let ts = self.clock_of(t).max(1) as f64;
+                        (duration as f64 / ts - s).abs() < (total as f64 / ts - s).abs()
+                    })
+                }
+            };
+            if let [h] = hits.as_slice() {
+                if sure(h) {
+                    self.put32(p.body + 12 + h.0 * 8, h.1, "picture length");
+                }
+            }
+        }
+        self.display_order(t);
+    }
+
+    /// Where a track's clock is stated. A track without one is no track.
+    fn clock_at(&self, t: &Place) -> usize {
+        self.find(t, &[b"mdia", b"mdhd"]).map_or(self.b.len(), |p| {
+            p.body + if self.b[p.body] == 1 { 20 } else { 12 }
+        })
+    }
+
+    fn clock_of(&self, t: &Place) -> u32 {
+        be32(&self.b, self.clock_at(t))
+    }
+
+    /// The track's length in seconds, by its header and the movie's.
+    fn seconds_elsewhere(&self, t: &Place) -> Option<f64> {
+        let mvhd = self
+            .places(8, self.b.len())
+            .into_iter()
+            .find(|p| &p.kind == b"mvhd")?;
+        let scale = be32(
+            &self.b,
+            mvhd.body + if self.b[mvhd.body] == 1 { 20 } else { 12 },
+        );
+        let (d, _) = self.shown_length(t)?;
+        (scale > 0 && d > 0).then(|| d as f64 / scale as f64)
+    }
+
+    /// The duration in the track header, and where it is.
+    fn shown_length(&self, t: &Place) -> Option<(u64, usize)> {
+        let p = self.find(t, &[b"tkhd"])?;
+        Some(if self.b[p.body] == 1 {
+            (be64(&self.b, p.body + 28), p.body + 28)
+        } else {
+            (be32(&self.b, p.body + 20) as u64, p.body + 20)
+        })
+    }
+
+    /// The time each sample is decoded.
+    fn decode_times(&self, t: &Place) -> Vec<i64> {
+        let mut out = Vec::new();
+        let Some(p) = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"]) else {
+            return out;
+        };
+        let most = self.tables(t).map_or(0, |t| t.n);
+        let mut now = 0i64;
+        for (n, d) in self.rows(&p) {
+            for _ in 0..(n as usize).min(most - out.len()) {
+                out.push(now);
+                now += d as i64;
+            }
+        }
+        out
+    }
+
+    /// A display offset that puts a picture beside the pattern while one place stays empty.
+    fn display_order(&mut self, t: &Place) {
+        let Some(ctts) = self.find(t, &[b"mdia", b"minf", b"stbl", b"ctts"]) else {
+            return;
+        };
+        let decode = self.decode_times(t);
+        let before = (self.b.clone(), self.fixes.len());
+        for _ in 0..8 {
+            let rows = self.rows(&ctts);
+            let Some(o) = Order::of(&decode, &rows) else {
+                break;
+            };
+            if o.odd.is_empty() {
+                return;
+            }
+            let Some((row, v)) = o.correction(&decode, &rows) else {
+                break;
+            };
+            self.put32(ctts.body + 12 + row * 8, v, "display place");
+        }
+        // A correction after which the pictures still do not fill their places can be a wrong one.
+        self.b = before.0;
+        self.fixes.truncate(before.1);
+    }
+
+    /// Keyframe numbers go up, and each names a picture that needs no other one.
+    fn keyframes(&mut self, t: &Place) {
+        let Some(p) = self.find(t, &[b"mdia", b"minf", b"stbl", b"stss"]) else {
+            return;
+        };
+        let Some(at) = self.sample_offsets(t) else {
+            return;
+        };
+        let samples = at.len() as u32;
+        let n = (be32(&self.b, p.body + 4) as usize).min((p.end - p.body - 8) / 4);
+        let list: Vec<u32> = (0..n).map(|i| be32(&self.b, p.body + 8 + i * 4)).collect();
+        // Groups are mostly of one length. Only a number that breaks the rhythm is looked up.
+        let mut votes: HashMap<u32, usize> = HashMap::new();
+        for w in list.windows(2) {
+            *votes.entry(w[1].wrapping_sub(w[0])).or_default() += 1;
+        }
+        let step = votes.iter().max_by_key(|&(k, v)| (*v, *k)).map(|x| *x.0);
+        let mut left = MOST_LOOKUPS;
+        for i in 0..n {
+            let before = i
+                .checked_sub(1)
+                .map_or(0, |k| be32(&self.b, p.body + 8 + k * 4).min(samples));
+            let after = (list[i + 1..].iter().copied())
+                .find(|&a| a <= samples && a > before)
+                .unwrap_or(samples + 1);
+            let is = list[i];
+            let in_order = is > before && is < after;
+            let in_step = |a: Option<u32>, b: Option<u32>| match (a, b) {
+                (Some(a), Some(b)) => Some(b.wrapping_sub(a)) == step,
+                _ => false,
+            };
+            let previous = i.checked_sub(1).map(|k| list[k]);
+            if in_order
+                && (in_step(previous, Some(is)) || in_step(Some(is), list.get(i + 1).copied()))
+            {
+                continue;
+            }
+            if left == 0 {
+                return;
+            }
+            left -= 1;
+            if in_order && self.marked_keyframe(t, &at, is) != Some(false) {
+                continue;
+            }
+            let fit: Vec<u32> = (0..32)
+                .map(|b| is ^ (1 << b))
+                .filter(|&v| v > before && v < after)
+                .collect();
+            let marked: Vec<u32> = fit
+                .iter()
+                .copied()
+                .filter(|&v| self.marked_keyframe(t, &at, v) == Some(true))
+                .collect();
+            match (marked.as_slice(), fit.as_slice()) {
+                ([v], _) => self.put32(p.body + 8 + i * 4, *v, "keyframe number"),
+                ([], [v]) if !in_order => self.put32(p.body + 8 + i * 4, *v, "keyframe number"),
+                _ => {}
+            }
+        }
+    }
+
+    /// Offset and size of every sample.
+    fn sample_offsets(&self, t: &Place) -> Option<Vec<(u64, u64)>> {
+        let tb = self.tables(t)?;
+        let (co, w) = tb.offsets?;
+        let per = Self::per_chunk(&self.stsc_rows(&tb.stsc?), tb.chunks)?;
+        let mut out = Vec::with_capacity(tb.n);
+        for (chunk, &count) in per.iter().enumerate() {
+            let o = co.body + 8 + chunk * w;
+            let mut at = if w == 8 {
+                be64(&self.b, o)
+            } else {
+                be32(&self.b, o) as u64
+            };
+            for _ in 0..count {
+                if out.len() == tb.n {
+                    return Some(out);
+                }
+                let size = self.size_at(&tb, out.len());
+                out.push((at, size));
+                at = at.saturating_add(size);
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether sample `s` (from 1) holds a picture with a keyframe's mark. `None` when that cannot
+    /// be read.
+    fn marked_keyframe(&self, t: &Place, samples: &[(u64, u64)], s: u32) -> Option<bool> {
+        let stsd = self.find(t, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
+        let codec: Kind = self
+            .b
+            .get(stsd.body + 12..stsd.body + 16)?
+            .try_into()
+            .ok()?;
+        let hevc = match &codec {
+            b"avc1" | b"avc3" => false,
+            b"hvc1" | b"hev1" => true,
+            _ => return None,
+        };
+        let &(mut at, size) = samples.get((s as usize).checked_sub(1)?)?;
+        let end = at + size;
+        for _ in 0..16 {
+            if at + 5 > end {
+                return None;
+            }
+            let h = self.src.read_vec(at, 5).ok()?;
+            let len = be32(&h, 0) as u64;
+            if len == 0 || at + 4 + len > end {
+                return None;
+            }
+            if hevc {
+                let k = hevc::nal_type(h[4]);
+                if hevc::is_vcl(k) {
+                    return Some(hevc::is_irap(k));
+                }
+            } else {
+                let k = avc::nal_type(h[4]);
+                if avc::is_vcl(k) {
+                    return Some(k == 5);
+                }
+            }
+            at += 4 + len;
+        }
+        None
+    }
+
+    /// Clocks and lengths: each track is as long by its own clock as by the movie's.
+    fn clocks(&mut self, traks: &[Place]) {
+        let Some(mvhd) = self
+            .places(8, self.b.len())
+            .into_iter()
+            .find(|p| &p.kind == b"mvhd")
+        else {
+            return;
+        };
+        match mvhd.end - mvhd.body {
+            100 => self.put(mvhd.body, &[0, 0, 0, 0], "version"),
+            112 => self.put(mvhd.body, &[1, 0, 0, 0], "version"),
+            _ => return,
+        }
+        let long = self.b[mvhd.body] == 1;
+        self.matrix(mvhd.body + if long { 48 } else { 36 });
+        let scale_at = mvhd.body + if long { 20 } else { 12 };
+        let agree = |own: u64, clock: u32, shown: u64, scale: u32| {
+            let (a, b) = (
+                own as f64 / clock.max(1) as f64,
+                shown as f64 / scale.max(1) as f64,
+            );
+            (a - b).abs() <= (a.max(b) * 0.01).max(0.2)
+        };
+        let lengths: Vec<(u64, u32, u64, usize, Place)> = traks
+            .iter()
+            .filter_map(|t| {
+                let stts = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"])?;
+                let own = self
+                    .rows(&stts)
+                    .iter()
+                    .map(|r| r.0 as u64 * r.1 as u64)
+                    .sum::<u64>();
+                let (shown, at) = self.shown_length(t)?;
+                (own > 0).then_some((own, self.clock_of(t), shown, at, *t))
+            })
+            .collect();
+        if lengths.is_empty() {
+            return;
+        }
+        let scale = be32(&self.b, scale_at);
+        let wrong = |scale: u32| {
+            lengths
+                .iter()
+                .filter(|l| !agree(l.0, l.1, l.2, scale))
+                .count()
+        };
+        if wrong(scale) == lengths.len() && lengths.len() > 1 {
+            let mut fit = (0..32)
+                .map(|b| scale ^ (1 << b))
+                .filter(|&s| s > 0 && wrong(s) == 0);
+            if let (Some(s), None) = (fit.next(), fit.next()) {
+                self.put32(scale_at, s, "clock");
+            }
+        }
+        let scale = be32(&self.b, scale_at);
+        // Clocks are round numbers. A small bit makes one that is not, and the lengths differ a little.
+        let round = |c: u32| c % 100 == 0 || c % 512 == 0;
+        let exact = |own: u64, clock: u32, shown: u64| {
+            (own as f64 / clock.max(1) as f64 * scale as f64 - shown as f64).abs() <= 1.5
+        };
+        for &(own, clock, shown, _, t) in &lengths {
+            if round(clock) || exact(own, clock, shown) {
+                continue;
+            }
+            let mut fit = (0..32)
+                .map(|b| clock ^ (1 << b))
+                .filter(|&c| c > 0 && round(c) && exact(own, c, shown));
+            if let (Some(c), None) = (fit.next(), fit.next()) {
+                let at = self.clock_at(&t);
+                self.put32(at, c, "clock");
+            }
+        }
+        for &(own, _, shown, at, t) in &lengths {
+            let clock = self.clock_of(&t);
+            if agree(own, clock, shown, scale) || wrong(scale) == lengths.len() {
+                continue;
+            }
+            let wide = self
+                .find(&t, &[b"tkhd"])
+                .is_some_and(|p| self.b[p.body] == 1);
+            // The length in the track header, checked against the track's edit.
+            let edit = self
+                .find(&t, &[b"edts", b"elst"])
+                .filter(|p| be32(&self.b, p.body + 4) == 1 && self.b[p.body] == 0)
+                .map(|p| be32(&self.b, p.body + 8) as u64);
+            match edit.filter(|e| one_bit(*e, shown) && agree(own, clock, *e, scale)) {
+                Some(e) if wide => self.put(at, &e.to_be_bytes(), "track length"),
+                Some(e) => self.put32(at, e as u32, "track length"),
+                None => {
+                    let mut fit = (0..32)
+                        .map(|b| clock ^ (1 << b))
+                        .filter(|&c| c > 0 && agree(own, c, shown, scale));
+                    if let (Some(c), None) = (fit.next(), fit.next()) {
+                        let at = self.clock_at(&t);
+                        self.put32(at, c, "clock");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The edit and the rotation of a track.
+    fn placement(&mut self, t: &Place) {
+        if let (Some((shown, _)), Some(p)) =
+            (self.shown_length(t), self.find(t, &[b"edts", b"elst"]))
+        {
+            if be32(&self.b, p.body + 4) == 1 {
+                let wide = self.b[p.body] == 1;
+                if !wide && one_bit(be32(&self.b, p.body + 8) as u64, shown) {
+                    self.put32(p.body + 8, shown as u32, "edit length");
+                } else if wide && one_bit(be64(&self.b, p.body + 8), shown) {
+                    self.put(p.body + 8, &shown.to_be_bytes(), "edit length");
+                }
+                self.near32(p.end - 4, 0x0001_0000, "edit speed");
+            }
+        }
+        let Some(p) = self.find(t, &[b"tkhd"]) else {
+            return;
+        };
+        if let Some(at) = (p.end - 8).checked_sub(36).filter(|&at| at >= p.body) {
+            self.matrix(at);
+        }
+    }
+
+    /// The matrix that turns the picture: one of the four right angles, unless a bit is wrong.
+    fn matrix(&mut self, at: usize) {
+        const ONE: u32 = 0x0001_0000;
+        const BACK: u32 = 0xffff_0000;
+        const W: u32 = 0x4000_0000;
+        let turns = [
+            [ONE, 0, 0, 0, ONE, 0, 0, 0, W],
+            [0, ONE, 0, BACK, 0, 0, 0, 0, W],
+            [BACK, 0, 0, 0, BACK, 0, 0, 0, W],
+            [0, BACK, 0, ONE, 0, 0, 0, 0, W],
+        ];
+        for m in &turns {
+            let off: u32 = (m.iter().enumerate())
+                .map(|(i, v)| (be32(&self.b, at + i * 4) ^ v).count_ones())
+                .sum();
+            if off == 1 {
+                for (i, &v) in m.iter().enumerate() {
+                    self.put32(at + i * 4, v, "rotation");
+                }
+            }
+        }
+    }
+
+    /// Rules the corrected index still breaks: how long pictures last and when they show.
+    fn times_contradict(&self, t: &Place) -> bool {
+        let Some(tb) = self.tables(t) else {
+            return false;
+        };
+        [b"stts", b"ctts"].iter().any(|k| {
+            self.find(t, &[b"mdia", b"minf", b"stbl", *k])
+                .is_some_and(|p| {
+                    self.rows(&p).iter().map(|r| r.0 as u64).sum::<u64>() != tb.n as u64
+                })
+        }) || self
+            .find(t, &[b"mdia", b"minf", b"stbl", b"ctts"])
+            .and_then(|p| Order::of(&self.decode_times(t), &self.rows(&p)))
+            .is_some_and(|o| !o.odd.is_empty() && o.odd.len() <= o.few())
+    }
+}
+
+#[cfg(test)]
+mod tests;

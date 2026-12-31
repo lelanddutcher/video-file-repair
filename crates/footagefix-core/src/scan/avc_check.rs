@@ -15,12 +15,18 @@ pub struct FullSps {
     pub chroma_array_type: u32,
     pub separate_colour_plane: bool,
     pub bit_depth_luma: u32,
+    pub bit_depth_chroma: u32,
     pub log2_max_frame_num: u32,
     pub poc_type: u32,
     pub log2_max_poc_lsb: u32,
     pub delta_pic_order_always_zero: bool,
     pub frame_mbs_only: bool,
+    /// Pictures can mix frame and field macroblocks.
+    pub mbaff: bool,
+    pub direct_8x8: bool,
     pub gaps_allowed: bool,
+    /// Macroblocks in a row.
+    pub width: u32,
     /// Macroblocks in a frame.
     pub mbs: u32,
 }
@@ -41,6 +47,7 @@ pub struct FullPps {
     pub pic_init_qp: i32,
     pub deblocking_control: bool,
     pub redundant_pic_cnt: bool,
+    pub transform_8x8: bool,
 }
 
 fn skip_scaling_list(r: &mut BitReader, size: usize) -> Result<(), String> {
@@ -72,6 +79,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<FullSps, String> {
     let mut chroma = 1;
     let mut separate = false;
     let mut bit_depth_luma = 8;
+    let mut bit_depth_chroma = 8;
     if matches!(
         profile,
         100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
@@ -85,6 +93,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<FullSps, String> {
         }
         bit_depth_luma = 8 + r.ue()?;
         let bdc = r.ue()?;
+        bit_depth_chroma = 8 + bdc.min(6);
         if bit_depth_luma > 14 || bdc > 6 {
             return Err("bit depth out of range".into());
         }
@@ -135,6 +144,8 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<FullSps, String> {
     let w = r.ue()? + 1;
     let h = r.ue()? + 1;
     let frame_mbs_only = r.flag()?;
+    let mbaff = !frame_mbs_only && r.flag()?;
+    let direct_8x8 = r.flag()?;
     if w > 1024 || h > 1024 {
         return Err("picture size out of range".into());
     }
@@ -144,11 +155,15 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<FullSps, String> {
         chroma_array_type: if separate { 0 } else { chroma },
         separate_colour_plane: separate,
         bit_depth_luma,
+        bit_depth_chroma,
         log2_max_frame_num,
         poc_type,
         log2_max_poc_lsb,
         delta_pic_order_always_zero: always_zero,
         frame_mbs_only,
+        mbaff,
+        direct_8x8,
+        width: w,
         gaps_allowed: gaps,
         mbs: w * h * if frame_mbs_only { 1 } else { 2 },
     })
@@ -181,6 +196,7 @@ pub fn parse_pps(rbsp: &[u8]) -> Result<FullPps, String> {
         pic_init_qp: 26,
         deblocking_control: false,
         redundant_pic_cnt: false,
+        transform_8x8: false,
     };
     if groups > 0 {
         // The slice group map is not parsed; slices of such streams get a weaker check.
@@ -206,6 +222,10 @@ pub fn parse_pps(rbsp: &[u8]) -> Result<FullPps, String> {
     p.deblocking_control = r.flag()?;
     r.skip(1)?;
     p.redundant_pic_cnt = r.flag()?;
+    // More may follow the fields every PPS has: anything before the end mark.
+    let end = (rbsp.iter().rposition(|&b| b != 0))
+        .map_or(0, |i| i * 8 + 7 - rbsp[i].trailing_zeros() as usize);
+    p.transform_8x8 = r.bit_pos() < end && r.flag()?;
     Ok(p)
 }
 
@@ -220,6 +240,16 @@ pub struct SliceInfo {
     pub frame_num: u32,
     pub log2_max_frame_num: u32,
     pub gaps_allowed: bool,
+    /// One field of a frame.
+    pub field: bool,
+    /// A second copy of a slice.
+    pub redundant: bool,
+    /// Pictures each list can name; 0 for a list the slice does not have.
+    pub refs: [u32; 2],
+    pub cabac_init: u32,
+    pub qp: i32,
+    /// First byte of the slice data in the RBSP, with CABAC.
+    pub data_at: usize,
     /// The whole header parsed and every check that exists for it passed (CABAC alignment
     /// included). False when the stream uses features the parser skips (slice groups).
     pub complete: bool,
@@ -369,8 +399,13 @@ pub fn parse_slice(
             r.se()?;
         }
     }
-    if pps.redundant_pic_cnt && r.ue()? > 127 {
-        return Err("redundant_pic_cnt out of range".into());
+    let mut redundant = false;
+    if pps.redundant_pic_cnt {
+        let n = r.ue()?;
+        if n > 127 {
+            return Err("redundant_pic_cnt out of range".into());
+        }
+        redundant = n > 0;
     }
     let mut info = SliceInfo {
         nal_type: t,
@@ -381,6 +416,12 @@ pub fn parse_slice(
         frame_num,
         log2_max_frame_num: sps.log2_max_frame_num,
         gaps_allowed: sps.gaps_allowed,
+        field,
+        redundant,
+        refs: [0; 2],
+        cabac_init: 0,
+        qp: 0,
+        data_at: 0,
         complete: false,
     };
     if pps.slice_groups {
@@ -416,8 +457,12 @@ pub fn parse_slice(
     if ref_idc != 0 {
         dec_ref_pic_marking(&mut r, idr)?;
     }
-    if pps.cabac && st != 2 && st != 4 && r.ue()? > 2 {
-        return Err("cabac_init_idc out of range".into());
+    info.refs = [if is_p || is_b { l0 } else { 0 }, if is_b { l1 } else { 0 }];
+    if pps.cabac && st != 2 && st != 4 {
+        info.cabac_init = r.ue()?;
+        if info.cabac_init > 2 {
+            return Err("cabac_init_idc out of range".into());
+        }
     }
     let qp = pps.pic_init_qp + r.se()?;
     let min_qp = -6 * (sps.bit_depth_luma as i32 - 8);
@@ -450,6 +495,8 @@ pub fn parse_slice(
             }
         }
     }
+    info.qp = qp;
+    info.data_at = r.bit_pos() / 8;
     info.complete = true;
     Ok(info)
 }

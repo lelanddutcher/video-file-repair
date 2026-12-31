@@ -18,20 +18,27 @@ None of the 337 cases since #110 (50 on the first run).
 
 ## No repair
 
-2. **Single flipped bits in the media are never repaired.** Only 24 bits are wrong and half of the pictures are
-   untouched. The damage is found and named, and nothing is written; HEVC decoders do not report every
-   broken picture, so there the label is "not proven healthy".
-3. **"Its first frame does not decode" depends on the computer.** `ffmpeg::first_frame` lets ffmpeg use every CPU.
-    ffmpeg then decodes the next pictures at the same time, and their errors count against the first one.
-    `h264-aac-50.mp4/flip-media` is `failed` with many CPUs and `healthy` with one. `-threads 1` before `-i` makes it the same
-    everywhere. The gate runs each repair on one CPU for this reason.
-4. **ProRes and AV1 with no header or a zeroed start** are "not a video file FootageFix recognizes", also with a clip.
+2. **ProRes and AV1 with no header or a zeroed start** are "not a video file FootageFix recognizes", also with a clip.
     The index at the end of a `zero-start` file is whole.
-5. **A fragmented file without its first index** fails, also with a clip.
-6. **Six flipped bits in the index** stop the repair of 6 of 23 files. `h264-pcm16-25.mov` gets 181 broken pictures.
-7. **MKV and AVI with a zeroed start** fail, also with a clip.
+3. **A fragmented file without its first index** fails, also with a clip.
+4. **MKV and AVI with a zeroed start** fail, also with a clip.
+
+## Broken pictures that stay in
+
+5. **ProRes and AV1 with flipped bits** (`flip-media`) keep 14 to 20 broken pictures. Their decoders say nothing about them, and
+   ProRes data has no end mark a stricter reader could test. The label is `partly` and the report says that other pictures may be
+   broken too.
+6. **Transport streams, MKV and AVI with flipped bits** keep 5 to 35 broken pictures. `codec/strict` reads MP4 and MOV only.
+7. **H.264 with mixed frame and field blocks (MBAFF) or 4:4:4** is judged by the decoder alone, which misses about one broken picture in
+   three. Such a file can be called healthy. The gate has no such clip.
 
 ## Since the first run
+
+- Flipped bits in the media of MP4 and MOV (`salvage`) and in the index (`mp4/mend.rs`): every H.264 and HEVC case
+  gives every picture that can be shown and no broken one, and all 23 `flip-index` cases come back whole. Before, all
+  media cases failed or were "not proven healthy", and 6 index cases failed. HEVC shows up to 9 pictures fewer than the gate counts as
+  possible: they stand before a keyframe and build on the damaged group before it, which the gate does not know.
+- "Its first frame does not decode" no longer depends on the number of CPUs (`-threads 1` in `ffmpeg::first_frame`).
 
 - #110 (with #97, #99, #103, #104 and #107): a cut index no longer hides the rest of the recording;
   damage in the middle is found in every container; 16-bit sound no longer swallows pictures; uneven

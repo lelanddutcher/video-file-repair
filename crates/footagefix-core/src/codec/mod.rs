@@ -3,3 +3,4 @@
 pub use canon_dat::codec::*;
 
 pub mod av1;
+pub mod strict;

@@ -276,7 +276,7 @@ impl Picture {
     /// ends before the picture does, so a wrong size can decode without an error; the part no
     /// block was written to is still zero, a colour no camera writes. `None` when this ffmpeg
     /// cannot say.
-    fn filled(&self, key: &[u8], cancel: &AtomicBool) -> Option<bool> {
+    pub(super) fn filled(&self, key: &[u8], cancel: &AtomicBool) -> Option<bool> {
         let sps = crate::codec::hevc::parse_sps(&unescape(self.sps.first()?.get(2..)?)).ok()?;
         let raw = match ffmpeg::first_picture(true, self.stream(key), DECODE_LIMIT, cancel) {
             ffmpeg::FirstPicture::Raw(raw) => raw,

@@ -1,0 +1,402 @@
+//! Which samples of a track a decoder finds broken.
+//!
+//! ffmpeg runs with one thread and `-debug_ts`. It then prints a line for each frame a decoder puts
+//! out, in step with the decoder's messages, and `corrupt decoded frame` in front of the frame it
+//! had to patch. The frame's time names the sample. Some decoders complain and do not mark a frame; then
+//! the first sample in decode order that has not come out yet is taken: the broken one cannot be
+//! before it.
+//!
+//! A long recording is cut at keyframes into parts of fixed length that are decoded side by side. The
+//! parts depend on the recording only, so the answer does not depend on the computer.
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+use crate::ffmpeg::{self, LineClass};
+use crate::mp4::remux::TrackTables;
+
+/// Length of a part, in seconds.
+const PART: f64 = 30.0;
+/// A complaint belongs to a marked frame when that frame comes out within this many frames: a decoder
+/// holds back at most 16.
+const HELD: usize = 17;
+
+/// Whether a decoder can tell a broken frame of this sound track. Uncompressed sound has no wrong bytes.
+pub(super) fn judges(t: &TrackTables) -> bool {
+    t.handler.0 == *b"soun"
+        && t.grouped.is_none()
+        && matches!(
+            &t.codec.0,
+            b"mp4a" | b"ac-3" | b"ec-3" | b"Opus" | b"alac" | b"fLaC" | b".mp3"
+        )
+}
+
+/// The part of a track one decoder run judges: samples `from..to`, less the pictures shown before the
+/// first one, with those shown before the first one of the next part.
+#[derive(Clone, Debug, PartialEq)]
+struct Part {
+    from: usize,
+    to: usize,
+    /// Display times: from `start` on, and before `end`.
+    start: i64,
+    end: i64,
+}
+
+/// The 0-based numbers of the samples of `t` (in the file at `path`) that do not decode. `sync`: for
+/// a video track, its keyframes (`None` inside: every picture is one). `known`: samples that are
+/// broken for sure; a complaint that they explain names no other one.
+pub(super) fn broken(
+    path: &Path,
+    t: &TrackTables,
+    sync: Option<Option<Vec<u32>>>,
+    known: &BTreeSet<u32>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Vec<u32> {
+    let Some(ff) = ffmpeg::ffmpeg_path() else {
+        return Vec::new();
+    };
+    let shown = display_times(t);
+    if shown.is_empty() {
+        return Vec::new();
+    }
+    let video = sync.is_some();
+    let parts = parts(t, &shown, sync.flatten().as_deref(), video);
+    let by_time: HashMap<i64, usize> = shown.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+    let next = AtomicUsize::new(0);
+    let done = AtomicU64::new(0);
+    let running = AtomicUsize::new(0);
+    let bad: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| (n.get() / 2).clamp(1, 4))
+        .min(parts.len());
+    running.store(workers, Ordering::SeqCst);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                while let Some(p) = parts.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let mut log = Log::new(p, &shown, &by_time, video, known);
+                    run(&ff, path, t, p, parts.len() > 1, cancel, &done, &mut log);
+                    bad.lock().unwrap().extend(log.finish());
+                }
+                running.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        while running.load(Ordering::SeqCst) > 0 {
+            progress(
+                done.load(Ordering::Relaxed).min(shown.len() as u64),
+                shown.len() as u64,
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
+    bad.into_inner().unwrap().into_iter().collect()
+}
+
+fn display_times(t: &TrackTables) -> Vec<i64> {
+    let mut now = 0i64;
+    (0..t.len())
+        .map(|i| {
+            let at = now + t.composition.get(i).copied().unwrap_or(0);
+            now += t.durations[i] as i64;
+            at
+        })
+        .collect()
+}
+
+fn parts(t: &TrackTables, shown: &[i64], sync: Option<&[u32]>, video: bool) -> Vec<Part> {
+    let n = t.len();
+    let mut cuts = vec![0usize];
+    if video {
+        let step = (PART * t.timescale as f64) as i64;
+        let mut from = shown[0];
+        let keys: Box<dyn Iterator<Item = usize>> = match sync {
+            Some(s) => Box::new(
+                s.iter()
+                    .map(|&k| k as usize)
+                    .filter(|&k| k >= 1)
+                    .map(|k| k - 1),
+            ),
+            None => Box::new(0..n),
+        };
+        for k in keys.filter(|&k| k < n) {
+            if shown[k] - from >= step && k > cuts[cuts.len() - 1] {
+                cuts.push(k);
+                from = shown[k];
+            }
+        }
+    }
+    cuts.push(n);
+    cuts.windows(2)
+        .map(|w| Part {
+            from: w[0],
+            to: w[1],
+            start: if w[0] == 0 { i64::MIN } else { shown[w[0]] },
+            end: shown.get(w[1]).copied().unwrap_or(i64::MAX),
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    ff: &Path,
+    path: &Path,
+    t: &TrackTables,
+    p: &Part,
+    cut: bool,
+    cancel: &AtomicBool,
+    done: &AtomicU64,
+    log: &mut Log,
+) {
+    let mut c = Command::new(ff);
+    ffmpeg::no_window(&mut c)
+        .args(["-nostdin", "-hide_banner", "-nostats", "-v", "level+info"])
+        .args(["-debug_ts", "-copyts", "-threads", "1"])
+        .args(["-ignore_editlist", "1"]);
+    if cut {
+        let clock = t.timescale.max(1) as f64;
+        // A little behind the keyframe, so the search for it does not end at the one before.
+        if p.from > 0 {
+            c.args(["-ss", &format!("{:.6}", (p.start as f64 + 0.5) / clock)]);
+        }
+        if p.end < i64::MAX {
+            c.args(["-to", &format!("{:.6}", p.end as f64 / clock + 1.0)]);
+        }
+    }
+    let child = c
+        .arg("-i")
+        .arg(path)
+        .args(["-map", &format!("0:i:{}", t.track_id)])
+        .args(["-f", "null", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else { return };
+    if let Some(err) = child.stderr.take() {
+        let mut lines = BufReader::new(err);
+        let mut raw = Vec::new();
+        while lines.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0) {
+            if log.line(&String::from_utf8_lossy(&raw)) {
+                done.fetch_add(1, Ordering::Relaxed);
+            }
+            raw.clear();
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                break;
+            }
+        }
+    }
+    let _ = child.wait();
+}
+
+/// Reads what one run prints.
+struct Log<'a> {
+    part: &'a Part,
+    shown: &'a [i64],
+    by_time: &'a HashMap<i64, usize>,
+    video: bool,
+    out: Vec<bool>,
+    /// The first sample that has not come out.
+    waiting: usize,
+    /// The next frame is marked.
+    marked: bool,
+    /// Complaints without a marked frame so far: the first sample waiting then, and the frames that
+    /// came out since.
+    open: Vec<(usize, usize)>,
+    bad: BTreeSet<u32>,
+    known: &'a BTreeSet<u32>,
+    any: bool,
+}
+
+impl<'a> Log<'a> {
+    fn new(
+        part: &'a Part,
+        shown: &'a [i64],
+        by_time: &'a HashMap<i64, usize>,
+        video: bool,
+        known: &'a BTreeSet<u32>,
+    ) -> Self {
+        Log {
+            part,
+            shown,
+            by_time,
+            video,
+            out: vec![false; shown.len()],
+            waiting: part.from,
+            marked: false,
+            open: Vec::new(),
+            bad: BTreeSet::new(),
+            known,
+            any: false,
+        }
+    }
+
+    /// Whether this run is the one that judges sample `i`.
+    fn mine(&self, i: usize) -> bool {
+        (self.part.start..self.part.end).contains(&self.shown[i]) && i >= self.part.from
+    }
+
+    /// Blames sample `i`, unless one that can be behind the same complaint is known to be broken.
+    fn blame_near(&mut self, i: usize) {
+        let near = i as u32..(i + HELD) as u32;
+        let explained = |l: &BTreeSet<u32>| l.range(near.clone()).next().is_some();
+        if !explained(self.known) && !explained(&self.bad) {
+            self.blame(i);
+        }
+    }
+
+    fn blame(&mut self, i: usize) {
+        if i < self.shown.len() && self.mine(i) {
+            self.bad.insert(i as u32);
+        }
+    }
+
+    /// True for a frame that came out.
+    fn line(&mut self, line: &str) -> bool {
+        let l = line.trim();
+        if l.contains("decoder -> ") {
+            let time = l
+                .split_whitespace()
+                .find_map(|w| w.strip_prefix("pts:"))
+                .and_then(|t| t.parse::<i64>().ok());
+            let marked = std::mem::take(&mut self.marked);
+            let Some(&i) = time.and_then(|t| self.by_time.get(&t)) else {
+                return false;
+            };
+            self.out[i] = true;
+            while self.out.get(self.waiting) == Some(&true) {
+                self.waiting += 1;
+            }
+            if marked {
+                self.blame(i);
+                self.open.clear();
+            }
+            let mut late = Vec::new();
+            self.open.retain_mut(|(first, since)| {
+                *since += 1;
+                if *since > HELD {
+                    late.push(*first);
+                }
+                *since <= HELD
+            });
+            late.into_iter().for_each(|i| self.blame_near(i));
+            return self.mine(i);
+        }
+        if l.contains("corrupt decoded frame") {
+            self.marked = true;
+            self.any = true;
+        } else if complaint(l) {
+            self.any = true;
+            // Sound frames come out one by one.
+            if self.video {
+                self.open.push((self.waiting, 0));
+            } else {
+                self.blame(self.waiting);
+                // Its frame will not come; the next complaint is about a later one.
+                if let Some(o) = self.out.get_mut(self.waiting) {
+                    *o = true;
+                }
+                while self.out.get(self.waiting) == Some(&true) {
+                    self.waiting += 1;
+                }
+            }
+        }
+        false
+    }
+
+    fn finish(mut self) -> BTreeSet<u32> {
+        for (first, _) in std::mem::take(&mut self.open) {
+            self.blame_near(first);
+        }
+        if self.any && self.video {
+            // Pictures the decoder gave up. Those before the first keyframe in display order build on
+            // ones that are not in the file.
+            let key = self.shown[self.part.from];
+            for i in self.part.from..self.part.to {
+                if !self.out[i] && self.shown[i] >= key {
+                    self.blame(i);
+                }
+            }
+        }
+        self.bad
+    }
+}
+
+/// A decoder's message about broken data. ffmpeg's own lines about it only repeat it.
+fn complaint(l: &str) -> bool {
+    (l.contains("[error]") || l.contains("[fatal]"))
+        && l.starts_with('[')
+        && !l.contains("Error submitting packet to decoder")
+        && !l.starts_with("[error]")
+        && matches!(
+            ffmpeg::classify_line(l),
+            LineClass::Damage | LineClass::Unknown
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn log(lines: &[&str], shown: &[i64]) -> Vec<u32> {
+        log_with(lines, shown, &[])
+    }
+
+    fn log_with(lines: &[&str], shown: &[i64], known: &[u32]) -> Vec<u32> {
+        let part = Part {
+            from: 0,
+            to: shown.len(),
+            start: i64::MIN,
+            end: i64::MAX,
+        };
+        let by_time = shown.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+        let known = known.iter().copied().collect();
+        let mut l = Log::new(&part, shown, &by_time, true, &known);
+        for x in lines {
+            l.line(x);
+        }
+        l.finish().into_iter().collect()
+    }
+
+    const ERROR: &str = "[h264 @ 0x55] [error] error while decoding MB 3 4, bytestream -5";
+    const MARK: &str = "[vist#0:0/h264 @ 0x5b] [dec:h264 @ 0x5c] [warning] corrupt decoded frame";
+
+    fn frame(t: i64) -> String {
+        format!("[vist#0:0/h264 @ 0x5b] [info] decoder -> pts:{t} pts_time:0.1 pkt_dts:0")
+    }
+
+    #[test]
+    fn a_marked_frame_names_its_sample() {
+        // Decode order I P B B; shown 0 3 1 2. The message comes while the P picture waits.
+        let shown = [0, 3, 1, 2];
+        let f: Vec<String> = [0, 1, 2, 3].map(frame).to_vec();
+        assert_eq!(log(&[&f[0], ERROR, &f[1], &f[2], MARK, &f[3]], &shown), [1]);
+    }
+
+    #[test]
+    fn a_complaint_without_a_mark_goes_to_the_first_one_waiting() {
+        let shown: Vec<i64> = (0..40).collect();
+        let f: Vec<String> = shown.iter().map(|&t| frame(t)).collect();
+        let mut lines: Vec<&str> = f.iter().map(String::as_str).collect();
+        lines.insert(7, ERROR);
+        assert_eq!(log(&lines, &shown), [7]);
+        // Unless the broken one is known already.
+        assert!(log_with(&lines, &shown, &[9]).is_empty());
+    }
+
+    #[test]
+    fn a_frame_that_never_comes_is_broken() {
+        let shown = [0, 1, 2, 3];
+        let f: Vec<String> = [0, 1, 3].map(frame).to_vec();
+        assert_eq!(log(&[&f[0], &f[1], ERROR, &f[2]], &shown), [2]);
+        assert!(log(&[&f[0], &f[1], &f[2]], &shown).is_empty());
+    }
+}
