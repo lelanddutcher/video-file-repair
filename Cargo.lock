@@ -1122,7 +1122,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "footagefix"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "footagefix-agent",
@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "footagefix-agent"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "footagefix-core",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "footagefix-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "footagefix-agent",
  "footagefix-core",
@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "footagefix-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "canon-dat",
  "fs4",
@@ -2043,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "job-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
