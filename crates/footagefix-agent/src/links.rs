@@ -429,6 +429,29 @@ mod tests {
         assert!(!is_private_temp(Path::new("/x/footagefix-agent-Films-p")));
     }
 
+    /// A process that another thread is starting has a copy of every open file for a moment.
+    #[test]
+    fn closing_deletes_the_links_while_a_copy_of_the_mark_is_open() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(random_name() + "-p");
+        std::fs::create_dir_all(p.join("in")).unwrap();
+        let mark = "a".repeat(64);
+        std::fs::write(p.join(MARK), &mark).unwrap();
+        let held = std::fs::File::open(p.join(MARK)).unwrap();
+        assert!(try_lock(&held));
+        let copy = held.try_clone().unwrap();
+        let links = Links {
+            base: None,
+            private: Some(p.clone()),
+            mark: Some(mark),
+            held: Mutex::new(Some(held)),
+            attempts: t.path().join("attempts"),
+        };
+        links.close();
+        assert!(!p.exists());
+        drop(copy);
+    }
+
     #[test]
     fn a_folder_with_other_files_stays() {
         let t = tempfile::tempdir().unwrap();
