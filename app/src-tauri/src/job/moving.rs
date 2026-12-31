@@ -234,7 +234,13 @@ fn targets(files: &[Candidate], roots: &[PathBuf], chosen: Option<&Path>) -> Vec
 
 /// Why a folder cannot take the files, in one sentence. `copies` is what must be written there.
 fn problem(folder: &Path, copies: u64, largest: u64) -> Option<String> {
-    let there = folder.ancestors().find(|d| d.is_dir())?;
+    let Some(there) = folder.ancestors().find(|d| d.is_dir()) else {
+        // The drive is not there any more.
+        return Some(format!(
+            "FootageFix cannot save in {}. Choose another folder.",
+            folder.display()
+        ));
+    };
     if on_card(there) {
         return Some(
             "That folder is on a memory card. Choose a folder on your computer's drive.".into(),
@@ -334,6 +340,12 @@ impl Job {
             let top = top_of(&now, &roots);
             f.row.folder = walk::folder_label(&top, &now);
         }
+        // The results of other methods, which can still be kept instead, show the same place.
+        for o in &mut f.others {
+            o.row.name.clone_from(&f.row.name);
+            o.row.moved = f.row.moved;
+            o.row.folder.clone_from(&f.row.folder);
+        }
         f.path = now;
         f.moved_from = place;
         self.touch(id);
@@ -406,14 +418,18 @@ struct Hold<'a> {
 
 impl Drop for Hold<'_> {
     fn drop(&mut self) {
-        {
+        let dropped = {
             let mut j = self.h.lock();
             j.moving = None;
             j.view_dirty = true;
             j.save_dirty = true;
-        }
+            std::mem::take(&mut j.dropped_while_moving)
+        };
         self.h.0.busy.fetch_sub(1, Ordering::SeqCst);
         self.h.0.work.notify_all();
+        if !dropped.is_empty() {
+            self.h.add_paths(dropped);
+        }
     }
 }
 
@@ -754,7 +770,9 @@ impl JobHandle {
                 let mut told = |n| run.bytes(n);
                 match relocate::claim(from) {
                     // Its own copy, from a try that was stopped just before its end.
-                    Err(Stay::Taken) if t.way == Way::Copy => {
+                    Err(Stay::Taken)
+                        if t.way == Way::Copy && !self.lock().by_path.contains(from) =>
+                    {
                         relocate::finish(&f.path, from, f.size, &hold.cancel, &mut told)
                             .and_then(|same| same.then(|| from.clone()).ok_or(Stay::Taken))
                     }

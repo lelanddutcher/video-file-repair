@@ -832,3 +832,69 @@ fn a_moved_file_repairs_with_the_clip_it_left_behind() {
     assert!(!tmp.path().join("Shoot_damaged").join(RECORD).exists());
     h.shutdown(Duration::from_secs(5));
 }
+
+#[test]
+fn other_results_of_a_moved_file_show_where_it_is() {
+    let s = Shoot::new();
+    let id = s.repaired("A.MP4", Status::Recovered);
+    std::fs::create_dir_all(s.at("Shoot_damaged")).unwrap();
+    std::fs::write(s.at("Shoot_damaged/A.MP4"), "another one").unwrap();
+    {
+        let mut j = s.h.lock();
+        let f = j.files.get_mut(&id).unwrap();
+        let other = compare::Other {
+            path: s.at("Shoot/other.mp4"),
+            row: f.row.clone(),
+            detail: FileDetail::default(),
+        };
+        f.others.push(other);
+    }
+    assert_eq!(s.h.move_files(&ask(&USUAL)).unwrap().moved, 1);
+    let row = |j: &Job| {
+        let o = &j.files[&id].others[0].row;
+        (o.name.clone(), o.moved)
+    };
+    // "Keep this result" swaps the rows: the other one must know the move too.
+    assert_eq!(row(&s.h.lock()), ("A-2.MP4".to_string(), true));
+    assert_eq!(s.h.put_back(None).unwrap().moved, 1);
+    assert_eq!(row(&s.h.lock()), ("A.MP4".to_string(), false));
+}
+
+#[test]
+fn files_dropped_during_a_move_are_added_after_it() {
+    let s = Shoot::new();
+    s.add("A.MP4", Status::Failed, "lost");
+    let late = s.at("Shoot/B.MP4");
+    std::fs::write(&late, "late").unwrap();
+    s.h.lock().moving = Some(moving::Moving::default());
+    s.h.add_paths(vec![late.clone()]);
+    assert!(!s.h.lock().by_path.contains(&late), "not while files move");
+    s.h.lock().moving = None;
+    assert_eq!(s.h.move_files(&ask(&USUAL)).unwrap().moved, 1);
+    assert!(
+        s.h.lock().by_path.contains(&late),
+        "added when the move is over"
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn putting_back_never_takes_the_place_of_another_file_of_the_job() {
+    for kind in drive::testing::KINDS {
+        let Some(image) = drive::testing::Image::new(kind) else {
+            continue;
+        };
+        let s = Shoot::new();
+        let a = s.add("A.MP4", Status::Failed, "same");
+        let mut what = ask(&USUAL);
+        what.folder = Some(image.top.display().to_string());
+        assert_eq!(s.h.move_files(&what).unwrap().moved, 1, "{kind}");
+        let moved = s.path(a);
+        // An equal file at the old place, which the job has too.
+        s.add("A.MP4", Status::Failed, "same");
+        let r = s.h.put_back(None).unwrap();
+        assert_eq!((r.moved, r.stayed.len()), (0, 1), "{kind}: {r:?}");
+        assert!(moved.exists(), "{kind}: the moved file stays");
+        assert_eq!(s.path(a), moved, "{kind}");
+    }
+}

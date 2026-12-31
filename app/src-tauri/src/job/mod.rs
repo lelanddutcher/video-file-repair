@@ -290,6 +290,8 @@ pub struct Job {
     unreadable_count: u64,
     /// Damaged files are being moved: nothing is read or repaired until that is over.
     moving: Option<moving::Moving>,
+    /// Files and folders dropped while files were moving. They are added when the move is over.
+    dropped_while_moving: Vec<PathBuf>,
     /// Folders this job moved files to. Saved before the first file goes, so that a crash in the
     /// middle can be put right ([`moving::reconcile`]).
     move_folders: BTreeSet<PathBuf>,
@@ -957,6 +959,11 @@ impl JobHandle {
         {
             let mut j = self.lock();
             if j.synthetic {
+                return;
+            }
+            if j.moving.is_some() {
+                // A walk now could meet the files on their way, under two names.
+                j.dropped_while_moving.extend(paths);
                 return;
             }
             j.on_card |= on_card;
