@@ -146,11 +146,18 @@ fn the_socket_folder_holds_only_the_socket() {
     let socket = PathBuf::from(ticket.split_once('@').unwrap().1);
     let mut c = Client::new(s.command(&["agent", "connect", &ticket]));
     c.wait_until_read();
-    let there: Vec<_> = std::fs::read_dir(socket.parent().unwrap())
+    let place = socket.parent().unwrap();
+    let mut there: Vec<_> = std::fs::read_dir(place)
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
-    assert_eq!(there, [socket]);
+    there.sort();
+    // The mark shows the session that the folder is its own. It is not the session's secret.
+    let mark = place.join("mark");
+    let text = std::fs::read_to_string(&mark).unwrap();
+    assert_eq!(there, [mark, socket]);
+    let session = std::fs::read_to_string(s.session().join("session.json")).unwrap();
+    assert!(text.len() == 64 && !session.contains(&text));
 }
 
 /// When the neutral links cannot be made, ffmpeg must not get the real path instead: every

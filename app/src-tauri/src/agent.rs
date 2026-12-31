@@ -557,7 +557,11 @@ impl Agent {
             _ => host::io_word(&e),
         });
         self.change(|_| {});
-        r
+        if r?.is_empty() {
+            Ok(())
+        } else {
+            Err("still_used")
+        }
     }
 }
 

@@ -116,6 +116,15 @@ pub(crate) fn serve(a: &StartArgs) {
         Ok(b) => b,
         Err(e) => return say(&Line::Failed(why(&e).into())),
     };
+    #[cfg(unix)]
+    {
+        let b = broker.clone();
+        let _ = crate::signals::before_the_end(move || {
+            b.finish(STOP);
+            std::mem::forget(b.state());
+            end();
+        });
+    }
     let rules = Rules {
         require_separate_user: a.require_separate_user,
     };

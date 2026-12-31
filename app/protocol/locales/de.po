@@ -408,6 +408,9 @@ msgstr "Die gespeicherte Sitzung in diesem Ordner lässt sich nicht lesen. Lösc
 msgid "The session in this folder was made by another version of FootageFix and cannot go on. The repaired files stay. Forget it, or choose another folder."
 msgstr "Die Sitzung in diesem Ordner stammt von einer anderen Version von FootageFix und kann nicht fortgesetzt werden. Die reparierten Dateien bleiben. Löschen Sie die Sitzung oder wählen Sie einen anderen Ordner."
 
+msgid "The session is deleted, but another program still uses one of its temporary folders. Agent mode deletes that folder when it starts again with the same folder for repaired files."
+msgstr "Die Sitzung wurde gelöscht, aber ein anderes Programm verwendet noch einen ihrer temporären Ordner. Der Agentenmodus löscht diesen Ordner, wenn er wieder mit demselben Ordner für reparierte Dateien startet."
+
 msgid "The session is deleted."
 msgstr "Die Sitzung wurde gelöscht."
 

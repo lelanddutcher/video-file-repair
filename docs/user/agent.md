@@ -151,7 +151,8 @@ FootageFix keeps up to three results for each file until one is accepted, so lea
 on the output drive. Wait until the agent is finished before you use the results: it can take an
 accepted result back to try again. A file that you changed stays.
 
-You can stop FootageFix with Ctrl-C at any time. Start it again with the same command to go on; the
+You can stop FootageFix with Ctrl-C at any time. It first stops the running repair and deletes its temporary
+files, which can take a few seconds. Start it again with the same command to go on; the
 agent can then resume its job. Only the folders of the present command are used: give each `--healthy` folder
 again.
 
@@ -323,7 +324,8 @@ footagefix agent forget .
 
 Use one of these, and do not delete the folder yourself: FootageFix also has a folder in `/tmp`, closed
 to other users, with links to your files and sometimes a piece of sound from a repair that was cut
-short. Both ways delete both. A backup or a cloud service may have its own copy of the output folder.
+short. Both ways delete both. If another program still uses a folder in `/tmp`, FootageFix says so: use `forget`
+again later. A backup or a cloud service may have its own copy of the output folder.
 
 The repaired files stay. Your originals were never changed.
 

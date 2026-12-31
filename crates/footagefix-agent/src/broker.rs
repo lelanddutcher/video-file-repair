@@ -535,6 +535,10 @@ impl Broker {
                 .ok()
         }))
         .unwrap_or(None);
+        // Ctrl-C stops ffprobe too. The file is read again in the next run.
+        if self.0.closing.load(Ordering::Relaxed) {
+            return;
+        }
         let val = match &d {
             Some(d) => facts::facts(d, level),
             None => facts::unreadable(size, level),

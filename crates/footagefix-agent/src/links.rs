@@ -10,9 +10,11 @@
 //!
 //! ```text
 //! /tmp/footagefix-agent-1f2e3d/     others may pass through, not list. A container gets it.
-//!   s                               the socket, and nothing else. It stays until the session is
-//!                                   deleted: nobody else can then listen there. The broker that
-//!                                   uses the folder holds a lock on the folder itself
+//!   s                               the socket
+//!   mark                            shows the session that this folder is its own
+//!                                   Nothing else is in it. It stays until the session is deleted:
+//!                                   nobody else can then listen there. The broker that uses the
+//!                                   folder holds a lock on the folder itself
 //! /tmp/footagefix-agent-9c8b7a-p/   only this user; a new one at each start; TMPDIR
 //!   mark                            tells the session that this folder is its own
 //!   in/f_….mp4  -> the original
@@ -26,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[cfg(unix)]
-use crate::session::{Lock, is_locked, lock_soon, own_file, try_lock};
+use crate::session::{Lock, is_locked, lock_soon, own_file, read_own, try_lock};
 use crate::session::{PathText, Session};
 use crate::wire::{Id, IdKind};
 
@@ -50,12 +52,6 @@ pub(crate) fn is_socket_name(s: &str) -> bool {
         .is_some_and(|x| Id::parse(&format!("j_{x}")).is_some())
 }
 
-/// Whether version 1 made this name; `forget` still removes it.
-fn is_old_socket_name(s: &str) -> bool {
-    s.strip_prefix(NAME)
-        .is_some_and(|x| x.len() == 10 && x.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-
 /// A real folder, not a link, that belongs to this user.
 #[cfg(unix)]
 fn is_mine(dir: &Path) -> bool {
@@ -77,60 +73,107 @@ fn is_socket(p: &Path) -> bool {
         .is_ok_and(|m| m.file_type().is_socket())
 }
 
-/// This user's folder with a socket at most.
+/// This user's folder with a socket and a mark at most.
 #[cfg(unix)]
 fn is_socket_folder(dir: &Path) -> bool {
     let only_socket = |e: io::Result<std::fs::DirEntry>| {
-        e.is_ok_and(|e| e.file_name() == "s" && is_socket(&e.path()))
+        e.is_ok_and(|e| e.file_name() == MARK || (e.file_name() == "s" && is_socket(&e.path())))
     };
     is_mine(dir) && std::fs::read_dir(dir).is_ok_and(|mut l| l.all(only_socket))
 }
 
-/// Takes a socket's folder for this program. `None` when it is another kind of folder, or when a
-/// broker uses it: it holds the lock, or listens there (versions up to 0.3.0 take no lock). The
-/// lock of a broker that crashed has ended with it.
+/// The file in a folder that shows that the folder is this session's own. In a private folder it
+/// holds the session's secret, and the broker that uses the folder holds a lock on it. In a
+/// socket's folder it holds [`shown`].
 #[cfg(unix)]
-fn take_socket_folder(dir: &Path) -> Option<Lock> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(dir)
-        .ok()?;
-    let lock = lock_soon(&f).then(|| Lock(f))?;
-    // Another program can have deleted the folder before the lock was taken.
-    let (held, now) = (lock.0.metadata().ok()?, dir.symlink_metadata().ok()?);
-    let free = (held.dev(), held.ino()) == (now.dev(), now.ino())
-        && is_socket_folder(dir)
-        && std::os::unix::net::UnixStream::connect(dir.join("s")).is_err();
-    free.then_some(lock)
+const MARK: &str = "mark";
+
+/// What a socket's folder shows of the session's secret. A container gets that folder, and can learn
+/// nothing from this.
+#[cfg(unix)]
+fn shown(mark: &str) -> String {
+    use sha2::Digest;
+    let sum = sha2::Sha256::digest(mark);
+    sum.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Deletes a socket's folder that no broker uses, and nothing else.
 #[cfg(unix)]
-fn remove_socket_folder(dir: &Path) {
-    if let Some(_lock) = take_socket_folder(dir) {
-        let _ = std::fs::remove_file(dir.join("s"));
-        let _ = std::fs::remove_dir(dir);
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+/// A socket's folder that a session names.
+#[cfg(unix)]
+enum Place {
+    /// It is the session's own, and no broker uses it. This holds its lock.
+    Free(Lock),
+    /// It is the session's own, but another program uses it.
+    Busy,
+    /// It is not there, or nothing shows that it is the session's own.
+    Other,
+}
+
+/// Takes the socket's folder `dir` for this program. The lock of a broker that crashed has ended
+/// with it. This does not look who listens there: a broker always has the lock too.
+#[cfg(unix)]
+fn take_place(dir: &Path, mark: &str) -> Place {
+    use std::os::unix::fs::OpenOptionsExt;
+    let own = || is_mine(dir) && has_mark(dir, &shown(mark)).is_some();
+    let open = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir);
+    let Ok(f) = open else { return Place::Other };
+    if !own() {
+        return Place::Other;
+    }
+    if !lock_soon(&f) {
+        return Place::Busy;
+    }
+    let lock = Lock(f);
+    // Another program can have deleted the folder before the lock was taken.
+    let same = match (lock.0.metadata(), dir.symlink_metadata()) {
+        (Ok(a), Ok(b)) => same_file(&a, &b),
+        _ => false,
+    };
+    match same && own() {
+        false => Place::Other,
+        true if is_socket_folder(dir) => Place::Free(lock),
+        true => Place::Busy,
     }
 }
 
-/// The file in a private folder with the random text that only its session has too. The broker
-/// that uses the folder holds a lock on it.
+/// Deletes the session's own socket folder when nothing uses it. False when it stays because
+/// something does.
 #[cfg(unix)]
-const MARK: &str = "mark";
+fn remove_place(dir: &Path, mark: &str) -> bool {
+    match take_place(dir, mark) {
+        Place::Free(_lock) => {
+            let _ = std::fs::remove_file(dir.join("s"));
+            let _ = std::fs::remove_file(dir.join(MARK));
+            let _ = std::fs::remove_dir(dir);
+            true
+        }
+        Place::Busy => false,
+        Place::Other => true,
+    }
+}
+
+/// The file of the mark in `dir`, when it has this text.
+#[cfg(unix)]
+fn has_mark(dir: &Path, want: &str) -> Option<std::fs::File> {
+    use std::io::Read;
+    let f = own_file(&dir.join(MARK), std::fs::OpenOptions::new().read(true)).ok()?;
+    let mut text = String::new();
+    (&f).take(100).read_to_string(&mut text).ok()?;
+    (text.len() == 64 && text == want).then_some(f)
+}
 
 /// The file of the mark, when `dir` is a private folder with this mark.
 #[cfg(unix)]
 fn marked(dir: &Path, mark: &str) -> Option<std::fs::File> {
-    use std::io::Read;
-    if !is_private_temp(dir) || !is_mine(dir) {
-        return None;
-    }
-    let f = own_file(&dir.join(MARK), std::fs::OpenOptions::new().read(true)).ok()?;
-    let mut text = String::new();
-    (&f).take(100).read_to_string(&mut text).ok()?;
-    (text.len() == 64 && text == mark).then_some(f)
+    (is_private_temp(dir) && is_mine(dir)).then(|| has_mark(dir, mark))?
 }
 
 /// Makes the file of the mark. It is locked before the text is in it.
@@ -174,9 +217,9 @@ fn empty_private(dir: &Path) -> bool {
     others().next().is_none()
 }
 
-/// Deletes a private folder that belongs to this session: this broker made it and holds its lock
-/// (`held`), or it has the session's mark, wherever the output folder is now, and no broker uses
-/// it. For a session of version 1 see [`is_old_private`]. Any other folder stays, an empty one too:
+/// Deletes a private folder that belongs to this session: it has the session's mark, wherever the
+/// output folder is now, and no broker uses it. When this broker uses it, `held` is the lock of its
+/// mark, and the mark in the folder must be the same file. For a session of version 1 see [`is_old_private`]. Any other folder stays, an empty one too:
 /// a broker that is just starting can have made it.
 ///
 /// A program that is just ending can still make a file here. So this looks again for a moment, and
@@ -197,8 +240,13 @@ fn remove_private(
         }
         return None;
     };
-    // Not while another broker uses it: that one has a copy of this session.
-    let mut lock = held.or_else(|| marked(dir, mark).filter(try_lock).map(Lock))?;
+    let there = marked(dir, mark)?;
+    let mut lock = match held {
+        Some(l) if same_file(&l.0.metadata().ok()?, &there.metadata().ok()?) => l,
+        Some(_) => return None,
+        // Not while another broker uses it: that one has a copy of this session.
+        None => try_lock(&there).then(|| Lock(there))?,
+    };
     for wait in [0, 10, 40, 150, 500] {
         std::thread::sleep(std::time::Duration::from_millis(wait));
         if !empty_private(dir) {
@@ -239,6 +287,106 @@ fn is_private_temp(p: &Path) -> bool {
     p.is_absolute() && name.strip_suffix("-p").is_some_and(is_socket_name)
 }
 
+/// The temporary folders of an earlier run. A saved session has these fields, and [`LEFT`] has a list
+/// of them.
+#[cfg(unix)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Left {
+    /// The socket's folder.
+    link_name: Option<String>,
+    socket_mark: Option<String>,
+    private_dir: Option<PathText>,
+    private_mark: Option<String>,
+}
+
+/// The file in the session folder with the temporary folders that could not be deleted yet, because
+/// another program still used them. Each start and each `forget` tries again.
+#[cfg(unix)]
+const LEFT: &str = "left.json";
+
+#[cfg(unix)]
+impl Left {
+    /// The socket's folder and its secret.
+    fn place(&self) -> Option<(PathBuf, &str)> {
+        let name = self.link_name.as_ref().filter(|n| is_socket_name(n))?;
+        Some((above().join(name), self.socket_mark.as_deref()?))
+    }
+
+    fn private(&self) -> Option<(&Path, &str)> {
+        Some((
+            self.private_dir.as_ref()?.path(),
+            self.private_mark.as_deref()?,
+        ))
+    }
+
+    /// Whether a broker uses the private folder now. It has a copy of this session, and the socket's
+    /// folder is its own too.
+    fn in_use(&self) -> bool {
+        let file = self.private().and_then(|(p, m)| marked(p, m));
+        file.is_some_and(|f| is_locked(&f))
+    }
+
+    /// Deletes the folders. Returns what is still there.
+    fn clean(self, attempts: &Path) -> Option<Left> {
+        if let Some(p) = &self.private_dir {
+            remove_private(p.path(), self.private_mark.as_deref(), attempts, None);
+        }
+        let mut left = Left::default();
+        if self.private().is_some_and(|(p, m)| marked(p, m).is_some()) {
+            left.private_dir = self.private_dir.clone();
+            left.private_mark = self.private_mark.clone();
+        }
+        if self.place().is_some_and(|(p, m)| !remove_place(&p, m)) {
+            (left.link_name, left.socket_mark) = (self.link_name, self.socket_mark);
+        }
+        (left != Left::default()).then_some(left)
+    }
+
+    /// The paths, for the person.
+    pub(crate) fn folders(&self) -> Vec<PathBuf> {
+        let private = self.private().map(|(p, _)| p.to_path_buf());
+        private
+            .into_iter()
+            .chain(self.place().map(|x| x.0))
+            .collect()
+    }
+}
+
+/// Deletes the folders in [`LEFT`], and `last`. Returns the ones that are still there.
+#[cfg(unix)]
+fn clean_all(folder: &Path, last: Option<Left>) -> Vec<Left> {
+    let text = read_own(folder, LEFT).unwrap_or_default();
+    let before: Vec<Left> = serde_json::from_slice(&text).unwrap_or_default();
+    let attempts = folder.join("attempts");
+    // A session can come from another computer: a long list must not hold up the start.
+    let all = last.into_iter().chain(before).enumerate();
+    all.filter_map(|(n, l)| if n < 20 { l.clean(&attempts) } else { Some(l) })
+        .collect()
+}
+
+/// Writes [`LEFT`].
+#[cfg(unix)]
+pub(crate) fn write_left(folder: &Path, left: &[Left]) -> io::Result<()> {
+    use std::io::Write;
+    if left.is_empty() {
+        return match std::fs::remove_file(folder.join(LEFT)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let text = serde_json::to_vec(left).map_err(io::Error::other)?;
+    crate::session::new_file(&folder.join(LEFT))?.write_all(&text)
+}
+
+/// Deletes the temporary folders of the session in `folder`, for `forget`, also when the session is
+/// damaged or from another version. Returns the ones that another program still uses.
+#[cfg(unix)]
+pub(crate) fn clean_up(folder: &Path) -> Vec<Left> {
+    let text = read_own(folder, "session.json").unwrap_or_default();
+    let last: Option<Left> = serde_json::from_slice(&text).ok();
+    clean_all(folder, last.filter(|l| !l.in_use()))
+}
+
 pub struct Links {
     /// The folder of the socket.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -264,17 +412,20 @@ impl Links {
         use std::os::unix::fs::MetadataExt;
         // What a run that was killed left behind. The socket's folder stays: a container may
         // have it open.
-        let left = Links::left_by(
-            s.folder(),
-            &s.link_name,
-            s.private_dir.as_ref(),
-            s.private_mark.clone(),
-        );
-        if left.in_use() {
-            // By a broker on another copy of the output folder. That one keeps its place.
+        let folder = s.folder().to_path_buf();
+        let last = Left {
+            private_dir: s.private_dir.clone(),
+            private_mark: s.private_mark.clone(),
+            ..Left::default()
+        };
+        let used = last.in_use();
+        let mut left = clean_all(&folder, (!used).then_some(last));
+        // Before the session gets a new mark.
+        write_left(&folder, &left)?;
+        // Used by a broker on another copy of the output folder: that one keeps its place. Without
+        // a mark nothing shows that the place is this session's own.
+        if used || s.socket_mark.is_none() {
             s.move_socket();
-        } else {
-            left.close();
         }
         let temp = std::env::temp_dir();
         // The tests of this crate run in one process, without the program that sets the folder.
@@ -306,13 +457,22 @@ impl Links {
         let (mut base, mut base_held) = (None, None);
         for _ in 0..3 {
             let dir = std::path::absolute(above())?.join(&s.link_name);
-            if let Ok(lock) = Links::socket_folder(&dir, s.socket_made) {
+            let mark = s.socket_mark.clone().unwrap_or_default();
+            if let Ok(lock) = Links::socket_folder(&dir, &mark, s.socket_made) {
                 s.socket_made = true;
                 (base, base_held) = (Some(dir), Some(lock));
                 break;
             }
-            // The name is taken, by another user or a running broker, or the folder was deleted, so
-            // that somebody else could have had it.
+            if is_mine(&dir) && has_mark(&dir, &shown(&mark)).is_some() {
+                left.push(Left {
+                    link_name: Some(s.link_name.clone()),
+                    socket_mark: Some(mark),
+                    ..Left::default()
+                });
+                write_left(&folder, &left)?;
+            }
+            // Another program uses the folder, somebody else has the name, or the folder was
+            // deleted, so that somebody else could have had it.
             s.move_socket();
         }
         Ok(Links {
@@ -336,12 +496,16 @@ impl Links {
     }
 
     #[cfg(unix)]
-    fn socket_folder(dir: &Path, made_before: bool) -> io::Result<Lock> {
+    fn socket_folder(dir: &Path, mark: &str, made_before: bool) -> io::Result<Lock> {
+        use std::io::Write;
         use std::os::unix::fs::DirBuilderExt;
         if !made_before {
             std::fs::DirBuilder::new().mode(0o711).create(dir)?;
+            crate::session::new_file(&dir.join(MARK))?.write_all(shown(mark).as_bytes())?;
         }
-        let lock = take_socket_folder(dir).ok_or(io::ErrorKind::NotFound)?;
+        let Place::Free(lock) = take_place(dir, mark) else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
         // Of a run that was killed.
         let _ = std::fs::remove_file(dir.join("s"));
         crate::session::set_mode(dir, 0o711)?;
@@ -426,15 +590,6 @@ impl Links {
         }
     }
 
-    /// Deletes both folders, for `forget`. One that a broker uses stays.
-    pub fn remove(&self) {
-        self.close();
-        #[cfg(unix)]
-        if let Some(b) = &self.base {
-            remove_socket_folder(b);
-        }
-    }
-
     /// Takes a healthy file away that is not there any more.
     pub fn remove_healthy(&self, id: &Id) {
         let Some(d) = self.healthy() else { return };
@@ -443,53 +598,6 @@ impl Links {
                 let _ = std::fs::remove_file(e.path());
             }
         }
-    }
-
-    /// Whether a broker uses the private folder now.
-    #[cfg(unix)]
-    fn in_use(&self) -> bool {
-        let file = (self.private.as_ref()).and_then(|p| marked(p, self.mark.as_ref()?));
-        file.is_some_and(|f| is_locked(&f))
-    }
-
-    /// The folders that the session in `folder` used last.
-    fn left_by(
-        folder: &Path,
-        link_name: &str,
-        private: Option<&PathText>,
-        mark: Option<String>,
-    ) -> Links {
-        let named = is_socket_name(link_name) || is_old_socket_name(link_name);
-        Links {
-            base: Some(above().join(link_name)).filter(|b| named && is_mine(b)),
-            #[cfg(unix)]
-            base_held: None,
-            private: private
-                .map(|p| p.path().to_path_buf())
-                .filter(|p| *p != std::env::temp_dir()),
-            mark,
-            #[cfg(unix)]
-            held: Mutex::new(None),
-            attempts: folder.join("attempts"),
-        }
-    }
-
-    /// The same for `forget`, also when the session is damaged or from another version: what
-    /// its file says is only used when it names folders of this kind.
-    pub fn of(folder: &Path) -> Option<Links> {
-        #[derive(serde::Deserialize)]
-        struct Left {
-            link_name: String,
-            private_dir: Option<PathText>,
-            private_mark: Option<String>,
-        }
-        let l: Left = serde_json::from_slice(&crate::session::read_own(folder).ok()?).ok()?;
-        let links = Links::left_by(folder, &l.link_name, l.private_dir.as_ref(), l.private_mark);
-        #[cfg(unix)]
-        if links.in_use() {
-            return None;
-        }
-        Some(links)
     }
 }
 
@@ -622,31 +730,72 @@ mod tests {
         }
     }
 
-    /// A socket's folder is deleted or taken over only when no broker uses it.
+    /// A socket's folder is deleted or taken over only by the session that has its mark, and only
+    /// when no broker uses it.
     #[test]
     fn a_socket_folder_in_use_stays() {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join(random_name());
+        let (mark, other) = ("a".repeat(64), "b".repeat(64));
         let there = || dir.join("s").symlink_metadata().is_ok();
-        let lock = Links::socket_folder(&dir, false).unwrap();
+        let lock = Links::socket_folder(&dir, &mark, false).unwrap();
         // The file stays when its listener ends, as after a crash.
         drop(std::os::unix::net::UnixListener::bind(dir.join("s")).unwrap());
-        remove_socket_folder(&dir);
-        assert!(there() && Links::socket_folder(&dir, true).is_err(), "lock");
+        assert!(!remove_place(&dir, &mark) && there(), "in use");
+        assert!(Links::socket_folder(&dir, &mark, true).is_err());
         drop(lock);
+        // Neither another mark nor what the folder shows is the session's mark.
+        let text = std::fs::read_to_string(dir.join(MARK)).unwrap();
+        for wrong in [&other, &text] {
+            remove_place(&dir, wrong);
+            assert!(there() && Links::socket_folder(&dir, wrong, true).is_err());
+        }
         // The next run takes the folder over.
-        drop(Links::socket_folder(&dir, true).unwrap());
+        drop(Links::socket_folder(&dir, &mark, true).unwrap());
         assert!(dir.is_dir() && !there());
-        // One that listens and has no lock.
-        let listener = std::os::unix::net::UnixListener::bind(dir.join("s")).unwrap();
-        remove_socket_folder(&dir);
-        assert!(
-            there() && Links::socket_folder(&dir, true).is_err(),
-            "listens"
-        );
-        drop(listener);
-        remove_socket_folder(&dir);
-        assert!(!dir.exists());
+        assert!(remove_place(&dir, &mark) && !dir.exists());
+    }
+
+    /// Something listens in the session's own folder and never answers. The start does not wait.
+    #[test]
+    fn a_listener_that_never_answers_does_not_hold_up_the_start() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join(random_name());
+        let mark = "a".repeat(64);
+        drop(Links::socket_folder(&dir, &mark, false).unwrap());
+        let l = UnixListener::bind(dir.join("s")).unwrap();
+        // SAFETY: `l` is an open socket. One connection fills its queue now.
+        assert_eq!(unsafe { libc::listen(l.as_raw_fd(), 0) }, 0);
+        let _first = UnixStream::connect(dir.join("s")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = Links::socket_folder(&dir, &mark, true);
+            tx.send(lock.is_ok() && remove_place(&dir, &mark))
+        });
+        let wait = std::time::Duration::from_secs(10);
+        assert_eq!(rx.recv_timeout(wait).ok(), Some(false), "it waits");
+    }
+
+    /// While a broker runs, another folder got the name of its private folder. It stays.
+    #[test]
+    fn a_folder_in_the_place_of_the_private_one_stays() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(random_name() + "-p");
+        std::fs::create_dir(&p).unwrap();
+        let mark = "a".repeat(64);
+        // Also when it has a copy of the mark: the lock is of one file.
+        for text in ["c".repeat(64), mark.clone()] {
+            let held = write_mark(&p, &mark).unwrap();
+            let aside = t.path().join("aside");
+            std::fs::rename(&p, &aside).unwrap();
+            std::fs::create_dir_all(p.join("deep")).unwrap();
+            std::fs::write(p.join(MARK), text).unwrap();
+            assert!(remove_private(&p, Some(&mark), t.path(), Some(held)).is_none());
+            assert!(p.join("deep").is_dir());
+            std::fs::remove_dir_all(&aside).unwrap();
+        }
     }
 
     #[test]
@@ -654,7 +803,11 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let dir = t.path().join(random_name());
         std::fs::create_dir_all(dir.join("deep")).unwrap();
-        remove_socket_folder(&dir);
+        let mark = "a".repeat(64);
+        remove_place(&dir, &mark);
+        std::fs::write(dir.join(MARK), shown(&mark)).unwrap();
+        // The session's own folder, but with something else in it.
+        assert!(!remove_place(&dir, &mark));
         assert!(dir.join("deep").is_dir());
         // A private folder that is not of this session.
         let p = t.path().join(random_name() + "-p");
@@ -693,8 +846,9 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = t.path().join(random_name());
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        remove_socket_folder(&link);
+        std::fs::write(real.join(MARK), shown(&mark)).unwrap();
+        remove_place(&link, &mark);
         assert!(link.is_symlink() && real.is_dir());
-        assert!(Links::socket_folder(&link, true).is_err());
+        assert!(Links::socket_folder(&link, &mark, true).is_err());
     }
 }
