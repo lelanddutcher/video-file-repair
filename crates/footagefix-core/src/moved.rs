@@ -72,7 +72,12 @@ fn below(dir: &Path, s: &str) -> Option<PathBuf> {
 }
 
 fn line_of(folder: &Path, m: &Moved) -> Option<Line> {
-    let beside = folder.parent().and_then(|p| m.from.strip_prefix(p).ok());
+    // Beside a link is not beside the folder the link leads to, where the record really is.
+    let link = std::fs::symlink_metadata(folder).is_ok_and(|m| m.file_type().is_symlink());
+    let beside = folder
+        .parent()
+        .filter(|_| !link)
+        .and_then(|p| m.from.strip_prefix(p).ok());
     Some(Line {
         file: slashed(m.file.strip_prefix(folder).ok()?)?,
         from: match beside.and_then(slashed) {
@@ -288,6 +293,27 @@ mod tests {
         assert_eq!(parse(here, &line(r"C:\S\A.MP4")).len(), 1);
         let nas = Path::new(r"\\nas\work\Bad");
         assert_eq!(parse(nas, &line(r"\\NAS\work\x\A.MP4")).len(), 1);
+    }
+
+    /// `Shoot_damaged` can be a link to a folder on another drive. Opened there, it still knows.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_behind_a_link_knows_the_old_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (here, there) = (tmp.path().join("here"), tmp.path().join("there"));
+        std::fs::create_dir_all(here.join("Shoot")).unwrap();
+        std::fs::create_dir(&there).unwrap();
+        let link = here.join("Shoot_damaged");
+        std::os::unix::fs::symlink(&there, &link).unwrap();
+        std::fs::write(there.join("A.MP4"), "a").unwrap();
+        let from = here.join("Shoot/A.MP4");
+        let m = Moved {
+            file: link.join("A.MP4"),
+            from: from.clone(),
+        };
+        note(&link, &m).unwrap();
+        assert_eq!(origin(&link.join("A.MP4")), Some(from.clone()));
+        assert_eq!(origin(&there.join("A.MP4")), Some(from));
     }
 
     /// The record can come from anywhere (a folder somebody sent). A line must not name a file
