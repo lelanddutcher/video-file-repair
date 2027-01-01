@@ -251,12 +251,17 @@ listed files, except for ones the camera never finished.
    is searched as one long stretch, in card order (`card/space.rs`). exFAT keeps a deleted file's size, first
    cluster and often its chain; they are tried first. FAT32 wipes the chain and the first letter of the
    name, and Windows also wipes half of the first cluster's number, so that such a file has no name.
-3. **With an index** (`card/finished.rs`): a picture is in place when the lengths of its NAL units add up to the
+3. **With an index** (`card/finished.rs`), behind the media data or in front of it as Canon writes it: a picture is in place when the lengths of its NAL units add up to the
    size that the index gives. Where that stops, a whole number of clusters belongs to another file. The search
    finds the number of clusters to skip that puts the next pictures in place again.
 4. **Without an index** (`card/unfinished.rs`): the scanner of `generic_scan` follows pictures and sound with the
-   settings of the nearest fitting clip. Where nothing fits, it looks for the next cluster at which the cut-off
-   picture ends right and others follow.
+   settings of the nearest clip that decodes. Where it meets unknown data, there are three cases:
+   - The camera's own data. Drones and phones put position data, motion data or a large thumbnail between
+     pictures. The healthy clip shows how long such stretches are. No piece ends there.
+   - Another file's piece. The search looks for the next picture whose header follows from the last one,
+     nearest first. Its place gives the number of clusters to skip, and everything up to that picture (the rest
+     of the cut picture, sound, the camera's own data) must have a meaning with that skip.
+   - Neither: the recording ends here.
 5. **Where exactly a piece ends** (`card/stream.rs`). The lengths only show that the break lies inside one
    picture, and a large picture spans many clusters. FootageFix builds the picture for each possible place and
    decodes it with those before it. **No decoding error is not enough**: an HEVC decoder often reads another
@@ -271,7 +276,8 @@ try. The card is only read. Copies go to a new file; a name that is taken by som
 ### 9.3 What the report says
 
 Each recording says why it was missing, in how many pieces it lay, how many joins are not proven, how much
-is gone, and whether it may go on somewhere else ("Other data follows where it ends"). With such a doubt, the
+is gone, how much lies behind the video that nothing can check, and whether it may go on somewhere else ("Other
+data follows where it ends"). With such a doubt, the
 report lists it as a loss and does not say that nothing is missing, even when every byte that was found decodes. When exactly one empty
 entry and one nameless unfinished recording are left, the recording gets that name, and the report calls it a guess.
 
@@ -285,8 +291,12 @@ entry and one nameless unfinished recording are left, the recording gets that na
 - **Pieces must lie in order**, as cameras write them. A piece in front of the start is not found.
 - **Start needed.** A recording whose first cluster was overwritten is not found.
 - **Without ffmpeg** the places of breaks inside a picture are not proven, and the report says so.
-- **Small clusters** cost time and proof. With 512-byte clusters (a 260 MB image) 3 of 15 breaks of
-  one recording could not be proven. SD cards from a camera have clusters of 16 KB or more.
+- **Data behind the video is not followed across pieces.** Insta360 cameras put motion data there. When another
+  file's piece cuts it, the video is right and the motion data is not; the report says that it could not be
+  checked, or that the recording may go on.
+- **Sound at the very end**, behind the last picture, can be left out when another file follows.
+- **Time.** Every place where a piece may end is decoded, up to 32 for each break. A recording in many pieces can take
+  minutes.
 - **All deleted recordings come back**, also ones deleted long ago. The output folder needs room for them; what does
   not fit is named and left out.
 - **Not searched:** AVCHD (`.MTS`), MXF, MKV, AVI, `.braw`, `.crm`, photos. Use a general recovery tool, then
@@ -296,16 +306,30 @@ entry and one nameless unfinished recording are left, the recording gets that na
 
 ### 9.5 Measured
 
-| Test | Version 0.3.1 | Now |
-|---|---|---|
-| Card image formatted by macOS, exFAT with 32 KB clusters: one deleted clip, a deleted main and preview pair, an unfinished main and preview pair (HEVC and H.264, 1 MiB and 128 KiB in turn), healthy files between | 0 of 5 found | 5 of 5, every byte right, every place proven |
-| The same on FAT32 with 32 KB clusters (2.2 GB) | 0 of 5 | 5 of 5, every byte right, every place proven |
-| The same on FAT32 with 512-byte clusters | 0 of 5 | 5 of 5; the finished ones right, the unfinished pair with 3 unproven places and its end not found |
+Card images formatted by macOS, with recordings made by ffmpeg: one deleted clip, a deleted main and preview pair,
+an unfinished main and preview pair (HEVC and H.264, 1 MiB and 128 KiB in turn), and healthy files between them.
 
-The search added about 30 s for the pair in 40 pieces: it decodes a group of pictures for each possible
-place. A card without breaks takes the time of one reading.
+| Card | Version 0.3.1 | Now |
+|---|---|---|
+| exFAT, 32 KB clusters | 0 of 5 found | 5 of 5, every byte right, every place proven |
+| FAT32, 32 KB clusters (2.2 GB) | 0 of 5 | 5 of 5, every byte right, every place proven |
+| FAT32, 512-byte clusters | 0 of 5 | 5 of 5, every byte right |
+
+The same with healthy clips of real cameras, each written to a scratch exFAT image in turn with a small preview made
+by ffmpeg (4 MiB and 256 KiB at a time), once finished and deleted, once cut off and deleted. 26 clips of GoPro,
+DJI, Sony, Insta360, Apple, Canon, Nikon and Fujifilm devices:
+
+| Files | Result |
+|---|---|
+| 26 deleted recordings | 22 are byte for byte the original. In 3 Insta360 files the video is right, but the motion data behind it is not complete. In 1 Canon file the last 4 % are wrong. The report says so for all four. |
+| 26 deleted previews | 26 are byte for byte the original. |
+| 19 unfinished recordings (the clips with their index behind the data) | No wrong byte in any copy. 18 were also repaired and counted: 11 with every picture, 6 without the last one, 1 with 120 of 135. One of the 18 has decoding errors. |
+| 19 unfinished previews | No wrong byte in any copy. 18 were counted: 16 with every picture, 2 without the last one. |
+
+This is still **Lab**: the clips are real, the cards and the damage are ours.
 
 `crates/footagefix-core/tests/card_carve.rs` builds FAT32 and exFAT cards cluster by cluster and compares each
 recovered picture with the original: deleted, 0 bytes, no entry, formatted, partly overwritten, pairs in turn (also
-with equal settings), an older recording behind the lost one, two cards with equal names. A card with
+with equal settings, and with a drone's own data between the pictures), an index in front of the pictures, an
+older recording behind the lost one, two cards with equal names. A card with
 healthy files only must give nothing. `tests/sony_rsv.rs` does it for `.RSV`.

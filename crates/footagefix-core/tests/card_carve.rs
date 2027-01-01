@@ -301,6 +301,111 @@ fn unfinished_pair(video: &[&str], turn: usize) {
     }
 }
 
+/// The recording as a drone writes it: data of the camera's own in front of every chunk of pictures, in a
+/// few lengths, which no track of the index names.
+fn with_camera_data(p: &Path) -> Vec<u8> {
+    let b = read(p);
+    let be = |at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let moov = memchr::memmem::rfind(&b, b"moov").unwrap() - 4;
+    // The video track is the first one.
+    let tables: Vec<usize> = memchr::memmem::find_iter(&b[moov..], b"stco")
+        .map(|i| moov + i + 8)
+        .collect();
+    let chunks = |t: usize| (0..be(t)).map(move |i| t + 4 + i * 4);
+    let mut pictures: Vec<usize> = chunks(tables[0]).map(be).collect();
+    pictures.sort();
+    let mut out = b[..pictures[0]].to_vec();
+    // `(old position, bytes put in before it)`
+    let mut moved = Vec::new();
+    let mut noise = 1u32;
+    for (i, &at) in pictures.iter().enumerate() {
+        let n = [10_562, 10_582][i % 2];
+        out.extend((0..n).map(|_| {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (noise >> 24) as u8
+        }));
+        moved.push((at, out.len() - at));
+        let end = pictures.get(i + 1).copied().unwrap_or(moov);
+        out.extend(&b[at..end]);
+    }
+    let index = out.len();
+    out.extend(&b[moov..]);
+    for at in tables.into_iter().flat_map(chunks) {
+        let old = be(at);
+        let by = moved.iter().rev().find(|m| m.0 <= old).map_or(0, |m| m.1);
+        let to = index + at - moov;
+        out[to..to + 4].copy_from_slice(&((old + by) as u32).to_be_bytes());
+    }
+    let mdat = memchr::memmem::find(&b, b"mdat").unwrap() - 4;
+    out[mdat..mdat + 4].copy_from_slice(&((index - mdat) as u32).to_be_bytes());
+    out
+}
+
+/// Pictures and sound alone do not say where such a recording goes on: behind the other file's
+/// piece comes more of the camera's own data.
+#[test]
+fn an_unfinished_recording_with_camera_data_and_its_preview_copy_are_taken_apart() {
+    let b = Bench::new();
+    let few = ["-g", "30"];
+    let Some(clip) = b.make("clip.mp4", "640x360", 2, &[&H264, &few, &AAC, &OTHER]) else {
+        return;
+    };
+    let main = b
+        .make("main.mp4", "640x360", 4, &[&H264, &few, &AAC])
+        .unwrap();
+    let small: &[&[&str]] = &[&H264, &["-b:v", "1M"], &AAC];
+    let proxy = b.make("proxy.mp4", "320x180", 4, small).unwrap();
+    let small_clip = b
+        .make("small.mp4", "320x180", 2, &[small, &[&OTHER]].concat())
+        .unwrap();
+    let drone = b.dir.path().join("drone.mp4");
+    std::fs::write(&drone, with_camera_data(&main)).unwrap();
+    let mut card = Card::new(true, 32 * KB, 16 * MB, false);
+    card.add_pair(
+        ("DJI_0001.MP4", &with_camera_data(&clip), Entry::Listed, 8),
+        ("DJI_0001.LRF", &read(&small_clip), Entry::Listed, 2),
+    );
+    let (m, _) = card.add_pair(
+        ("DJI_0002.MP4", &unfinished(&drone, 0), Entry::Empty, 8),
+        ("DJI_0002.LRF", &unfinished(&proxy, 0), Entry::Empty, 2),
+    );
+    let r = b.fix(&card.image());
+    assert_eq!(r.children.len(), 2, "{:?} {:#?}", names(&r), r.notes);
+    let c = child(&r, &format!("recovered_{m}.MP4"));
+    assert!(
+        unfinished(&drone, 0).starts_with(&read(&c.input)),
+        "the copy is not the original"
+    );
+    check("camera data", &main, c, most());
+}
+
+/// Canon writes the index in front of the pictures, so it is in place even when they are not.
+#[test]
+fn a_deleted_recording_with_its_index_in_front_is_put_together() {
+    let b = Bench::new();
+    let front = ["-movflags", "+faststart"];
+    let Some(main) = b.make("main.mp4", "640x360", 5, &[&H264, &AAC, &front]) else {
+        return;
+    };
+    let proxy = b
+        .make("proxy.mp4", "320x180", 5, &[&H264, &AAC, &OTHER, &front])
+        .unwrap();
+    let mut card = Card::new(true, 32 * KB, 12 * MB, true);
+    card.add_pair(
+        ("MVI_0001.MP4", &read(&main), Entry::Missing, 8),
+        ("MVI_0002.MP4", &read(&proxy), Entry::Missing, 2),
+    );
+    let r = b.fix(&card.image());
+    assert_eq!(r.children.len(), 2, "{:?} {:#?}", names(&r), r.notes);
+    for original in [&main, &proxy] {
+        assert!(
+            r.children.iter().any(|c| read(&c.input) == read(original)),
+            "a copy is not the original: {:#?}",
+            r.children.iter().map(|c| &c.summary).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// A dash camera with two lenses: both files have the same settings.
 #[test]
 fn two_recordings_with_the_same_settings_are_taken_apart() {

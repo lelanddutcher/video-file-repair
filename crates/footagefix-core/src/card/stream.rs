@@ -21,6 +21,10 @@ use crate::scan::{ScanKind, VideoKind};
 const DECODE_LIMIT: Duration = Duration::from_secs(120);
 /// Places tried for one break.
 const MAX_PLACES: usize = 32;
+/// So many errors in a few pictures leave no doubt.
+const MANY_ERRORS: u32 = 100;
+/// Most data decoded for one break, once a few places were tried.
+const MOST_DECODED: u64 = 64 << 20;
 /// Most data handed to the decoder for one check.
 const MAX_DECODE: u64 = 192 << 20;
 
@@ -134,6 +138,7 @@ pub enum Look {
         sets: Vec<Vec<u8>>,
     },
     ProRes,
+    Av1,
     Jpeg,
 }
 
@@ -151,6 +156,7 @@ impl Look {
                 })
             }
             (_, b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x") => Some(Look::ProRes),
+            (_, b"av01") => Some(Look::Av1),
             (_, b"jpeg" | b"mjpa" | b"mjpb") => Some(Look::Jpeg),
             _ => None,
         }
@@ -187,6 +193,42 @@ impl Look {
                 src.read_exact_at(&mut b, at).is_ok()
                     && b[..4] == size.to_be_bytes()
                     && b[4..] == *b"icpf"
+            }
+            Look::Av1 => {
+                // Units with a header and their own length, until the picture ends.
+                let end = at + size as u64;
+                let mut pos = at;
+                let mut b = [0u8; 10];
+                for _ in 0..4096 {
+                    let n = (end - pos).min(10) as usize;
+                    if n == 0 {
+                        return true;
+                    }
+                    if n < 2 || src.read_exact_at(&mut b[..n], pos).is_err() {
+                        return false;
+                    }
+                    // Bits: 0, type (4), extension, has a length, 0.
+                    if b[0] & 0x83 != 2 || !matches!(b[0] >> 3, 1..=8 | 15) {
+                        return false;
+                    }
+                    let mut i = 1 + (b[0] >> 2 & 1) as usize;
+                    let mut len = 0u64;
+                    for shift in (0..56).step_by(7) {
+                        let Some(&x) = b[..n].get(i) else {
+                            return false;
+                        };
+                        i += 1;
+                        len |= ((x & 0x7f) as u64) << shift;
+                        if x & 0x80 == 0 {
+                            break;
+                        }
+                    }
+                    pos += i as u64 + len;
+                    if pos > end {
+                        return false;
+                    }
+                }
+                false
             }
             Look::Jpeg => {
                 src.read_exact_at(&mut b[..3], at).is_ok() && b[..3] == [0xff, 0xd8, 0xff]
@@ -390,24 +432,38 @@ pub fn place_break(
         |p: u64| b.starts.contains(&s.place(p)) || lengths.iter().take(4).any(|&l| l == p - from);
     let mut best: Option<(u64, Judged)> = None;
     let mut clear = true;
+    // Places tried whose picture was full of errors.
+    let mut bad = 0;
     let few = places
         .into_iter()
         .filter(|p| *p < end || Some(p) == after.first());
-    for p in few.take(MAX_PLACES) {
+    let bytes: u64 = b.pictures.iter().map(|p| p.1 as u64).sum();
+    let tries = (MOST_DECODED / bytes.max(1)).clamp(8, MAX_PLACES as u64) as usize;
+    for (p, tried) in few.take(tries).zip(1u32..) {
         let j = judge(&s.with_break(p, b.skip), look, b.pictures, cancel);
         super::debug(|| format!("  a break at {p}: {j:?} in {} pictures", b.pictures.len()));
         let Some(j) = j else {
             return Some(guess);
         };
-        if expected(p) && j.is_calm() {
+        // Another file cannot start inside this one's piece, so that place needs no further proof than
+        // that the picture decodes. A moving camera is never calm.
+        let other_starts = b.starts.contains(&s.place(p)) && j.errors == 0;
+        let often = lengths.iter().take(4).filter(|&&l| l == p - from).count() > 1;
+        if (expected(p) && j.is_calm()) || other_starts || (often && j.errors == 0) {
             (best, clear) = (Some((p, j)), true);
             break;
         }
+        bad += (j.errors >= MANY_ERRORS) as u32;
         match &best {
             Some((_, had)) if j.beats(had) => (best, clear) = (Some((p, j)), true),
             // As good as the best one: nothing tells them apart.
             Some((_, had)) => clear &= had.beats(&j),
             None => best = Some((p, j)),
+        }
+        // Where the decoder notices every wrong place, the one without an error is the right one.
+        if tried >= 4 && bad == tried - 1 && best.is_some_and(|(_, b)| b.errors == 0) {
+            clear = true;
+            break;
         }
     }
     let (p, _) = best?;

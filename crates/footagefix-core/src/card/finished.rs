@@ -218,6 +218,14 @@ impl Index {
         ok as f64 / all.max(1) as f64
     }
 
+    /// Bytes of the pictures that are not where the index says.
+    pub fn missing(&self, src: &dyn ReadAt) -> u64 {
+        (0..self.pictures.len())
+            .filter(|&i| !self.fits(src, i))
+            .map(|i| self.pictures[i].1 as u64)
+            .sum()
+    }
+
     /// Whether this index belongs to the file that starts here: one of its first pictures is in place.
     pub fn belongs(&self, src: &dyn ReadAt) -> bool {
         (0..self.pictures.len().min(4)).any(|i| self.fits(src, i))
@@ -260,7 +268,7 @@ impl ReadAt for Shifted<'_, '_> {
 }
 
 /// How far to skip, in the order to try: the distances met before, then every cluster.
-pub fn skips(met: &[u64], unit: u64, most: u64) -> impl Iterator<Item = u64> + '_ {
+pub fn skips(met: &[u64], unit: u64, most: u64) -> impl Iterator<Item = u64> + Clone + '_ {
     let mut seen: Vec<u64> = Vec::new();
     for &m in met.iter().rev() {
         if !seen.contains(&m) {
@@ -283,13 +291,15 @@ pub struct Followed<'a> {
 }
 
 /// Follows a finished recording through the free space. `index_place` is where its index lies
-/// there and `index_at` where it belongs in the file. `None` when the two do not fit together.
+/// there and `index_at` where it belongs in the file, behind the media data. With an index at the
+/// start of the file there is no `index_place`, and `index_at` is the end of the media data. `None` when
+/// index and data do not fit together.
 #[allow(clippy::too_many_arguments)]
 pub fn follow<'a>(
     stream: Stream<'a>,
     index: &Index,
     index_at: u64,
-    index_place: u64,
+    index_place: Option<u64>,
     unit: u64,
     starts: &[u64],
     decode: bool,
@@ -300,6 +310,7 @@ pub fn follow<'a>(
         breaks: Vec::new(),
         lost: Vec::new(),
     };
+    let space = f.stream.space().size();
     let n = index.pictures.len();
     let at = |i: usize| index.pictures[i].0;
     let mut met: Vec<u64> = Vec::new();
@@ -334,7 +345,10 @@ pub fn follow<'a>(
         let found = (bad..n.min(bad + 8)).find_map(|t| {
             let place = f.stream.place(at(t));
             skips(&met, unit, MAX_STEPS)
-                .take_while(|&s| place + s < index_place || met.contains(&s))
+                .take_while(|&s| {
+                    index_place.is_none_or(|p| place + s < p) && place + s < space
+                        || met.contains(&s)
+                })
                 .find(|&skip| {
                     let shifted = Shifted {
                         space: f.stream.space(),
@@ -373,6 +387,9 @@ pub fn follow<'a>(
         met.push(skip);
         (i, low) = (t, at(t));
     }
+    let Some(index_place) = index_place else {
+        return Some(f);
+    };
     // The index itself.
     let expected = f.stream.place(index_at);
     if index_place < expected || (index_place - expected) % unit != 0 {

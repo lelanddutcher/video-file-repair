@@ -60,7 +60,7 @@ It tries every repair method that applies and keeps the best result:
 | `canon_repi` | A Canon `.DAT` file. Canon writes a recovery index into the media stream. | A healthy clip from the same camera, or the built-in settings. |
 | `generic_scan` | No index at all (recording cut off before the camera wrote it). FootageFix finds every frame and audio packet in the data. | One healthy clip from the same camera with the same settings. |
 | `rewrap` | A damaged AVCHD or MPEG transport stream (`.MTS`, `.M2TS`, `.m2t`, `.ts`), MXF, MKV, WebM or AVI recording. FootageFix reads the pictures and the sound that are left and writes them into a new MP4 or MOV. | Nothing. |
-| `card_carve` | A raw image of a memory card (exFAT or FAT32). Finds 0-byte, deleted, missing and unfinished recordings: Canon `.DAT`, and, after version 0.3.1, MP4, MOV and Sony `.RSV` of other cameras (**Lab**: tested on card images we built). | The card image. An unfinished recording also needs a healthy clip of the same settings on the card, or built-in settings that fit. |
+| `card_carve` | A raw image of a memory card (exFAT or FAT32). Finds 0-byte, deleted, missing and unfinished recordings: Canon `.DAT`, and, after version 0.3.1, MP4, MOV and Sony `.RSV` of other cameras (**Lab**: real clips on card images we built). | The card image. An unfinished recording also needs a healthy clip of the same settings on the card, or built-in settings that fit. |
 
 Each result is checked with ffmpeg (decode, duration, frame count, audio sync, keyframes) and
 scored out of 1000. You get the best one and a plain report of anything that was lost.

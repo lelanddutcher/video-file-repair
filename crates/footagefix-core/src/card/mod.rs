@@ -122,6 +122,8 @@ pub struct Recording {
     pub open_joins: usize,
     /// Bytes that newer files took, or that were not found. Zeros stand for them.
     pub gone: u64,
+    /// Bytes behind the video that nothing can check (a camera's own data).
+    pub unchecked: u64,
     /// The recording may go on in a place that was not found.
     pub may_go_on: bool,
     pub seconds: Option<f64>,
@@ -396,6 +398,7 @@ impl<'a> Card<'a> {
                     joins: 0,
                     open_joins: 0,
                     gone: 0,
+                    unchecked: 0,
                     may_go_on: false,
                     seconds: None,
                     clip: None,
@@ -449,14 +452,21 @@ impl<'a> Card<'a> {
     fn whole_files(&mut self, on: &mut dyn FnMut(&ScanEvent)) -> Result<()> {
         for (at, kind) in self.free_starts() {
             self.check_cancel()?;
-            self.try_whole(at, kind, on);
+            self.try_whole(at, kind, true, on);
         }
         Ok(())
     }
 
     /// Takes the file at `at` when its data is in place. Every file found makes room for this: what
-    /// lay between the pieces of one is one piece without it.
-    fn try_whole(&mut self, at: u64, kind: StartKind, on: &mut dyn FnMut(&ScanEvent)) -> bool {
+    /// lay between the pieces of one is one piece without it. `strict`: all of it, unless newer files took
+    /// a part.
+    fn try_whole(
+        &mut self,
+        at: u64,
+        kind: StartKind,
+        strict: bool,
+        on: &mut dyn FnMut(&ScanEvent),
+    ) -> bool {
         if kind == StartKind::Rsv || !self.space.is_free(at) {
             return false;
         }
@@ -473,8 +483,18 @@ impl<'a> Card<'a> {
         }
         ways.push((self.space.free_from(at), false));
         for (extents, sized) in ways {
-            if let Some(r) = self.whole_file(at, kind, &extents, sized, entry.as_ref()) {
-                self.take_file(at, &r.pieces);
+            if let Some(r) = self.whole_file(at, kind, &extents, sized, entry.as_ref(), strict) {
+                // What nothing can check may be another recording's.
+                let mut left = r.length - r.unchecked;
+                let sure: Vec<Piece> = (r.pieces.iter())
+                    .map(|p| {
+                        let length = p.length.min(left);
+                        left -= length;
+                        Piece { length, ..*p }
+                    })
+                    .filter(|p| p.length > 0)
+                    .collect();
+                self.take_file(at, &sure);
                 self.add(r, on);
                 return true;
             }
@@ -489,6 +509,7 @@ impl<'a> Card<'a> {
         extents: &[Extent],
         sized: bool,
         entry: Option<&CardFile>,
+        strict: bool,
     ) -> Option<Recording> {
         let s = self.stream(extents);
         let b = boxes(&s);
@@ -500,15 +521,46 @@ impl<'a> Card<'a> {
         if !fragments && index.span.end > length {
             return None;
         }
-        // Newer files may have taken a part of a deleted one. Enough must be left.
-        let gone_bytes = self.space.not_free(&cut(extents, length));
-        let least = if gone_bytes > 0 { 0.1 } else { 0.9 };
-        if !fragments && index.can_check() && index.share(&s, 64) < least {
-            return None;
+        // Newer files may have taken a part of a deleted one. Enough must be left. Otherwise every
+        // picture has to be in place, or the rest lies elsewhere.
+        let mut gone_bytes = self.space.not_free(&cut(extents, length));
+        if !fragments && index.can_check() {
+            let least = if gone_bytes > 0 { 0.1 } else { 0.5 };
+            if index.share(&s, 64) < least {
+                return None;
+            }
+            if gone_bytes == 0 {
+                gone_bytes = index.missing(&s);
+                if strict && gone_bytes > 0 {
+                    return None;
+                }
+            }
         }
+        // Cameras may put data of their own behind the video, some in a `free` box. Only its end can be
+        // checked.
+        let end = (b.list.iter())
+            .filter(|b| !matches!(&b.kind.0, b"free" | b"skip" | b"wide"))
+            .map(|b| b.offset + b.size)
+            .max()
+            .unwrap_or(b.end);
         if !sized {
             length = trailer(&s, length);
         }
+        let sure = [end, b.end]
+            .iter()
+            .any(|&e| trailer(&s, e) == length && e < length);
+        let mut unchecked = match end < length && !sure && !is_blank(&s, end..length) {
+            true => length - end,
+            false => 0,
+        };
+        // An index behind the media data proves that they lie in one piece. One in front of data that
+        // nothing can check proves nothing.
+        if let (Some(i), Some(m)) = (b.find(b"moov"), b.find(b"mdat")) {
+            if !fragments && !index.can_check() && i.offset < m.offset {
+                unchecked = length - m.offset;
+            }
+        }
+        let more = !sized && entry.is_some_and(|f| f.size > length);
         let mut pieces = Vec::new();
         for (e, free) in self.space.split(&cut(extents, length)) {
             pieces.push(Piece {
@@ -528,7 +580,8 @@ impl<'a> Card<'a> {
             joins: 0,
             open_joins: 0,
             gone: gone_bytes,
-            may_go_on: false,
+            unchecked,
+            may_go_on: more,
             seconds: index.seconds,
             clip: None,
         })
@@ -541,20 +594,47 @@ impl<'a> Card<'a> {
         }
         for (at, kind) in self.free_starts() {
             self.check_cancel()?;
-            if kind == StartKind::Rsv || self.try_whole(at, kind, on) || !self.space.is_free(at) {
+            if kind == StartKind::Rsv
+                || self.try_whole(at, kind, true, on)
+                || !self.space.is_free(at)
+            {
                 continue;
             }
             let free = self.space.free_from(at);
             let s = self.stream(&free);
             let b = boxes(&s);
-            let Some(media) = b.broken.clone() else {
+            // The index lies in front of the media data, as Canon writes it, or somewhere behind.
+            let front = (b.find(b"moov").zip(b.find(b"mdat")))
+                .filter(|(i, m)| i.offset < m.offset)
+                .map(|(_, m)| m.offset + m.header_len..m.offset + m.size);
+            let Some(media) = b.broken.clone().or(front.clone()) else {
                 continue;
             };
             let unit = self.space.unit(at);
             let ftyp = self.ftyp(&s);
             let starts = self.places(&s, at);
             let mut hit = None;
+            if front.is_some() {
+                let index = self.index_of(&s, &b, media.end);
+                if let Some(i) = index.filter(|i| i.can_check() && i.belongs(&s)) {
+                    let f = follow(
+                        s.clone(),
+                        &i,
+                        media.end,
+                        None,
+                        unit,
+                        &starts,
+                        self.opts.decode,
+                        &self.cancel,
+                    );
+                    self.check_cancel()?;
+                    hit = f.map(|f| (f, i, 0));
+                }
+            }
             for &(moov_at, size) in &self.moovs {
+                if front.is_some() {
+                    break;
+                }
                 if moov_at < at || !self.space.is_free(moov_at) {
                     continue;
                 }
@@ -577,7 +657,7 @@ impl<'a> Card<'a> {
                     s.clone(),
                     &index,
                     media.end,
-                    place,
+                    Some(place),
                     unit,
                     &starts,
                     self.opts.decode,
@@ -620,7 +700,8 @@ impl<'a> Card<'a> {
                     joins: f.breaks.len(),
                     open_joins: f.breaks.iter().filter(|b| !b.proven).count(),
                     gone: f.lost.iter().map(|l| l.end - l.start).sum(),
-                    may_go_on: false,
+                    unchecked: 0,
+                    may_go_on: entry.as_ref().is_some_and(|f| f.size > length),
                     seconds: index.seconds,
                     clip: None,
                 },
@@ -712,7 +793,7 @@ impl<'a> Card<'a> {
     ) -> Result<()> {
         for (at, kind) in self.free_starts() {
             self.check_cancel()?;
-            if self.try_whole(at, kind, on) || !self.space.is_free(at) {
+            if self.try_whole(at, kind, false, on) || !self.space.is_free(at) {
                 continue;
             }
             let entry = self.space.entry_at(at).cloned();
@@ -815,24 +896,17 @@ impl<'a> Card<'a> {
         in_blocks: bool,
     ) -> Result<(Option<Fit>, Option<Fit>)> {
         let mut fits = self.fits(at);
-        let mut best: Option<(u64, u32, usize)> = None;
+        let mut best: Option<(unfinished::Probe, usize)> = None;
         for (i, f) in fits.iter().enumerate() {
-            let (bytes, errors) = f.probe(s, start, in_blocks, self.opts.decode, &self.cancel)?;
-            let errors = errors.unwrap_or(0);
-            debug(|| format!("start {at}: settings {i} find {bytes} bytes, {errors} errors"));
-            // Fewer errors first: settings of another size find the same pictures.
-            let better = best.is_none_or(|(b, e, _)| {
-                let much = bytes > b + b / 4;
-                let less = bytes + bytes / 4 < b;
-                much || (!less && errors < e)
-            });
-            if bytes > 0 && better {
-                best = Some((bytes, errors, i));
+            let p = f.probe(s, start, in_blocks, self.opts.decode, &self.cancel)?;
+            debug(|| format!("start {at}: settings {i}: {p:?}"));
+            if p.bytes > 0 && best.is_none_or(|(b, _)| p.rank() < b.rank()) {
+                best = Some((p, i));
             }
         }
         Ok(match best {
-            Some((_, 0, i)) => (Some(fits.swap_remove(i)), None),
-            Some((_, _, i)) => (None, Some(fits.swap_remove(i))),
+            Some((p, i)) if p.errors.unwrap_or(0) == 0 => (Some(fits.swap_remove(i)), None),
+            Some((_, i)) => (None, Some(fits.swap_remove(i))),
             None => (None, None),
         })
     }
@@ -909,6 +983,7 @@ impl<'a> Card<'a> {
                 joins: breaks.len(),
                 open_joins: breaks.iter().filter(|b| !b.proven).count(),
                 gone: 0,
+                unchecked: 0,
                 may_go_on: found.is_some_and(|f| f.ended == Ended::OtherData),
                 seconds: None,
                 clip,
@@ -938,6 +1013,19 @@ impl<'a> Card<'a> {
             r.name_guessed = true;
         }
     }
+}
+
+fn is_blank(s: &dyn ReadAt, range: std::ops::Range<u64>) -> bool {
+    const STEP: u64 = 1 << 20;
+    let mut at = range.start;
+    while at < range.end {
+        let n = (range.end - at).min(STEP);
+        if !(s.read_vec(at, n as usize)).is_ok_and(|b| b.iter().all(|&x| x == 0)) {
+            return false;
+        }
+        at += n;
+    }
+    true
 }
 
 /// `end`, without the empty space before it.
@@ -1048,8 +1136,8 @@ impl Recording {
         let mut out = Vec::new();
         if self.open_joins > 0 {
             out.push(format!(
-                "In {} of these places FootageFix could not prove where one piece ends. A picture or \
-                 a moment of sound there may be damaged.",
+                "In {} place(s) FootageFix could not prove where one piece ends. A picture or a moment \
+                 of sound there may be damaged.",
                 self.open_joins
             ));
         }
@@ -1057,6 +1145,13 @@ impl Recording {
             out.push(format!(
                 "{:.1} MB of it are gone: newer files took their place, or they were not found.",
                 self.gone as f64 / 1e6
+            ));
+        }
+        if self.unchecked > 0 {
+            out.push(format!(
+                "The last {:.1} MB, behind the video, could not be checked. Cameras keep motion data \
+                 there. It may be another file's.",
+                self.unchecked as f64 / 1e6
             ));
         }
         if self.may_go_on {

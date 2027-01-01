@@ -10,7 +10,7 @@
 //! 3. Something else follows, usually an older recording that was deleted. Then the recording ends
 //!    here too, but nobody can know whether a further piece lies elsewhere. The report says so.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
@@ -19,6 +19,7 @@ use super::finished::{Shifted, skips};
 use super::stream::{Break, BreakPlace, Look, Stream, decode_errors, judge, place_break};
 use crate::error::Result;
 use crate::mp4::reference::Reference;
+use crate::mp4::remux;
 use crate::pipeline::generic as pg;
 use crate::read_at::ReadAt;
 use crate::scan::aac::AacConfig;
@@ -37,6 +38,17 @@ const PROBE: u64 = 8 << 20;
 const AHEAD: u64 = 2 << 20;
 /// A gap at the start: some cameras leave room behind the header.
 const LEAD: u64 = 1 << 20;
+/// How far behind a break the next picture is looked for, one stretch after the other.
+const REACHES: [u64; 5] = [512 << 10, 4 << 20, 16 << 20, 64 << 20, 256 << 20];
+/// How much is looked at in one go for that.
+const STRETCH: u64 = 4 << 20;
+/// Room for other tracks between two pictures when no clip shows it, and the most it can be.
+const BETWEEN: u64 = 256 << 10;
+const MOST_BETWEEN: u64 = 8 << 20;
+/// So much between two pictures is looked at closely, at every possible place.
+const SMALL: u64 = 64 << 10;
+/// Other data between two pictures of one clip that is this long stands out.
+const WIDE: u64 = 4 << 10;
 /// Clusters tried when the next picture is expected at once, and when sound comes first.
 const STEPS: u64 = 1 << 16;
 const STEPS_SOUND: u64 = 1 << 13;
@@ -57,6 +69,16 @@ pub struct Fit {
     look: Option<Look>,
     /// Lengths of the pieces of its own that the camera puts between the tracks.
     gaps: HashSet<u64>,
+    /// The most that lies between two pictures in the clip, and every length there is.
+    between: u64,
+    lengths: HashSet<u64>,
+    /// Those that come again and again.
+    usual: Vec<u64>,
+    /// Gaps between another track's data and the next picture.
+    to_video: Vec<u64>,
+    /// Lengths of the wide stretches between pictures in the clip: a large thumbnail in the middle of
+    /// a DJI recording, for example.
+    wide: Vec<u64>,
     /// Which clip on the card it is.
     pub clip: Option<usize>,
 }
@@ -80,7 +102,49 @@ impl Fit {
             .flat_map(|t| t.gaps.iter().map(|g| g.0))
             .filter(|&g| g > 0)
             .collect();
+        let to_video = (layout.transitions.iter())
+            .filter(|t| t.to == video && t.from != video)
+            .flat_map(|t| t.gaps.iter().take(4).map(|g| g.0))
+            .filter(|&g| g > 0)
+            .take(8)
+            .collect();
+        let mut wide = Vec::new();
+        let mut lengths: HashMap<u64, u32> = HashMap::new();
+        let mut between = 0;
+        if src.is_some() {
+            for t in remux::read_tracks(&reference.moov, reference.file_size) {
+                let Some(t) = t.ok().filter(|t| t.handler.0 == *b"vide" && t.len() > 1) else {
+                    continue;
+                };
+                let mut end = u64::MAX;
+                for (&o, &n) in t.offsets.iter().zip(&t.sizes) {
+                    let gap = o.saturating_sub(end);
+                    end = o + n as u64;
+                    between = between.max(gap);
+                    if gap > 0 && lengths.len() < 4096 {
+                        *lengths.entry(gap).or_default() += 1;
+                    }
+                    if gap >= WIDE && wide.len() < 64 {
+                        wide.push(gap);
+                    }
+                }
+                break;
+            }
+        }
+        let mut usual: Vec<(u32, u64)> = lengths.iter().map(|(&l, &n)| (n, l)).collect();
+        usual.sort_unstable_by(|a, b| b.cmp(a));
+        let all: u32 = usual.iter().map(|u| u.0).sum();
+        usual.truncate(8);
+        // Sound takes another length each time, and one of many proves nothing.
+        if usual.iter().map(|u| u.0).sum::<u32>() * 10 < all * 9 {
+            usual.retain(|u| u.0 >= 4 && u.0 * 10 >= all);
+        }
         Some(Fit {
+            between: between.clamp(BETWEEN, MOST_BETWEEN),
+            wide,
+            to_video,
+            lengths: lengths.into_keys().collect(),
+            usual: usual.into_iter().map(|u| u.1).collect(),
             look: Look::of(&kind, &reference.tracks[video].codec.0),
             pipeline_tracks: pg::templates_from(&reference),
             tracks,
@@ -92,8 +156,7 @@ impl Fit {
         })
     }
 
-    /// Bytes of the first pictures of the recording at `start` that these settings find, and the
-    /// errors a decoder has with them.
+    /// What these settings find at the start of the recording.
     pub fn probe(
         &self,
         s: &Stream,
@@ -101,7 +164,7 @@ impl Fit {
         in_blocks: bool,
         decode: bool,
         cancel: &AtomicBool,
-    ) -> Result<(u64, Option<u32>)> {
+    ) -> Result<Probe> {
         let w = self.look_at(s, start..(start + PROBE).min(s.size()), in_blocks, cancel)?;
         let to = w
             .gap(self, s, start, s.size())
@@ -112,15 +175,20 @@ impl Fit {
             .filter(|p| p.track == self.video && p.at + p.size as u64 <= to)
             .map(|p| (p.at, p.size))
             .collect();
-        let bytes = pics.iter().map(|p| p.1 as u64).sum();
-        let errors = match (&self.look, decode && pics.len() > 1) {
-            (Some(l), true) => {
-                let n = pics.len().min(9) - 1;
-                decode_errors(s, l, &pics[..n], cancel)
-            }
+        let errors = |n: usize| match &self.look {
+            Some(l) if decode && pics.len() >= n => decode_errors(s, l, &pics[..n], cancel),
             _ => None,
         };
-        Ok((bytes, errors))
+        // A break in one of the first pictures says nothing about the settings.
+        let mut found = errors(pics.len().clamp(3, 9) - 1);
+        if found.is_some_and(|e| e > 0) && pics.len() > 3 {
+            found = errors(2).filter(|&e| e == 0).or(found);
+        }
+        Ok(Probe {
+            bytes: pics.iter().map(|p| p.1 as u64).sum(),
+            lead: pics.first().map_or(0, |p| p.0 - start),
+            errors: found,
+        })
     }
 
     fn look_at(
@@ -194,6 +262,15 @@ impl Fit {
             })
     }
 
+    /// Where the unit that starts with `b` at `at` ends.
+    fn unit_end(&self, b: &[u8], at: u64) -> Option<u64> {
+        let Some(Look::Units { prefix, .. }) = &self.look else {
+            return None;
+        };
+        let len = b[..*prefix].iter().fold(0u64, |a, &x| a << 8 | x as u64);
+        Some(at + *prefix as u64 + len)
+    }
+
     /// A scanner that knows the last few pictures before a break.
     fn scanner(&self, s: &Stream, last: &[(u64, u32)]) -> Option<VideoScanner> {
         let ScanKind::Video {
@@ -212,6 +289,30 @@ impl Fit {
             let _ = v.walk_run(&mut w, at, at + size as u64);
         }
         Some(v)
+    }
+}
+
+/// What settings find at the start of a recording.
+#[derive(Clone, Copy, Debug)]
+pub struct Probe {
+    /// Bytes of the pictures.
+    pub bytes: u64,
+    /// Bytes before the first one.
+    pub lead: u64,
+    /// Errors a decoder has with the first few. `None`: too few, or no decoder.
+    pub errors: Option<u32>,
+}
+
+impl Probe {
+    /// The better of two has the smaller rank. Settings of another recording on the card can find that
+    /// one's pictures further on, so what decodes and starts at once comes first.
+    pub fn rank(&self) -> (u8, bool, std::cmp::Reverse<u64>) {
+        let decodes = match self.errors {
+            Some(0) => 0,
+            None => 1,
+            Some(_) => 2,
+        };
+        (decodes, self.lead > 4096, std::cmp::Reverse(self.bytes))
     }
 }
 
@@ -271,7 +372,7 @@ impl Seen {
 
 /// Whether the stretch is a box that cameras put between pictures (dash cameras keep their
 /// position data in `free` boxes).
-fn own_box(s: &Stream, g: &Range<u64>) -> bool {
+fn own_box(s: &dyn ReadAt, g: &Range<u64>) -> bool {
     let mut b = [0u8; 8];
     let mut at = g.start;
     for _ in 0..64 {
@@ -425,25 +526,43 @@ impl Search<'_> {
                 .step_by(self.unit as usize)
                 .take(4096)
                 .find(|&b| blank(&s, b));
-            if let Some(b) = empty {
+            // Blank clusters further on say nothing when other data comes first.
+            let adjacent = |b: u64| b < gap.start + self.unit;
+            let next = match empty {
+                Some(b) if adjacent(b) => None,
+                _ => self.next_piece(&s, fit, &gap, last, cut, &pics, &met)?,
+            };
+            debug(|| format!("goes on: {next:?}"));
+            if let Some(b) = empty.filter(|_| next.is_none()) {
                 let mine = sound > 0
                     && breaks.is_empty()
                     && !(self.starts.iter()).any(|p| (s.place(gap.start)..s.place(b)).contains(p));
                 let end = match whole(&kept, b) {
                     Some(e) if mine && e <= gap.start => filled(&s, e, b),
+                    _ if !adjacent(b) => self.proven_end(&s, fit, &kept, &pics),
                     Some(e) => e,
                     None => last_end,
                 };
                 break (end, Ended::Blank);
             }
-            let next = self.next_piece(&s, fit, &gap, last, cut, &pics, &met)?;
-            debug(|| format!("goes on: {next:?}"));
             let Some(n) = next else {
                 break (self.proven_end(&s, fit, &kept, &pics), Ended::OtherData);
             };
+            if n.skip == 0 {
+                // No break: the camera wrote something large of its own.
+                explained = n.goes_on;
+                anchor = n.goes_on;
+                window = WINDOW;
+                continue;
+            }
             let mut pics = pics;
-            if n.low == gap.start && n.picture {
-                pics.push((gap.start, (n.goes_on - gap.start) as u32));
+            if n.picture {
+                let end = n.ends.unwrap_or(n.goes_on);
+                pics.push((gap.start, (end - gap.start) as u32));
+            } else if let (Some(e), Some(p)) = (n.ends, pics.last_mut()) {
+                if last.track == fit.video && last.at == p.0 {
+                    p.1 = (e - p.0) as u32;
+                }
             }
             let place = match n.at {
                 Some(at) => BreakPlace { at, proven: true },
@@ -516,11 +635,23 @@ impl Search<'_> {
         pics: &[(u64, u32)],
         met: &[u64],
     ) -> Result<Option<Next>> {
-        if !self.join {
-            return Ok(None);
-        }
         // Where the next sample is expected, and after which place the break lies.
         let mut targets: Vec<(u64, u64, bool)> = vec![(last.at, gap.start, false)];
+        // The camera's own data can come first.
+        let (at, size) = pics.last().copied().unwrap_or((last.at, last.size));
+        let video = at + size as u64;
+        let behind = fit.usual.iter().map(|&n| (at, video + n, false));
+        targets.extend(behind.filter(|t| t.1 > gap.start));
+        // The same behind sound, where only the gap itself is always the same. The scan leaves a lone
+        // sound frame in front of a break to the unknown data.
+        let more = (gap.start + SMALL).min(s.size());
+        let heard = match fit.aac() {
+            Some(a) => sound_end(s, gap.start..more, &a, &fit.gaps),
+            None => gap.start,
+        };
+        if video < heard {
+            targets.extend(fit.to_video.iter().map(|&n| (at, heard + n, false)));
+        }
         if let Some(e) = cut.filter(|&e| e > gap.start) {
             targets.push((gap.start, e, true));
         }
@@ -535,23 +666,136 @@ impl Search<'_> {
         // A piece ends with a cluster, so one has to end in between.
         targets.retain(|&(low, at, _)| low / self.unit < at / self.unit);
         let scanner = fit.scanner(s, pics);
+        let (at, size) = pics.last().copied().unwrap_or((last.at, last.size));
+        if let Some(v) = scanner.as_ref().filter(|_| !self.in_blocks) {
+            if let Some(n) = self.no_break(s, fit, v, gap.start, at + size as u64, pics)? {
+                return Ok(Some(n));
+            }
+        }
+        if !self.join {
+            return Ok(None);
+        }
+        let mut near = 0;
+        for reach in REACHES.into_iter().chain([u64::MAX]) {
+            // The distances met before belong to the first round.
+            let met = if near == 0 { met } else { &[] };
+            let last_round = reach == u64::MAX;
+            let clusters = (near / self.unit + 1)..=(reach / self.unit).min(STEPS);
+            let known = skips(met, self.unit, 0);
+            let steps = known.chain(clusters.map(|k| k * self.unit));
+            if let Some(n) =
+                self.at_once(s, fit, scanner.as_ref(), &targets, gap.start, steps.clone())?
+            {
+                return Ok(Some(n));
+            }
+            if self.in_blocks {
+                near = reach;
+                continue;
+            }
+            if let Some(v) = scanner.as_ref().filter(|_| !last_round) {
+                let range = near..reach;
+                if let Some(n) = self.by_next_picture(s, fit, v, (gap, last, cut), pics, range)? {
+                    return Ok(Some(n));
+                }
+            }
+            let steps = steps.take_while(|&k| k <= STEPS_SOUND * self.unit);
+            if let Some(n) = self.in_the_next_sample(s, fit, scanner.as_ref(), gap, last, steps)? {
+                return Ok(Some(n));
+            }
+            near = reach;
+        }
+        Ok(None)
+    }
+
+    /// The clip has such a stretch between two pictures, and it ends where the next picture starts: there
+    /// is no break. With one, the next picture would be a cluster or more further on.
+    fn no_break(
+        &self,
+        s: &Stream,
+        fit: &Fit,
+        scanner: &VideoScanner,
+        from: u64,
+        video: u64,
+        pics: &[(u64, u32)],
+    ) -> Result<Option<Next>> {
+        let Some(&most) = fit.wide.iter().max() else {
+            return Ok(None);
+        };
+        let to = (from + STRETCH).min(s.size());
+        let seen = fit.look_at(s, from..to, false, self.cancel)?;
+        let next = (seen.samples.iter()).find(|p| p.track == fit.video && p.at > from);
+        let Some(p) = next.filter(|p| p.at - video <= most + most / 4) else {
+            return Ok(None);
+        };
+        let near = |w: u64| (p.at - video).abs_diff(w) < (w / 4).min(self.unit / 2);
+        let fits = fit.wide.iter().any(|&w| near(w));
+        let goes_on = fits
+            && self.header_follows(s, scanner, p.at)?
+            && self.goes_on(s, fit, p.at)?
+            && self.is_own(s, fit, video..p.at, pics, p.size);
+        Ok(goes_on.then_some(Next {
+            low: from,
+            goes_on: p.at,
+            skip: 0,
+            at: Some(from),
+            picture: false,
+            ends: None,
+        }))
+    }
+
+    /// Whether the picture behind `gap`, which has about the length of one in the clip, is this
+    /// recording's. Another file's can have a header that fits too.
+    fn is_own(
+        &self,
+        s: &Stream,
+        fit: &Fit,
+        gap: Range<u64>,
+        pics: &[(u64, u32)],
+        size: u32,
+    ) -> bool {
+        if gap.start / self.unit == gap.end / self.unit {
+            return true;
+        }
+        let exact = fit.lengths.contains(&(gap.end - gap.start));
+        let Some(look) = fit.look.as_ref().filter(|_| self.decode) else {
+            return exact;
+        };
+        let mut pics = pics.to_vec();
+        pics.push((gap.end, size));
+        match judge(s, look, &pics, self.cancel) {
+            Some(j) => j.is_calm() || (exact && j.errors == 0),
+            None => exact,
+        }
+    }
+
+    /// The next picture lies exactly where it is expected, some clusters further on.
+    fn at_once(
+        &self,
+        s: &Stream,
+        fit: &Fit,
+        scanner: Option<&VideoScanner>,
+        targets: &[(u64, u64, bool)],
+        gap: u64,
+        steps: impl Iterator<Item = u64>,
+    ) -> Result<Option<Next>> {
         let space = s.space();
-        for skip in skips(met, self.unit, STEPS) {
+        for skip in steps {
             if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(crate::Error::Cancelled);
             }
             let mut any = false;
-            for &(low, at, picture) in &targets {
+            for &(low, at, picture) in targets {
                 let delta = s.place(at) + skip - at;
                 let view = Shifted { space, delta };
                 any |= at < view.size();
-                if self.picture_starts(&view, fit, scanner.as_ref(), at)? {
+                if self.picture_starts(&view, fit, scanner, at)? {
                     return Ok(Some(Next {
                         low,
                         goes_on: at,
                         skip,
                         at: None,
                         picture,
+                        ends: (!picture && at > gap).then_some(gap),
                     }));
                 }
             }
@@ -559,11 +803,226 @@ impl Search<'_> {
                 break;
             }
         }
-        if self.in_blocks {
+        Ok(None)
+    }
+
+    /// Cameras put sound, position data and padding between pictures, in ways that no list covers, and
+    /// cut a picture into several units. So this looks for the next picture itself. Its place gives
+    /// the skip, but for whole clusters, and the right skip is the one with which everything up to that
+    /// picture has a meaning.
+    fn by_next_picture(
+        &self,
+        s: &Stream,
+        fit: &Fit,
+        scanner: &VideoScanner,
+        (gap, last, cut): (&Range<u64>, Sample, Option<u64>),
+        pics: &[(u64, u32)],
+        range: Range<u64>,
+    ) -> Result<Option<Next>> {
+        /// Tries in one stretch: with small clusters and much between pictures there are many.
+        const TRIES: usize = 1 << 16;
+        let space = s.space();
+        let mut froms = vec![(last.at, gap.start, false)];
+        if let Some(e) = cut.filter(|&e| e > gap.start) {
+            froms.push((gap.start, e, true));
+        }
+        // The rest of a large picture can come first.
+        let largest = pics.iter().map(|p| p.1 as u64).max().unwrap_or(0);
+        let most = fit.between + largest * 2;
+        // The last picture, and where it ends: behind it other data was still understood.
+        let (v_at, v_size) = pics.last().copied().unwrap_or((last.at, last.size));
+        let v_end = v_at + v_size as u64;
+        let base = s.place(gap.start);
+        let end = (base + range.end + most).min(space.size());
+        let mut at = base + range.start;
+        let mut tried: HashSet<(u64, u64)> = HashSet::new();
+        while at < end {
+            // A picture cut by the edge is whole in the next window.
+            let to = (at + STRETCH * 2).min(space.size());
+            let half = (at + STRETCH).min(end);
+            if super::is_blank(space, at..to) {
+                at = half;
+                continue;
+            }
+            let seen = fit.look_at(space, at..to, false, self.cancel)?;
+            debug(|| {
+                format!(
+                    "  {at}..{to}: {} samples, unknown {:?}",
+                    seen.samples.len(),
+                    &seen.unknown[..seen.unknown.len().min(6)]
+                )
+            });
+            let near = |p: &&Sample| p.track == fit.video && p.at < end;
+            for p in seen.samples.iter().filter(near) {
+                let follows = self.header_follows(space, scanner, p.at)?;
+                debug(|| format!("  picture {} on, follows {follows}", p.at - base.min(p.at)));
+                if !follows {
+                    continue;
+                }
+                for &(low, from, picture) in &froms {
+                    let first = s.place(from);
+                    let Some(ahead) = p.at.checked_sub(first) else {
+                        continue;
+                    };
+                    let mut other = ahead % self.unit;
+                    while other <= most && other < ahead && tried.len() < TRIES {
+                        let skip = ahead - other;
+                        let to = from + other;
+                        other += self.unit;
+                        if !tried.insert((from, skip)) {
+                            continue;
+                        }
+                        let view = Shifted {
+                            space,
+                            delta: first + skip - from,
+                        };
+                        let in_picture = low / self.unit < from / self.unit;
+                        // Of the lengths that the clip has between two pictures this is one: the break
+                        // can lie in the picture or behind it.
+                        let usual = |from: u64| fit.lengths.contains(&(to - from));
+                        let known = usual(from) || (!picture && usual(v_end));
+                        if known && self.goes_on(&view, fit, to)? {
+                            return Ok(Some(Next {
+                                low: if picture { low } else { v_at },
+                                goes_on: to,
+                                skip,
+                                at: None,
+                                picture,
+                                ends: Some(from),
+                            }));
+                        }
+                        if in_picture {
+                            if let Some(ends) = self.explained(&view, fit, scanner, from, to)? {
+                                return Ok(Some(Next {
+                                    low,
+                                    goes_on: from,
+                                    skip,
+                                    at: None,
+                                    picture,
+                                    ends: Some(ends),
+                                }));
+                            }
+                        }
+                        if picture || to - from > 16 * self.unit {
+                            continue;
+                        }
+                        // The break lies in the other data. Nothing decodes that, but its lengths have
+                        // to come out right.
+                        let mut fits: Vec<u64> = Vec::new();
+                        let borders = (from / self.unit + 1) * self.unit..=to;
+                        for b in borders.step_by(self.unit as usize) {
+                            let t = s.with_break(b, skip);
+                            if self.explained(&t, fit, scanner, from, to)?.is_some() {
+                                fits.push(b);
+                            }
+                        }
+                        if let Some(&b) = fits.first() {
+                            return Ok(Some(Next {
+                                low: from,
+                                goes_on: to,
+                                skip,
+                                at: (fits.len() == 1).then_some(b),
+                                picture: false,
+                                ends: None,
+                            }));
+                        }
+                    }
+                }
+                // A wide stretch between two pictures, as the clip has it.
+                let ahead = p.at.saturating_sub(base);
+                let whole = gap.start + ahead - v_end;
+                if fit.wide.iter().any(|&w| whole.abs_diff(w) <= w / 4)
+                    && self.goes_on(s, fit, gap.start + ahead)?
+                    && self.is_own(s, fit, v_end..gap.start + ahead, pics, p.size)
+                {
+                    return Ok(Some(Next {
+                        low: gap.start,
+                        goes_on: gap.start + ahead,
+                        skip: 0,
+                        at: Some(gap.start),
+                        picture: false,
+                        ends: None,
+                    }));
+                }
+            }
+            at = half;
+        }
+        Ok(None)
+    }
+
+    /// Whether the picture at `at` has a header that follows from the last ones.
+    fn header_follows(&self, src: &(dyn ReadAt + Sync), v: &VideoScanner, at: u64) -> Result<bool> {
+        let mut w = Window::new(src, 1 << 20);
+        let p = v
+            .probe(&mut w, at, src.size())
+            .map_err(|e| crate::Error::io("cannot read the card image", e))?;
+        Ok(p.is_some_and(|p| matches!((p.next_valid, p.score), (true, 4..) | (false, 3..))))
+    }
+
+    /// Whether everything from `from` to the picture at `to` has a meaning, and the recording goes on
+    /// from there. Gives the end of the picture before `from`: more of its units can follow.
+    fn explained<R: ReadAt + Sync>(
+        &self,
+        view: &R,
+        fit: &Fit,
+        scanner: &VideoScanner,
+        from: u64,
+        to: u64,
+    ) -> Result<Option<u64>> {
+        if to >= view.size() {
             return Ok(None);
         }
-        // Then the ways in which the next sample itself holds the break, or sound comes first. An AAC
-        // frame reads to its exact end, or it is none.
+        let mut ends = from;
+        let mut b = [0u8; 16];
+        while ends < to && view.read_exact_at(&mut b, ends).is_ok() && scanner.prefilter(&b) {
+            let Some(e) = fit.unit_end(&b, ends).filter(|&e| e <= to) else {
+                break;
+            };
+            ends = e;
+        }
+        for q in [ends, from] {
+            // Sound, then what the camera puts there.
+            let sound = fit.aac();
+            let heard = sound.map_or(q, |a| sound_end(view, q..to, &a, &fit.gaps));
+            let known = heard == to
+                || fit.lengths.contains(&(to - heard))
+                || fit.to_video.contains(&(to - heard))
+                || fit.lengths.contains(&(to - q))
+                || (to - q <= SMALL && self.all_known(view, fit, q, to)?);
+            if known && self.goes_on(view, fit, to)? {
+                return Ok(Some(q));
+            }
+            if ends == from {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether the scan knows everything from `from` to the picture at `to`.
+    fn all_known<R: ReadAt + Sync>(&self, view: &R, fit: &Fit, from: u64, to: u64) -> Result<bool> {
+        let edge = (to + (256 << 10)).min(view.size());
+        let seen = fit.look_at(view, from..edge, false, self.cancel)?;
+        let there = (seen.samples.iter()).any(|p| p.track == fit.video && p.at == to);
+        let open = (seen.unknown.iter()).any(|g| {
+            let len = g.end.min(to).saturating_sub(g.start);
+            g.start < to && len >= 8 && !fit.gaps.contains(&len) && !own_box(view, g)
+        });
+        Ok(there && !open)
+    }
+
+    /// The break lies in the sample at the gap, or in sound before it. An AAC frame reads to its exact
+    /// end, or it is none.
+    fn in_the_next_sample(
+        &self,
+        s: &Stream,
+        fit: &Fit,
+        scanner: Option<&VideoScanner>,
+        gap: &Range<u64>,
+        last: Sample,
+        steps: impl Iterator<Item = u64>,
+    ) -> Result<Option<Next>> {
+        let space = s.space();
         let sound = fit.aac();
         let b = (gap.start / self.unit + 1) * self.unit;
         let in_last = (last.at / self.unit + 1) * self.unit;
@@ -575,22 +1034,19 @@ impl Search<'_> {
             // A sound frame with a few foreign bytes at its end can still read like a whole one.
             ways.push((last.at, in_last));
         }
-        for skip in skips(met, self.unit, STEPS_SOUND) {
+        for skip in steps {
             if s.place(b) + skip >= space.size() {
                 break;
             }
             for &(from, at) in &ways {
                 let t = s.with_break(at, skip);
                 let heard = match &sound {
-                    Some(a) => {
-                        sound_starts(&t, from, a, scanner.as_ref())
-                            && self.goes_on(&t, fit, from)?
-                    }
+                    Some(a) => sound_starts(&t, from, a, scanner) && self.goes_on(&t, fit, from)?,
                     None => false,
                 };
                 // The head of a picture, cut in two.
                 let head = at > from && at - from < HEADER;
-                if heard || (head && self.picture_starts(&t, fit, scanner.as_ref(), from)?) {
+                if heard || (head && self.picture_starts(&t, fit, scanner, from)?) {
                     let sure = at > from;
                     return Ok(Some(Next {
                         low: if sure { from } else { last.at },
@@ -598,6 +1054,7 @@ impl Search<'_> {
                         skip,
                         at: sure.then_some(at),
                         picture: false,
+                        ends: None,
                     }));
                 }
             }
@@ -630,8 +1087,7 @@ impl Search<'_> {
                 // A header that contradicts the last picture costs two points
                 // (`docs/design/generic-scan.md` section 4.3).
                 match (p.next_valid, p.score) {
-                    (true, 5..) => Ok(true),
-                    (true, 4) | (false, 3..) => self.goes_on(view, fit, at),
+                    (true, 4..) | (false, 3..) => self.goes_on(view, fit, at),
                     _ => Ok(false),
                 }
             }
@@ -687,6 +1143,27 @@ impl Search<'_> {
     }
 }
 
+/// Where the AAC frames that start with `range` end, perhaps behind a gap that the camera puts there.
+fn sound_end(src: &dyn ReadAt, range: Range<u64>, sound: &AacConfig, gaps: &HashSet<u64>) -> u64 {
+    let n = (range.end - range.start).min(SMALL);
+    let Ok(b) = src.read_vec(range.start, n as usize) else {
+        return range.start;
+    };
+    let run = |from: u64| {
+        let mut at = from as usize;
+        while let Some(Ok(l)) = b.get(at..).map(|b| aac_frame::frame_len(b, sound)) {
+            if l == 0 || at + l > b.len() {
+                break;
+            }
+            at += l;
+        }
+        at as u64
+    };
+    let ends = std::iter::once(0).chain(gaps.iter().copied().filter(|&g| g < n));
+    let best = ends.map(|g| (run(g), g)).filter(|&(e, g)| e > g);
+    range.start + best.map(|b| b.0).max().unwrap_or(0)
+}
+
 /// Whether a whole AAC frame starts at `at`, with another one or a picture behind it.
 fn sound_starts(src: &dyn ReadAt, at: u64, sound: &AacConfig, v: Option<&VideoScanner>) -> bool {
     let n = src.size().saturating_sub(at).min(16 << 10) as usize;
@@ -709,8 +1186,10 @@ struct Next {
     skip: u64,
     /// The place of the break, when it is already known.
     at: Option<u64>,
-    /// The picture that starts at `low` holds the break.
+    /// The picture that starts at the gap holds the break.
     picture: bool,
+    /// Where the picture with the break ends, when that is further on than its units showed.
+    ends: Option<u64>,
 }
 
 /// End of the last sample that ends before `at`.

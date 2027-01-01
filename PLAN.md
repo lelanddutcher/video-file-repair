@@ -61,7 +61,7 @@ every check in `AGENTS.md` moves a format to "Works".
 | AVI | `rewrap` (`container/avi.rs`) | Lab: 40 of 40 damaged copies of 5 ffmpeg recordings, every recovered picture identical; no real broken file yet |
 | Sony `.RSV` | `generic_scan` (`scan/rsv.rs`) | Lab: 21 of 21 files built from a published description; no real file yet |
 | Panasonic `.MDT` | `generic_scan` | Treated as an MP4 or MOV without an index; no real file yet |
-| Lost recordings on a card image (deleted, 0 bytes, no entry): MP4, MOV, `.RSV` | `card_carve` (`card/`) | Lab: exFAT and FAT32 cards built in tests, main and preview copy in turn included; no real card yet |
+| Lost recordings on a card image (deleted, 0 bytes, no entry): MP4, MOV, `.RSV` | `card_carve` (`card/`) | Lab: exFAT and FAT32 cards built in tests, main and preview copy in turn included, and 26 healthy clips of 8 makers on scratch images; no real card yet |
 | BRAW, ProRes RAW | — | Not repaired yet; an unfinished BRAW is recognized |
 
 ## Open work
