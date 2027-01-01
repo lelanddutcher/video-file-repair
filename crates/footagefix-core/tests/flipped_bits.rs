@@ -331,6 +331,49 @@ fn fragments_that_start_late_lose_no_more_than_others() {
     }
 }
 
+/// Each fragment has a small index of its own. A wrong time there costs nothing, as the next fragment contradicts
+/// it. One that cannot be read costs its fragment, not the recording.
+#[test]
+fn a_flipped_bit_in_the_index_of_a_fragment_costs_at_most_that_fragment() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "h264-fragments.mp4", &[H264, FRAGMENTS]) else {
+        return;
+    };
+    let p = packets(&clip);
+    let b = std::fs::read(&clip).unwrap();
+    // The boxes of the picture track in a fragment, which comes first there.
+    let place = |fragment: usize, kind: &[u8; 4]| {
+        let moof = at(&b, b"moof", fragment);
+        moof + at(&b[moof..], kind, 0)
+    };
+    let last = FRAMES / GROUP - 1;
+    for (case, flip, bit, kept) in [
+        ("the time of the third", place(2, b"tfdt") + 6, 0x02, FRAMES),
+        (
+            "the time of the last",
+            place(last, b"tfdt") + 6,
+            0x02,
+            FRAMES,
+        ),
+        ("the time of the first", place(0, b"tfdt") + 6, 0x02, FRAMES),
+        ("a count", place(3, b"trun") + 6, 0x08, FRAMES - GROUP),
+        ("a length", place(3, b"traf") - 6, 0x01, FRAMES - GROUP),
+    ] {
+        let mut c = b.clone();
+        c[flip] ^= bit;
+        // A broken picture as well, near the end of its group.
+        let hit = GROUP + 20;
+        for share in [4, 5, 6] {
+            c[p[hit].at + p[hit].len * share / 10] ^= 0x10;
+        }
+        let (r, out) = repair(dir.path(), &clip, &c);
+        let what = format!("{case}: {:?} {:?}", r.summary, r.lost);
+        assert_eq!(r.winner, Some(StrategyId::Salvage), "{what}");
+        let got = only_true_pictures(&clip, &out, &what).len();
+        assert!(got + 5 >= kept, "{got} pictures, {what}");
+    }
+}
+
 /// A picture can claim that nothing builds on it (`nal_ref_idc` 0) because that very bit is flipped.
 #[test]
 fn a_broken_picture_is_not_believed_about_what_builds_on_it() {

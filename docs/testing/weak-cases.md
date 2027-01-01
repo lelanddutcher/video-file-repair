@@ -39,11 +39,14 @@ None of the 337 cases since #110 (50 on the first run).
    nothing in the file says so.
 10. **Index values that contradict each other without one clear correction** stay as they are. Of 84 sets of six random flips,
    70 came back complete, 13 were labelled `partly` and 1 failed. None had a label that was too good.
+11. **A flipped bit in the header of the first or last fragment** that makes it unreadable: the file is called healthy with the note
+   that damage cannot be ruled out, and nothing is written. Any other fragment with such a header is left out. The case
+   `hevc-aac-frag-50.mp4/flip-media` stays "unproven" on the gate's computer.
 
 ## Since the first run
 
 - Flipped bits in the media of MP4 and MOV (`salvage`) and in the index (`mp4/mend.rs`): every H.264 and HEVC case
-  now gives a file without a broken picture, and all 23 `flip-index` cases come back whole. Before, all
+  but one (number 11) now gives a file without a broken picture, and all 23 `flip-index` cases come back whole. Before, all
   media cases failed or were "not proven healthy", and 6 index cases failed. HEVC shows up to 9 pictures fewer than the gate counts as
   possible: they stand before a keyframe and build on the damaged group before it, which the gate does not know. The
   gate therefore calls some of these cases worse; the baseline keeps their old numbers until the owner accepts the new ones.
@@ -67,5 +70,5 @@ None of the 337 cases since #110 (50 on the first run).
 
 ## Found beside the matrix
 
-11. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
+12. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
     room for padding" (`plan_trim`). A run that lists only sizes gets 4 bytes shorter, and a padding box needs 8.

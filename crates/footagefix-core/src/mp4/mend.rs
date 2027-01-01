@@ -374,6 +374,13 @@ impl Piece {
 }
 
 impl Row {
+    /// How many times there is room between a piece and the next one.
+    fn rooms(&self) -> usize {
+        (self.pieces.iter().zip(&self.ends).skip(1))
+            .filter(|(p, e)| p.start > e.0)
+            .count()
+    }
+
     fn of(mut pieces: Vec<Piece>) -> Row {
         pieces.sort_by_key(|p| p.start);
         let mut ends = vec![(0, usize::MAX, 0)];
@@ -1314,6 +1321,7 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
         starts: &HashSet<u64>,
         ends: &HashSet<u64>,
     ) -> bool {
+        let rooms = row.rooms();
         for p in &row.pieces {
             if !ends.contains(&p.end()) || starts.contains(&p.start) {
                 continue;
@@ -1361,8 +1369,9 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
             }
             if let Some(&(i, to)) = hits.first() {
                 // Pieces that overlap are always wrong. Room between two can be there on purpose: then only
-                // the samples themselves can say that one of them is longer.
-                if want > p.len {
+                // the samples themselves can say that one of them is longer. But nobody leaves room that is too
+                // small for a box, and only once in the file.
+                if want > p.len && !(want - p.len < 8 && rooms == 1) {
                     let is = self.size_at(t, i) as u32;
                     let whole = |to| self.whole_samples(t, kind, p, i, to);
                     if whole(to) <= whole(is) {
@@ -1386,7 +1395,13 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
             } else {
                 self.size_at(t, k)
             };
-            good += self.looks_whole(kind, at, size) as usize;
+            // The packets of a recording start with the same kind of head; they do not say where they end.
+            let head = |at| self.src.read_vec(at, 1).ok().map(|b| b[0] >> 2);
+            good += if kind == b"Opus" {
+                size > 0 && head(at).is_some() && head(at) == head(p.start)
+            } else {
+                self.looks_whole(kind, at, size)
+            } as usize;
             at = at.saturating_add(size);
         }
         good

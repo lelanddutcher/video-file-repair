@@ -6,7 +6,7 @@
 //! the remux that read an ordinary index then work on a fragmented file too: a damaged stretch
 //! in the middle is found, and left out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::read_at::ReadAt;
 
@@ -149,24 +149,40 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
     let defaults = fragment::trex_defaults(moov);
     let flags = trex_flags(moov);
     let mut total = 0u64;
-    for (i, b) in boxes.iter().enumerate() {
-        if b.kind.0 != *b"moof" || b.size > MAX_MOOF || b.size < b.header_len {
-            continue;
-        }
+    let moofs: Vec<(usize, &TopBox)> = (boxes.iter().enumerate())
+        .filter(|(_, b)| b.kind.0 == *b"moof" && b.size <= MAX_MOOF && b.size >= b.header_len)
+        .collect();
+    let mut read = Vec::new();
+    for (n, &(i, b)) in moofs.iter().enumerate() {
         let Ok(bytes) = src.read_vec(b.offset + b.header_len, (b.size - b.header_len) as usize)
         else {
             continue; // cut inside this header
         };
-        let fragments = fragment::parse_moof(&bytes, &defaults)?;
-        let run_flags = tfhd_flags(&bytes);
+        let fragments = match fragment::parse_moof(&bytes, &defaults) {
+            Ok(f) => f,
+            // The times of its neighbours show what is missing. Nothing does for the first and the last one.
+            Err(_) if n > 0 && n + 1 < moofs.len() => continue,
+            Err(e) => return Err(e),
+        };
+        total += (fragments.iter().flat_map(|f| &f.runs))
+            .map(|r| r.samples.len() as u64)
+            .sum::<u64>();
+        if total > MAX_EXPANDED_SAMPLES {
+            return Err("the fragments list implausibly many samples".into());
+        }
+        read.push((i, b, fragments, tfhd_flags(&bytes)));
+    }
+    let wrong = wrong_times(read.iter().map(|r| &r.2[..]));
+    for (n, (i, b, fragments, run_flags)) in read.iter().enumerate() {
         let mut next = boxes
             .get(i + 1)
             .filter(|m| m.kind.0 == *b"mdat")
             .map_or(b.offset + b.size + 8, |m| m.offset + m.header_len);
         for (k, tf) in fragments.iter().enumerate() {
             let t = found.entry(tf.track_id).or_default();
-            if let Some(at) = tf.decode_time {
-                let start = *t.start.get_or_insert(at);
+            let time = tf.decode_time.filter(|_| !wrong.contains(&(n, k)));
+            if let Some(at) = time {
+                let start = *t.start.get_or_insert(at.saturating_sub(t.time));
                 // A pause between two fragments: the last sample lasts until the next one.
                 let gap = at.saturating_sub(start).saturating_sub(t.time);
                 if gap > 0 && !t.durations.is_empty() {
@@ -192,10 +208,6 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
                 }
                 if run.samples.is_empty() {
                     continue;
-                }
-                total += run.samples.len() as u64;
-                if total > MAX_EXPANDED_SAMPLES {
-                    return Err("the fragments list implausibly many samples".into());
                 }
                 t.chunks.push((pos, run.samples.len() as u32));
                 for (j, s) in run.samples.iter().enumerate() {
@@ -257,6 +269,48 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
         moov: Atom::container(b"moov", out),
         lost,
     })
+}
+
+/// The start times (`tfdt`) that cannot be right, by number of the fragment and of the track in it: later than
+/// the next one, or, in the last fragment, one flipped bit away from the end of the recording so far and
+/// further from it than all of it is long.
+fn wrong_times<'a>(
+    fragments: impl Iterator<Item = &'a [fragment::TrackFragment]>,
+) -> HashSet<(usize, usize)> {
+    /// Where it stands, its time, and how long it lasts.
+    type Times = Vec<((usize, usize), u64, u64)>;
+    let mut tracks: HashMap<u32, Times> = HashMap::new();
+    for (n, f) in fragments.enumerate() {
+        for (k, tf) in f.iter().enumerate() {
+            let long = (tf.runs.iter().flat_map(|r| &r.samples))
+                .map(|s| s.duration as u64)
+                .sum();
+            if let Some(at) = tf.decode_time {
+                tracks
+                    .entry(tf.track_id)
+                    .or_default()
+                    .push(((n, k), at, long));
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    for t in tracks.values() {
+        for (i, &(place, at, _)) in t.iter().enumerate() {
+            let before = i.checked_sub(1).map(|i| t[i]);
+            let wrong = match (before, t.get(i + 1)) {
+                (b, Some(next)) => next.1 < at && b.is_none_or(|b| b.1 <= next.1),
+                (Some((_, b, long)), None) => {
+                    let end = b.saturating_add(long);
+                    (at ^ end).is_power_of_two() && at.saturating_sub(end) > end - t[0].1.min(end)
+                }
+                (None, None) => false,
+            };
+            if wrong {
+                out.insert(place);
+            }
+        }
+    }
+    out
 }
 
 fn is_video(trak: &Atom) -> bool {
