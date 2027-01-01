@@ -184,7 +184,8 @@ fn clusters_taken_ahead_of_time_give_no_old_pictures() {
 #[test]
 fn a_recording_does_not_go_on_in_an_older_one() {
     let b = Bench::new();
-    let old_scene: &[&str] = &["-vf", "negate,hflip"];
+    // Mirrored as well, this test picture would be nearly the same one in brightness.
+    let old_scene: &[&str] = &["-vf", "negate"];
     for (codec, what) in [(&H264, "H.264"), (&HEVC, "HEVC")] {
         let Some(clip) = b.make("clip.mp4", SIZE, 2, &[codec, &AAC, &OTHER]) else {
             return;
@@ -194,11 +195,13 @@ fn a_recording_does_not_go_on_in_an_older_one() {
             .unwrap();
         let new = b.make("new.mp4", SIZE, 4, &[codec, &AAC]).unwrap();
         let unit = 32 * KB;
-        let (cut, end) = cut_picture(&samples(&new), 75, unit);
+        let all = samples(&new);
         let pictures: Vec<Sample> = samples(&old).into_iter().filter(|s| s.video).collect();
         let old = read(&old);
-        // A keyframe every 15 pictures: at one, just behind one, and far from one.
-        for k in [60, 61, 68] {
+        // A keyframe every 15 pictures. The older one goes on with a keyframe, just behind one, far from
+        // one, and with the very number that is expected.
+        for (n, k) in [(75, 60), (75, 61), (75, 68), (62, 63), (50, 65), (82, 67)] {
+            let (cut, end) = cut_picture(&all, n, unit);
             let mut card = Card::new(true, unit, 12 * MB, true);
             card.add("GX010001.MP4", &read(&clip), Entry::Listed);
             let data = &unfinished(&new, 0)[..cut];
@@ -209,7 +212,7 @@ fn a_recording_does_not_go_on_in_an_older_one() {
             card.add("OLD.BIN", &rest, Entry::Missing);
             let r = b.fix(&card.image());
             let c = child(&r, &format!("recovered_{at}.MP4"));
-            check(&format!("{what}, picture {k}"), &new, c, some(0.55));
+            check(&format!("{what}, picture {k}"), &new, c, some(0.4));
             assert!(
                 says(c, "did not find the rest"),
                 "{what} {k}: {:#?}",
@@ -272,8 +275,9 @@ fn a_half_overwritten_recording_does_not_swallow_a_newer_one() {
         assert_eq!(got.len(), old.len(), "{what} at {a}");
         let hole = hole * unit;
         assert!(got[..hole] == old[..hole] && got[hole + n..] == old[hole + n..]);
+        // The newer one ends inside its last cluster, and a picture of the older one goes on there.
         assert!(
-            got[hole..hole + n].iter().all(|&x| x == 0),
+            got[hole..hole + n - unit].iter().all(|&x| x == 0),
             "{what}: the newer recording is in the older one"
         );
         assert!(!c.lost.is_empty(), "{what}: {:#?}", c.summary);

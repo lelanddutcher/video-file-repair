@@ -241,8 +241,16 @@ fn with_camera_data(p: &Path) -> Vec<u8> {
 /// piece comes more of the camera's own data.
 #[test]
 fn an_unfinished_recording_with_camera_data_and_its_preview_copy_are_taken_apart() {
+    // Where a break falls depends on the sizes of all pictures before it: in the camera's data, in a
+    // sound frame, just behind a picture. These rates give different ones, and each found a mistake.
+    for rate in ["2600k", "2819k", "2965k", "3M", "3476k"] {
+        camera_data_and_preview(rate);
+    }
+}
+
+fn camera_data_and_preview(rate: &str) {
     let b = Bench::new();
-    let few = ["-g", "30"];
+    let few = ["-g", "30", "-b:v", rate];
     let Some(clip) = b.make("clip.mp4", "640x360", 2, &[&H264, &few, &AAC, &OTHER]) else {
         return;
     };

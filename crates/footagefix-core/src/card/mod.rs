@@ -581,20 +581,31 @@ impl<'a> Card<'a> {
         // Newer files may have taken a part of a deleted one. Enough must be left. Otherwise every
         // picture has to be in place, or the rest lies elsewhere.
         let mut gone_bytes = self.space.not_free(&cut(extents, length));
-        let mut foreign: Vec<std::ops::Range<u64>> = Vec::new();
+        let mut holes: Vec<std::ops::Range<u64>> = Vec::new();
         if !fragments && index.can_check() {
             let least = if gone_bytes > 0 { 0.1 } else { 0.5 };
             if index.share(&s, 64) < least {
                 return None;
             }
             for m in index.missing(&s) {
-                // Nothing that is listed lies there: an unfinished recording can.
-                if self.space.not_free(&s.extents(m.at.clone())) == 0 {
-                    if strict {
-                        return None;
+                // Clusters without any of its pictures in place are not its own. When they are free, an
+                // unfinished recording can lie there.
+                let unit = self.space.unit(at);
+                let hole = m.at.start.next_multiple_of(unit)..m.at.end / unit * unit;
+                let taken = self.space.not_free(&s.extents(m.at.clone()));
+                let free = match hole.start < hole.end {
+                    true => {
+                        let length = hole.end - hole.start;
+                        length - self.space.not_free(&s.extents(hole.clone()))
                     }
-                    gone_bytes += m.bytes;
-                    foreign.push(m.at);
+                    false => 0,
+                };
+                if strict && (taken == 0 || free > 0) {
+                    return None;
+                }
+                gone_bytes += if taken == 0 { m.bytes.max(free) } else { free };
+                if free > 0 {
+                    holes.push(hole);
                 }
             }
         }
@@ -623,12 +634,6 @@ impl<'a> Card<'a> {
             }
         }
         let more = !sized && entry.is_some_and(|f| f.size > length);
-        // Clusters without any of its pictures in place are not its own.
-        let unit = self.space.unit(at);
-        let inner = |r: &std::ops::Range<u64>| r.start.next_multiple_of(unit)..r.end / unit * unit;
-        let holes: Vec<std::ops::Range<u64>> = (foreign.iter().map(inner))
-            .filter(|r| r.start < r.end)
-            .collect();
         let mut pieces: Vec<Piece> = Vec::new();
         let mut from = 0;
         for hole in holes.iter().chain([&(length..length)]) {

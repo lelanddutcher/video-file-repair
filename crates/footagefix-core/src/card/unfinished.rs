@@ -54,8 +54,6 @@ const WIDE: u64 = 4 << 10;
 /// Clusters tried when the next picture is expected at once, and when sound comes first.
 const STEPS: u64 = 1 << 16;
 const STEPS_SOUND: u64 = 1 << 13;
-/// So few bytes at the end of a picture can be wrong without an error from the decoder.
-const SHORT_TAIL: u64 = 4096;
 /// The header of a picture is within so many bytes.
 const HEADER: u64 = 64;
 /// Joins that turn out to be wrong before the search gives up at a break. Old recordings of the same
@@ -408,7 +406,7 @@ impl Seen {
                             || fit.lead.is_none_or(|l| len <= l * 2)
                             || super::is_blank(s, g.start..g.end))
                 };
-                !(cut || fit.gaps.contains(&len) || len < 8 || own_box(s, g) || lead())
+                !(cut || fit.gaps.contains(&len) || padding(fit, s, g) || own_box(s, g) || lead())
             })
             .cloned()
     }
@@ -432,6 +430,16 @@ fn own_box(s: &dyn ReadAt, g: &Range<u64>) -> bool {
         at += (u32::from_be_bytes(b[..4].try_into().unwrap()) as u64).max(8);
     }
     false
+}
+
+/// A few zeros that bring the next sample to a round place. Other bytes, as few as they are, are the
+/// start of something else: behind a cut picture another file's next sample can follow closely. Only
+/// uncompressed sound can be a few bytes longer than the scan makes it.
+fn padding(fit: &Fit, s: &dyn ReadAt, g: &Range<u64>) -> bool {
+    let n = g.end - g.start;
+    let pcm = || fit.tracks.iter().any(|t| t.pcm_frame_bytes.is_some());
+    let zeros = |b: Vec<u8>| b.iter().all(|&x| x == 0);
+    n < 8 && (pcm() || s.read_vec(g.start, n as usize).is_ok_and(zeros))
 }
 
 fn blank(s: &Stream, at: u64) -> bool {
@@ -613,7 +621,7 @@ impl Search<'_> {
                 }
                 match empty.filter(|&b| adjacent(b)) {
                     Some(b) => break (whole(&kept, b).unwrap_or(last_end), Ended::Blank),
-                    None => break (self.proven_end(&s, fit, &kept, &pics), Ended::OtherData),
+                    None => break (self.proven_end(&kept), Ended::OtherData),
                 }
             };
             let Some(place) = n.place else {
@@ -921,7 +929,9 @@ impl Search<'_> {
         pics: &[(u64, u32)],
         size: u32,
     ) -> bool {
-        if gap.start / self.unit == gap.end / self.unit {
+        // Inside one cluster there is no break, nor in the picture before when it lies there too.
+        let from = pics.last().map_or(gap.start, |p| p.0);
+        if from / self.unit == gap.end / self.unit {
             return true;
         }
         let exact = fit.lengths.contains(&(gap.end - gap.start));
@@ -1016,7 +1026,7 @@ impl Search<'_> {
             // A picture cut by the edge is whole in the next window.
             let to = (at + STRETCH * 2).min(space.size());
             let half = (at + STRETCH).min(end);
-            if super::is_blank(space, at..to) {
+            if super::is_blank(space, at..half) {
                 at = half;
                 continue;
             }
@@ -1028,11 +1038,25 @@ impl Search<'_> {
                     &seen.unknown[..seen.unknown.len().min(6)]
                 )
             });
-            let near = |p: &&Sample| p.track == fit.video && p.at < end;
-            for p in seen.samples.iter().filter(near) {
-                let follows = self.header_follows(space, scanner, p.at)?;
-                let follows_cut = cut.is_some() && self.header_follows(space, behind_cut, p.at)?;
-                debug(|| format!("  picture {} on, follows {follows}", p.at - base.min(p.at)));
+            let mut next: Vec<(u64, u32)> = (seen.samples.iter())
+                .filter(|p| p.track == fit.video && p.at < end)
+                .map(|p| (p.at, p.size))
+                .collect();
+            // Behind another file's pictures the scan compares with those, and does not know this
+            // recording's before the next keyframe.
+            let mut from = at;
+            for u in &seen.unknown {
+                // Its last one, cut off, can cover the start of this recording's next piece.
+                from = from.max(u.start / self.unit * self.unit);
+                let to = u.end.min(half);
+                next.extend(self.headers(space, fit, scanners, from..to)?);
+                from = from.max(to);
+            }
+            next.sort_unstable();
+            for (p_at, p_size) in next {
+                let follows = self.header_follows(space, scanner, p_at)?;
+                let follows_cut = cut.is_some() && self.header_follows(space, behind_cut, p_at)?;
+                debug(|| format!("  picture {} on, follows {follows}", p_at - base.min(p_at)));
                 if g.refused.get() >= MOST_REFUSED {
                     return Ok(None);
                 }
@@ -1041,7 +1065,7 @@ impl Search<'_> {
                         continue;
                     }
                     let first = s.place(from);
-                    let Some(ahead) = p.at.checked_sub(first) else {
+                    let Some(ahead) = p_at.checked_sub(first) else {
                         continue;
                     };
                     let mut other = ahead % self.unit;
@@ -1124,11 +1148,11 @@ impl Search<'_> {
                     continue;
                 }
                 // A wide stretch between two pictures, as the clip has it.
-                let ahead = p.at.saturating_sub(base);
+                let ahead = p_at.saturating_sub(base);
                 let whole = gap.start + ahead - v_end;
                 if fit.wide.iter().any(|&w| whole.abs_diff(w) <= w / 4)
                     && self.goes_on(s, fit, gap.start + ahead)?
-                    && self.is_own(s, fit, v_end..gap.start + ahead, pics, p.size)
+                    && self.is_own(s, fit, v_end..gap.start + ahead, pics, p_size)
                 {
                     return Ok(Some(Next {
                         low: gap.start,
@@ -1144,6 +1168,35 @@ impl Search<'_> {
             at = half;
         }
         Ok(None)
+    }
+
+    /// Pictures in `range` whose header follows from the last ones, found byte by byte.
+    fn headers(
+        &self,
+        space: &(dyn ReadAt + Sync),
+        fit: &Fit,
+        scanners: &Scanners,
+        range: Range<u64>,
+    ) -> Result<Vec<(u64, u32)>> {
+        const HEAD: usize = 16;
+        let mut out = Vec::new();
+        let n = range.end.saturating_sub(range.start) as usize;
+        let b = space.read_vec(range.start, n).unwrap_or_default();
+        for (i, head) in b.windows(HEAD).enumerate() {
+            // Lengths have four bytes, and no picture is that large.
+            if head[0] != 0 || head[..4] == [0; 4] {
+                continue;
+            }
+            let at = range.start + i as u64;
+            for v in [&scanners.last, &scanners.cut].into_iter().flatten() {
+                if v.prefilter(head) && self.header_follows(space, v, at)? {
+                    let end = fit.unit_end(head, at).unwrap_or(at);
+                    out.push((at, (end - at) as u32));
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Whether the picture at `at` has a header that follows from the last ones.
@@ -1204,7 +1257,10 @@ impl Search<'_> {
         let there = (seen.samples.iter()).any(|p| p.track == fit.video && p.at == to);
         let open = (seen.unknown.iter()).any(|g| {
             let len = g.end.min(to).saturating_sub(g.start);
-            g.start < to && len >= 8 && !fit.gaps.contains(&len) && !own_box(view, g)
+            g.start < to
+                && !padding(fit, view, &(g.start..g.end.min(to)))
+                && !fit.gaps.contains(&len)
+                && !own_box(view, g)
         });
         Ok(there && !open)
     }
@@ -1326,7 +1382,7 @@ impl Search<'_> {
             return Ok(false);
         }
         let gap = (seen.unknown.iter())
-            .find(|g| g.end - g.start >= 8 && !fit.gaps.contains(&(g.end - g.start)))
+            .find(|g| !padding(fit, view, g) && !fit.gaps.contains(&(g.end - g.start)))
             .map_or(u64::MAX, |g| g.start);
         let n = seen
             .samples
@@ -1339,28 +1395,16 @@ impl Search<'_> {
         Ok(n >= 2 || (n == 1 && big))
     }
 
-    /// The end of the last sample that is whole.
-    fn proven_end(&self, s: &Stream, fit: &Fit, kept: &[Sample], pics: &[(u64, u32)]) -> u64 {
+    /// The end of the last sample that is whole, when other data follows it in its last cluster. That cluster
+    /// is then the other file's, and so is the end of a sample that started in an earlier one. A decoder
+    /// often does not notice.
+    fn proven_end(&self, kept: &[Sample]) -> u64 {
         let last = kept[kept.len() - 1];
+        if last.at / self.unit == (last.end() - 1) / self.unit || last.end() % self.unit == 0 {
+            return last.end();
+        }
         let before = kept.iter().rev().nth(1).map_or(last.at, |p| p.end());
-        if last.track != fit.video {
-            // See `next_piece`: its last bytes can be another file's.
-            let one = last.at / self.unit == (last.end() - 1) / self.unit;
-            return if one { last.end() } else { before.min(last.at) };
-        }
-        // The last cluster holds only the end of the picture. When that cluster is another file's, the
-        // decoder may not notice: a few wrong blocks in the last row read like any others.
-        let tail = last.end() % self.unit;
-        if last.at / self.unit < (last.end() - 1) / self.unit && (1..=SHORT_TAIL).contains(&tail) {
-            return before.min(last.at);
-        }
-        let judged = fit.look.as_ref().filter(|_| self.decode);
-        match judged.and_then(|l| judge(s, l, pics, self.cancel)) {
-            Some(j) if j.is_calm() => last.end(),
-            // Nothing can tell. A camera writes whole clusters, so a picture inside one is whole.
-            None if last.at / self.unit == (last.end() - 1) / self.unit => last.end(),
-            _ => before.min(last.at),
-        }
+        before.min(last.at)
     }
 }
 

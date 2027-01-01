@@ -316,16 +316,30 @@ fn raw_stream(src: &dyn ReadAt, look: &Look, pictures: &[(u64, u32)]) -> Option<
 }
 
 /// What decoded pictures look like.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Judged {
     pub errors: u32,
     /// The largest change from one picture to the next in any strip of the picture.
     pub change: f64,
     /// The usual change.
     pub usual: f64,
-    /// For each step from one picture to the next, in the order of time: whether the second one shows
-    /// something else ([`is_cut`]).
-    pub cuts: Vec<bool>,
+    /// All changes, in the order of time.
+    changes: Vec<f64>,
+    /// The pictures, `SIDE` by `SIDE` points each.
+    view: Vec<u8>,
+}
+
+/// Points in each direction of the small pictures.
+const SIDE: usize = 96;
+
+impl std::fmt::Debug for Judged {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let (errors, n) = (self.errors, self.changes.len());
+        write!(f, "{errors} errors, usual {:.1}, {n} steps", self.usual)?;
+        f.debug_list()
+            .entries(self.changes.iter().map(|c| c.round()))
+            .finish()
+    }
 }
 
 impl Judged {
@@ -336,7 +350,21 @@ impl Judged {
 
     /// Whether the pictures from number `n` on show the same scene as those before.
     pub fn same_scene(&self, n: usize) -> bool {
-        self.errors == 0 && !self.cuts.iter().skip(n.saturating_sub(1)).any(|&c| c)
+        let n = n.max(1);
+        let all: Vec<&[u8]> = self.view.chunks_exact(SIDE * SIDE).collect();
+        let (Some(before), Some(last)) = (all.get(n - 1), all.last()) else {
+            return false;
+        };
+        let after = all.get(n - 1..).unwrap_or_default();
+        if self.errors > 0 || after.windows(2).any(|w| is_cut(w[0], w[1])) {
+            return false;
+        }
+        // Pictures that only hold what changes turn one scene into another little by little. At the break or
+        // at the next keyframe there is a jump, and what comes out is something else. In the same 47 clips,
+        // 1 of 100 stretches of 25 pictures is like that.
+        let jump = (self.changes.iter().skip(n - 1)).fold(0.0, |a: f64, &b| a.max(b));
+        let jumps = jump > 12.0 && jump > self.usual * 2.5;
+        !(jumps && likeness(before, last) < 0.4)
     }
 
     /// Clearly better than `other`.
@@ -346,23 +374,27 @@ impl Judged {
     }
 }
 
-/// Whether two small pictures, in brightness, have nothing to do with each other. Of 5,276 steps from one
-/// picture to the next in 47 clips of several makes, fast pans among them, this is true for 1 in 1,000. Of
-/// 1,284 pairs from two clips of one make it is true for 99 in 100.
-fn is_cut(a: &[u8], b: &[u8]) -> bool {
-    let n = a.len().max(1) as f64;
-    let mean = |x: &[u8]| x.iter().map(|&v| v as f64).sum::<f64>() / n;
+/// How alike two small pictures are in brightness: 1 for the same one, around 0 for any two.
+fn likeness(a: &[u8], b: &[u8]) -> f64 {
+    let mean = |x: &[u8]| x.iter().map(|&v| v as f64).sum::<f64>() / x.len().max(1) as f64;
     let (ma, mb) = (mean(a), mean(b));
-    let (mut both, mut va, mut vb, mut change) = (0.0, 0.0, 0.0, 0.0);
+    let (mut both, mut va, mut vb) = (0.0, 0.0, 0.0);
     for (&x, &y) in a.iter().zip(b) {
         let (dx, dy) = (x as f64 - ma, y as f64 - mb);
         both += dx * dy;
         va += dx * dx;
         vb += dy * dy;
-        change += x.abs_diff(y) as f64;
     }
+    both / (va * vb).sqrt().max(1e-9)
+}
+
+/// Whether two pictures that follow each other have nothing to do with each other. Of 5,276 steps from one
+/// picture to the next in 47 clips of several makes, fast pans among them, this is true for 1 in 1,000. Of
+/// 1,284 pairs from two clips of one make it is true for 99 in 100.
+fn is_cut(a: &[u8], b: &[u8]) -> bool {
+    let change: u64 = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as u64).sum();
     // Dark and even pictures are all noise, and differ little.
-    change / n > 6.0 && both < 0.7 * (va * vb).sqrt()
+    change as f64 / a.len().max(1) as f64 > 6.0 && likeness(a, b) < 0.7
 }
 
 /// Decodes `pictures` (see [`decode_errors`]) and looks at them. A decoder does not notice every wrong
@@ -374,7 +406,6 @@ pub fn judge(
     pictures: &[(u64, u32)],
     cancel: &AtomicBool,
 ) -> Option<Judged> {
-    const SIDE: usize = 96;
     const STRIP: usize = SIDE * 6;
     if pictures.len() > ffmpeg::SMALL_FRAMES {
         return None;
@@ -382,7 +413,7 @@ pub fn judge(
     let (hevc, stream) = raw_stream(src, look, pictures)?;
     let (c, view) = ffmpeg::picture_check_with_view(hevc, stream, SIDE, DECODE_LIMIT, cancel)?;
     let shown: Vec<&[u8]> = view.chunks_exact(SIDE * SIDE).collect();
-    let mut changes: Vec<f64> = shown
+    let changes: Vec<f64> = shown
         .windows(2)
         .map(|w| {
             (w[0].chunks(STRIP).zip(w[1].chunks(STRIP)))
@@ -393,12 +424,14 @@ pub fn judge(
                 .fold(0.0, f64::max)
         })
         .collect();
-    changes.sort_by(f64::total_cmp);
+    let mut sorted = changes.clone();
+    sorted.sort_by(f64::total_cmp);
     Some(Judged {
         errors: c.errors + c.missing_blocks,
-        change: changes.last().copied()?,
-        usual: changes[(changes.len() - 1) / 2],
-        cuts: shown.windows(2).map(|w| is_cut(w[0], w[1])).collect(),
+        change: sorted.last().copied()?,
+        usual: sorted[(sorted.len() - 1) / 2],
+        changes,
+        view,
     })
 }
 
@@ -563,15 +596,28 @@ mod tests {
         // Noise in the dark.
         let dark = |k: usize| (0..96 * 96).map(|i| (i * k % 7) as u8).collect::<Vec<_>>();
         assert!(!is_cut(&dark(3), &dark(5)));
-        let j = |errors, cuts: &[bool]| Judged {
+        let (pan, other) = (picture(3, 0, false), picture(0, 0, true));
+        let j = |errors, view: &[&Vec<u8>], jump| Judged {
             errors,
-            change: 0.0,
-            usual: 0.0,
-            cuts: cuts.to_vec(),
+            change: jump,
+            usual: 4.0,
+            changes: vec![jump; view.len() - 1],
+            view: view.iter().flat_map(|v| v.iter().copied()).collect(),
         };
+        assert!(j(0, &[&first, &pan, &first], 4.0).same_scene(1));
+        assert!(!j(0, &[&first, &pan, &other], 4.0).same_scene(1));
+        assert!(!j(1, &[&first, &pan, &first], 4.0).same_scene(1));
         // A cut before the break says nothing about the join.
-        assert!(j(0, &[true, false, false]).same_scene(2));
-        assert!(!j(0, &[false, true, false]).same_scene(2));
-        assert!(!j(1, &[false, false, false]).same_scene(2));
+        assert!(j(0, &[&other, &first, &pan], 4.0).same_scene(2));
+        // Little by little into another scene.
+        let between: Vec<Vec<u8>> = (0..=8)
+            .map(|k| {
+                let mix = |(&a, &b): (&u8, &u8)| ((a as u32 * (8 - k) + b as u32 * k) / 8) as u8;
+                first.iter().zip(&other).map(mix).collect()
+            })
+            .collect();
+        let between: Vec<&Vec<u8>> = between.iter().collect();
+        assert!(!j(0, &between, 30.0).same_scene(1));
+        assert!(j(0, &between, 5.0).same_scene(1), "a slow pan");
     }
 }

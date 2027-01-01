@@ -266,7 +266,8 @@ listed files, except for ones the camera never finished.
      pictures from before the break up to the next keyframe are then decoded: without an error, and without a
      step between two pictures that have nothing to do with each other (brightness of 96 by 96 points, correlation
      below 0.7). In 47 real clips 1 step in 1,000 is like that; of pairs from two clips of one make 99 in 100
-     are. A join that nothing can decode (ProRes, no ffmpeg) is only made where another file is known to start or
+     are. Nor may the scene turn into another one little by little, which a jump and the last picture give away
+     (1 in 100 real stretches of 25 pictures look like that). A join that nothing can decode (ProRes, no ffmpeg) is only made where another file is known to start or
      over a distance met before, and counts as not proven.
    - Neither: the recording ends here.
 5. **Where exactly a piece ends** (`card/stream.rs`). The lengths only show that the break lies inside one
@@ -312,7 +313,8 @@ entry of an older file stays when something new is recorded there. The date of s
 - **Data behind the video is not followed across pieces.** Insta360 cameras put motion data there. When another
   file's piece cuts it, the video is right and the motion data is not; the report says that it could not be
   checked, or that the recording may go on.
-- **Sound at the very end**, behind the last picture, can be left out when another file follows.
+- **The very end.** When other data follows in the last cluster of a recording, that cluster is taken for the other
+  file's, and a picture that reaches into it is left out. Sound behind the last picture can be left out too.
 - **Time.** Every place where a piece may end is decoded, up to 32 for each break, and up to 24 wrong joins. A
   recording in many pieces can take minutes. What is read does not grow with the size of the card beyond the one
   reading and the surroundings of each break (up to 256 MB).
@@ -362,5 +364,5 @@ with equal settings, and with a drone's own data between the pictures), an index
 older recording behind the lost one, two cards with equal names. A card with
 healthy files only must give nothing. `tests/card_traps.rs` has the cards that lead a search astray: old pictures of the same
 camera exactly where the next one would be, a chain that is an older file's or was never written to its end, a new
-recording in the middle of a deleted one, a preview copy behind one large picture, a table that leads in a circle. Two
+recording in the middle of a deleted one, old pictures with the number that is expected next, a preview copy behind one large picture, a table that leads in a circle. Two
 of them count the bytes read from a card of 1.5 GB. `tests/sony_rsv.rs` does it for `.RSV`.
