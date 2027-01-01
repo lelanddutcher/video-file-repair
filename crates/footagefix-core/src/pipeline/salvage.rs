@@ -37,6 +37,16 @@ const ROUNDS: usize = 5;
 
 pub struct Salvage;
 
+/// Whether one flipped bit in the decoder settings explains why the pictures do not decode.
+pub(crate) fn wrong_settings(d: &Diagnosis, cancel: &std::sync::atomic::AtomicBool) -> bool {
+    FileSource::open(&d.path).is_ok_and(|src| {
+        d.whole_moov(&src).is_ok_and(|moov| {
+            let tracks = tracks_of(&moov, src.size());
+            settings::mend(&src, &moov, &tracks, &Broken::new(), cancel).is_some()
+        })
+    })
+}
+
 /// Broken samples of each track, by track id and 0-based number in the file's index.
 type Broken = BTreeMap<u32, BTreeSet<u32>>;
 

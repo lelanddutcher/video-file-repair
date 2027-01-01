@@ -541,8 +541,8 @@ witnesses name the broken samples of an MP4 or MOV:
    picture. The arithmetic coding gives a value for any bits, so a decoder goes on after a wrong one and
    shows nonsense. The slice then does not end where the encoder ended it, and that is the test. A check that calls more
    than half of a track broken does not understand the recording, and its answer counts for nothing, unless the decoder
-   complains too: then the decoder settings are in doubt. They are also in doubt when every picture reads well, and the decoder
-   complains about most and leaves some out.
+   complains too: then the decoder settings are in doubt. They are also in doubt when every picture reads well, the decoder
+   complains about most, and with one other bit in the settings it does not. (ffmpeg 6.1 shows blank pictures then.)
 2. **`salvage/locate.rs`** decodes with ffmpeg, one thread, in parts of 30 s cut at keyframes. `-debug_ts` prints each
    frame in step with the decoder's messages, so a message names a picture. The parts depend on the recording
    only, so the answer is the same on every computer. Sound messages come from another thread, so for sound
@@ -565,7 +565,7 @@ broken.
 
 H.264 with variable-length codes (CAVLC) has its own reader (`h264_vlc.rs`). A wrong sign there leaves a slice that ends
 right, so single flipped bits stay hard to see: of 360 wrong pictures ffmpeg reported 230 and the reader named 237.
-Overwritten stretches do not: ffmpeg reported 242 of 360, the reader 360. No whole picture of 57 encoder settings was called broken.
+Overwritten stretches do not: ffmpeg reported 242 of 360, the reader 360. No whole picture of 55 encoder settings was called broken.
 
 **Not seen:** H.264 with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes, AV1 and VP9, get witness 2 only. For
 pictures that witness 1 did not read, and for CAVLC, the report says that others may be broken too.
