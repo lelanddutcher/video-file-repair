@@ -917,6 +917,7 @@ impl Strategy for CardCarve {
                 path,
                 hint: Some(carve::hint_for(rec)),
                 reference,
+                or_reference: None,
                 output: None,
                 found: Vec::new(),
                 doubts: Vec::new(),
@@ -1084,6 +1085,9 @@ fn other_item(
     ctx: &Context,
     on: &mut dyn FnMut(&ScanEvent),
 ) -> Result<ExpandedItem> {
+    // The search followed the recording with this clip, so it fits. A search of the folder judges by the
+    // first bytes and can miss it.
+    let mut or_reference = None;
     let reference = match (&ctx.reference, rec.clip) {
         (ReferenceSource::File(_) | ReferenceSource::Builtin, _) => ctx.reference.clone(),
         (_, None) => ReferenceSource::Builtin,
@@ -1101,7 +1105,8 @@ fn other_item(
             if !p.exists() {
                 card::extract(src, &c.pieces, &p, Some(&ctx.cancel), on)?;
             }
-            ReferenceSource::Dir(clips)
+            or_reference = Some(ReferenceSource::Dir(clips));
+            ReferenceSource::File(p)
         }
     };
     // A camera gives a recording and its preview copy one name (`DJI_0001.MP4`, `DJI_0001.LRF`), and
@@ -1115,6 +1120,7 @@ fn other_item(
     Ok(ExpandedItem {
         hint: Some(rec.hint()),
         reference,
+        or_reference,
         output,
         found: rec.sentences(),
         doubts: rec.doubts(),

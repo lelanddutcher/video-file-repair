@@ -323,8 +323,8 @@ DJI, Sony, Insta360, Apple, Canon, Nikon and Fujifilm devices:
 |---|---|
 | 26 deleted recordings | 22 are byte for byte the original. In 3 Insta360 files the video is right, but the motion data behind it is not complete. In 1 Canon file the last 4 % are wrong. The report says so for all four. |
 | 26 deleted previews | 26 are byte for byte the original. |
-| 19 unfinished recordings (the clips with their index behind the data) | No wrong byte in any copy. 18 were also repaired and counted: 11 with every picture, 6 without the last one, 1 with 120 of 135. One of the 18 has decoding errors. |
-| 19 unfinished previews | No wrong byte in any copy. 18 were counted: 16 with every picture, 2 without the last one. |
+| 19 unfinished recordings (the clips with their index behind the data) | No wrong byte in any copy. All were repaired without a decoding error: 11 with every picture, 8 without the last one. |
+| 19 unfinished previews | No wrong byte in any copy. All were repaired: 17 with every picture, 2 without the last one. |
 
 This is still **Lab**: the clips are real, the cards and the damage are ours.
 

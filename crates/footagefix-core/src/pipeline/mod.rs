@@ -198,6 +198,8 @@ pub struct ExpandedItem {
     pub path: PathBuf,
     pub hint: Option<RecordingHint>,
     pub reference: ReferenceSource,
+    /// What to try when nothing comes of `reference`.
+    pub or_reference: Option<ReferenceSource>,
     /// The output, when the usual name would be another item's too.
     pub output: Option<PathBuf>,
     /// How it was found, in plain sentences, for the top of its report.
@@ -605,7 +607,27 @@ fn fix_item_with(
         },
         ..opts.clone()
     };
-    let mut r = fix_with(&item.path, &own, strategies, events)?;
+    let mut r = match (
+        fix_with(&item.path, &own, strategies, events),
+        &item.or_reference,
+    ) {
+        (Err(Error::Cancelled), _) => return Err(Error::Cancelled),
+        (Ok(r), Some(other)) if r.result == FixResult::Failed => {
+            let again = FixOptions {
+                reference: Some(other.clone()),
+                ..own
+            };
+            fix_with(&item.path, &again, strategies, events).unwrap_or(r)
+        }
+        (Err(_), Some(other)) => {
+            let again = FixOptions {
+                reference: Some(other.clone()),
+                ..own
+            };
+            fix_with(&item.path, &again, strategies, events)?
+        }
+        (r, _) => r?,
+    };
     r.found_on_card(item);
     Ok(r)
 }
