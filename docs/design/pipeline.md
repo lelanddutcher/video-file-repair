@@ -560,8 +560,8 @@ out; when the rest still show different pictures, the report says that the pictu
 79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 35 encoder settings was called
 broken.
 
-**Not seen:** H.264 with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes, AV1 and VP9, get witness 2 only. For
-ProRes, AV1 and VP9 the report says that other pictures may be broken too.
+**Not seen:** H.264 with variable-length codes (CAVLC), with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes,
+AV1 and VP9, get witness 2 only. When pictures were not read by witness 1, the report says that others may be broken too.
 
 ## 5. Scorer
 

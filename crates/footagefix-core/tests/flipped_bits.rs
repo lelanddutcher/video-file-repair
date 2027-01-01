@@ -187,6 +187,10 @@ fn showable(p: &[Packet], hit: &[usize]) -> Vec<f64> {
     out
 }
 
+fn warns_of_others(r: &FixReport) -> bool {
+    (r.lost.iter()).any(|l| l.message.starts_with("Other pictures may be broken too"))
+}
+
 #[test]
 fn flipped_bits_in_pictures_cost_only_what_builds_on_them() {
     let dir = tempfile::tempdir().unwrap();
@@ -218,6 +222,7 @@ fn flipped_bits_in_pictures_cost_only_what_builds_on_them() {
             "{what}"
         );
         assert!(!r.lost.iter().any(|l| l.kind == LossKind::Cutoff), "{what}");
+        assert!(!warns_of_others(&r), "{what}");
         let got = only_true_pictures(&clip, &out, &what);
         for t in showable(&p, &hit) {
             assert!(
@@ -226,6 +231,24 @@ fn flipped_bits_in_pictures_cost_only_what_builds_on_them() {
             );
         }
     }
+}
+
+/// Only a decoder judges variable-length codes, and it misses many broken pictures.
+#[test]
+fn pictures_that_only_a_decoder_judged_are_not_vouched_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "cavlc.mp4", &[H264, &["-coder", "0"]]) else {
+        return;
+    };
+    let p = packets(&clip);
+    let mut b = std::fs::read(&clip).unwrap();
+    for i in [GROUP, 3 * GROUP + 5] {
+        b[p[i].at + p[i].len / 4..][..p[i].len / 2].fill(0xff);
+    }
+    let (r, _) = repair(dir.path(), &clip, &b);
+    let what = format!("{:?} {:?}", r.summary, r.lost);
+    assert_eq!(r.winner, Some(StrategyId::Salvage), "{what}");
+    assert!(warns_of_others(&r), "{what}");
 }
 
 fn at(b: &[u8], kind: &[u8; 4], nth: usize) -> usize {
