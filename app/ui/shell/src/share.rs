@@ -96,6 +96,7 @@ pub fn Sheet(id: FileId) -> impl IntoView {
             </div>
             <p>{t!("With these settings, FootageFix can repair broken files from this camera when no healthy clip is left. This is all of it, in English. FootageFix sends nothing: you paste the text into a public form on GitHub.")}</p>
             <p class="safe">{icon(icons::LOCK, "")}{t!("Left out: file and folder names, dates, places, serial numbers, picture and sound.")}</p>
+            <p class="safe">{icon(icons::INFO, "")}{t!("Check the lines “make” and “model”. They come from the file. If they say more than the camera's name, change them after you paste.")}</p>
             <div role="status">{move || hint().map(|h| view! { <p class="safe">{icon(icons::INFO, "")}{h}</p> })}</div>
             <pre tabindex="0" aria-label=t!("The camera settings") aria-busy=move || (!ready()).to_string()>{text}</pre>
             <div class="advb">

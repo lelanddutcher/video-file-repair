@@ -14,7 +14,7 @@ that an editing app saved, or that a website converted, does not help.
 1. Drop the clip into FootageFix.
 2. Press **Share camera settings…**. When you dropped several files, click the healthy one first; the
    button is in its details.
-3. Read the text. The window shows all of it.
+3. Read the text. The window shows all of it. Check the lines `make` and `model`.
 4. Press **Copy and open the form**. Your browser opens an empty form on GitHub. Paste the text, write
    your camera's name and post it.
 
@@ -39,7 +39,7 @@ One profile is for one recording mode. If you film in 4K and in Full HD, send on
 | `file_type`, `clock` | The kind of file, and how finely it counts time. |
 | `tracks` | One entry each for the picture, the sound, the timecode and the camera's data. |
 | `settings` | What a decoder must know, by name, in hexadecimal. `avcC` and `hvcC` are the picture's, `esds` is the sound's, `colr` is the colour space. |
-| `sample_ticks` | How long one frame or piece of sound is. |
+| `sample_ticks` | How long one frame or piece of sound is. For a timecode it is always one frame, because its real length would be that of your clip. |
 | `sample_bytes`, `sample_range`, `sample_sizes` | How big one is. When the size varies: the smallest, the average and the largest, rounded. The exact sizes are there only for the camera's own data tracks, never for picture or compressed sound. |
 | `layout` | In which order the camera writes its tracks, for the start of the clip. `1:30` is 30 pieces of track 1; `+512` is 512 bytes that belong to no track. |
 | `keyframes_marked` | Whether the camera marks the frames that a player can start from. |
@@ -60,6 +60,7 @@ Three things to know:
   range. The order in `layout` and the gaps in it are the camera's habit, but they come from your clip.
   Someone who has the same clip could see that the two fit.
 - If you set the camera's model name yourself, for example a phone app that writes your name there, FootageFix
-  can not always tell it from a product. Look at `make` and `model` before you post.
+  can not always tell it from a product. Look at `make` and `model` before you post. You may change these
+  two lines, but no others.
 
 What happens with a profile you send: [for maintainers](../dev/camera-profiles.md).

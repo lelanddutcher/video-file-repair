@@ -75,6 +75,9 @@ msgstr "エージェントが接続しています。システムがフォルダ
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "AIエージェントがFootageFixを通じて動画を修復します。FootageFixが動画をエージェントに見せることはありません。修復したファイルは元の名前で受け取れます。"
 
+msgid "Check the lines “make” and “model”. They come from the file. If they say more than the camera's name, change them after you paste."
+msgstr "「make」と「model」の行を確認してください。ファイルから読み取った内容です。カメラ名以外のことが書かれていたら、貼り付けた後に書き換えてください。"
+
 msgid "FootageFix already has these settings, so there is no need to send them. Thank you!"
 msgstr "この設定はすでにFootageFixに入っているため、送る必要はありません。ありがとうございます。"
 

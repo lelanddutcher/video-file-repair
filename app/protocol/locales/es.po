@@ -75,6 +75,9 @@ msgstr "Hay un agente conectado. El sistema no le deja entrar en tus carpetas."
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "Un agente de IA repara tus vídeos a través de FootageFix, que nunca se los muestra. Recibes los archivos reparados con sus nombres reales."
 
+msgid "Check the lines “make” and “model”. They come from the file. If they say more than the camera's name, change them after you paste."
+msgstr "Revise las líneas «make» y «model». Vienen del archivo. Si dicen algo más que el nombre de la cámara, cámbielas después de pegar el texto."
+
 msgid "FootageFix already has these settings, so there is no need to send them. Thank you!"
 msgstr "FootageFix ya tiene estos ajustes, así que no hace falta enviarlos. ¡Gracias!"
 

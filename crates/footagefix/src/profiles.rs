@@ -58,7 +58,8 @@ pub fn report(r: Result<()>, json: bool) -> bool {
         if json {
             emit_json(&serde_json::json!({ "event": "error", "message": e }));
         } else {
-            eprintln!("error: {e}");
+            // A reason can repeat words of a posted text; a terminal must not obey them.
+            eprintln!("error: {}", e.replace(|c: char| c.is_control(), "?"));
         }
     }
     r.is_ok()
@@ -119,6 +120,10 @@ pub fn export(args: &ExportArgs, json: bool) -> Result<()> {
     if p.make == UNKNOWN || p.model == UNKNOWN {
         eprintln!("note: the clip does not name its camera. Add --make and --model.");
     }
+    eprintln!(
+        "note: check the lines \"make\" and \"model\". They come from the file: if they say more than the \
+         camera's name, change them."
+    );
     match known {
         Some(k) => eprintln!(
             "FootageFix already has these settings ({}). There is no need to send them.",

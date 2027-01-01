@@ -9,7 +9,8 @@ body:
         Thank you. A camera profile is a short text that FootageFix makes from a healthy clip. It
         holds the camera's settings: codec, picture size, frame rate, sound format, and where the
         camera puts its data. It has no picture, sound, file name, date, place or serial number. The size of
-        each frame could identify your clip, so only a rounded range is in it.
+        each frame could identify your clip, so only a rounded range is in it. The order in which the
+        camera wrote its tracks is in it, so someone with the same clip could see that the two fit.
 
         **In the app:** drop a healthy clip, then press **Share camera settings…**.
         **On the command line:** `footagefix profiles export <clip>`.
@@ -28,7 +29,9 @@ body:
     id: profile
     attributes:
       label: Camera profile
-      description: Paste the whole text and do not change it. FootageFix refuses a text that was changed.
+      description: >-
+        Paste the whole text. Check the lines "make" and "model": if they say more than the camera's
+        name, change them. Change nothing else, or FootageFix refuses the text.
       render: json
     validations:
       required: true

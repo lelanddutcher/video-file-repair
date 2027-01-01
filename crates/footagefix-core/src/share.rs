@@ -34,7 +34,7 @@ use crate::mp4::atom::{self, Atom};
 use crate::mp4::reference::{RefTrack, Reference};
 use crate::mp4::tables;
 use crate::pipeline::settings::family_of;
-use crate::scan::entry::{ScanKind, classify};
+use crate::scan::entry::{PCM_CODECS, ScanKind, classify};
 
 mod params;
 
@@ -46,10 +46,11 @@ pub const UNKNOWN: &str = "unknown";
 /// Limits for a text from a stranger. The largest profile of the bank has a quarter of each: a layout is
 /// that of the first 120 frames.
 pub const MAX_TEXT: usize = 64 * 1024;
-const MAX_INDEX: usize = 64 * 1024;
+/// Bytes of the index built from it (the bank writes each as two characters).
+const MAX_INDEX: usize = 32 * 1024;
 const MAX_TRACKS: usize = 16;
 const MAX_BOX: usize = 2048;
-/// Samples of one size in a track (uncompressed sound).
+/// Samples of one size (uncompressed sound), in all tracks.
 const MAX_SAMPLES: u64 = 2_000_000;
 /// Samples of different sizes, and stretches, in all tracks.
 const MAX_VARIED: usize = 4_000;
@@ -299,19 +300,42 @@ fn searched_model(s: &str) -> Option<String> {
         .find(|p| s.starts_with(p))
         .unwrap_or("");
     let mut words = s[prefix.len()..].split(' ');
-    let first = words.next()?;
-    let letters = |w: &str| w.bytes().any(|b| b.is_ascii_alphabetic());
     let digits = |w: &str| w.bytes().any(|b| b.is_ascii_digit());
-    let numbered = letters(first) && digits(first);
-    let model = first.len() <= 12
-        && first.matches('-').count() <= 1
-        && (numbered || ["R", "M", "RP", "Ra", "Rebel", "Kiss", "Z", "Zf", "Zfc"].contains(&first));
+    // Built like a part of a model: "7M4" and "T7i", but not "Smith" or "Sam1990".
+    let part = |w: &str| {
+        let own = w.strip_prefix("GFX").or(w.strip_prefix("Pro")).unwrap_or(w);
+        digits(w)
+            && own
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .all(|l| l.len() < 3)
+    };
+    // The first word without what is glued to it: "R5-Smith" gives "R5". A series ("ILCE-") stays.
+    let word = words.next()?;
+    let mut end = 0;
+    for piece in word.split_inclusive(['-', '_']) {
+        let series = end == 0 && prefix.is_empty() && piece.ends_with('-') && piece.len() <= 5;
+        if !series && !part(piece.trim_end_matches(['-', '_'])) {
+            break;
+        }
+        end += piece.len();
+    }
+    let first = word[..end].trim_end_matches(['-', '_']);
+    let numbered =
+        part(first.rsplit(['-', '_']).next()?) && first.bytes().any(|b| b.is_ascii_alphabetic());
+    let named = ["R", "M", "RP", "Ra", "Rebel", "Kiss", "Z", "Zf", "Zfc"]
+        .iter()
+        .find(|n| **n == word);
+    let first = match named {
+        Some(n) => n,
+        None if numbered && first.len() <= 12 => first,
+        None => return None,
+    };
     let more = words.take_while(|w| {
         ["Mark", "II", "III", "IV", "V", "C", "f", "fc"].contains(w)
-            || (!numbered && digits(w) && w.len() <= 4)
+            || (named.is_some() && part(w) && w.len() <= 4)
     });
     let all: Vec<&str> = std::iter::once(first).chain(more).collect();
-    model.then(|| format!("{prefix}{}", all.join(" ")))
+    Some(format!("{prefix}{}", all.join(" ")))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -426,7 +450,7 @@ fn track(r: &Reference, t: &RefTrack, sizes: &[u32], by_size: bool) -> Result<Tr
             if shown != (w, h) && shown.0 > 0 && shown.1 > 0 {
                 shown_as = Some(format!("{}x{}", shown.0, shown.1));
             }
-            collect(&entry, 86, "", &mut settings);
+            collect(&entry, 86, "", &codec.0, &mut settings);
         }
         b"soun" => {
             let quicktime = be16(&entry, 16).unwrap_or(0);
@@ -443,7 +467,7 @@ fn track(r: &Reference, t: &RefTrack, sizes: &[u32], by_size: bool) -> Result<Tr
                 quicktime: if numbers.is_empty() { 0 } else { quicktime },
                 numbers,
             });
-            collect(&entry, at, "", &mut settings);
+            collect(&entry, at, "", &codec.0, &mut settings);
         }
         _ if t.codec.0 == *b"tmcd" => {
             timecode = Some(Timecode {
@@ -471,6 +495,7 @@ fn track(r: &Reference, t: &RefTrack, sizes: &[u32], by_size: bool) -> Result<Tr
                 .collect::<Vec<_>>()
         })
         .collect();
+    let sample_ticks = ticks_of(t, timecode.as_ref(), &stts);
     let sample_bytes = Some(t.fixed_sample_size).filter(|&n| n > 0);
     let varied = sample_bytes.is_none() && !sizes.is_empty();
     Ok(Track {
@@ -483,7 +508,7 @@ fn track(r: &Reference, t: &RefTrack, sizes: &[u32], by_size: bool) -> Result<Tr
         phone_data,
         settings,
         clock: t.timescale,
-        sample_ticks: join_runs(stts.iter().map(|&(n, d)| (n as u64, d))),
+        sample_ticks,
         starts_at: t.edit_media_time,
         reordered: t.has_ctts,
         keyframes_marked: t.has_stss,
@@ -494,6 +519,25 @@ fn track(r: &Reference, t: &RefTrack, sizes: &[u32], by_size: bool) -> Result<Tr
         sample_range: (varied && !by_size).then(|| settled(sizes, t.handler.0 == *b"vide")),
         sample_sizes: (varied && by_size).then(|| join(usual(sizes))),
     })
+}
+
+/// How long the samples are. A timecode is often one sample for the whole clip, and phones write some
+/// data now and then: both would give the clip's exact length, which nothing needs.
+fn ticks_of(t: &RefTrack, timecode: Option<&Timecode>, stts: &[(u32, u32)]) -> String {
+    let own = || join_runs(stts.iter().map(|&(n, d)| (n as u64, d)));
+    if matches!(&t.handler.0, b"vide" | b"soun") {
+        return own();
+    }
+    // One frame of timecode, in this track's clock.
+    if let Some(c) = timecode.filter(|c| c.clock > 0 && c.frame_ticks > 0) {
+        let one = c.frame_ticks as u64 * t.timescale as u64 / c.clock as u64;
+        return format!("2x{}", one.clamp(1, u32::MAX as u64));
+    }
+    if stts.len() > 1 || stts.iter().any(|s| s.1 > t.timescale) {
+        let mean = t.mean_delta.clamp(0.0, 4e9) as u32;
+        return format!("2x{}", rounded(mean, Way::Nearest));
+    }
+    own()
 }
 
 /// What the entry of [`Track::phone_data`] says.
@@ -670,7 +714,13 @@ fn join_runs(runs: impl IntoIterator<Item = (u64, u32)>) -> String {
 
 /// Adds the listed boxes of a sample entry, from `at` on. QuickTime keeps those of a sound one level
 /// down, in `wave`.
-fn collect(data: &[u8], at: usize, under: &str, out: &mut BTreeMap<String, String>) {
+fn collect(
+    data: &[u8],
+    at: usize,
+    under: &str,
+    codec: &[u8; 4],
+    out: &mut BTreeMap<String, String>,
+) {
     let mut pos = at;
     while let (Some(n), Some(kind)) = (be32(data, pos), data.get(pos + 4..pos + 8)) {
         let Some(body) = data.get(pos + 8..pos + (n as usize).max(8)) else {
@@ -681,12 +731,37 @@ fn collect(data: &[u8], at: usize, under: &str, out: &mut BTreeMap<String, Strin
         }
         let kind: [u8; 4] = kind.try_into().expect("four bytes");
         if kind == *b"wave" && under.is_empty() {
-            collect(body, 0, "wave/", out);
-        } else if let Some(clean) = clean_box(&kind, body) {
+            collect(body, 0, "wave/", codec, out);
+        } else if let Some(clean) = clean_box(&kind, body).filter(|_| belongs(&kind, codec)) {
             out.entry(format!("{under}{}", FourCC(kind)))
                 .or_insert_with(|| to_hex(&clean));
         }
         pos += n as usize;
+    }
+}
+
+/// Does a track of this codec use the box? Any other would only carry bytes that nothing reads.
+fn belongs(kind: &[u8; 4], codec: &[u8; 4]) -> bool {
+    let sound = matches!(
+        codec,
+        b"mp4a" | b"ac-3" | b"ec-3" | b"Opus" | b"alac" | b"samr" | b"sawb" | b"apac"
+    ) || PCM_CODECS.contains(&codec);
+    let hevc = matches!(codec, b"hvc1" | b"hev1" | b"dvh1" | b"dvhe");
+    match kind {
+        b"avcC" => matches!(codec, b"avc1" | b"avc2" | b"avc3" | b"avc4"),
+        b"hvcC" | b"lhvC" => hevc,
+        b"dvcC" | b"dvvC" | b"dvwC" => hevc || codec == b"av01",
+        b"av1C" => codec == b"av01",
+        b"esds" => codec == b"mp4a",
+        b"dac3" => codec == b"ac-3",
+        b"dec3" => codec == b"ec-3",
+        b"dOps" => codec == b"Opus",
+        b"alac" => codec == b"alac",
+        b"damr" => matches!(codec, b"samr" | b"sawb"),
+        b"pcmC" | b"enda" => PCM_CODECS.contains(&codec),
+        b"chan" => sound,
+        // What the picture looks like.
+        _ => !sound && *codec != UNLISTED.0,
     }
 }
 
@@ -723,6 +798,9 @@ pub fn clean_box(kind: &[u8; 4], body: &[u8]) -> Option<Vec<u8>> {
         b"alac" => first(28)?,
         b"dOps" => {
             let channels = *body.get(1)? as usize;
+            if !(1..=8).contains(&channels) {
+                return None;
+            }
             first(if *body.get(10)? == 0 {
                 11
             } else {
@@ -732,7 +810,7 @@ pub fn clean_box(kind: &[u8; 4], body: &[u8]) -> Option<Vec<u8>> {
         // A layout tag, then 20 bytes of numbers for each channel.
         b"chan" => {
             let n = be32(body, 12)? as usize;
-            first(16 + 20 * (n <= 64).then_some(n)?)?
+            first(16 + 20 * (n <= 8).then_some(n)?)?
         }
         _ => return None,
     };
@@ -803,7 +881,8 @@ fn clean_arrays(b: &[u8], head: usize) -> Option<Vec<u8>> {
         pos += 3;
         let set = units(b, &mut pos, n, |h| (h >> 1) & 63 == kind & 63)?;
         if matches!(kind & 63, 32..=34) && !set.is_empty() {
-            if !set.iter().all(|s| params::hevc(s)) {
+            // A stream has one video set; a second would only be more bytes.
+            if (kind & 63 == 32 && set.len() > 1) || !set.iter().all(|s| params::hevc(s)) {
                 return None;
             }
             kept.push((kind & 0xbf, set));
@@ -848,6 +927,10 @@ fn clean_av1c(b: &[u8]) -> Option<Vec<u8>> {
         let unit = b.get(start..pos + size)?;
         pos += size;
         if (h >> 3) & 15 == 1 {
+            // One header; the known ones have up to 18 bytes.
+            if out.len() > 4 || unit.len() > params::MAX_SHORT {
+                return None;
+            }
             out.extend(unit);
         }
     }
@@ -892,8 +975,10 @@ fn clean_esds(b: &[u8]) -> Option<Vec<u8>> {
         return None;
     };
     let mut inner = config.get(..13)?.to_vec();
-    // The rates say that they are constant, or they were measured on this clip.
-    if inner[5..9] != inner[9..13] {
+    // The scanner uses a constant rate. An encoder is set to a whole number of kilobits; any other value
+    // was measured on this clip, and would tell it from others.
+    let rate = be32(&inner, 9)?;
+    if inner[5..9] != inner[9..13] || rate % 1000 != 0 {
         inner[2..].fill(0);
     }
     if let Some((5, own)) = descriptor(config, &mut 13) {
@@ -930,7 +1015,7 @@ pub fn parse(text: &str) -> Result<(CameraProfile, GeneralProfile), String> {
         .into_iter()
         .next()
         .ok_or("the profile is empty")?
-        .map_err(|e| format!("the profile cannot be read: {e}"))?;
+        .map_err(|e| format!("the profile cannot be read: {}", harmless(&e.to_string())))?;
     let made = to_bank(&p)?;
     let mut again = from_bank(&made)?;
     again.exported_with = p.exported_with.clone();
@@ -941,6 +1026,20 @@ pub fn parse(text: &str) -> Result<(CameraProfile, GeneralProfile), String> {
         ));
     }
     Ok((p, made))
+}
+
+/// What the reader says can repeat a word of the stranger's text, and a terminal obeys some characters.
+fn harmless(s: &str) -> String {
+    s.chars()
+        .take(200)
+        .map(|c| {
+            if c == ' ' || c.is_ascii_graphic() {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
 
 /// The first field that differs, for the maintainer.
@@ -1004,7 +1103,7 @@ pub fn to_bank(p: &CameraProfile) -> Result<GeneralProfile, String> {
         p.frame_length_varies,
     );
     out.mean_frame_bytes = p.bytes_per_frame as f64;
-    if out.moov.len() > MAX_INDEX {
+    if out.moov.len() / 2 > MAX_INDEX {
         return Err("the profile is too large".into());
     }
     Ok(out)
@@ -1083,7 +1182,7 @@ fn trak(t: &Track, id: u32, quicktime: bool, tables: Vec<Atom>) -> Result<Atom, 
             None => (false, name.as_str()),
         };
         let name = four(name)?;
-        if clean_box(&name, &body).as_ref() != Some(&body) {
+        if !belongs(&name, &codec) || clean_box(&name, &body).as_ref() != Some(&body) {
             return Err("a decoder setting is not one that FootageFix writes".into());
         }
         let to = if inside { &mut wave } else { &mut entry };
@@ -1105,7 +1204,10 @@ fn trak(t: &Track, id: u32, quicktime: bool, tables: Vec<Atom>) -> Result<Atom, 
     let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
     stsd.extend(entry);
     let ticks = runs(&t.sample_ticks)?;
-    if ticks.is_empty() || ticks.len() > 8 || ticks.iter().any(|r| r.0 > MAX_SAMPLES) {
+    if ticks.is_empty()
+        || ticks.len() > 8
+        || ticks.iter().map(|r| r.0).sum::<u64>() > MAX_VARIED as u64
+    {
         return Err("the sample lengths do not add up".into());
     }
     let ticks: Vec<(u32, u32)> = ticks.iter().map(|&(n, d)| (n as u32, d)).collect();
@@ -1216,11 +1318,15 @@ fn tables_of(p: &CameraProfile) -> Result<Vec<Vec<Atom>>, String> {
         turns.push((std::mem::take(&mut gap), t, n));
     }
     // Every sample's size.
-    let mut varied = 0;
+    let (mut varied, mut fixed) = (0, 0);
     let mut sizes: Vec<Vec<u32>> = Vec::new();
     for (t, &n) in p.tracks.iter().zip(&count) {
         if let Some(each) = t.sample_bytes {
-            if each == 0 || n > MAX_SAMPLES || t.sample_range.is_some() || t.sample_sizes.is_some()
+            fixed += n;
+            if each == 0
+                || fixed > MAX_SAMPLES
+                || t.sample_range.is_some()
+                || t.sample_sizes.is_some()
             {
                 return Err("the sample sizes do not add up".into());
             }
@@ -1437,6 +1543,23 @@ mod tests {
         {
             *c = clean_box(b"hvcC", c).unwrap();
         }
+        // A rate that is no whole number of kilobits was measured on the clip.
+        if let ScanKind::Aac(c) = &mut k
+            && t.sample_entry
+                .windows(4)
+                .position(|w| w == b"esds")
+                .is_some_and(|at| {
+                    let body = &t.sample_entry[at + 4..];
+                    clean_esds(body).is_some_and(|b| {
+                        crate::scan::aac::asc_from_esds(&b)
+                            .unwrap()
+                            .cbr_frame_bytes
+                            .is_none()
+                    })
+                })
+        {
+            c.cbr_frame_bytes = None;
+        }
         format!("{k:?}")
     }
 
@@ -1465,7 +1588,10 @@ mod tests {
                 assert_eq!(x.kind, y.kind, "{}", p.id);
                 assert_eq!(x.audio, y.audio, "{}", p.id);
                 assert_eq!(x.has_ctts, y.has_ctts, "{}", p.id);
-                assert!((x.mean_delta - y.mean_delta).abs() < 1e-6, "{}", p.id);
+                // The length of data samples can be that of the clip.
+                if matches!(&x.handler.0, b"vide" | b"soun") {
+                    assert!((x.mean_delta - y.mean_delta).abs() < 1e-6, "{}", p.id);
+                }
             }
             for (x, y) in (templates_from_reference(&a).iter()).zip(&templates_from_reference(&b)) {
                 assert_eq!(x.pcm_frame_bytes, y.pcm_frame_bytes, "{}", p.id);
@@ -1621,7 +1747,16 @@ mod tests {
             ("NIKON Z 6_2", Some("NIKON Z 6_2")),
             ("NIKON D5", Some("NIKON D5")),
             ("ILCE-7M4", Some("ILCE-7M4")),
-            ("ILCE-7M4-Sam", None),
+            ("ILCE-7M4-Sam", Some("ILCE-7M4")),
+            ("Canon EOS R5-Smith", Some("Canon EOS R5")),
+            ("Canon EOS R5_Sam", Some("Canon EOS R5")),
+            ("Canon EOS R5Smith", None),
+            ("ILCE-Sam1990 holiday", None),
+            ("NIKON Z Sam1", Some("NIKON Z")),
+            ("X-Pro3", Some("X-Pro3")),
+            ("GFX100S II", Some("GFX100S II")),
+            ("X100VI", Some("X100VI")),
+            ("DMC-FZ1000", Some("DMC-FZ1000")),
             ("DC-GH6 wedding", Some("DC-GH6")),
             ("X-H2S", Some("X-H2S")),
         ] {
@@ -1678,12 +1813,98 @@ mod tests {
             for t in &mut q.tracks {
                 (t.sample_bytes, t.sample_range) = (Some(1), None);
             }
-            // One size for all needs no list, however many there are.
-            assert!(to_bank(&q).map_or(true, |m| m.moov.len() <= MAX_INDEX));
+            // One size for all needs no list, but the engine makes one: the limit is for all tracks.
+            assert!(to_bank(&q).map_or(true, |m| m.moov.len() / 2 <= MAX_INDEX));
+            q.layout = (1..=MAX_TRACKS).map(|t| format!("{t}:1000000")).collect();
+            assert!(to_bank(&q).unwrap_err().contains("do not add up"));
         }
         p.layout = vec!["1:1 +1".into(); 3_000];
         assert!(to_bank(&p).is_err());
-        assert!(bank::bank().iter().all(|p| p.moov.len() * 2 < MAX_INDEX));
+        assert!(bank::bank().iter().all(|p| p.moov.len() < MAX_INDEX));
+    }
+
+    /// Found in review: the length of the clip and its measured sound rate told it from others.
+    #[test]
+    fn the_length_of_the_clip_stays_out() {
+        let clip = (bank::bank().iter())
+            .find(|p| {
+                from_bank(p).unwrap().tracks.iter().any(|t| {
+                    let c = t.timecode.as_ref();
+                    c.is_some_and(|c| (c.clock, c.frame_ticks) == (24000, 1001)) && t.clock == 24000
+                })
+            })
+            .unwrap();
+        let mut p = from_bank(clip).unwrap();
+        let at = p.tracks.iter().position(|t| t.timecode.is_some()).unwrap();
+        (p.make, p.model) = ("Test".into(), "Camera".into());
+        assert_eq!(p.tracks[at].sample_ticks, "2x1001");
+        p.tracks[at].sample_ticks = "2x101101".into();
+        assert!(parse(&p.to_text()).unwrap_err().contains("track"));
+        assert_eq!(
+            from_bank(&to_bank(&p).unwrap()).unwrap().tracks[at].sample_ticks,
+            "2x1001"
+        );
+
+        // Rates of an `esds`: 128 kbit/s stays, 69,440 bit/s was measured.
+        let esds = |rate: u32| {
+            let r = rate.to_be_bytes();
+            let config = [&[0x40, 0x15, 0, 0, 0][..], &r, &r, &[5, 2, 0x11, 0x90]].concat();
+            let es = [&[0, 0, 0, 4, config.len() as u8][..], &config, &[6, 1, 2]].concat();
+            let body = [&[0, 0, 0, 0, 3, es.len() as u8][..], &es].concat();
+            clean_box(b"esds", &body).unwrap()
+        };
+        assert!(
+            esds(128_000)
+                .windows(4)
+                .any(|w| w == 128_000u32.to_be_bytes())
+        );
+        assert_eq!(esds(69_440), esds(69_371));
+    }
+
+    /// Found in review: kilobytes of any bytes passed as settings.
+    #[test]
+    fn a_box_belongs_to_its_codec_and_is_short() {
+        for p in bank::bank() {
+            for t in from_bank(p).unwrap().tracks {
+                let codec = four(&t.codec).unwrap();
+                for k in t.settings.keys() {
+                    let k = four(k.trim_start_matches("wave/")).unwrap();
+                    assert!(belongs(&k, &codec), "{} {k:?}", p.id);
+                }
+            }
+        }
+        let av1 = |n: usize| [&[0x81, 0x0c, 0x4c, 0, 0x0a, n as u8][..], &vec![7; n]].concat();
+        assert!(clean_box(b"av1C", &av1(16)).is_some());
+        assert_eq!(clean_box(b"av1C", &av1(100)), None);
+        let twice = [&av1(16)[..], &av1(16)[4..]].concat();
+        assert_eq!(clean_box(b"av1C", &twice), None);
+        let mut p = from_bank(&bank::bank()[0]).unwrap();
+        assert_eq!(p.tracks[0].codec, "avc1");
+        p.tracks[0].settings.insert("av1C".into(), to_hex(&av1(16)));
+        assert!(to_bank(&p).is_err());
+
+        // A long video set, and two of them.
+        let clip = bank::bank().iter().find(|p| p.codec == "hvc1").unwrap();
+        let hvcc = from_hex(&from_bank(clip).unwrap().tracks[0].settings["hvcC"]).unwrap();
+        assert_eq!(hvcc[23] & 63, 32);
+        let len = be16(&hvcc, 26).unwrap() as usize;
+        let (vps, rest) = hvcc[28..].split_at(len);
+        let with = |sets: &[Vec<u8>]| {
+            let mut b = [&hvcc[..24], &(sets.len() as u16).to_be_bytes()].concat();
+            put_units(&mut b, sets);
+            b.extend(rest);
+            clean_box(b"hvcC", &b)
+        };
+        assert_eq!(with(&[vps.to_vec()]), Some(hvcc.clone()));
+        assert_eq!(with(&[[vps, &[0x99; 500]].concat()]), None);
+        assert_eq!(with(&[vps.to_vec(), vps.to_vec()]), None);
+        assert_eq!(
+            clean_box(
+                b"chan",
+                &[&[0; 12][..], &[0, 0, 0, 60], &[9; 1200]].concat()
+            ),
+            None
+        );
     }
 
     #[test]

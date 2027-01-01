@@ -443,6 +443,8 @@ fn free_text_does_not_become_the_model() {
     for (tag, model) in [
         ("title=Canon EOS R5 - Sam Smith", "Canon EOS R5"),
         ("comment=NIKON D850 of Sam 2026", "NIKON D850"),
+        ("title=Canon EOS R5-Smith", "Canon EOS R5"),
+        ("comment=ILCE-Sam1990 holiday", "unknown"),
         ("model=+48.8584,+2.2945", "unknown"),
         ("model=SN-12345-67890", "unknown"),
         ("model=Trip 12-05-2026", "unknown"),
@@ -517,6 +519,61 @@ fn a_crafted_profile_does_no_harm() {
         check("hvcC", &("01".repeat(22) + "00")).status.code(),
         Some(1)
     );
+}
+
+/// Found in review: the reader's message repeated a word of the text, with codes that a terminal obeys.
+#[test]
+fn a_posted_text_cannot_write_to_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let post = dir.path().join("post.json");
+    let word = "\\u001b[2K\\r\\u009b8mTest Camera\\n  The form is right\\u202e";
+    std::fs::write(
+        &post,
+        format!("{{\"footagefix_camera_profile\": 1, \"{word}\": 1}}"),
+    )
+    .unwrap();
+    for c in ["check", "add"] {
+        let o = footagefix(&["profiles", c], &[&post], None);
+        assert_eq!(o.status.code(), Some(1));
+        let said = text(&o.stderr);
+        assert!(said.contains("cannot be read"), "{said:?}");
+        assert!(
+            said.trim_end()
+                .chars()
+                .all(|c| c == ' ' || c.is_ascii_graphic()),
+            "{said:?}"
+        );
+    }
+}
+
+/// Found in review: two clips of one camera differed in the length of the timecode sample and the
+/// measured rate of the sound, and both told how long the clip is.
+#[test]
+fn clips_of_other_lengths_give_the_same_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let of = |seconds: &str| {
+        let clip = dir.path().join(format!("{seconds}.mov"));
+        let mut c = Command::new("ffmpeg");
+        c.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x240:rate=25")
+            .args(["-f", "lavfi", "-i", "sine=frequency=440"])
+            .args(["-t", seconds, "-timecode", "01:00:00:00"])
+            .args(["-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac"])
+            .arg(&clip);
+        c.status()
+            .is_ok_and(|s| s.success())
+            .then(|| exported(&clip))
+    };
+    let (Some(a), Some(b)) = (of("6"), of("7")) else {
+        eprintln!("ffmpeg or x264 is missing; skipped");
+        return;
+    };
+    assert_eq!(a["tracks"].as_array().unwrap().len(), 3);
+    for i in 0..3 {
+        for k in ["settings", "sample_ticks", "timecode"] {
+            assert_eq!(a["tracks"][i][k], b["tracks"][i][k], "track {i}: {k}");
+        }
+    }
 }
 
 /// Found in review: `--anyway` with a profile that is there named the last one of the bank.

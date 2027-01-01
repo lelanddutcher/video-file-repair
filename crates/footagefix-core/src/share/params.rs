@@ -11,6 +11,9 @@ use crate::codec::hevc;
 /// Longest parameter set taken. The longest known one has 424 bytes.
 const MAX_SET: usize = 1024;
 
+/// Longest HEVC video set and AV1 sequence header. The longest known ones have 35 and 18 bytes.
+pub(super) const MAX_SHORT: usize = 64;
+
 /// Twelve printable characters in a row are words, not settings.
 pub(super) fn holds_text(b: &[u8]) -> bool {
     let mut run = 0;
@@ -60,7 +63,7 @@ pub(super) fn hevc(nal: &[u8]) -> bool {
     nal.len() <= MAX_SET
         && !holds_text(nal)
         && match (head[0] >> 1) & 63 {
-            32 => b.len() >= 16 && b.get(2..4) == Some(&[0xff, 0xff]),
+            32 => nal.len() <= MAX_SHORT && b.len() >= 16 && b.get(2..4) == Some(&[0xff, 0xff]),
             33 => {
                 hevc::parse_sps(&b).is_ok_and(|s| s.width > 0 && s.height > 0 && s.bit_depth <= 16)
             }
