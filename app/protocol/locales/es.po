@@ -3329,3 +3329,6 @@ msgstr "Los primeros {time} ({n} imágenes) se han perdido: el principio del arc
 
 msgid "The first {time} are lost: the start of the file is empty or overwritten."
 msgstr "Los primeros {time} se han perdido: el principio del archivo está vacío o sobrescrito."
+
+msgid "The first {size} MB of the file hold no readable data: about {time} at the start, by the file's data rate, is missing."
+msgstr "Los primeros {size} MB del archivo no contienen datos legibles: según la tasa de datos del archivo, faltan unos {time} al principio."

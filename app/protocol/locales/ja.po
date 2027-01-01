@@ -3329,3 +3329,6 @@ msgstr "最初の{time}（{n}フレーム）は失われています。ファイ
 
 msgid "The first {time} are lost: the start of the file is empty or overwritten."
 msgstr "最初の{time}は失われています。ファイルの先頭が空か、上書きされています。"
+
+msgid "The first {size} MB of the file hold no readable data: about {time} at the start, by the file's data rate, is missing."
+msgstr "ファイルの最初の{size} MBには読み取れるデータがありません。ファイルのデータレートから計算すると、先頭の約{time}が欠けています。"

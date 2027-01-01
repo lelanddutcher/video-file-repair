@@ -3329,3 +3329,6 @@ msgstr "Die ersten {time} ({n} Bilder) sind verloren: Der Anfang der Datei ist l
 
 msgid "The first {time} are lost: the start of the file is empty or overwritten."
 msgstr "Die ersten {time} sind verloren: Der Anfang der Datei ist leer oder überschrieben."
+
+msgid "The first {size} MB of the file hold no readable data: about {time} at the start, by the file's data rate, is missing."
+msgstr "Die ersten {size} MB der Datei enthalten keine lesbaren Daten: Nach der Datenrate der Datei fehlen am Anfang etwa {time}."

@@ -113,6 +113,7 @@ fn every_sentence_for_the_page_has_a_translation() {
         "Partly recovered (one damaged picture left out)",
         "The first 0.96 s (24 frames) are lost: the start of the file is empty or overwritten. The new file starts at the first picture after it that can be shown.",
         "The first 0.04 s are lost: the start of the file is empty or overwritten.",
+        "The first 11.9 MB of the file hold no readable data: about 2.38 s at the start, by the file's data rate, is missing.",
         "This is an MXF file, a format used by Sony, Canon and broadcast cameras. FootageFix can't repair MXF files yet.",
         "The repair also found damaged data inside the file: 2.0 s of video could not be read (0:12–0:14) and was left out.",
         "FootageFix closed before this job finished. 2 files will start again when you press Resume. 1 had started; its partial file was deleted.",
