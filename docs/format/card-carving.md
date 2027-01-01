@@ -323,6 +323,9 @@ entry of an older file stays when something new is recorded there. The date of s
   holds a second one. The recording then ends there, and the report says that it may go on.
 - **A `.RSV` that no settings fit** is asked about once. A second one within 64 MB behind it, without an entry in the
   card's list, is taken for its continuation.
+- **Small pieces and large pictures.** Of ten real clips written in turns of 1 MiB, four ended early: two Sony clips after
+  the first MiB at the latest, one Sony clip at 61 % and one Insta360 clip at 23 %. Nothing foreign came along, and the
+  report says that they may go on. In turns of 4 MiB, 19 of 19 came back (section 9.5).
 - **Pieces must lie in order**, as cameras write them. A piece in front of the start is not found.
 - **Start needed.** A recording whose first cluster was overwritten is not found.
 - **Without ffmpeg** the places of breaks inside a picture are not proven, and the report says so.
