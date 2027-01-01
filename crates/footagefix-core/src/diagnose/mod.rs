@@ -884,17 +884,17 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
             // Behind a blanked start the first readable frame can be further on: the blank
             // took the start of a long frame, or a camera's preview picture comes first.
             if p.frames_at.is_none() && d.head_zero_bytes > 0 {
-                if let Some((b, q)) = frames_further_on(src, at, len) {
-                    (buf, p) = (b, q);
-                } else if let Some(q) = framed_payload(src, at + HEAD, at + FURTHER) {
-                    let before = q.frames_at.map_or(0, |f| f - at);
-                    if let Ok(b) = src.read_vec(at, before as usize) {
-                        buf = b;
-                        p = probe::PayloadProbe {
-                            frames_at: Some(before),
-                            ..q
-                        };
-                    }
+                // The ones that prove themselves first here too.
+                let framed = framed_payload(src, at + HEAD, at + FURTHER).and_then(|q| {
+                    let before = q.frames_at? - at;
+                    let q = probe::PayloadProbe {
+                        frames_at: Some(before),
+                        ..q
+                    };
+                    Some((src.read_vec(at, before as usize).ok()?, q))
+                });
+                if let Some(found) = framed.or_else(|| frames_further_on(src, at, len)) {
+                    (buf, p) = found;
                 }
             }
             if let Some(f) = p.frames_at {
@@ -2497,6 +2497,35 @@ mod tests {
         assert_eq!(d.container, Container::Empty);
         assert_eq!(d.verdict.kind, VerdictKind::Empty);
         assert_eq!(d.tail_zero_bytes, 3 << 20);
+    }
+
+    /// Coded pictures hold short rows that read as H.264 by chance. Behind a blank start they must not
+    /// hide the AV1 pictures, which prove themselves.
+    #[test]
+    fn chance_units_do_not_hide_av1() {
+        use crate::scan::framed::tests::{frame, obu, sequence_header};
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut b: Vec<u8> = (0..7 << 20)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect();
+        b[..64 << 10].fill(0);
+        for i in 0..5 {
+            let at = (5 << 20) + i * 14;
+            b[at..at + 6].copy_from_slice(&[0, 0, 0, 10, 0x41, 0x9a]);
+        }
+        let start = b.len() as u64;
+        for _ in 0..3 {
+            b.extend(obu(1, &sequence_header(640, 360)));
+            b.extend(frame(0, true, 0, 40_000));
+        }
+        let d = diag(&b, "a.mp4");
+        let codec = d.video.as_ref().map(|v| v.codec.as_str());
+        assert_eq!((codec, d.payload_offset), (Some("AV1"), Some(start)));
     }
 
     #[test]

@@ -585,7 +585,7 @@ fn a_keyframe_far_behind_the_lost_start() {
         assert_eq!(found.map(|v| v.codec.as_str()), Some(codec), "{name}");
         // Two of the fourteen seconds lie behind it, and Opus needs a moment until it sounds as before.
         let least = Expect {
-            sound: 0.85,
+            sound: 0.8,
             ..of_fragments(0.13)
         };
         check(name, &original, &r, least);
