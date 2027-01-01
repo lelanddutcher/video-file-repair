@@ -36,3 +36,4 @@ node_modules/
 /crates/footagefix-core/fuzz/corpus/
 /crates/footagefix-core/fuzz/artifacts/
 /crates/footagefix-core/fuzz/logs/
+__pycache__/
