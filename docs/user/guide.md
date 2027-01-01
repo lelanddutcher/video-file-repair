@@ -594,8 +594,9 @@ line (`footagefix scan`).
 - **Canon `.DAT`:** tested with real recordings.
 - **Other cameras** (GoPro, DJI, Sony, Insta360, dash cameras: MP4, MOV, `.RSV`), after version 0.3.1:
   tested only on card images that we built. An unfinished recording needs a healthy clip of the same settings
-  on the card. If the card has none, record one with the same settings **on another card** and repair the saved
-  recording with `footagefix fix recovered_123.MP4 --reference clip.MP4`.
+  on the card. If the card has none, record one with the same settings **on another card** and search again with
+  `footagefix scan card.img -o recovered --repair --reference clip.MP4`. Without such a clip FootageFix often cannot
+  tell where the recording ends, so it saves nothing and names the place.
 
 ### 1. Stop using the card
 
@@ -674,13 +675,14 @@ when two recordings would get the same name, they are named `recovered_<offset>`
 kind. FAT32 cards lose the first letter of a deleted file's name; it is shown as `_`.
 
 For each recording of another camera, the report says why it was missing and what is not certain: a part that
-newer files took, a place where two pieces were joined without proof, or an end behind which other data
-follows. Look at those places in the result. All deleted recordings on the card are listed, old ones too.
+newer files took, a place where two pieces were joined without proof, an end behind which other data
+follows, or a name that may be an older file's. Look at those places in the result. All deleted recordings on the card are listed, old ones too.
 
 `--repair` uses finished clips from the same card as references, then the built-in settings.
 
 | Option | What it does |
 |---|---|
+| `--reference clip.MP4` | A healthy clip of the same camera and settings, for recordings that no clip on the card fits. Not used for Canon `.DAT`. |
 | `--clips` | Also save every finished Canon clip found, including deleted ones. |
 | `--fragments` | Also save pieces of recordings whose start is gone. |
 | `--no-stitch` | Do not join recordings that the card split into pieces. |

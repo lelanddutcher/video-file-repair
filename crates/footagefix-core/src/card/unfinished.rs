@@ -64,8 +64,11 @@ const MOST_REFUSED: u32 = 24;
 /// Bytes looked at behind a break for the pictures up to the next keyframe.
 const BEHIND: u64 = 4 << 20;
 const MOST_BEHIND: u64 = 32 << 20;
-/// Bytes that must be empty for "nothing was written here".
-const BLANK: usize = 4096;
+/// Pictures taken along behind that keyframe.
+const SHOWN_BEFORE: u32 = 4;
+/// Bytes that must be empty for "nothing was written here". Healthy GoPro and Sony clips have stretches of
+/// 4 KB zeros, which fill a small cluster.
+const BLANK: u64 = 64 << 10;
 
 /// Settings for the search, from a healthy clip or a built-in profile.
 pub struct Fit {
@@ -432,10 +435,14 @@ fn own_box(s: &dyn ReadAt, g: &Range<u64>) -> bool {
 }
 
 fn blank(s: &Stream, at: u64) -> bool {
-    let n = s.size().saturating_sub(at).min(BLANK as u64) as usize;
-    n == 0
-        || s.read_vec(at, n)
-            .is_ok_and(|b| b.iter().all(|&x| x == b[0]) && matches!(b[0], 0 | 0xff))
+    let end = s.size().min(at + BLANK);
+    // Most places are not, and the first bytes show it.
+    [at + 4096, end].into_iter().all(|to| {
+        let n = to.min(end).saturating_sub(at) as usize;
+        n == 0
+            || s.read_vec(at, n)
+                .is_ok_and(|b| b.iter().all(|&x| x == b[0]) && matches!(b[0], 0 | 0xff))
+    })
 }
 
 /// The end of what was written in `from..to`.
@@ -733,7 +740,7 @@ impl Search<'_> {
         }))
     }
 
-    /// The whole pictures from `from` up to the first keyframe, or as far as one piece goes.
+    /// The whole pictures from `from` up to the first keyframe and a few more, as far as one piece goes.
     fn up_to_keyframe(
         &self,
         t: &Stream,
@@ -750,16 +757,24 @@ impl Search<'_> {
             let gap = seen.gap(fit, t, u64::MAX, t.size(), self.starts);
             let upto = gap.as_ref().map_or(u64::MAX, |g| g.start);
             let mut out = Vec::new();
-            let mut key = false;
+            // Pictures that are shown before the keyframe can come behind it.
+            let mut left = None;
             for p in (seen.samples.iter()).filter(|p| p.track == fit.video && p.at >= known) {
                 // The last one before a gap can hold the next break.
-                if key || p.end() >= upto.min(to) || out.len() >= room {
+                if left == Some(0) || p.end() >= upto.min(to) || out.len() >= room {
                     break;
                 }
                 out.push((p.at, p.size));
-                key = p.key;
+                left = match left {
+                    None => p.key.then_some(SHOWN_BEFORE),
+                    Some(n) => Some(n - 1),
+                };
             }
-            if key || gap.is_some() || to == t.size() || length >= MOST_BEHIND || out.len() >= room
+            if left == Some(0)
+                || gap.is_some()
+                || to == t.size()
+                || length >= MOST_BEHIND
+                || out.len() >= room
             {
                 return Ok(out);
             }
