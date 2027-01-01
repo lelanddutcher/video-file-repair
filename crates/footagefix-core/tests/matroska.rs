@@ -34,6 +34,24 @@ fn streamed(original: &Path, kind: &str) -> Vec<u8> {
     o.stdout
 }
 
+/// The share of the pictures that lie whole in the first `cut` bytes of a file, less the two around the cut.
+/// Encoders with several threads spread their bytes differently each time, so a fixed share fails now and then.
+fn share_before(file: &Path, cut: usize) -> f64 {
+    let o = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+        .args(["packet=size,pos", "-of", "csv=p=0"])
+        .arg(file)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&o.stdout).to_string();
+    let ends: Vec<usize> = (text.lines())
+        .map(|l| l.split(',').filter_map(|n| n.parse::<usize>().ok()).sum())
+        .collect();
+    assert!(ends.len() > 20, "{text}");
+    let whole = ends.iter().filter(|&&e| e <= cut).count();
+    whole.saturating_sub(2) as f64 / ends.len() as f64
+}
+
 /// Every damage type: its name, the damaged file, and what must come back.
 fn damages(original: &Path, least: f64) -> Vec<(&'static str, Vec<u8>, Expect)> {
     let whole = std::fs::read(original).unwrap();
@@ -43,8 +61,10 @@ fn damages(original: &Path, least: f64) -> Vec<(&'static str, Vec<u8>, Expect)> 
         pictures: least,
         ..Expect::default()
     };
+    let cut = n * 6 / 10 + 77;
+    let before = share_before(original, cut);
     let half = Expect {
-        pictures: 0.5,
+        pictures: before,
         ..Expect::default()
     };
     let all = Expect {
@@ -56,17 +76,22 @@ fn damages(original: &Path, least: f64) -> Vec<(&'static str, Vec<u8>, Expect)> 
     let mut v = Vec::new();
     // The program crashed: nothing was closed, and the last block is cut.
     let mut live = streamed(original, if webm { "webm" } else { "matroska" });
-    live.truncate(live.len() * 9 / 10 + 5);
+    let most = live.len() * 9 / 10 + 5;
+    let path = original.with_extension("live.mkv");
+    std::fs::write(&path, &live).unwrap();
+    let written = share_before(&path, most);
+    std::fs::remove_file(&path).unwrap();
+    live.truncate(most);
     v.push((
         "unfinished",
         live,
         Expect {
-            pictures: 0.8,
+            pictures: written,
             sound: 0.95,
             ..some
         },
     ));
-    v.push(("cut", whole[..n * 6 / 10 + 77].to_vec(), half));
+    v.push(("cut", whole[..cut].to_vec(), half));
     // The seek table is overwritten.
     let mut no_index = whole.clone();
     let cues = find(&whole, &CUES, n * 9 / 10)
@@ -105,9 +130,9 @@ fn damages(original: &Path, least: f64) -> Vec<(&'static str, Vec<u8>, Expect)> 
     // Two recordings in one file, the second one cut off.
     v.push((
         "joined_and_cut",
-        [&whole[..], &whole[..n * 6 / 10 + 77]].concat(),
+        [&whole[..], &whole[..cut]].concat(),
         Expect {
-            pictures: 1.5,
+            pictures: 1.0 + before,
             in_place: false,
             ..all
         },
