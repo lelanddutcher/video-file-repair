@@ -570,11 +570,12 @@ pub(crate) fn add_lost_start<R: ReadAt + ?Sized>(
     for t in tracks {
         let lost = match t.offsets.first() {
             Some(&first) if lost == 0 && t.handler.0 == *b"vide" && !checked(t.codec) => {
-                end.max(first + 1)
+                end.max(first + 4)
             }
             _ => end,
         };
-        let gone = (0..t.len()).filter(|&i| t.offsets[i] < lost);
+        // The last zeros may be the first bytes of a length. `check_for` has looked at that sample.
+        let gone = (0..t.len()).filter(|&i| t.offsets[i].saturating_add(3) < lost);
         let gone: Vec<u32> = gone.map(|i| i as u32).collect();
         if gone.is_empty() {
             continue;

@@ -551,10 +551,12 @@ fn plan<R: ReadAt + ?Sized>(
                 known + wait
             })
             .collect();
-        // Pictures shown before it build on lost ones.
-        leading = drop_leading(v, &mut masks[video], first_picture);
+        // Pictures shown before it build on lost ones. When none is lost, they can be shown.
+        if first_picture > 0 {
+            leading = drop_leading(v, &mut masks[video], first_picture);
+        }
         start_seconds = at[video] + v.seconds_of(first_picture);
-        let shown = shown_after(moov, v, first_picture);
+        let shown = shown_after(moov, v, &masks[video]);
         at[video] += shown as f64 / v.timescale.max(1) as f64;
         let origin = at[video] + v.seconds_of(first_picture);
         // Sound and other data that ends before the first picture has nothing to go with.
@@ -1058,9 +1060,9 @@ fn drop_leading(v: &TrackTables, mask: &mut [bool], key: usize) -> usize {
     dropped
 }
 
-/// How many ticks after it is decoded the picture `first` is shown, beyond what the edit list takes
-/// off. Fragmented files often have no edit list, and their sound then starts too early.
-fn shown_after(moov: &Atom, v: &TrackTables, first: usize) -> i64 {
+/// How many ticks after the first picture kept is decoded a picture is shown, beyond what the edit
+/// list takes off. Fragmented files often have no edit list, and their sound then starts too early.
+fn shown_after(moov: &Atom, v: &TrackTables, mask: &[bool]) -> i64 {
     let edits = moov.children()[v.moov_index].find(&[b"edts", b"elst"]);
     let media_time = match edits.and_then(Atom::payload).map(waiting_edit) {
         Some(Some(e)) => e.2,
@@ -1068,8 +1070,17 @@ fn shown_after(moov: &Atom, v: &TrackTables, first: usize) -> i64 {
         Some(None) => return 0,
         None => 0,
     };
-    let late = v.composition.get(first).copied().unwrap_or(media_time);
-    (late - media_time).max(0)
+    let first = mask.iter().position(|&k| k).unwrap_or(0);
+    let mut time = 0;
+    (first..mask.len())
+        .take(32)
+        .filter_map(|i| {
+            let shown = time + v.composition.get(i)?;
+            time += v.durations[i] as i64;
+            mask[i].then_some(shown)
+        })
+        .min()
+        .map_or(0, |t| (t - media_time).max(0))
 }
 
 /// Where a new file starts that begins later than the old one. Times in seconds of the old one.

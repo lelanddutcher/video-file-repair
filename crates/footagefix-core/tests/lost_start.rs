@@ -284,6 +284,98 @@ fn fragmented_mp4_without_its_first_index() {
     assert_eq!(r.result, FixResult::Failed, "{:#?}", r.summary);
 }
 
+/// Only the header is gone, and the first keyframe is stored before pictures that are shown before it.
+/// Some cameras start like that. Nothing of the recording is lost, so nothing may be left out.
+#[test]
+fn a_lost_header_alone_costs_no_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = with(&[
+        &X264,
+        &[
+            "30",
+            "-bf",
+            "2",
+            "-x264-params",
+            "open-gop=1:scenecut=0",
+            "-an",
+        ],
+    ]);
+    let Some(long) = make(dir.path(), "long.mov", "640x360", "30", &a) else {
+        return;
+    };
+    // From the third keyframe on.
+    let cut = dir.path().join("cut.mov");
+    assert!(copy(&long, &cut, &["-ss", "1.5"]));
+    let packets = |p: &Path| {
+        let o = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-ignore_editlist", "1", "-of", "csv=p=0"])
+            .args(["-select_streams", "v", "-show_entries", "packet=pts,size"])
+            .arg(p)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&o.stdout).to_string();
+        let number = |l: &str, i: usize| l.split(',').nth(i).and_then(|x| x.parse::<i64>().ok());
+        text.lines()
+            .filter_map(|l| Some((number(l, 0)?, number(l, 1)?)))
+            .collect::<Vec<_>>()
+    };
+    let before = packets(&cut);
+    assert!(
+        before[1].0 < before[0].0,
+        "no picture is shown before the first"
+    );
+    let mut bytes = std::fs::read(&cut).unwrap();
+    let data = memchr::memmem::find(&bytes, b"mdat").unwrap() + 4;
+    bytes[..data].fill(0);
+    let r = fix(dir.path(), "x.mov", &bytes, ReferenceSource::Builtin);
+    let after = packets(r.output.as_ref().unwrap());
+    let sizes = |v: &[(i64, i64)]| v.iter().map(|p| p.1).collect::<Vec<_>>();
+    assert_eq!(sizes(&before), sizes(&after), "{:#?}", r.summary);
+}
+
+/// Without an index only the pictures themselves say that some are missing before them.
+#[test]
+fn a_lost_start_without_an_index_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = [
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "10",
+        "-pix_fmt",
+        "yuv420p",
+        "-b:v",
+        "40M",
+        "-g",
+        "60",
+        "-an",
+    ];
+    let Some(original) = make(dir.path(), "a.mp4", "1280x720", "30", &a) else {
+        return;
+    };
+    let mut bytes = std::fs::read(&original).unwrap();
+    bytes.truncate(memchr::memmem::rfind(&bytes, b"moov").unwrap() - 4);
+    bytes[..LOST].fill(0);
+    let r = fix(dir.path(), "x.mp4", &bytes, ReferenceSource::Builtin);
+    let share = check(
+        "no index",
+        &original,
+        &r,
+        Expect {
+            pictures: 0.6,
+            ..Expect::default()
+        },
+    );
+    let lost: f64 = r.lost.iter().filter_map(|l| l.seconds).sum();
+    println!("{share} {lost} {} MB {:#?}", bytes.len() >> 20, r.lost);
+    let gone = (1.0 - share) * streams::SECONDS as f64;
+    assert!(
+        share < 0.9 && (lost - gone).abs() < 1.0,
+        "{lost} {gone} {:#?}",
+        r.lost
+    );
+}
+
 /// Data that is not a recording, or only holds one somewhere inside.
 #[test]
 fn other_files_are_not_called_recordings() {
