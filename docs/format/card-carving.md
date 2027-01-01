@@ -265,7 +265,8 @@ listed files, except for ones the camera never finished.
      of the cut picture, sound, the camera's own data) must have a meaning with that skip. An older recording of the same camera passes all of that too. So the
      pictures from before the break up to the next keyframe are then decoded: without an error, and without a
      step between two pictures that have nothing to do with each other (brightness of 96 by 96 points, correlation
-     below 0.7). In 47 real clips 1 step in 1,000 is like that; of pairs from two clips of one make 99 in 100
+     below 0.7). In a fast pan the steps beside it are large as well; down to 0.5 that is no reason to refuse. None of
+     5,276 steps in 47 real clips is refused; where one clip was put behind another one of the same make, 99 in 100
      are. Nor may the scene turn into another one little by little, which a jump and the last picture give away
      (1 in 100 real stretches of 25 pictures look like that). When the camera stores pictures in another order
      than they are shown in, the last decoded one is left out of this, because those before it are not there yet. A join that nothing can decode (ProRes, no ffmpeg) is only made where another file is known to start or

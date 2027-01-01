@@ -360,8 +360,7 @@ impl Judged {
         let (Some(before), Some(last)) = (all.get(n - 1), all.last()) else {
             return false;
         };
-        let after = all.get(n - 1..).unwrap_or_default();
-        if self.errors > 0 || after.windows(2).any(|w| is_cut(w[0], w[1])) {
+        if self.errors > 0 || cuts(&all).skip(n - 1).any(|c| c) {
             return false;
         }
         // Pictures that only hold what changes turn one scene into another little by little. At the break or
@@ -394,13 +393,23 @@ fn likeness(a: &[u8], b: &[u8]) -> f64 {
     both / (va * vb).sqrt().max(1e-9)
 }
 
-/// Whether two pictures that follow each other have nothing to do with each other. Of 5,276 steps from one
-/// picture to the next in 47 clips of several makes, fast pans among them, this is true for 1 in 1,000. Of
-/// 1,284 pairs from two clips of one make it is true for 99 in 100.
-fn is_cut(a: &[u8], b: &[u8]) -> bool {
-    let change: u64 = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as u64).sum();
-    // Dark and even pictures are all noise, and differ little.
-    change as f64 / a.len().max(1) as f64 > 6.0 && likeness(a, b) < 0.7
+/// For each step from one picture to the next: whether the two have nothing to do with each other. In a fast
+/// pan the steps beside it are large as well. Of 5,276 steps in 47 clips of several makes, fast pans among
+/// them, none is called a cut. Where one clip was put behind another one of the same make, 99 in 100 are.
+fn cuts<'a>(all: &'a [&[u8]]) -> impl Iterator<Item = bool> + 'a {
+    let alike: Vec<f64> = all.windows(2).map(|w| likeness(w[0], w[1])).collect();
+    all.windows(2).enumerate().map(move |(i, w)| {
+        let change: u64 = (w[0].iter().zip(w[1]))
+            .map(|(x, y)| x.abs_diff(*y) as u64)
+            .sum();
+        // Dark and even pictures are all noise, and differ little.
+        if change as f64 / w[0].len().max(1) as f64 <= 6.0 || alike[i] >= 0.7 {
+            return false;
+        }
+        let beside = [i.checked_sub(1), Some(i + 1)].into_iter().flatten();
+        let pan = (beside.filter_map(|k| alike.get(k))).any(|&a| a < alike[i] + 0.2);
+        !(pan && alike[i] >= 0.5)
+    })
 }
 
 /// Decodes `pictures` (see [`decode_errors`]) and looks at them. A decoder does not notice every wrong
@@ -595,10 +604,18 @@ mod tests {
                 .collect()
         };
         let first = picture(0, 0, false);
+        let is_cut = |a: &Vec<u8>, b: &Vec<u8>| cuts(&[a, b]).any(|c| c);
         assert!(!is_cut(&first, &first));
         assert!(!is_cut(&first, &picture(5, 0, false)), "a pan");
         assert!(!is_cut(&first, &picture(1, 40, false)), "a flash");
         assert!(is_cut(&first, &picture(0, 0, true)), "another scene");
+        // 9 points to the left each time: two pictures alone could be two scenes.
+        let fast: Vec<Vec<u8>> = (0..4).map(|k| picture(k * 9, 0, false)).collect();
+        let a = likeness(&fast[0], &fast[1]);
+        assert!((0.5..0.7).contains(&a), "{a}");
+        assert!(is_cut(&fast[0], &fast[1]));
+        let fast: Vec<&[u8]> = fast.iter().map(Vec::as_slice).collect();
+        assert!(!cuts(&fast).any(|c| c), "a fast pan");
         // Noise in the dark.
         let dark = |k: usize| (0..96 * 96).map(|i| (i * k % 7) as u8).collect::<Vec<_>>();
         assert!(!is_cut(&dark(3), &dark(5)));
