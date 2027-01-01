@@ -541,7 +541,8 @@ witnesses name the broken samples of an MP4 or MOV:
    picture. The arithmetic coding gives a value for any bits, so a decoder goes on after a wrong one and
    shows nonsense. The slice then does not end where the encoder ended it, and that is the test. A check that calls more
    than half of a track broken does not understand the recording, and its answer counts for nothing, unless the decoder
-   complains too: then the decoder settings are in doubt.
+   complains too: then the decoder settings are in doubt. They are also in doubt when every picture reads well, and the decoder
+   complains about most and leaves some out.
 2. **`salvage/locate.rs`** decodes with ffmpeg, one thread, in parts of 30 s cut at keyframes. `-debug_ts` prints each
    frame in step with the decoder's messages, so a message names a picture. The parts depend on the recording
    only, so the answer is the same on every computer. Sound messages come from another thread, so for sound

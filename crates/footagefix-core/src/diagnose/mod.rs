@@ -1674,8 +1674,16 @@ pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::A
     if out.damaged.is_empty() && c.coverage == DecodeCoverage::Full {
         if let Some(StrictRead { all, places, most }) = read_strictly(d, cancel) {
             out.hides_damage &= !all;
-            // Either alone may only not know this kind of recording. Wrong decoder settings give both.
-            if most && c.class == Some(LineClass::Unknown) {
+            // Either alone may only not know this kind of recording. Wrong decoder settings give both, or
+            // name a kind of video the pictures are not: then they read well, and the decoder complains
+            // about most and leaves some out.
+            let refused = all
+                && places.is_empty()
+                && d.video_track().is_some_and(|t| {
+                    c.damage as u64 * 2 > t.samples
+                        && c.frames.is_some_and(|f| f * 10 < t.samples * 9)
+                });
+            if (most || refused) && c.class == Some(LineClass::Unknown) {
                 d.verdict = Verdict {
                     kind: VerdictKind::DamagedData,
                     message: format!(
