@@ -49,14 +49,34 @@ struct Part {
     end: i64,
 }
 
+impl Part {
+    /// Where ffmpeg starts and stops. Times can lie below 0, and ffmpeg takes no such place.
+    fn place(&self, timescale: u32) -> Vec<String> {
+        let clock = timescale.max(1) as f64;
+        let mut out = Vec::new();
+        if self.from > 0 {
+            // A little behind the keyframe, so the search for it does not end at the one before.
+            let at = (self.start as f64 + 0.5) / clock;
+            out.extend(["-ss".into(), format!("{:.6}", at.max(0.0))]);
+        }
+        if self.end < i64::MAX {
+            let to = self.end as f64 / clock + 1.0;
+            out.extend(["-to".into(), format!("{:.6}", to.max(0.0))]);
+        }
+        out
+    }
+}
+
 /// The 0-based numbers of the pictures of `t` (in the file at `path`) that do not decode. `sync`:
 /// its keyframes (`None` inside: every picture is one). `known`: samples that are
-/// broken for sure; a complaint that they explain names no other one.
+/// broken for sure; a complaint that they explain names no other one. `only`: samples that must be looked
+/// at; parts without one are left out.
 pub(super) fn broken(
     path: &Path,
     t: &TrackTables,
     sync: Option<Vec<u32>>,
     known: &BTreeSet<u32>,
+    only: Option<&BTreeSet<u32>>,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Vec<u32> {
@@ -67,7 +87,15 @@ pub(super) fn broken(
     if shown.is_empty() {
         return Vec::new();
     }
-    let parts = parts(t, &shown, sync.as_deref());
+    let mut parts = parts(t, &shown, sync.as_deref());
+    let cut = parts.len() > 1;
+    if let Some(only) = only {
+        parts.retain(|p| {
+            let range = p.from as u32..p.to as u32;
+            only.range(range).next().is_some()
+        });
+    }
+    let total: u64 = parts.iter().map(|p| (p.to - p.from) as u64).sum();
     let by_time: HashMap<i64, usize> = shown.iter().enumerate().map(|(i, &s)| (s, i)).collect();
     let next = AtomicUsize::new(0);
     let done = AtomicU64::new(0);
@@ -85,17 +113,14 @@ pub(super) fn broken(
                         break;
                     }
                     let mut log = Log::new(p, &shown, &by_time, known);
-                    run(&ff, path, t, p, parts.len() > 1, cancel, &done, &mut log);
+                    run(&ff, path, t, p, cut, cancel, &done, &mut log);
                     bad.lock().unwrap().extend(log.finish());
                 }
                 running.fetch_sub(1, Ordering::SeqCst);
             });
         }
         while running.load(Ordering::SeqCst) > 0 {
-            progress(
-                done.load(Ordering::Relaxed).min(shown.len() as u64),
-                shown.len() as u64,
-            );
+            progress(done.load(Ordering::Relaxed).min(total), total);
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     });
@@ -211,14 +236,7 @@ fn run(
         .args(["-debug_ts", "-copyts", "-threads", "1"])
         .args(["-ignore_editlist", "1"]);
     if cut {
-        let clock = t.timescale.max(1) as f64;
-        // A little behind the keyframe, so the search for it does not end at the one before.
-        if p.from > 0 {
-            c.args(["-ss", &format!("{:.6}", (p.start as f64 + 0.5) / clock)]);
-        }
-        if p.end < i64::MAX {
-            c.args(["-to", &format!("{:.6}", p.end as f64 / clock + 1.0)]);
-        }
+        c.args(p.place(t.timescale));
     }
     let child = c
         .arg("-i")
@@ -406,6 +424,20 @@ mod tests {
 
     fn frame(t: i64) -> String {
         format!("[vist#0:0/h264 @ 0x5b] [info] decoder -> pts:{t} pts_time:0.1 pkt_dts:0")
+    }
+
+    #[test]
+    fn a_part_starts_at_no_time_below_zero() {
+        let part = |start, end| Part {
+            from: 9,
+            to: 20,
+            start,
+            end,
+        };
+        let place = |p: Part| p.place(1000).join(" ");
+        assert_eq!(place(part(2000, 5000)), "-ss 2.000500 -to 6.000000");
+        assert_eq!(place(part(-3000, -2000)), "-ss 0.000000 -to 0.000000");
+        assert_eq!(place(part(2000, i64::MAX)), "-ss 2.000500");
     }
 
     #[test]

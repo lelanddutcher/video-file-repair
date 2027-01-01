@@ -15,8 +15,12 @@ mod h264_vlc;
 mod hevc;
 mod hevc_head;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+pub(crate) use h264::{Sets, avc_sets};
+
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 use crate::mp4::atom::Atom;
 use crate::mp4::remux::TrackTables;
@@ -24,8 +28,8 @@ use crate::read_at::ReadAt;
 
 /// A track with a larger share of broken samples is one the check does not understand.
 const TRUSTED: f64 = 0.5;
-/// Samples larger than this are not read.
-const MOST_BYTES: u32 = 256 << 20;
+/// Samples larger than this are not read: no camera writes such a picture, and every reader holds one.
+const MOST_BYTES: u32 = 16 << 20;
 
 /// What a check says about one sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,8 +67,8 @@ pub struct Read {
     pub broken: Vec<u32>,
     /// Samples the check could judge.
     pub known: usize,
-    /// Those of them that may be broken all the same ([`Verdict::Likely`]).
-    pub likely: usize,
+    /// Samples nobody can say are whole ([`Verdict::Unknown`] and [`Verdict::Likely`]).
+    pub unproven: BTreeSet<u32>,
     /// Samples inside the file.
     pub inside: usize,
 }
@@ -76,92 +80,180 @@ impl Read {
     }
 }
 
-/// Reads every track a check knows.
+/// Reads every track a check knows. `progress`: bytes read, and bytes to read.
 pub fn read<R: ReadAt + Sync + ?Sized>(
     src: &R,
     moov: &Atom,
     tracks: &[TrackTables],
     cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
 ) -> Vec<Read> {
-    (tracks.iter())
-        .filter_map(|t| {
-            let check = check_for(t, &moov.children()[t.moov_index])?;
-            let (broken, known, likely) = track(src, t, &check, cancel);
-            let inside = (t.offsets.iter().zip(&t.sizes))
-                .filter(|(at, n)| at.saturating_add(**n as u64) <= src.size())
-                .count();
-            Some(Read {
-                track_id: t.track_id,
-                broken,
-                known,
-                likely,
-                inside,
-            })
+    let todo: Vec<(&TrackTables, Check)> = (tracks.iter())
+        .filter_map(|t| Some((t, check_for(t, &moov.children()[t.moov_index])?)))
+        .collect();
+    let all: u64 = todo.iter().map(|(t, _)| bytes_of(t, src.size())).sum();
+    let done = AtomicU64::new(0);
+    (todo.iter())
+        .map(|(t, check)| {
+            let mut tell = || progress(done.load(Ordering::Relaxed).min(all), all);
+            track(src, t, check, cancel, &done, &mut tell)
         })
         .collect()
 }
+
+/// Bytes of the samples inside the file.
+fn bytes_of(t: &TrackTables, end: u64) -> u64 {
+    (t.offsets.iter().zip(&t.sizes))
+        .filter(|(at, n)| at.saturating_add(**n as u64) <= end)
+        .map(|(_, &n)| n as u64)
+        .fold(0, u64::saturating_add)
+}
+
+/// Samples looked at first, spread over the track. When none of them is whole, the check does not know
+/// the recording (or there is nothing left to save), and the rest is not worth reading.
+const FIRST: usize = 256;
 
 fn track<R: ReadAt + Sync + ?Sized>(
     src: &R,
     t: &TrackTables,
     check: &Check,
     cancel: &AtomicBool,
-) -> (Vec<u32>, usize, usize) {
-    let n = t.len();
-    // Samples on top of each other are no recording, and reading them could take for ever.
-    let bytes: u64 = (t.offsets.iter().zip(&t.sizes))
-        .filter(|(at, n)| at.saturating_add(**n as u64) <= src.size())
-        .map(|(_, &n)| n as u64)
-        .sum();
-    if bytes > src.size() {
-        return (Vec::new(), 0, 0);
-    }
-    let next = AtomicUsize::new(0);
-    let found: Mutex<(Vec<u32>, usize, usize)> = Mutex::default();
+    done: &AtomicU64,
+    tell: &mut dyn FnMut(),
+) -> Read {
     let end = src.size();
+    let inside: Vec<u32> = (0..t.len())
+        .filter(|&i| t.offsets[i].saturating_add(t.sizes[i] as u64) <= end)
+        .map(|i| i as u32)
+        .collect();
+    let mut out = Read {
+        track_id: t.track_id,
+        broken: Vec::new(),
+        known: 0,
+        unproven: BTreeSet::new(),
+        inside: inside.len(),
+    };
+    // Samples on top of each other are no recording, and reading them could take for ever.
+    let sane = bytes_of(t, end) <= end;
+    let step = inside.len().div_ceil(FIRST).max(1);
+    let few: Vec<u32> = inside.iter().copied().step_by(step).collect();
+    let mut read = Found::default();
+    if sane {
+        read = samples(src, t, check, &few, cancel, &AtomicU64::new(0), &mut || {});
+        if read.broken.len() + read.unknown.len() < few.len() && step > 1 {
+            read = samples(src, t, check, &inside, cancel, done, tell);
+        }
+    }
+    let judged = |i: &u32| read.seen.binary_search(i).is_ok();
+    out.unproven = (inside.iter().copied()).filter(|i| !judged(i)).collect();
+    out.unproven.extend(&read.unknown);
+    out.unproven.extend(&read.likely);
+    out.known = read.seen.len() - read.unknown.len();
+    read.broken.sort_unstable();
+    out.broken = read.broken;
+    out
+}
+
+#[derive(Default)]
+struct Found {
+    /// In order.
+    seen: Vec<u32>,
+    broken: Vec<u32>,
+    unknown: Vec<u32>,
+    likely: Vec<u32>,
+}
+
+fn samples<R: ReadAt + Sync + ?Sized>(
+    src: &R,
+    t: &TrackTables,
+    check: &Check,
+    list: &[u32],
+    cancel: &AtomicBool,
+    done: &AtomicU64,
+    tell: &mut dyn FnMut(),
+) -> Found {
+    let next = AtomicUsize::new(0);
+    let found: Mutex<Found> = Mutex::default();
+    let workers = workers().min(list.len().div_ceil(BATCH));
+    let running = AtomicUsize::new(workers);
     std::thread::scope(|s| {
-        for _ in 0..workers().min(n.div_ceil(BATCH)) {
+        for _ in 0..workers {
             s.spawn(|| {
                 let mut buf = Vec::new();
                 loop {
                     let from = next.fetch_add(BATCH, Ordering::Relaxed);
-                    if from >= n || cancel.load(Ordering::Relaxed) {
+                    if from >= list.len() || cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    let (mut bad, mut known, mut likely) = (Vec::new(), 0, 0);
-                    for i in from..(from + BATCH).min(n) {
-                        let (at, size) = (t.offsets[i], t.sizes[i]);
-                        if size > MOST_BYTES || at.saturating_add(size as u64) > end {
+                    let mut own = Found::default();
+                    for &i in &list[from..(from + BATCH).min(list.len())] {
+                        let (at, size) = (t.offsets[i as usize], t.sizes[i as usize]);
+                        done.fetch_add(size as u64, Ordering::Relaxed);
+                        own.seen.push(i);
+                        if size > MOST_BYTES {
+                            own.unknown.push(i);
                             continue;
                         }
                         buf.resize(size as usize, 0);
                         if src.read_exact_at(&mut buf, at).is_err() {
+                            own.unknown.push(i);
                             continue;
                         }
                         match check(&buf) {
-                            Verdict::Whole => known += 1,
-                            Verdict::Likely => {
-                                known += 1;
-                                likely += 1;
-                            }
-                            Verdict::Broken => {
-                                known += 1;
-                                bad.push(i as u32);
-                            }
-                            Verdict::Unknown => {}
+                            Verdict::Whole => {}
+                            Verdict::Likely => own.likely.push(i),
+                            Verdict::Broken => own.broken.push(i),
+                            Verdict::Unknown => own.unknown.push(i),
                         }
                     }
                     let mut f = found.lock().unwrap();
-                    f.0.extend(bad);
-                    f.1 += known;
-                    f.2 += likely;
+                    f.seen.extend(own.seen);
+                    f.broken.extend(own.broken);
+                    f.unknown.extend(own.unknown);
+                    f.likely.extend(own.likely);
                 }
+                running.fetch_sub(1, Ordering::SeqCst);
             });
         }
+        let mut wait = 1;
+        while running.load(Ordering::SeqCst) > 0 {
+            tell();
+            std::thread::sleep(Duration::from_millis(wait));
+            wait = (wait * 2).min(50);
+        }
     });
-    let (mut bad, known, likely) = found.into_inner().unwrap();
-    bad.sort_unstable();
-    (bad, known, likely)
+    let mut f = found.into_inner().unwrap();
+    f.seen.sort_unstable();
+    f
+}
+
+/// Memory for the pictures all readers work on at a time. A file can promise a picture of 32768 x 32768
+/// in a few bytes, and an allocation that fails ends the program.
+const MOST_MEMORY: usize = 256 << 20;
+static USED: Mutex<usize> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+/// The right to use some of that memory, until it is dropped.
+struct Room(usize);
+
+/// Waits for `bytes`. `None` when that is more than there is. A reader holds one at a time.
+fn room(bytes: usize) -> Option<Room> {
+    if bytes > MOST_MEMORY {
+        return None;
+    }
+    let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+    while *used + bytes > MOST_MEMORY {
+        used = FREED.wait(used).unwrap_or_else(|e| e.into_inner());
+    }
+    *used += bytes;
+    Some(Room(bytes))
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        *USED.lock().unwrap_or_else(|e| e.into_inner()) -= self.0;
+        FREED.notify_all();
+    }
 }
 
 const BATCH: usize = 8;

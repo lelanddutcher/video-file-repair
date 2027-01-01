@@ -43,9 +43,10 @@ None of the 337 cases since #110 (50 on the first run).
 ## Since the first run
 
 - Flipped bits in the media of MP4 and MOV (`salvage`) and in the index (`mp4/mend.rs`): every H.264 and HEVC case
-  gives every picture that can be shown and no broken one, and all 23 `flip-index` cases come back whole. Before, all
+  now gives a file without a broken picture, and all 23 `flip-index` cases come back whole. Before, all
   media cases failed or were "not proven healthy", and 6 index cases failed. HEVC shows up to 9 pictures fewer than the gate counts as
-  possible: they stand before a keyframe and build on the damaged group before it, which the gate does not know.
+  possible: they stand before a keyframe and build on the damaged group before it, which the gate does not know. The
+  gate therefore calls some of these cases worse; the baseline keeps their old numbers until the owner accepts the new ones.
 - "Its first frame does not decode" no longer depends on the number of CPUs (`-threads 1` in `ffmpeg::first_frame`).
 
 - #110 (with #97, #99, #103, #104 and #107): a cut index no longer hides the rest of the recording;

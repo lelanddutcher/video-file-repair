@@ -185,6 +185,16 @@ picture times still contradict each other, `index_times_in_doubt` adds a `timing
 fits to the last tick: a camera may show a part of a track, so a length that disagrees proves nothing.
 A flipped bit in the decoder settings shows only in a decoder; `salvage` looks for it.
 
+Healthy files say some things twice and not in the same words: lengths rounded up here and down there, edits that play
+at 1.5x, a display width for pixels that are not square, a moved or scaled picture, room between the pieces. Two values
+that differ prove nothing there. Such a value is corrected only when a third one takes a side (the media length, the
+size in the parameter sets, samples that start and end where their codec says), or when no camera or editor writes it
+(a display width more than three times off). `tests/healthy_index.rs` holds these files.
+
+An index can also be made to cost much. Every step of the corrections is counted against a fixed amount of work
+(`MOST_WORK`), not against a clock, so the answer is the same on every computer; tables of more than four million
+samples are not expanded. `tests/hostile_index.rs` measures the memory (`docs/design/agent-privacy.md` treats the input as hostile).
+
 **Minor faults.** A file whose index lists samples past its end is `Truncated`, unless every
 track lost less than one second (`MINOR_SECONDS`) and the last-seconds decode put out pictures:
 then it is `MinorFault`. It plays to its end; a repair stays on offer. A track other than video
@@ -547,17 +557,23 @@ witnesses name the broken samples of an MP4 or MOV:
    frame in step with the decoder's messages, so a message names a picture. The parts depend on the recording
    only, so the answer is the same on every computer. Sound messages come from another thread, so for sound
    ffprobe lists the frames: a packet that gives none is broken.
-3. The new file is decoded again. What the decoder still reports is left out too, up to 5 rounds.
+3. The new file is decoded again. What the decoder still reports is left out too, up to 5 rounds. After the recording was
+   played once from start to end, only the parts beside new gaps are played again. A file made of fragments is not played
+   itself, only the new file: its times can start anywhere.
 
 A broken picture is left out with the pictures that build on it, up to the next keyframe (`plan_remux_dropping`). An
-H.264 picture that no other one refers to goes alone. The picture holds still there, the sound plays on, and the report
+H.264 picture that no other one refers to goes alone, when the number of the next picture confirms it: the bit that says
+so can be the flipped one. The picture holds still there, the sound plays on, and the report
 gives the time as a loss. Nothing is concealed: every picture in the new file is one the camera recorded.
 
 **Decoder settings** (`salvage/settings.rs`). When none of the first keyframes decodes, one flipped bit in `avcC` or `hvcC`
-may be the reason. Each bit is tried; those after which the strict check reads the keyframes to their end come first,
-and the decoder confirms. Some settings matter only between keyframes: when the keyframes decode but the strict check calls
-most pictures between them broken, it chooses the bit alone. Several bits can give a picture. Those that disagree with the picture size stated elsewhere drop
-out; when the rest still show different pictures, the report says that the picture may be wrong.
+may be the reason. Only bits that a decoder uses are tried: the head and the parameter sets, not what an encoder adds beside
+them (x265 stores 2 kB of its options). The strict check reads the pictures with each of them, and with a wrong one they do not
+end where they must. ffmpeg judges only what is left. The search has 30 s and 1500 tries with a decoder, and runs once for
+each file. Some settings matter only between keyframes: when the keyframes decode but the strict check calls
+most pictures between them broken, it chooses the bit alone. Several bits can give a picture. Those that disagree with the
+picture size stated elsewhere drop out. When the rest show different pictures, or nobody could compare them, or the time ran
+out, the report says that the picture may be wrong.
 
 **Measured** with single flipped bits in clips of x264, x265 and Apple's encoder: of 119 wrong H.264 pictures ffmpeg reported
 79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 35 encoder settings was called
@@ -567,8 +583,13 @@ H.264 with variable-length codes (CAVLC) has its own reader (`h264_vlc.rs`). A w
 right, so single flipped bits stay hard to see: of 360 wrong pictures ffmpeg reported 230 and the reader named 237.
 Overwritten stretches do not: ffmpeg reported 242 of 360, the reader 360. No whole picture of 55 encoder settings was called broken.
 
-**Not seen:** H.264 with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes, AV1 and VP9, get witness 2 only. For
-pictures that witness 1 did not read, and for CAVLC, the report says that others may be broken too.
+**Not seen:** H.264 with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes, AV1 and VP9, get witness 2 only. When
+the new file holds one picture that witness 1 did not prove whole, which is every picture of CAVLC, the report says that others
+may be broken too.
+
+**Memory.** The strict check holds at most 256 MiB of picture state at a time, whatever size the parameter sets claim, and reads
+no sample above 16 MiB. It reads 256 samples spread over the track first; when none is whole, it does not know the
+recording and skips the rest.
 
 ## 5. Scorer
 

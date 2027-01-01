@@ -15,11 +15,16 @@
 //!
 //! The decoder settings in the index can be hit as well. When none of the first keyframes decodes,
 //! [`settings`] looks for the one bit that makes them decode.
+//!
+//! The recording is decoded once from start to end. After that only the parts are played again in which the new
+//! file goes on behind something that was left out.
 
 mod locate;
 mod settings;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+pub(crate) use settings::WrongBit;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::diagnose::{Diagnosis, MoovState};
@@ -37,14 +42,15 @@ const ROUNDS: usize = 5;
 
 pub struct Salvage;
 
-/// Whether one flipped bit in the decoder settings explains why the pictures do not decode.
-pub(crate) fn wrong_settings(d: &Diagnosis, cancel: &std::sync::atomic::AtomicBool) -> bool {
-    FileSource::open(&d.path).is_ok_and(|src| {
-        d.whole_moov(&src).is_ok_and(|moov| {
-            let tracks = tracks_of(&moov, src.size());
-            settings::mend(&src, &moov, &tracks, &Broken::new(), cancel).is_some()
-        })
-    })
+/// The flipped bit in the decoder settings that explains why the pictures do not decode.
+pub(crate) fn wrong_settings(
+    d: &Diagnosis,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<WrongBit> {
+    let src = FileSource::open(&d.path).ok()?;
+    let moov = d.whole_moov(&src).ok()?;
+    let tracks = tracks_of(&moov, src.size());
+    settings::find(&src, &moov, &tracks, &Broken::new(), cancel)
 }
 
 /// Broken samples of each track, by track id and 0-based number in the file's index.
@@ -100,10 +106,14 @@ impl Strategy for Salvage {
             .unwrap_or_default();
         phase(events, "looking for broken pictures");
         let tracks: Vec<TrackTables> = tracks_of(&moov, src.size());
-        let mended = settings::mend(&src, &moov, &tracks, &broken, &ctx.cancel);
+        // The diagnosis may have looked already.
+        let wrong = (d.decode.whole_file.as_ref())
+            .and_then(|w| w.wrong_bit)
+            .or_else(|| settings::find(&src, &moov, &tracks, &broken, &ctx.cancel));
+        let mended = wrong.and_then(|w| w.mend(&moov));
         let new_settings = mended.is_some();
-        let sure = mended.as_ref().is_none_or(|m| m.1);
-        if let Some((m, _)) = mended {
+        let sure = wrong.is_none_or(|w| w.sure);
+        if let Some(m) = mended {
             moov = m;
             // Said with the wrong settings.
             broken.clear();
@@ -113,16 +123,26 @@ impl Strategy for Salvage {
                     .to_string(),
             );
         }
-        // Pictures of which nobody can say that they are whole.
-        let video = tracks.iter().find(|t| t.handler.0 == *b"vide");
-        let mut unread = video.map_or(0, TrackTables::len);
-        for r in crate::codec::strict::read(&src, &moov, &tracks, &ctx.cancel) {
-            if r.trusted() {
-                if video.is_some_and(|t| t.track_id == r.track_id) {
-                    unread = r.inside - r.known + r.likely;
-                }
-                broken.entry(r.track_id).or_default().extend(r.broken);
+        // Per track, the pictures of which nobody can say that they are whole. Without a reader that knows the
+        // recording, that is all of them.
+        let mut unproven: BTreeMap<u32, Option<BTreeSet<u32>>> = (tracks.iter())
+            .filter(|t| t.handler.0 == *b"vide")
+            .map(|t| (t.track_id, None))
+            .collect();
+        let read =
+            crate::codec::strict::read(&src, &moov, &tracks, &ctx.cancel, &mut |done, total| {
+                events(&PipelineEvent::Progress {
+                    strategy: self.id(),
+                    stage: "checking".into(),
+                    done,
+                    total,
+                });
+            });
+        for r in read.into_iter().filter(|r| r.trusted()) {
+            if let Some(u) = unproven.get_mut(&r.track_id) {
+                *u = Some(r.unproven);
             }
+            broken.entry(r.track_id).or_default().extend(r.broken);
         }
         if ctx.cancelled() {
             return Err(Error::Cancelled);
@@ -132,12 +152,15 @@ impl Strategy for Salvage {
             (t.offsets.iter().zip(&t.sizes))
                 .all(|(at, n)| at.saturating_add(*n as u64) <= src.size())
         };
+        // The times in the fragments of a file can start anywhere; those of the index here start at 0.
         let direct = !new_settings
             && tracks.iter().all(inside)
-            && facts.is_some_and(|m| m.index_fixes == 0 && m.lost_fragments.is_empty());
-        let mut written: Option<Candidate> = None;
+            && facts.is_some_and(|m| {
+                !m.fragmented && m.index_fixes == 0 && m.lost_fragments.is_empty()
+            });
+        let mut written: Option<(Candidate, Masks)> = None;
         if direct {
-            let found = self.look(&d.path, &moov, &tracks, &broken, ctx, events)?;
+            let found = self.look(&d.path, &moov, &tracks, &broken, None, ctx, events)?;
             add(&mut broken, found);
         }
         for round in 0..ROUNDS {
@@ -151,39 +174,45 @@ impl Strategy for Salvage {
                 .iter()
                 .map(|(t, v)| (*t, v.iter().copied().collect()))
                 .collect();
-            let (candidate, plan) =
+            let (candidate, mut plan) =
                 rewrite_index(self.id(), d, ctx, &src, &moov, &list, out, events)?;
-            written = Some(candidate);
+            let masks: Masks = std::mem::take(&mut plan.masks).into_iter().collect();
+            let before = written.replace((candidate, masks)).map(|w| w.1);
             if round + 1 == ROUNDS {
                 break;
             }
-            // The new file's samples, by the bytes they are.
+            let Some((_, masks)) = &written else { break };
+            // What was played already, in the file or in the round before, needs no second look: only the
+            // places where something was left out since.
+            let cuts = (direct || round > 0).then(|| {
+                (masks.iter())
+                    .map(|(id, m)| (*id, cuts(m, before.as_ref().and_then(|b| b.get(id)))))
+                    .collect::<BTreeMap<_, _>>()
+            });
             let new = new_index(out)?;
-            let back =
-                plan.copy_start as i64 - (plan.ftyp.len() as i64 + plan.moov.len() as i64 + 16);
             let new_tracks = tracks_of(&new, 0);
-            let found = self.look(out, &new, &new_tracks, &Broken::new(), ctx, events)?;
+            let found = self.look(
+                out,
+                &new,
+                &new_tracks,
+                &Broken::new(),
+                cuts.as_ref(),
+                ctx,
+                events,
+            )?;
+            // The new file's samples, by their number in the old one.
             let mut mapped = Broken::new();
             for (id, bad) in found {
-                let (Some(from), Some(to)) = (track(&new_tracks, id), track(&tracks, id)) else {
-                    continue;
-                };
-                let by_offset: HashMap<(u64, u32), u32> = (0..to.len())
-                    .map(|i| ((to.offsets[i], to.sizes[i]), i as u32))
-                    .collect();
-                mapped
-                    .entry(id)
-                    .or_default()
-                    .extend(bad.iter().filter_map(|&s| {
-                        let at = from.offsets[s as usize] as i64 + back;
-                        by_offset.get(&(at as u64, from.sizes[s as usize]))
-                    }));
+                let Some(m) = masks.get(&id) else { continue };
+                let old: Vec<u32> = (0..m.len() as u32).filter(|&i| m[i as usize]).collect();
+                (mapped.entry(id).or_default())
+                    .extend(bad.iter().filter_map(|&s| old.get(s as usize)));
             }
             if !add(&mut broken, mapped) {
                 break;
             }
         }
-        let mut c = written.ok_or(Error::Unsupported("nothing was written".into()))?;
+        let (mut c, masks) = written.ok_or(Error::Unsupported("nothing was written".into()))?;
         if !new_settings || !broken.values().all(BTreeSet::is_empty) {
             notes.push(
                 "A test decode found the broken pictures and sounds. They are still in the \
@@ -203,11 +232,11 @@ impl Strategy for Salvage {
             );
         }
         // Decoders do not report every broken picture.
-        let quiet = video.is_some_and(|t| {
-            unread
-                > broken
-                    .get(&t.track_id)
-                    .map_or(0, |b: &BTreeSet<u32>| b.len())
+        let quiet = (unproven.iter()).any(|(id, doubt)| {
+            masks.get(id).is_some_and(|m| {
+                let kept = |i: &u32| m.get(*i as usize) == Some(&true);
+                (doubt.as_ref()).map_or(m.contains(&true), |d| d.iter().any(kept))
+            })
         });
         if quiet {
             c.losses.push(
@@ -224,13 +253,15 @@ impl Strategy for Salvage {
 }
 
 impl Salvage {
-    /// Decodes every track of the file at `path` that a decoder can judge.
+    /// Decodes every track of the file at `path` that a decoder can judge. `only`: the samples that matter.
+    #[allow(clippy::too_many_arguments)]
     fn look(
         &self,
         path: &Path,
         moov: &Atom,
         tracks: &[TrackTables],
         known: &Broken,
+        only: Option<&BTreeMap<u32, BTreeSet<u32>>>,
         ctx: &Context,
         events: &mut dyn FnMut(&PipelineEvent),
     ) -> Result<Broken> {
@@ -244,17 +275,30 @@ impl Salvage {
                 continue;
             }
             video_done |= video;
+            let only = only.map(|o| o.get(&t.track_id).unwrap_or(&none));
+            // No sound packet builds on another one.
+            if only.is_some_and(|o| !video || o.is_empty()) {
+                continue;
+            }
             let bad = if video {
                 let sync = remux::sync_samples(&moov.children()[t.moov_index]);
                 let known = known.get(&t.track_id).unwrap_or(&none);
-                locate::broken(path, t, sync, known, &ctx.cancel, &mut |done, total| {
-                    events(&PipelineEvent::Progress {
-                        strategy: self.id(),
-                        stage: "checking".into(),
-                        done,
-                        total,
-                    });
-                })
+                locate::broken(
+                    path,
+                    t,
+                    sync,
+                    known,
+                    only,
+                    &ctx.cancel,
+                    &mut |done, total| {
+                        events(&PipelineEvent::Progress {
+                            strategy: self.id(),
+                            stage: "checking".into(),
+                            done,
+                            total,
+                        });
+                    },
+                )
             } else {
                 locate::broken_sound(path, t, &ctx.cancel)
             };
@@ -274,6 +318,31 @@ fn phase(events: &mut dyn FnMut(&PipelineEvent), message: &str) {
     });
 }
 
+/// Per track: which samples are in the new file.
+type Masks = BTreeMap<u32, Vec<bool>>;
+
+/// The samples of the new file (`now`) in front of which, or behind which, one is missing that was there
+/// `before` (or in the old file).
+fn cuts(now: &[bool], before: Option<&Vec<bool>>) -> BTreeSet<u32> {
+    let mut out = BTreeSet::new();
+    let (mut kept, mut gone) = (0u32, false);
+    for (i, &k) in now.iter().enumerate() {
+        if k {
+            if gone {
+                out.insert(kept);
+            }
+            (kept, gone) = (kept + 1, false);
+        } else if before.is_none_or(|b| b.get(i) == Some(&true)) {
+            gone = true;
+            out.extend(kept.checked_sub(1));
+        }
+    }
+    if before.is_some_and(|b| b.len() > now.len()) {
+        out.extend(kept.checked_sub(1));
+    }
+    out
+}
+
 /// Adds what is new. False when nothing was.
 fn add(to: &mut Broken, from: Broken) -> bool {
     let mut new = false;
@@ -284,10 +353,6 @@ fn add(to: &mut Broken, from: Broken) -> bool {
         }
     }
     new
-}
-
-fn track(tracks: &[TrackTables], id: u32) -> Option<&TrackTables> {
-    tracks.iter().find(|t| t.track_id == id)
 }
 
 fn tracks_of(moov: &Atom, size: u64) -> Vec<TrackTables> {
@@ -312,4 +377,28 @@ fn new_index(path: &Path) -> Result<Atom> {
         .ok()
         .and_then(|a| a.into_iter().next())
         .ok_or_else(bad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_edges_of_new_gaps_are_played_again() {
+        let mask = |s: &str| s.bytes().map(|c| c == b'x').collect::<Vec<_>>();
+        let of = |now: &str, before: Option<&str>| -> Vec<u32> {
+            cuts(&mask(now), before.map(mask).as_ref())
+                .into_iter()
+                .collect()
+        };
+        assert_eq!(of("xxxxxx", None), Vec::<u32>::new());
+        assert_eq!(of("xx..xx", None), [1, 2]);
+        assert_eq!(of("..xxxx", None), [0]);
+        assert_eq!(of("xxxx..", None), [3]);
+        // The first gap was there before.
+        assert_eq!(of("x.xxx.x", Some("x.xxxxx")), [3, 4]);
+        // A gap that grew.
+        assert_eq!(of("x..xxx", Some("x.xxxx")), [0, 1]);
+        assert_eq!(of("x.xxxx", Some("x.xxxx")), Vec::<u32>::new());
+    }
 }

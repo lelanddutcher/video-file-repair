@@ -12,7 +12,7 @@ use crate::codec::bits::unescape;
 use crate::scan::avc_check::{self, FullPps, FullSps, SliceInfo};
 
 use super::cabac::{Cabac, Context, start_on};
-use super::{Check, Verdict, h264_vlc};
+use super::{Check, Room, Verdict, h264_vlc, room};
 
 const CONTEXTS: usize = 460;
 
@@ -864,9 +864,10 @@ impl Reader<'_> {
     }
 }
 
-struct Sets {
-    sps: Vec<FullSps>,
-    pps: Vec<FullPps>,
+/// The parameter sets of an H.264 recording.
+pub(crate) struct Sets {
+    pub(crate) sps: Vec<FullSps>,
+    pub(crate) pps: Vec<FullPps>,
 }
 
 impl Sets {
@@ -886,7 +887,8 @@ impl Sets {
     }
 }
 
-pub(super) fn check(entry: &[u8]) -> Option<Check> {
+/// The parameter sets in a sample description, and how many bytes the length of a unit takes.
+pub(crate) fn avc_sets(entry: &[u8]) -> Option<(usize, Sets)> {
     let at = memchr::memmem::find(entry, b"avcC")? + 4;
     let c = entry.get(at..)?;
     let length = (c.get(4)? & 3) as usize + 1;
@@ -907,6 +909,11 @@ pub(super) fn check(entry: &[u8]) -> Option<Check> {
             }
         }
     }
+    Some((length, sets))
+}
+
+pub(super) fn check(entry: &[u8]) -> Option<Check> {
+    let (length, sets) = avc_sets(entry)?;
     Some(Box::new(move |b| sample(b, length, &sets)))
 }
 
@@ -916,6 +923,7 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
     let mut counts: Vec<h264_vlc::Counts> = Vec::new();
     // Macroblocks in the picture.
     let mut all = 0;
+    let mut _room: Option<Room> = None;
     // The macroblock the next slice must start with.
     let mut next = 0;
     let mut slices = 0;
@@ -979,12 +987,29 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
         let first = h.first_mb as usize;
         if first == 0 && next == all {
             all = (sps.mbs / if h.field { 2 } else { 1 }) as usize;
-            blocks.clear();
-            counts.clear();
+            (blocks, counts) = (Vec::new(), Vec::new());
+            _room = None;
+            let each = if pps.cabac {
+                size_of::<Block>()
+            } else {
+                size_of::<h264_vlc::Counts>()
+            };
+            _room = room(all * each);
+            if _room.is_none() {
+                return Verdict::Unknown;
+            }
         } else if first != next || first >= all {
             return Verdict::Broken;
         }
         slices += 1;
+        // Slices of both kinds in one picture would need room for both.
+        if if pps.cabac {
+            !counts.is_empty()
+        } else {
+            !blocks.is_empty()
+        } {
+            return Verdict::Unknown;
+        }
         let read = if pps.cabac {
             blocks.resize(all, Block::default());
             slice(&rbsp, &h, sps, pps, &mut blocks, slices)

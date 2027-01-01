@@ -55,7 +55,7 @@ fuzz_target!(|data: &[u8]| {
                 .into_iter()
                 .flatten()
                 .collect();
-            for r in strict::read(&src, moov, &tracks, &AtomicBool::new(false)) {
+            for r in strict::read(&src, moov, &tracks, &AtomicBool::new(false), &mut |_, _| {}) {
                 assert!(r.broken.len() <= r.known);
             }
             if let Ok(plan) = remux::plan_remux(&src, None, moov, size) {

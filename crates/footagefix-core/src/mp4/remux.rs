@@ -13,8 +13,11 @@
 //! the tables are written again with `co64`. The output is `ftyp + moov + mdat`, with the
 //! payload bytes copied unchanged. No sample is re-encoded.
 
+use crate::codec::bits::unescape;
+use crate::codec::strict::{Sets, avc_sets};
 use crate::fourcc::FourCC;
 use crate::read_at::ReadAt;
+use crate::scan::avc_check::{self, SliceInfo};
 
 use super::atom::{Atom, Body};
 use super::bytes::{ByteReader, PutBe};
@@ -363,6 +366,8 @@ pub struct RemuxPlan {
     /// Samples left out because the index places them outside the file while later ones are
     /// inside it: the index is damaged there.
     pub misplaced: usize,
+    /// Per track (by its number): which samples are in the output. Shorter when the end is left out.
+    pub masks: Vec<(u32, Vec<bool>)>,
 }
 
 /// A run of video frames a remux left out.
@@ -467,10 +472,16 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
         if list.is_empty() {
             continue;
         }
-        if i == video {
-            let sync = sync_samples(&moov.children()[t.moov_index]);
-            let alone = |s: usize| nothing_builds_on(src, t, s);
-            gaps = drop_damaged_gops(t, &mut masks[i], &list, sync.as_deref(), &alone);
+        if t.handler.0 == *b"vide" {
+            let trak = &moov.children()[t.moov_index];
+            let sync = sync_samples(trak);
+            let heads = matches!(&t.codec.0, b"avc1" | b"avc3").then(|| Heads::of(trak));
+            let heads = heads.flatten();
+            let alone = |s: usize| (heads.as_ref()).is_some_and(|h| h.nothing_builds_on(src, t, s));
+            let runs = drop_damaged_gops(t, &mut masks[i], &list, sync.as_deref(), &alone);
+            if i == video {
+                gaps = runs;
+            }
         } else {
             for &s in &list {
                 if let Some(m) = masks[i].get_mut(s as usize) {
@@ -567,6 +578,7 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
         dropped_boxes,
         unwrapped: tracks.iter().any(|t| t.wrapped),
         misplaced,
+        masks: tracks.iter().map(|t| t.track_id).zip(masks).collect(),
     })
 }
 
@@ -578,29 +590,55 @@ pub(crate) fn sync_samples(trak: &Atom) -> Option<Vec<u32>> {
     tables::parse_stss(stss).ok()
 }
 
-/// True for an H.264 picture that says no other picture refers to it (`nal_ref_idc` 0): when it is
-/// broken, it goes alone.
-fn nothing_builds_on<R: ReadAt + ?Sized>(src: &R, t: &TrackTables, s: usize) -> bool {
-    if !matches!(&t.codec.0, b"avc1" | b"avc3") {
-        return false;
+/// The parameter sets in the index of an H.264 track, to read the head of a slice.
+struct Heads(Sets);
+
+impl Heads {
+    fn of(trak: &Atom) -> Option<Heads> {
+        let (length, sets) = avc_sets(&crate::diagnose::probe::sample_entry(trak)?)?;
+        (length == 4).then_some(Heads(sets))
     }
-    let (mut at, end) = (t.offsets[s], t.offsets[s] + t.sizes[s] as u64);
-    for _ in 0..16 {
-        let Ok(h) = src.read_vec(at, 5) else {
+
+    /// The head of the first slice of sample `s`.
+    fn first_slice<R: ReadAt + ?Sized>(
+        &self,
+        src: &R,
+        t: &TrackTables,
+        s: usize,
+    ) -> Option<SliceInfo> {
+        let mut at = *t.offsets.get(s)?;
+        let end = at.checked_add(t.sizes[s] as u64)?;
+        for _ in 0..16 {
+            let h = src.read_vec(at, 5).ok()?;
+            let next = at + 4 + u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+            if next > end || next < at + 5 {
+                return None;
+            }
+            if (1..=5).contains(&(h[4] & 0x1f)) {
+                let nal = src
+                    .read_vec(at + 4, (next - at - 4).min(512) as usize)
+                    .ok()?;
+                let head =
+                    avc_check::parse_slice(&nal, &unescape(&nal[1..]), &self.0.sps, &self.0.pps);
+                return head.ok().filter(|h| h.complete);
+            }
+            at = next;
+        }
+        None
+    }
+
+    /// True for a picture no other one refers to: when it is broken, it goes alone. It says so itself
+    /// (`nal_ref_idc` 0), but that is one of the bits that can be wrong. The next picture knows better: the
+    /// number of a picture goes up behind every one that others refer to.
+    fn nothing_builds_on<R: ReadAt + ?Sized>(&self, src: &R, t: &TrackTables, s: usize) -> bool {
+        let Some(own) = self.first_slice(src, t, s) else {
             return false;
         };
-        let next = at + 4 + u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
-        if next > end || next < at + 5 {
-            return false;
-        }
-        match h[4] & 0x1f {
-            // The header of a plain slice nothing refers to is exactly 1.
-            1 => return h[4] == 1,
-            2..=5 => return false,
-            _ => at = next,
-        }
+        own.nal_type == 1
+            && own.nal_ref_idc == 0
+            && (self.first_slice(src, t, s + 1))
+                .is_some_and(|n| n.nal_type == 5 || n.frame_num == own.frame_num)
     }
-    false
 }
 
 /// Clears the mask for every damaged frame and the frames that depend on it. Returns the

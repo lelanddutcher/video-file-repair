@@ -38,8 +38,8 @@ const MAX_TRIES: usize = 2400;
 /// computer: 32 frames of 4K 4:2:2 take 3.4 s of one fast core.
 const DECODE_LIMIT: Duration = Duration::from_secs(60);
 
-/// The size of a picture and a checksum of it ([`Picture::first_shown`]).
-pub(super) type Shown = (Option<(u32, u32)>, u64);
+/// The size of a picture and a checksum of it ([`Picture::first_shown`]). No checksum: it could not be seen.
+pub(super) type Shown = (Option<(u32, u32)>, Option<u64>);
 
 /// Picture sizes cameras and phones record, most common first.
 const SIZES: &[(u32, u32)] = &[
@@ -269,6 +269,12 @@ impl Picture {
         (out, left_out)
     }
 
+    /// Whether a decoder is told the same.
+    pub(super) fn says_the_same(&self, o: &Picture) -> bool {
+        self.length_size == o.length_size
+            && (&self.vps, &self.sps, &self.pps) == (&o.vps, &o.sps, &o.pps)
+    }
+
     /// True when ffmpeg decodes the frames without a word.
     pub(super) fn decodes(&self, frames: &[u8], cancel: &AtomicBool) -> bool {
         self.check(frames, cancel)
@@ -290,9 +296,9 @@ impl Picture {
             ffmpeg::FirstPicture::Raw(raw) => {
                 let mut h = DefaultHasher::new();
                 raw.hash(&mut h);
-                h.finish()
+                Some(h.finish())
             }
-            _ => 0,
+            _ => None,
         };
         (size, sum)
     }

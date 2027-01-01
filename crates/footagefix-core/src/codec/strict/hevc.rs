@@ -16,7 +16,7 @@ use crate::codec::bits::unescape;
 
 use super::cabac::{Cabac, Context, start_state};
 use super::hevc_head::{self as head, Pps, Read, Slice, Sps};
-use super::{Check, Verdict};
+use super::{Check, Room, Verdict, room};
 
 const PLANAR: u8 = 0;
 const DC: u8 = 1;
@@ -177,6 +177,13 @@ struct Picture {
 }
 
 impl Picture {
+    /// Bytes a picture of this size takes.
+    fn memory(s: &Sps) -> usize {
+        let blocks = s.columns() as usize * s.rows() as usize;
+        let cells = blocks << (2 * (s.ctb - 2));
+        blocks * (size_of::<(u32, u16)>() + size_of::<u32>()) + cells * size_of::<Cell>()
+    }
+
     fn new(s: &Sps, p: &Pps) -> Read<Picture> {
         let (w, h) = (s.columns(), s.rows());
         let (cols, rows) = p.tile_bounds(w, h)?;
@@ -232,6 +239,9 @@ struct Reader<'a> {
     qp_coded: bool,
     offset_coded: bool,
 }
+
+/// No coefficient needs longer codes.
+const MOST_RICE: u32 = 20;
 
 type Step = Result<(), &'static str>;
 
@@ -895,10 +905,7 @@ impl Reader<'_> {
                 }
                 let more = self.remaining(rice)?;
                 if l + more > 3 << rice {
-                    rice += 1;
-                    if !self.s.persistent_rice {
-                        rice = rice.min(4);
-                    }
+                    rice = (rice + 1).min(if self.s.persistent_rice { MOST_RICE } else { 4 });
                 }
                 if l.saturating_add(more) > 1 << 16 {
                     return Err("a coefficient is too large");
@@ -906,7 +913,7 @@ impl Reader<'_> {
                 if first && self.s.persistent_rice {
                     let r = &mut self.st.rice[kind];
                     if more >= 3 << (*r / 4) {
-                        *r += 1;
+                        *r = (*r + 1).min(4 * MOST_RICE as u8);
                     } else if 2 * more < 1 << (*r / 4) && *r > 0 {
                         *r -= 1;
                     }
@@ -925,6 +932,10 @@ impl Reader<'_> {
             if prefix > 20 {
                 return Err("a coefficient is too large");
             }
+        }
+        // A coefficient has 16 bits.
+        if prefix > 3 && prefix - 3 + rice > 24 {
+            return Err("a coefficient is too large");
         }
         Ok(if prefix <= 3 {
             (prefix << rice) + self.c.bits(rice)
@@ -1125,7 +1136,7 @@ pub(super) fn check(entry: &[u8]) -> Option<Check> {
 
 fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
     let mut own: Option<Sets> = None;
-    let mut pic: Option<(Picture, usize, usize)> = None;
+    let mut pic: Option<(Picture, Room)> = None;
     let mut before: Option<Slice> = None;
     let mut at = 0;
     while at + length <= b.len() {
@@ -1181,12 +1192,17 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
                     return Verdict::Broken;
                 }
             }
+            // The old one goes first: a reader holds one at a time.
+            drop(pic.take());
+            let Some(room) = room(Picture::memory(sps)) else {
+                return Verdict::Unknown;
+            };
             match Picture::new(sps, pps) {
-                Ok(p) => pic = Some((p, h.sps, h.pps)),
+                Ok(p) => pic = Some((p, room)),
                 Err(_) => return Verdict::Broken,
             }
         }
-        let Some((p, _, _)) = &mut pic else {
+        let Some((p, _)) = &mut pic else {
             return Verdict::Broken;
         };
         if p.done >= p.order.len()
@@ -1198,7 +1214,7 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
         before = Some(h);
     }
     match pic {
-        Some((p, _, _)) if p.done == p.order.len() => Verdict::Whole,
+        Some((p, _)) if p.done == p.order.len() => Verdict::Whole,
         Some(_) => Verdict::Broken,
         None => Verdict::Unknown,
     }

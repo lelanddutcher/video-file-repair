@@ -337,6 +337,9 @@ pub struct WholeFile {
     pub hides_damage: bool,
     /// Why the check could not tell.
     pub unchecked: Option<String>,
+    /// The bit in the decoder settings that explains it, when this check looked for one.
+    #[serde(skip)]
+    pub(crate) wrong_bit: Option<crate::pipeline::salvage::WrongBit>,
 }
 
 impl WholeFile {
@@ -1600,6 +1603,7 @@ pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::A
         damaged: Vec::new(),
         hides_damage: d.hides_damage(),
         unchecked: None,
+        wrong_bit: None,
     };
     let Some(c) = crate::ffmpeg::decode_check_until(&d.path, seconds, full, Some(cancel)) else {
         out.unchecked = Some("no FFmpeg was found".into());
@@ -1677,11 +1681,14 @@ pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::A
             // Either alone may only not know this kind of recording. Wrong decoder settings give both, or
             // name a kind of video the pictures are not: then they read well, the decoder complains about
             // most, and with one other bit in the settings it does not.
-            let refused = all
+            if all
                 && places.is_empty()
                 && c.class == Some(LineClass::Unknown)
                 && (d.video_track()).is_some_and(|t| c.damage as u64 * 2 > t.samples)
-                && crate::pipeline::salvage::wrong_settings(d, cancel);
+            {
+                out.wrong_bit = crate::pipeline::salvage::wrong_settings(d, cancel);
+            }
+            let refused = out.wrong_bit.is_some();
             if (most || refused) && c.class == Some(LineClass::Unknown) {
                 d.verdict = Verdict {
                     kind: VerdictKind::DamagedData,
@@ -1753,16 +1760,23 @@ pub(crate) fn read_strictly(
     let known = |id: u32, s: u32| {
         known.is_some_and(|c| c.damaged.iter().any(|(t, v)| *t == id && v.contains(&s)))
     };
-    let mut out = StrictRead::default();
+    let mut out = StrictRead {
+        all: tracks.iter().any(|t| t.handler.0 == *b"vide"),
+        ..Default::default()
+    };
     let mut times = Vec::new();
-    let read = crate::codec::strict::read(&src, &moov, &tracks, cancel);
+    let read = crate::codec::strict::read(&src, &moov, &tracks, cancel, &mut |_, _| {});
+    // A small second picture that is whole says nothing about the first.
+    for t in tracks.iter().filter(|t| t.handler.0 == *b"vide") {
+        let own = read.iter().find(|r| r.track_id == t.track_id);
+        out.all &= own.is_some_and(|r| r.trusted() && r.known == r.inside);
+    }
     for r in &read {
         let t = tracks.iter().find(|t| t.track_id == r.track_id)?;
         if !r.trusted() {
             out.most |= t.handler.0 == *b"vide" && r.known > 0;
             continue;
         }
-        out.all |= t.handler.0 == *b"vide" && r.known == r.inside;
         let clock = t.timescale.max(1) as f64;
         times.extend(
             (r.broken.iter())

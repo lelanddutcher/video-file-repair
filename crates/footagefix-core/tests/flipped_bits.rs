@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use footagefix_core::ffmpeg::{ffmpeg_path, ffprobe_path};
+use footagefix_core::mp4::atom::{parse_atoms, scan_top_level};
+use footagefix_core::mp4::remux;
 use footagefix_core::pipeline::{self, FixOptions, FixReport, FixResult, LossKind, StrategyId};
 
 const FPS: f64 = 25.0;
@@ -258,6 +260,174 @@ fn overwritten_pictures_are_found_with_variable_length_codes_too() {
             "{what}: the picture at {t:.3} is missing"
         );
     }
+}
+
+/// The warning counts the pictures in the new file that nobody can vouch for, not those left out: here as many are
+/// broken as are left.
+#[test]
+fn many_broken_pictures_do_not_silence_the_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "cavlc.mp4", &[H264, &["-coder", "0"]]) else {
+        return;
+    };
+    let p = packets(&clip);
+    let mut b = std::fs::read(&clip).unwrap();
+    let hit: Vec<usize> = (0..FRAMES).filter(|i| i / GROUP % 2 == 1).collect();
+    for &i in &hit {
+        b[p[i].at + p[i].len / 4..][..p[i].len / 2].fill(0xff);
+    }
+    let (r, out) = repair(dir.path(), &clip, &b);
+    let what = format!("{:?} {:?}", r.summary, r.lost);
+    assert_eq!(r.winner, Some(StrategyId::Salvage), "{what}");
+    assert!(warns_of_others(&r), "{what}");
+    assert_eq!(
+        only_true_pictures(&clip, &out, &what).len(),
+        showable(&p, &hit).len(),
+        "{what}"
+    );
+}
+
+/// The times in the fragments of a camera's file can start anywhere; the index built from them starts at 0.
+#[test]
+fn fragments_that_start_late_lose_no_more_than_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "late.mp4", &[H264, FRAGMENTS]) else {
+        return;
+    };
+    let p = packets(&clip);
+    let mut b = std::fs::read(&clip).unwrap();
+    let moov = at(&b, b"moov", 0);
+    let clocks: Vec<u64> = (0..2)
+        .map(|t| {
+            let i = moov + at(&b[moov..], b"mdhd", t) + 12;
+            u32::from_be_bytes(b[i..i + 4].try_into().unwrap()) as u64
+        })
+        .collect();
+    let places: Vec<usize> = (0..b.len() - 4)
+        .filter(|&i| &b[i..i + 4] == b"tfdt")
+        .collect();
+    assert!(places.len() >= 2 * FRAMES / GROUP);
+    for i in places {
+        // The track number stands in the `tfhd` box in front of it.
+        let head = (0..i).rev().find(|&k| &b[k..k + 4] == b"tfhd").unwrap();
+        let track = u32::from_be_bytes(b[head + 8..head + 12].try_into().unwrap()) as usize;
+        assert_eq!(b[i + 4], 1, "64-bit times");
+        let time = u64::from_be_bytes(b[i + 8..i + 16].try_into().unwrap());
+        b[i + 8..i + 16].copy_from_slice(&(time + 10 * clocks[track - 1]).to_be_bytes());
+    }
+    let hit = [2 * GROUP + 20];
+    for share in [4, 5, 6] {
+        b[p[hit[0]].at + p[hit[0]].len * share / 10] ^= 0x10;
+    }
+    let (r, out) = repair(dir.path(), &clip, &b);
+    let what = format!("{:?} {:?}", r.summary, r.lost);
+    assert_eq!(r.winner, Some(StrategyId::Salvage), "{what}");
+    let got = only_true_pictures(&clip, &out, &what);
+    for t in showable(&p, &hit) {
+        assert!(
+            got.iter().any(|g| (g - t).abs() < 0.5 / FPS),
+            "{what}: the picture at {t:.3} is missing"
+        );
+    }
+}
+
+/// A picture can claim that nothing builds on it (`nal_ref_idc` 0) because that very bit is flipped.
+#[test]
+fn a_broken_picture_is_not_believed_about_what_builds_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "h264.mp4", &[H264]) else {
+        return;
+    };
+    let p = packets(&clip);
+    let mut b = std::fs::read(&clip).unwrap();
+    let i = (2 * GROUP + 5..3 * GROUP)
+        .find(|&i| b[p[i].at + 4] == 0x41)
+        .unwrap();
+    b[p[i].at + 4] = 0x01;
+    let (r, out) = repair(dir.path(), &clip, &b);
+    let what = format!("{:?} {:?}", r.summary, r.lost);
+    assert_eq!(r.winner, Some(StrategyId::Salvage), "{what}");
+    let got = only_true_pictures(&clip, &out, &what);
+    assert_eq!(got.len(), showable(&p, &[i]).len(), "{what}");
+}
+
+/// The recording `main`, and a small preview of it in a second track.
+fn with_preview(dir: &Path, main: &Path, options: &[&str]) -> PathBuf {
+    let both = dir.join("both.mp4");
+    let made = Command::new(ffmpeg_path().unwrap())
+        .args(["-nostdin", "-v", "error", "-y", "-i"])
+        .arg(main)
+        .args(["-map", "0:v", "-map", "0:v", "-c:v:0", "copy"])
+        .args(["-c:v:1", "libx264", "-s:v:1", "160x90", "-g:v:1", "25"])
+        .args(["-pix_fmt", "yuv420p"])
+        .args(options)
+        .arg(&both)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    both
+}
+
+/// A second video track (a camera's small preview) is whole. It says nothing about the first one, in which
+/// one picture is none that a check can read.
+#[test]
+fn a_whole_preview_track_does_not_vouch_for_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(main) = make(dir.path(), "main.mp4", &[HEVC, &["-an"]]) else {
+        return;
+    };
+    let both = with_preview(dir.path(), &main, &["-tag:v:0", "hvc1"]);
+    let mut b = std::fs::read(&both).unwrap();
+    let whole = |b: &[u8]| {
+        let (r, _) = repair(dir.path(), &both, b);
+        assert_eq!(r.result, FixResult::NothingToRepair, "{:?}", r.summary);
+        r.diagnosis.unwrap().decode.whole_file.unwrap()
+    };
+    let w = whole(&b);
+    assert!(!w.hides_damage, "both were read: {w:?}");
+    // A picture nobody refers to, under the name of something that is no picture: no check can judge it, and
+    // the decoder passes over it.
+    let p = packets(&both);
+    let i = (GROUP..FRAMES).find(|&i| b[p[i].at + 4] == 0).unwrap();
+    b[p[i].at + 4] = 62 << 1;
+    let w = whole(&b);
+    assert!(w.hides_damage, "{w:?}");
+}
+
+/// Which pictures go with a broken one: those that build on it, in every video track.
+#[test]
+fn what_builds_on_a_broken_picture_goes_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(main) = make(dir.path(), "main.mp4", &[H264, &["-an"]]) else {
+        return;
+    };
+    let both = with_preview(dir.path(), &main, &[]);
+    let p = packets(&both);
+    let mut b = std::fs::read(&both).unwrap();
+    // How many pictures of each track go with picture `i` of track `track`.
+    let lost = |b: &[u8], track: u32, i: usize| -> usize {
+        let boxes = scan_top_level(b).unwrap();
+        let m = boxes.iter().find(|x| x.kind.0 == *b"moov").unwrap();
+        let moov = &b[m.offset as usize..(m.offset + m.size) as usize];
+        let moov = parse_atoms(moov).unwrap().swap_remove(0);
+        let plan =
+            remux::plan_remux_dropping(b, None, &moov, b.len() as u64, &[(track, vec![i as u32])])
+                .unwrap();
+        let k = plan.kept.iter().find(|k| k.0 == track).unwrap();
+        k.3 - k.2
+    };
+    let group = 2 * GROUP..3 * GROUP;
+    let of = |b: &[u8], head: u8| group.clone().find(|&i| b[p[i].at + 4] == head).unwrap();
+    // Nothing refers to this one: it goes alone.
+    let between = of(&b, 0x01);
+    assert_eq!(lost(&b, 1, between), 1);
+    let i = of(&b, 0x41);
+    let rest = 3 * GROUP - i;
+    assert!(lost(&b, 1, i) >= rest);
+    // It says that nothing refers to it, because that very bit is flipped.
+    b[p[i].at + 4] = 0x01;
+    assert!(lost(&b, 1, i) >= rest, "the flipped bit is believed");
+    assert!(lost(&b, 2, 2 * GROUP + 1) >= GROUP - 1, "the preview");
 }
 
 fn at(b: &[u8], kind: &[u8; 4], nth: usize) -> usize {
