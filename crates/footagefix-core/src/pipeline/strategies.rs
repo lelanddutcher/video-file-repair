@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::card;
 use crate::carve::{self, ScanEvent, ScanOptions, ScanPhase};
 use crate::diagnose::{Container, Diagnosis, MoovState};
 use crate::error::{Error, Result};
+use crate::mp4::reference::Reference;
 use crate::mp4::{remux, writer};
 use crate::read_at::{FileSource, ReadAt};
 use crate::repair::{self, ReferenceSource, RepairOptions, RepairReport};
@@ -858,14 +860,15 @@ impl Strategy for CardCarve {
             stitch: true,
         };
         let mut on = |e: &ScanEvent| events(&scan_event(e));
-        let (src, report) = carve::scan_path(&d.path, &opts, &mut on)?;
+        let (src, report, others) = search_card(&d.path, ctx, true, &mut on)?;
         let stem = d
             .path
             .file_stem()
             .map_or_else(|| "card".into(), |s| s.to_string_lossy().into_owned());
         let dir = ctx.out_dir.join(format!("{stem}_recovered"));
         let mut notes = report.notes.clone();
-        if report.recordings.is_empty() {
+        notes.extend(others.notes.iter().cloned());
+        if report.recordings.is_empty() && others.recordings.is_empty() {
             return Ok(Outcome::Expanded {
                 items: Vec::new(),
                 notes,
@@ -914,10 +917,250 @@ impl Strategy for CardCarve {
                 path,
                 hint: Some(carve::hint_for(rec)),
                 reference,
+                or_reference: None,
+                output: None,
+                found: Vec::new(),
+                doubts: Vec::new(),
             });
+        }
+        let saved = save_others(&src, &others, &dir, &mut names, ctx, &mut notes, &mut on)?;
+        for (rec, path) in saved {
+            items.push(other_item(
+                &src, &others, rec, path, &dir, &items, ctx, &mut notes, &mut on,
+            )?);
         }
         Ok(Outcome::Expanded { items, notes })
     }
+}
+
+/// Searches a card for the recordings of every camera ([`crate::carve`] and [`crate::card`]).
+/// `join` puts pieces together. Nothing is written but a scratch file in `ctx.work_dir`.
+pub fn search_card(
+    image: &Path,
+    ctx: &Context,
+    join: bool,
+    on: &mut dyn FnMut(&ScanEvent),
+) -> Result<(carve::ImageSource, carve::ScanReport, card::Finds)> {
+    let src = carve::ImageSource::open(image)
+        .map_err(|e| Error::io(format!("cannot open {}", image.display()), e))?;
+    let opts = card::Options {
+        cancel: Some(ctx.cancel.clone()),
+        join,
+        decode: ctx.decode,
+        reference: match &ctx.reference {
+            ReferenceSource::File(p) => Some(p.clone()),
+            _ => None,
+        },
+    };
+    let (mut report, finds) = card::search(&src, &opts, &mut |h| settings_of(h, ctx), on)?;
+    report.is_device = src.is_device;
+    Ok((src, report, finds))
+}
+
+/// [`search_card`] on its own, for `footagefix scan`. `reference`: a healthy clip for recordings that
+/// no clip on the card fits.
+pub fn scan_card(
+    image: &Path,
+    join: bool,
+    reference: Option<&Path>,
+    on: &mut dyn FnMut(&ScanEvent),
+) -> Result<(carve::ImageSource, carve::ScanReport, card::Finds)> {
+    crate::init();
+    let mut ctx = super::planning_context(reference.map(|p| ReferenceSource::File(p.into())));
+    ctx.work_dir = super::make_work_dir(&std::env::temp_dir().join("footagefix scan"))?;
+    let found = search_card(image, &ctx, join, on);
+    let _ = std::fs::remove_dir_all(&ctx.work_dir);
+    found
+}
+
+/// Copies what [`scan_card`] found besides Canon's unfinished recordings into `dir`. `names` are
+/// taken. The items can go to [`super::fix_item`]; `clips` also copies the clips they need for that.
+#[allow(clippy::too_many_arguments)]
+pub fn save_found(
+    src: &carve::ImageSource,
+    finds: &card::Finds,
+    dir: &Path,
+    names: &mut std::collections::HashSet<PathBuf>,
+    clips: bool,
+    reference: Option<&Path>,
+    notes: &mut Vec<String>,
+    on: &mut dyn FnMut(&ScanEvent),
+) -> Result<Vec<ExpandedItem>> {
+    let mut ctx = super::planning_context(reference.map(|p| ReferenceSource::File(p.into())));
+    if !clips {
+        ctx.reference = ReferenceSource::Builtin;
+    }
+    let mut items = Vec::new();
+    for (rec, path) in save_others(src, finds, dir, names, &ctx, notes, on)? {
+        items.push(other_item(
+            src, finds, rec, path, dir, &items, &ctx, notes, on,
+        )?);
+    }
+    Ok(items)
+}
+
+/// Settings for a recording that no clip on the card fits: what its first bytes and the built-in
+/// profiles say. The settings search reads files, so the bytes go into one for a moment.
+fn settings_of(head: &dyn ReadAt, ctx: &Context) -> Option<Reference> {
+    let path = ctx.work_dir.join("start of a recording.mp4");
+    let whole = [card::Piece {
+        offset: Some(0),
+        length: head.size(),
+    }];
+    let _ = std::fs::remove_file(&path);
+    card::extract(head, &whole, &path, Some(&ctx.cancel), &mut |_| {}).ok()?;
+    let own = Context {
+        reference: ReferenceSource::Builtin,
+        ..ctx.clone()
+    };
+    let found = crate::diagnose::diagnose(&path).ok().and_then(|d| {
+        let scanner = ctx.scanner.clone().or_else(super::default_scanner)?;
+        super::settings::resolve(&d, &own, &scanner, &mut |_| {}).ok()
+    });
+    let _ = std::fs::remove_file(&path);
+    found.map(|s| s.reference)
+}
+
+/// Copies the recordings into `dir`, for as long as there is room.
+fn save_others<'f>(
+    src: &carve::ImageSource,
+    finds: &'f card::Finds,
+    dir: &Path,
+    names: &mut std::collections::HashSet<PathBuf>,
+    ctx: &Context,
+    notes: &mut Vec<String>,
+    on: &mut dyn FnMut(&ScanEvent),
+) -> Result<Vec<(&'f card::Recording, PathBuf)>> {
+    let mut out = Vec::new();
+    for rec in &finds.recordings {
+        // A file of that name can be from another card.
+        let place = PathBuf::from(rec.name_by_place());
+        let names_to_try = [PathBuf::from(rec.name()), place.clone()]
+            .into_iter()
+            .chain((2..).map(|n| {
+                let stem = place.file_stem().unwrap_or_default().to_string_lossy();
+                let ext = place.extension().unwrap_or_default().to_string_lossy();
+                PathBuf::from(format!("{stem}_{n}.{ext}"))
+            }));
+        let mut path = PathBuf::new();
+        for name in names_to_try {
+            path = dir.join(&name);
+            let usable = !path.exists() || card::is_copy(src, &rec.pieces, &path);
+            if usable && names.insert(name) {
+                break;
+            }
+        }
+        if !path.exists() {
+            // The copy, and the repaired file, which is about as large.
+            let need = match rec.state {
+                card::State::Finished => rec.length,
+                card::State::Unfinished => rec.length * 2,
+            };
+            if let Err(e) = crate::volume::check_fits(dir, need) {
+                notes.push(format!(
+                    "The recording at byte {} was found but not saved: {}",
+                    rec.offset,
+                    e.user_message().message
+                ));
+                continue;
+            }
+            let unread = card::extract(src, &rec.pieces, &path, Some(&ctx.cancel), on)?;
+            if unread > 0 {
+                notes.push(format!(
+                    "{:.1} MB of the recording at byte {} could not be read from the card",
+                    unread as f64 / 1e6,
+                    rec.offset
+                ));
+            }
+        }
+        notes.push(format!(
+            "recording at byte {} saved as {}",
+            rec.offset,
+            path.display()
+        ));
+        out.push((rec, path));
+    }
+    Ok(out)
+}
+
+/// The next input for a saved recording, with the clip whose settings fit it.
+#[allow(clippy::too_many_arguments)]
+fn other_item(
+    src: &carve::ImageSource,
+    finds: &card::Finds,
+    rec: &card::Recording,
+    path: PathBuf,
+    dir: &Path,
+    before: &[ExpandedItem],
+    ctx: &Context,
+    notes: &mut Vec<String>,
+    on: &mut dyn FnMut(&ScanEvent),
+) -> Result<ExpandedItem> {
+    // The search followed the recording with this clip, so it fits. A search of the folder judges by the
+    // first bytes and can miss it.
+    let mut or_reference = None;
+    let reference = match (&ctx.reference, rec.clip) {
+        (ReferenceSource::Builtin, _) => ReferenceSource::Builtin,
+        // The search tried the user's clip along with those on the card.
+        (ReferenceSource::File(_), None) => {
+            or_reference = Some(ReferenceSource::Builtin);
+            ctx.reference.clone()
+        }
+        (_, None) => ReferenceSource::Builtin,
+        (given, Some(i)) => {
+            let c = &finds.clips[i];
+            let clips = dir.join("clips");
+            std::fs::create_dir_all(&clips)
+                .map_err(|e| Error::io(format!("cannot create {}", clips.display()), e))?;
+            let mut p = clips.join(format!("clip_{}.MP4", c.offset));
+            let mut n = 2;
+            while p.exists() && !card::is_copy(src, &c.pieces, &p) {
+                p = clips.join(format!("clip_{}_{n}.MP4", c.offset));
+                n += 1;
+            }
+            let room = match p.exists() {
+                true => Ok(()),
+                false => crate::volume::check_fits(dir, c.length),
+            };
+            or_reference = Some(match given {
+                ReferenceSource::File(_) => given.clone(),
+                _ => ReferenceSource::Dir(clips),
+            });
+            match room {
+                Ok(()) => {
+                    if !p.exists() {
+                        card::extract(src, &c.pieces, &p, Some(&ctx.cancel), on)?;
+                    }
+                    ReferenceSource::File(p)
+                }
+                Err(e) => {
+                    notes.push(format!(
+                        "The healthy clip at byte {} was not saved: {}",
+                        c.offset,
+                        e.user_message().message
+                    ));
+                    ReferenceSource::Builtin
+                }
+            }
+        }
+    };
+    // A camera gives a recording and its preview copy one name (`DJI_0001.MP4`, `DJI_0001.LRF`), and
+    // both would become `DJI_0001_repaired.MP4`.
+    let same = |p: &Path| p.file_stem() == path.file_stem();
+    let output = before.iter().any(|i| same(&i.path)).then(|| {
+        let ext = path.extension().unwrap_or_default().to_string_lossy();
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        dir.join(format!("{stem}_{ext}_repaired.MP4"))
+    });
+    Ok(ExpandedItem {
+        hint: Some(rec.hint()),
+        reference,
+        or_reference,
+        output,
+        found: rec.sentences(),
+        doubts: rec.doubts(),
+        path,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------

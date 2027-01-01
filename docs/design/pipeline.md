@@ -217,7 +217,8 @@ pub trait Strategy: Send + Sync {
 pub enum Outcome {
     Candidate(Candidate),             // a new file at `out`
     Expanded { items: Vec<ExpandedItem>, notes: Vec<String> },
-                                      // card image → recordings { path, hint, reference }
+                                      // card image → recordings { path, hint, reference, output,
+                                      //              found, doubts }
 }
 
 pub struct Candidate {
@@ -247,7 +248,7 @@ Order (least invasive first):
 | 3 | `builtin_profile` | Canon `repi` found and a built-in profile may fit. | Existing engine, `ReferenceSource::Builtin`. |
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
 | 5 | `builtin_scan` | A person chose a healthy clip and `generic_scan` applies. Runs only when the clip is in doubt (below). | `generic_scan` without the clip: settings from the stream or a built-in profile. |
-| 6 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
+| 6 | `card_carve` | Input is a card image or device. | `card::search`: the Canon search (`carve::scan`) and, in the same reading, the one for MP4, MOV and `.RSV` of other cameras (`docs/format/card-carving.md` §9). Copies each find to `<card>_recovered/`; returns `Outcome::Expanded`. What is not proven about a find (`ExpandedItem::doubts`) becomes a loss in its report. |
 | 7 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
 | 8 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 6. | Pure Rust (§4.4): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
@@ -765,7 +766,7 @@ headers survived, they win over the given rate.
 | `repair::repair` with `File`/`Dir`/`Auto` | `canon_repi`. |
 | `repair::repair` with `Builtin` | `builtin_profile`. |
 | `RepairReport` (truncation, gaps, unreadable, trimmed) | `Candidate.losses`, `FixReport.repair`. |
-| `carve::scan_path` + `extract` | `card_carve` (`Outcome::Expanded`). |
+| `carve::scan` + `extract` | `card_carve` (`Outcome::Expanded`), through `card::search`. |
 | `ffmpeg::ffmpeg_path` | Decode check in diagnosis and scorer. |
 | `mp4::writer::build_moov_with` + `write_file` | `generic_scan` output. |
 

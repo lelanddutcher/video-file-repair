@@ -265,3 +265,8 @@ unreadable data
 video frames start at byte 7
 the fragments cannot be put in one index: 7
 settings: 7 of 7 candidates fit, 7 kind(s) of tones left; taken: 7
+7 MB of the recording at byte 7 could not be read from the card
+The healthy clip at byte 7 was not saved: 7
+The recording at byte 7 was found but not saved: 7
+footagefix scan
+start of a recording.mp4

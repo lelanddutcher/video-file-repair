@@ -3,6 +3,7 @@
 //! with the original picture by picture. We have no real `.RSV`: these tests prove that the
 //! repair follows the description, not that every camera does.
 
+mod common;
 #[path = "common/streams.rs"]
 mod streams;
 
@@ -337,4 +338,92 @@ fn hevc_with_stereo_sound() {
         "pcm_s16be",
     ];
     run("hevc.mov", "50", 24, 23_040 * 4, &a);
+}
+
+/// Two lost `.RSV` recordings on a card, next to a healthy clip: one whose entry shows 0 bytes, and
+/// one that is still listed.
+#[test]
+fn lost_recordings_on_a_card() {
+    use common::card::{Card, Entry};
+    let mut a = X264.to_vec();
+    a.extend(["-c:a", "pcm_s16be"]);
+    let Some(s) = setup("stereo.mov", "25", 12, 23_040 * 4, &a) else {
+        return;
+    };
+    let cluster = 32 << 10;
+    let mut card = Card::new(true, cluster, s.rsv.len() * 2 + (24 << 20), false);
+    card.add(
+        "C0001.MP4",
+        &std::fs::read(&s.healthy).unwrap(),
+        Entry::Listed,
+    );
+    let lost = &s.rsv[..s.rsv.len() - 50_000];
+    card.add("C0002.RSV", lost, Entry::Empty);
+    card.skip(40);
+    card.add("C0003.RSV", &s.rsv, Entry::Listed);
+    let image = s.dir.path().join("card.img");
+    std::fs::write(&image, card.image()).unwrap();
+    let r = pipeline::fix(
+        &image,
+        &FixOptions {
+            out_dir: Some(s.dir.path().join("out")),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    let names: Vec<_> = r
+        .children
+        .iter()
+        .map(|c| c.input.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(names, ["C0002.RSV", "C0003.RSV"], "{:#?}", r.notes);
+    for c in &r.children {
+        check("a card", &s.original, c, Expect::default());
+    }
+    assert!(
+        s.rsv
+            .starts_with(&std::fs::read(&r.children[0].input).unwrap())
+    );
+}
+
+/// Every picture of a `.RSV` has a packet of camera data that looks like the start of one. When nothing
+/// says how to read the recording, it must be asked about once and not once for each picture.
+#[test]
+fn a_recording_that_no_clip_fits_is_looked_at_once() {
+    use common::card::{Card, Entry, Large};
+    use footagefix_core::card::{self, Options};
+    let mut a = X264.to_vec();
+    a.extend(["-c:a", "pcm_s16be"]);
+    let Some(s) = setup("stereo.mov", "25", 12, 23_040 * 4, &a) else {
+        return;
+    };
+    // Clusters as small as the packets' sectors: each packet lies where a file could start.
+    let cluster = 512;
+    let used = s.rsv.len() + (4 << 20);
+    let size = used + (256 << 20);
+    let mut card = Card::large(false, cluster, size, used, false);
+    let at = card.add("C0001.RSV", &s.rsv, Entry::Missing);
+    let card = Large::new(card.image(), size as u64);
+    let mut asked = 0;
+    let (_, finds) = card::search(
+        &card,
+        &Options {
+            join: true,
+            decode: true,
+            ..Default::default()
+        },
+        &mut |_| {
+            asked += 1;
+            None
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(finds.recordings.is_empty());
+    assert_eq!(asked, 1, "times the settings were looked for");
+    assert_eq!(finds.notes.len(), 1, "{:#?}", finds.notes);
+    assert!(finds.notes[0].contains(&at.to_string()));
+    let read = footagefix_core::read_at::ReadAt::size(&card) + (64 << 20);
+    assert!(card.read() < read, "{} MB read", card.read() >> 20);
 }

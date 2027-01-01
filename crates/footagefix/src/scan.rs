@@ -1,13 +1,16 @@
-//! `footagefix scan`: find recordings on a card image or device, and optionally save or repair them.
+//! `footagefix scan`: find lost recordings on a card image or device, and optionally save or repair
+//! them.
 
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use footagefix_core::card::Finds;
 use footagefix_core::carve::{
     self, FileMatch, FinishedClip, ImageSource, Recovered, ScanEvent, ScanOptions, ScanPhase,
     ScanReport, StreamEnd,
 };
+use footagefix_core::pipeline::{self, strategies};
 use footagefix_core::repair::{self, ReferenceSource, RepairOptions};
 
 use crate::{clear_progress_line, emit_json, event_printer, hms, print_repair};
@@ -20,11 +23,12 @@ pub struct ScanArgs {
     /// A card image (`dd` output, `.img`, raw `.dmg`) or a device such as /dev/rdisk4.
     /// It is only read. Imaging the card first is the safe way; see docs/format/card-carving.md.
     pub image: PathBuf,
-    /// Save each recording found as <dir>/recovered_<offset>.DAT. Without it, only report.
+    /// Save each recording found in <dir>, under its name on the card or as recovered_<offset>.
+    /// Without it, only report.
     #[arg(short, long)]
     pub out: Option<PathBuf>,
-    /// Also repair each recording to <dir>/recovered_<offset>.MP4, using finished clips from
-    /// the same card as references, then the built-in profiles.
+    /// Also repair each recording, using finished clips from the same card as references, then the
+    /// built-in profiles.
     #[arg(long, requires = "out")]
     pub repair: bool,
     /// Also save the finished Canon clips found (including deleted ones) as
@@ -34,6 +38,10 @@ pub struct ScanArgs {
     /// Also save headerless fragments (pieces no .DAT start leads to) as fragment_<offset>.DAT.
     #[arg(long, requires = "out")]
     pub fragments: bool,
+    /// A healthy clip of the same camera and settings, for recordings that no clip on the card fits.
+    /// Not used for Canon .DAT recordings.
+    #[arg(short, long)]
+    pub reference: Option<PathBuf>,
     /// Do not join fragmented recordings.
     #[arg(long)]
     pub no_stitch: bool,
@@ -74,12 +82,19 @@ pub fn run(args: &ScanArgs, json: bool) -> footagefix_core::Result<()> {
         stitch: !args.no_stitch,
         ..Default::default()
     };
-    let (src, report) = carve::scan_path(&args.image, &opts, &mut scan_printer(json))?;
+    let (src, report, others) = strategies::scan_card(
+        &args.image,
+        opts.stitch,
+        args.reference.as_deref(),
+        &mut scan_printer(json),
+    )?;
     if json {
-        emit_json(&serde_json::json!({ "event": "result", "scan": report }));
+        emit_json(&serde_json::json!({
+            "event": "result", "scan": report, "other_cameras": others,
+        }));
     } else {
         clear_progress_line();
-        print_report(&args.image, &report);
+        print_report(&args.image, &report, &others);
     }
     let Some(dir) = &args.out else {
         return Ok(());
@@ -97,6 +112,25 @@ pub fn run(args: &ScanArgs, json: bool) -> footagefix_core::Result<()> {
         let path = dir.join(name);
         save(&src, rec, &path, &opts, json)?;
         saved.push((rec, path));
+    }
+    let mut notes = Vec::new();
+    let items = strategies::save_found(
+        &src,
+        &others,
+        dir,
+        &mut names,
+        args.repair,
+        args.reference.as_deref(),
+        &mut notes,
+        &mut scan_printer(json),
+    )?;
+    clear_progress_line();
+    for n in &notes {
+        if json {
+            emit_json(&serde_json::json!({ "event": "note", "message": n }));
+        } else {
+            eprintln!("  {n}");
+        }
     }
     if args.fragments {
         for rec in &report.fragments {
@@ -136,6 +170,19 @@ pub fn run(args: &ScanArgs, json: bool) -> footagefix_core::Result<()> {
                 "{failed} of {} recording(s) could not be repaired; the .DAT copies are kept.",
                 saved.len()
             );
+        }
+        for item in &items {
+            match pipeline::fix_item(item, &Default::default(), &mut crate::fix::printer(json)) {
+                Ok(r) if json => {
+                    emit_json(&serde_json::json!({ "event": "result", "fix": r }));
+                }
+                Ok(r) => {
+                    clear_progress_line();
+                    println!();
+                    crate::fix::print_report(&r, 1);
+                }
+                Err(e) => eprintln!("could not repair {}: {e}", item.path.display()),
+            }
         }
     }
     Ok(())
@@ -232,7 +279,7 @@ fn repair_one(
     Ok(())
 }
 
-fn print_report(image: &Path, r: &ScanReport) {
+fn print_report(image: &Path, r: &ScanReport, others: &Finds) {
     println!(
         "{}: {:.2} GB{}, scanned in {:.1} s ({:.0} MB/s), {} group headers",
         image.display(),
@@ -254,9 +301,9 @@ fn print_report(image: &Path, r: &ScanReport) {
     }
     println!();
     if r.recordings.is_empty() {
-        println!("No interrupted recordings found.");
+        println!("No interrupted Canon .DAT recordings found.");
     } else {
-        println!("Interrupted recordings: {}", r.recordings.len());
+        println!("Interrupted Canon .DAT recordings: {}", r.recordings.len());
         for rec in &r.recordings {
             print_recovered(rec, "recovered");
         }
@@ -291,6 +338,29 @@ fn print_report(image: &Path, r: &ScanReport) {
             );
         }
     }
+    println!();
+    if others.recordings.is_empty() {
+        println!("No other lost recordings found (MP4, MOV, Sony .RSV).");
+    } else {
+        println!(
+            "Other lost recordings (MP4, MOV, Sony .RSV): {}",
+            others.recordings.len()
+        );
+        for rec in &others.recordings {
+            let length = rec
+                .seconds
+                .map_or(String::new(), |d| format!(", {}", hms(d)));
+            println!(
+                "  {}  {:.1} MB{length}, at byte {}",
+                rec.name(),
+                rec.length as f64 / 1e6,
+                rec.offset
+            );
+            for s in rec.sentences() {
+                println!("      {s}");
+            }
+        }
+    }
     if !r.dat_entries.is_empty() {
         println!();
         println!(".DAT entries in the file system:");
@@ -311,7 +381,7 @@ fn print_report(image: &Path, r: &ScanReport) {
             );
         }
     }
-    for n in &r.notes {
+    for n in r.notes.iter().chain(&others.notes) {
         println!("note: {n}");
     }
 }

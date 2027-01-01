@@ -331,13 +331,37 @@ impl FixReport {
         r
     }
 
+    /// Adds how a recording was found on a card. What may be missing counts as a loss: the label must
+    /// not promise a whole recording.
+    pub fn found_on_card(&mut self, item: &ExpandedItem) {
+        // "Nothing that was recorded is missing" is only known of the copy.
+        if !item.doubts.is_empty() {
+            for s in &mut self.summary {
+                *s = s.replace(
+                    " Nothing that was recorded is missing.",
+                    " That is all of what was found.",
+                );
+            }
+            // "Looks healthy, needs no repair" is only known of the index and of a few pictures.
+            if self.result == FixResult::NothingToRepair && !self.summary.is_empty() {
+                self.summary[0] =
+                    "The index of this recording is complete, so there was nothing to \
+                                   repair. But a part of its data is missing or not certain."
+                        .into();
+            }
+        }
+        self.summary.extend(item.found.iter().cloned());
+        self.lost
+            .extend(item.doubts.iter().map(|d| Loss::new(None, d.clone())));
+    }
+
     /// Summary after a card image's recordings were repaired.
     pub fn finish_expanded(&mut self) {
         let n = self.children.len();
         self.summary.insert(
             0,
             if n == 0 {
-                "No interrupted recordings were found on the card.".into()
+                "No lost recordings were found on the card.".into()
             } else {
                 format!(
                     "Found {n} recording(s) on the card. {}",
@@ -507,11 +531,18 @@ impl FixReport {
 
 fn collection_summary(children: &[FixReport], noun: &str) -> String {
     let count = |k: FixResult| children.iter().filter(|c| c.result == k).count();
+    let damaged = (children.iter())
+        .filter(|c| c.result == FixResult::NothingToRepair && !c.lost.is_empty())
+        .count();
+    let in_part = match damaged {
+        0 => String::new(),
+        n => format!(" {n} with a complete index but missing or uncertain data,"),
+    };
     format!(
-        "{} {noun}(s): {} repaired, {} healthy, {} not repaired.",
+        "{} {noun}(s): {} repaired, {} healthy,{in_part} {} not repaired.",
         children.len(),
         count(FixResult::Repaired),
-        count(FixResult::NothingToRepair),
+        count(FixResult::NothingToRepair) - damaged,
         count(FixResult::Failed)
     )
 }

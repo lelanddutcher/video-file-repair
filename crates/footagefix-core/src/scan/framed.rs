@@ -460,6 +460,7 @@ impl FramedScanner {
                     score,
                     vcl_end: end,
                     next_valid,
+                    contradicts: false,
                 }))
             }
             FramedKind::Av1 => {
@@ -484,6 +485,7 @@ impl FramedScanner {
                     score,
                     vcl_end: end,
                     next_valid,
+                    contradicts: false,
                 }))
             }
         }

@@ -1,7 +1,12 @@
 # Card carving: recovering recordings the file system lost
 
-Status: implemented in `footagefix scan` (core module `carve`), tested on synthetic exFAT and FAT32
-card images with corpus `.DAT` files (2026-11-26).
+Status: two searches run in one reading of the card.
+
+- **Canon `.DAT`** (crate `canon-dat`, module `carve`): sections 1 to 8. Tested on synthetic exFAT and
+  FAT32 card images with corpus `.DAT` files (2026-11-26).
+- **MP4, MOV and Sony `.RSV` of every other camera** (`footagefix-core`, module `card`; after version
+  0.3.1): section 9. **Lab** only: tested on card images that we built, with recordings made by ffmpeg.
+  We have no image of a real camera's card yet.
 
 ## 1. The problem
 
@@ -41,13 +46,13 @@ Scanning the device directly (`/dev/rdisk4`, `/dev/sdX`, `\\.\PhysicalDriveN`) a
 needs administrator rights. It is read-only, but an image protects against a card that dies
 during a second read.
 
-The desktop app runs the same scan ("Recover from a memory card"); see the user guide.
+The desktop app has no screen for this search yet. `footagefix fix card.img` finds and repairs in one step.
 
 ```text
 footagefix scan card.img                       # report only
-footagefix scan card.img -o recovered          # save each recording as <card name>.DAT or recovered_<offset>.DAT
-footagefix scan card.img -o recovered --repair # also write the repaired .MP4 next to each .DAT
-           [--clips] [--fragments] [--no-stitch] [--json]
+footagefix scan card.img -o recovered          # save each recording under its card name or as recovered_<offset>
+footagefix scan card.img -o recovered --repair # also write the repaired .MP4 next to each one
+           [--reference clip.MP4] [--clips] [--fragments] [--no-stitch] [--json]
 ```
 
 - `--repair` uses finished clips found on the same card as references (same brand, nearest on
@@ -55,7 +60,7 @@ footagefix scan card.img -o recovered --repair # also write the repaired .MP4 ne
 - `--clips` saves every finished Canon clip found, including deleted ones.
 - `--fragments` saves headerless pieces (section 5) as `fragment_<offset>.DAT`.
 - `--json` prints newline-delimited events (`phase`, `progress`, `found`, `result`) like
-  `repair`.
+  `repair`. In the result, `scan` holds the Canon recordings and `other_cameras` the rest.
 
 `<offset>` is the byte offset in the image where the recording starts.
 
@@ -216,3 +221,177 @@ headers) plus three 8 MiB blocks.
   100 MiB + 384 KiB, with random data between): the joined `.DAT` is byte-identical to the
   original. A video-only R3 `.DAT` split the same way is not joined and is reported partial with
   the continuation's offset.
+
+## 9. Other cameras: MP4, MOV and `.RSV`
+
+GoPro, DJI, Sony, Insta360, dash cameras and phones write no recovery index into their data. What can
+be known is where a file starts, what its index says when it has one, and what pictures and sound of
+that camera look like when it has none.
+
+### 9.1 What is found
+
+| State on the card | What comes back |
+|---|---|
+| Deleted, in one piece | The file, byte for byte. |
+| Deleted, main and preview copy written in turn (GoPro `.LRV`, DJI `.LRF`, a second lens) | Both files, byte for byte, when every piece is found. The index says which pictures to expect. |
+| Formatted card (the list is new, the data is old) | The same, named by place. |
+| 0 bytes, or no entry, after a power loss | The data that was written, up to its last whole picture; `fix` and `--repair` make an MP4 of it. This needs a healthy clip of the same settings, on the card or given with `--reference`, or built-in settings that fit. Without them nothing is saved, and a note names the place. |
+| The same, main and preview copy in turn | Both, taken apart. |
+| `.RSV` with 0 bytes, or still listed | As above, by Sony's block layout. |
+| Partly taken by newer files | What is left, with zeros for the rest. The report says how much is gone. An unfinished recording in the place of a deleted one is taken out first, so both come back. |
+
+A file that is listed and has its index is never reported. The search does not look at the space of
+listed files, except for ones the camera never finished.
+
+### 9.2 How it works
+
+1. **One reading.** A listener on the Canon search's reading notes every `ftyp`, `mdat` and Sony block
+   at a sector start, and every `moov` (`card/signs.rs`).
+2. **Free space.** The directory and the allocation table say which clusters listed files own. The rest
+   is searched as one long stretch, in card order (`card/space.rs`). exFAT keeps a deleted file's size, first
+   cluster and often its chain; they are tried first, and checked like any other guess: the chain can be an older
+   file's, or hold clusters that the camera took ahead of time and never wrote. FAT32 wipes the chain and the first
+   letter of the
+   name, and Windows also wipes half of the first cluster's number, so that such a file has no name.
+3. **With an index** (`card/finished.rs`), behind the media data or in front of it as Canon writes it: a picture is
+   in place when the lengths of its NAL units add up to the
+   size that the index gives. Where that stops, a whole number of clusters belongs to another file. The search
+   finds the number of clusters to skip that puts the next pictures in place again.
+4. **Without an index** (`card/unfinished.rs`): the scanner of `generic_scan` follows pictures and sound with the
+   settings of the user's clip or of the nearest clip on the card that decodes. Settings that find their first
+   picture only behind another file's start do not count: those are the preview copy's. Where it meets unknown
+   data, there are three cases:
+   - The camera's own data. Drones and phones put position data, motion data or a large thumbnail between
+     pictures. The healthy clip shows how long such stretches are. No piece ends there.
+   - Another file's piece. The search looks for the next picture whose header follows from the last one,
+     nearest first. Its place gives the number of clusters to skip, and everything up to that picture (the rest
+     of the cut picture, sound, the camera's own data) must have a meaning with that skip. An older recording of
+     the same camera passes all of that too. So the
+     pictures from before the break up to the next keyframe are then decoded: without an error, and without a
+     step between two pictures that have nothing to do with each other (brightness of 96 by 96 points, correlation
+     below 0.7). In a fast pan the steps beside it are large as well; down to 0.5 that is no reason to refuse. None of
+     5,276 steps in 47 real clips is refused; where one clip was put behind another one of the same make, 99 in 100
+     are. This happens at every join, also when the camera took the same turns many times before. Nor may the scene
+     turn into another one little by little, which a jump and the last picture give away
+     (1 in 100 real stretches of 25 pictures look like that). When the camera stores pictures in another order
+     than they are shown in, the last decoded one is left out of this, because those before it are not there yet.
+     One exception: when the distance and the length of the piece were the same at least twice before, a join that is
+     only unclear (a step between 0.5 and 0.7, or a slow change of scene) is made and counts as not proven. A long
+     recording has thousands of such joins, and ending it at the first odd one would lose the rest. A join that
+     nothing can decode (ProRes, no ffmpeg) is only made where another file is known to start or
+     over a distance met before, and counts as not proven.
+   - Neither: the recording ends here.
+5. **Where exactly a piece ends** (`card/stream.rs`). The lengths only show that the break lies inside one
+   picture, and a large picture spans many clusters. FootageFix builds the picture for each possible place and
+   decodes it with those before it. **No decoding error is not enough**: an HEVC decoder often reads another
+   file's bytes without an error and shows a smear. So the picture must also differ from the one before it no
+   more than its neighbours do. Places where another file starts, and pieces as long as those before, are
+   tried first. A place counts as proven when it is clearly the best; otherwise the report says that it
+   is not.
+
+Finished recordings that are not whole come last, when everything else was taken out. So do those in a codec that
+nothing can check against the index (MPEG-4 Part 2, for example): a newer recording may lie in them. Clusters of
+theirs in which
+no picture is in place are zeros in the copy, and stay free.
+
+Each file found is taken out of the free space, and files that were in pieces around it get another
+try. The card is only read. Copies go to a new file; a name that is taken by something else is not reused.
+
+### 9.3 What the report says
+
+Each recording says why it was missing, in how many pieces it lay, how many joins are not proven, how much
+is gone, how much lies behind the video that nothing can check, and whether it may go on somewhere else ("Other
+data follows where it ends"). A recording in fragments may go on when something else than fragments or empty space
+follows its last one. Of a file in a codec that cannot be checked, the report says that another file's data may lie in
+it. With such a doubt, the
+report lists it as a loss and does not say that nothing is missing, even when every byte that was found decodes.
+When exactly one empty
+entry and one nameless unfinished recording are left, the recording gets that name, and the report calls it a guess.
+It also calls a name a guess that is from a deleted file which started at the same place but had another size: the
+entry of an older file stays when something new is recorded there. The date of such an entry is not used.
+
+### 9.4 Limits
+
+- **Data that was overwritten is gone.** After a full format that erases the card, or when the card itself
+  clears deleted data (TRIM), nothing is left to find.
+- **Many small pieces are hopeless without an index.** On a card that was filled and partly deleted many
+  times, pieces of many old recordings of the same camera lie side by side. Lengths and likeness cannot always tell
+  them apart. FootageFix then stops at the last piece it can show to fit.
+- **The same scene twice.** When the older recording behind the lost one shows the same scene from the same place (a
+  camera on a tripod), its pictures pass for this one's. Nothing in the data of most cameras tells them apart.
+- **Real joins can be refused**, for example where the scene is cut by a flash or where the picture with the break
+  holds a second one. The recording then ends there, and the report says that it may go on.
+- **A `.RSV` that no settings fit** is asked about once. A second one within 64 MB behind it, without an entry in the
+  card's list, is taken for its continuation.
+- **Small pieces and large pictures.** Of 11 real clips written in turns of 1 MiB, four ended early: two Sony clips after
+  the first MiB at the latest, one Sony clip at 61 % and one Insta360 clip at 23 %. Nothing foreign came along, and the
+  report says that they may go on. In turns of 4 MiB, 19 of 19 came back (section 9.5).
+- **Pieces must lie in order**, as cameras write them. A piece in front of the start is not found.
+- **Start needed.** A recording whose first cluster was overwritten is not found.
+- **Without ffmpeg** the places of breaks inside a picture are not proven, and the report says so.
+- **Data behind the video is not followed across pieces.** Insta360 cameras put motion data there. When another
+  file's piece cuts it, the video is right and the motion data is not; the report says that it could not be
+  checked, or that the recording may go on.
+- **The very end.** When other data follows in the last cluster of a recording, that cluster is taken for the other
+  file's, and a picture that reaches into it is left out. Sound behind the last picture can be left out too.
+- **Time.** Every place where a piece may end is decoded, up to 32 for each break, and up to 24 wrong joins. A
+  recording in many pieces can take minutes. What is read does not grow with the size of the card beyond the one
+  reading and the surroundings of each break (up to 256 MB).
+- **All deleted recordings come back**, also ones deleted long ago. The output folder needs room for them; what does
+  not fit is named and left out.
+- **Not searched:** AVCHD (`.MTS`), MXF, MKV, AVI, `.braw`, `.crm`, photos. Use a general recovery tool, then
+  give the files to FootageFix.
+- **Large lists.** Folders more than 10 deep, more than 200,000 files, folders with more than 64 MB of entries and
+  allocation tables with more than 1 GB in use are not read to their end. Healthy files can then be in the list of
+  lost ones, and a note says so.
+- exFAT and FAT32 only. On another file system everything with an index is listed, healthy files too, and
+  the report says so.
+
+### 9.5 Measured
+
+Card images formatted by macOS, with recordings made by ffmpeg: one deleted clip, a deleted main and preview pair,
+an unfinished main and preview pair (HEVC and H.264, 1 MiB and 128 KiB in turn), and healthy files between them.
+
+| Card | Version 0.3.1 | Now |
+|---|---|---|
+| exFAT, 32 KB clusters | 0 of 5 found | 5 of 5, every byte right, every place proven |
+| FAT32, 32 KB clusters (2.2 GB) | 0 of 5 | 5 of 5, every byte right, every place proven |
+| FAT32, 512-byte clusters | 0 of 5 | 5 of 5, every byte right |
+
+The same with healthy clips of real cameras, each written to a scratch exFAT image in turn with a small preview made
+by ffmpeg (4 MiB and 256 KiB at a time), once finished and deleted, once cut off and deleted. 26 clips of GoPro,
+DJI, Sony, Insta360, Apple, Canon, Nikon and Fujifilm devices:
+
+| Files | Result |
+|---|---|
+| 26 deleted recordings | 22 are byte for byte the original. In 3 Insta360 files the video is right, but the motion data behind it is not complete. In 1 Canon file the last 4 % are wrong. The report says so for all four. |
+| 26 deleted previews | 26 are byte for byte the original. |
+| 19 unfinished recordings (the clips with their index behind the data) | No wrong byte in any copy. All were repaired without a decoding error: 11 with every picture, 8 without the last one. |
+| 19 unfinished previews | No wrong byte in any copy. All were repaired: 17 with every picture, 2 without the last one. |
+
+Nothing of another recording may come along. A real clip was cut off at 40 to 70 %, and behind it lay the rest of
+another one from the same camera with the same settings, moved so that one of its pictures starts where the next one is
+expected. 13 such cards, with GoPro, DJI, Insta360 and Sony clips:
+
+| | Headers and lengths only | With the decoded pictures, as now |
+|---|---|---|
+| Copies with data of the other recording | 4 of 13 (1.7 to 9.4 MB, and the report did not say so) | 0 of 13 |
+| Reports that say that the recording may go on | 9 of 13 | 13 of 13 |
+
+The same on cards made by ffmpeg, where the lost recording was written in turns with a preview and the older one lies in
+its next turn: 31 of 64 copies went on in the older one when joins after the third turn were not decoded, and 0 of 128
+do now.
+
+This is still **Lab**: the clips are real, the cards and the damage are ours.
+
+`crates/footagefix-core/tests/card_carve.rs` builds FAT32 and exFAT cards cluster by cluster and compares each
+recovered picture with the original: deleted, 0 bytes, no entry, formatted, partly overwritten, pairs in turn (also
+with equal settings, and with a drone's own data between the pictures), an index in front of the pictures, an
+older recording behind the lost one, two cards with equal names. A card with
+healthy files only must give nothing. `tests/card_traps.rs` has the cards that lead a search astray: old pictures
+of the same
+camera exactly where the next one would be, a chain that is an older file's or was never written to its end, a new
+recording in the middle of a deleted one (also one that cannot be checked), old pictures in the next turn of a
+recording that was written in turns, old pictures with the number that is expected next, a preview copy behind one
+large picture, a table that leads in a circle. Two
+of them count the bytes read from a card of 1.5 GB. `tests/sony_rsv.rs` does it for `.RSV`.

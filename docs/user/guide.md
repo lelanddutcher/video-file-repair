@@ -23,10 +23,11 @@ The file is empty, so there is nothing in it to repair. The video may still exis
   the phone and copy it again.
 - **The file is on the card.** The video can be on the card without its file. A normal copy leaves
   it out. Make an image of the card, which is a copy of every part of it, and search the image:
-  - Canon cameras: `footagefix scan` searches the image. See
-    [Recover a 0-byte or missing `.DAT`](#recover-a-0-byte-or-missing-dat), which also shows how to
-    make the image. The app itself does not have this search yet.
-  - Other cameras: use [PhotoRec](https://www.cgsecurity.org), which is free. Save what it finds to
+  - `footagefix scan` searches the image, for Canon `.DAT` recordings and, after version 0.3.1, for
+    MP4, MOV and Sony `.RSV` recordings of other cameras. See
+    [Recover a lost recording from a memory card](#recover-a-lost-recording-from-a-memory-card), which also
+    shows how to make the image. The app itself does not have this search yet.
+  - If it finds nothing: try [PhotoRec](https://www.cgsecurity.org), which is free. Save what it finds to
     another disk, never to the card. If a recovered video does not open, drop it on FootageFix.
 
 If you can never film it again, ask a data recovery company before you try more tools.
@@ -309,7 +310,7 @@ This guide covers:
 1. [Before you start](#before-you-start)
 2. [Repair with the app](#repair-with-the-app)
 3. [Repair with the command line](#repair-with-the-command-line)
-4. [Recover a 0-byte or missing `.DAT`](#recover-a-0-byte-or-missing-dat)
+4. [Recover a lost recording from a memory card](#recover-a-0-byte-or-missing-dat)
 5. [The recording date](#the-recording-date)
 6. [Troubleshooting](#troubleshooting)
 7. [Common questions](#common-questions)
@@ -581,18 +582,30 @@ Player, and it does not ask the computer for its processor name.
 The report above is for people who help you. To let an AI agent repair a whole folder without
 seeing names, paths or contents, use [agent mode](agent.md), in the app or on the command line.
 
-## Recover a 0-byte or missing `.DAT`
+<a id="recover-a-0-byte-or-missing-dat"></a>
 
-A `.DAT` of 0 bytes holds no video, and some cards show no `.DAT` at all after a cut. The
-recording is often still on the card, outside any file. FootageFix can search the whole card and find
-it by its content. The app and the command line (`footagefix scan`) do the same search.
+## Recover a lost recording from a memory card
+
+A file of 0 bytes holds no video, and some cards show no file at all after a cut. A deleted recording,
+or one from before the card was formatted, is not in the list either. The recording is often still on the
+card, outside any file. FootageFix can search the whole card and find it by its content, with the command
+line (`footagefix scan`).
+
+- **Canon `.DAT`:** tested with real recordings.
+- **Other cameras** (GoPro, DJI, Sony, Insta360, dash cameras: MP4, MOV, `.RSV`), after version 0.3.1:
+  tested only on card images that we built. An unfinished recording needs a healthy clip of the same settings
+  on the card. If the card has none, record one with the same settings **on another card** and search again with
+  `footagefix scan card.img -o recovered --repair --reference clip.MP4`. Without such a clip FootageFix often cannot
+  tell where the recording ends, so it saves nothing and names the place.
 
 ### 1. Stop using the card
 
 Do not record on it, format it, or let the computer or camera "repair" it. Each write can overwrite
 your video.
 
-### 2. Search the card with the app
+### 2. Search the card with the app (Canon only, not in current versions)
+
+The screens below are from the first versions. The app does not have them now; use step 3.
 
 Click **Recover from a memory card…** on the first screen. If you added a 0-byte `.DAT`, FootageFix
 shows "This .DAT file is empty" with a **Scan the memory card for this recording…** button; it
@@ -653,30 +666,39 @@ Then scan the image:
 
 ```sh
 footagefix scan card.img                          # report only
-footagefix scan card.img -o recovered             # save each recording as a .DAT
+footagefix scan card.img -o recovered             # save each recording as a file
 footagefix scan card.img -o recovered --repair    # also repair each one to an MP4
 ```
 
 Saved recordings keep their name from the card (`ABC12345.DAT`) when it is known. Otherwise, or
-when two recordings would get the same name, they are named `recovered_<offset>.DAT`.
+when two recordings would get the same name, they are named `recovered_<offset>` with the ending of their
+kind. FAT32 cards lose the first letter of a deleted file's name; it is shown as `_`.
+
+For each recording of another camera, the report says why it was missing and what is not certain: a part that
+newer files took, a place where two pieces were joined without proof, an end behind which other data
+follows, or a name that may be an older file's. Look at those places in the result. All deleted recordings on the card are listed, old ones too.
 
 `--repair` uses finished clips from the same card as references, then the built-in settings.
 
 | Option | What it does |
 |---|---|
+| `--reference clip.MP4` | A healthy clip of the same camera and settings, for recordings that no clip on the card fits. Not used for Canon `.DAT`. |
 | `--clips` | Also save every finished Canon clip found, including deleted ones. |
 | `--fragments` | Also save pieces of recordings whose start is gone. |
 | `--no-stitch` | Do not join recordings that the card split into pieces. |
 
 `<offset>` in a file name is the byte position on the card where the recording starts.
 
-The scan finds a recording only while its data has not been overwritten. It cannot find recordings
-from the EOS R or M50 Mark II. It reads raw images and exFAT/FAT32 cards; convert a compressed
+The scan finds a recording only while its data has not been overwritten. A card that was formatted with
+full erase, or that cleared its deleted data by itself, has nothing left. On a card that was filled and partly
+deleted many times, a recording can lie in many small pieces; the scan then stops where it can no longer
+tell which piece belongs to it. It cannot find Canon `.DAT` recordings from the EOS R or M50 Mark II, nor
+AVCHD, MXF and AVI recordings. It reads raw images and exFAT/FAT32 cards; convert a compressed
 `.dmg` first with `hdiutil convert -format UDTO in.dmg -o out`. Full details:
 [card scanning](../format/card-carving.md).
 
 If FootageFix finds nothing, a general recovery tool such as [PhotoRec](https://www.cgsecurity.org)
-may still help. Open the `.DAT` or `.MP4` files it finds in FootageFix.
+may still help. Open the video files it finds in FootageFix.
 
 ## The recording date
 

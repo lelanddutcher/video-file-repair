@@ -61,6 +61,7 @@ every check in `AGENTS.md` moves a format to "Works".
 | AVI | `rewrap` (`container/avi.rs`) | Lab: 40 of 40 damaged copies of 5 ffmpeg recordings, every recovered picture identical; no real broken file yet |
 | Sony `.RSV` | `generic_scan` (`scan/rsv.rs`) | Lab: 21 of 21 files built from a published description; no real file yet |
 | Panasonic `.MDT` | `generic_scan` | Treated as an MP4 or MOV without an index; no real file yet |
+| Lost recordings on a card image (deleted, 0 bytes, no entry): MP4, MOV, `.RSV` | `card_carve` (`card/`) | Lab: exFAT and FAT32 cards built in tests, main and preview copy in turn included, and 26 healthy clips of 8 makers on scratch images; no real card yet |
 | BRAW, ProRes RAW | — | Not repaired yet; an unfinished BRAW is recognized |
 
 ## Open work
@@ -68,8 +69,8 @@ every check in `AGENTS.md` moves a format to "Works".
 1. **App: general repair.** Built (`feat/app-general-repair`): one drop zone for any file or
    folder, the diagnosis in plain words, a healthy clip asked for only when needed, progress per
    strategy with Cancel, and a result with preview frames, lost time on a timeline and every
-   strategy's score under "Details". Open: batch over a whole card image for non-Canon cameras
-   (a dropped folder works).
+   strategy's score under "Details". Open: a screen for the card search. The command line finds the
+   lost recordings of every camera on a card image (`docs/format/card-carving.md` §9).
 2. **AAC boundaries without full parsing.** A chance frame boundary inside an AAC frame
    (end bits and a plausible next frame) still splits or merges a few frames: 3 of 10 637 on
    the iPhone XS copy (13 decode errors), 2 decode errors each on the DJI modes whose frame
