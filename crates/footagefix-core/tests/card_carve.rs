@@ -54,9 +54,14 @@ fn a_card_with_healthy_files_only_has_nothing_lost() {
         return;
     };
     let p = b.make("p.mp4", "320x180", 3, &[&H264, &AAC]).unwrap();
+    // A box that nobody knows, in front of the index.
+    let mut odd = read(&a);
+    let moov = memchr::memmem::rfind(&odd, b"moov").unwrap() - 4;
+    odd.splice(moov..moov, *b"\0\0\0\x0cabcd1234");
     for exfat in [false, true] {
         let mut card = Card::new(exfat, 32 * KB, 12 * MB, true);
         card.add("GX010001.MP4", &read(&a), Entry::Listed);
+        card.add("GX010003.MP4", &odd, Entry::Listed);
         card.add_pair(
             ("GX010002.MP4", &read(&a), Entry::Listed, 8),
             ("GL010002.LRV", &read(&p), Entry::Listed, 2),

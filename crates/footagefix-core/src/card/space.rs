@@ -210,6 +210,8 @@ pub struct Space {
     pub files: Vec<CardFile>,
     /// Free stretches, in order, never touching.
     free: Vec<Extent>,
+    /// A limit or a read error cut the list of files short: some healthy files are not known.
+    cut_short: bool,
 }
 
 impl Space {
@@ -219,6 +221,7 @@ impl Space {
             volumes: Vec::new(),
             files: Vec::new(),
             free: Vec::new(),
+            cut_short: false,
         };
         let mut owned: Vec<Extent> = Vec::new();
         for v in find_volumes(src) {
@@ -243,7 +246,9 @@ impl Space {
                 fat,
             };
             let at = s.volumes.len();
-            let (root_at, _) = vol.chain(root, MAX_FOLDER / vol.cluster.max(1) + 1);
+            let (root_at, whole) = vol.chain(root, MAX_FOLDER / vol.cluster.max(1) + 1);
+            // Without the whole table, files in pieces are taken for ones in one piece.
+            s.cut_short |= !whole || !vol.fat.whole;
             owned.extend(&root_at);
             let mut walk = Walk {
                 src,
@@ -252,6 +257,7 @@ impl Space {
                 files: &mut s.files,
                 owned: &mut owned,
                 seen: HashSet::new(),
+                cut_short: &mut s.cut_short,
             };
             walk.folder(&root_at, "", 0, false);
             let end = (vol.heap + vol.count as u64 * vol.cluster).min(src.size());
@@ -277,6 +283,11 @@ impl Space {
     /// Whether the card's list of files could be read.
     pub fn has_list(&self) -> bool {
         !self.volumes.is_empty()
+    }
+
+    /// Whether the list has files that were not read, so that healthy ones can look lost.
+    pub fn cut_short(&self) -> bool {
+        self.cut_short
     }
 
     /// Whether a file can start at `offset`: files start with a cluster.
@@ -460,12 +471,17 @@ struct Walk<'a, R: ReadAt + ?Sized> {
     files: &'a mut Vec<CardFile>,
     owned: &'a mut Vec<Extent>,
     seen: HashSet<u64>,
+    cut_short: &'a mut bool,
 }
 
 impl<R: ReadAt + ?Sized> Walk<'_, R> {
     fn folder(&mut self, extents: &[Extent], prefix: &str, depth: usize, deleted: bool) {
         let Some(first) = extents.first() else { return };
-        if depth > MAX_DEPTH || !self.seen.insert(first.offset) {
+        if !self.seen.insert(first.offset) {
+            return;
+        }
+        if depth > MAX_DEPTH {
+            *self.cut_short |= !deleted;
             return;
         }
         let mut data = Vec::new();
@@ -473,9 +489,13 @@ impl<R: ReadAt + ?Sized> Walk<'_, R> {
             let n = e
                 .length
                 .min(MAX_FOLDER - (data.len() as u64).min(MAX_FOLDER));
+            *self.cut_short |= !deleted && n < e.length;
             match self.src.read_vec(e.offset, n as usize) {
                 Ok(b) => data.extend(b),
-                Err(_) => break,
+                Err(_) => {
+                    *self.cut_short |= !deleted;
+                    break;
+                }
             }
         }
         let found = match self.vol.kind {
@@ -484,6 +504,7 @@ impl<R: ReadAt + ?Sized> Walk<'_, R> {
         };
         for (e, in_one_piece) in found {
             if self.files.len() >= MAX_FILES {
+                *self.cut_short = true;
                 return;
             }
             let gone = deleted || e.deleted;
@@ -635,6 +656,7 @@ mod tests {
             volumes: Vec::new(),
             files: Vec::new(),
             free,
+            cut_short: false,
         }
     }
 

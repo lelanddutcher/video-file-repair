@@ -130,6 +130,8 @@ pub struct Recording {
     pub gone: u64,
     /// Bytes behind the video that nothing can check (a camera's own data).
     pub unchecked: u64,
+    /// Those bytes are the video itself: nothing shows whether pictures of its codec are in place.
+    pub blind: bool,
     /// The recording may go on in a place that was not found.
     pub may_go_on: bool,
     pub seconds: Option<f64>,
@@ -259,6 +261,12 @@ pub fn search(
     if !c.space.has_list() && !c.finds.recordings.is_empty() {
         c.finds.notes.push(
             "The card's list of files could not be read, so healthy files are in this list too."
+                .into(),
+        );
+    } else if c.space.cut_short() && !c.finds.recordings.is_empty() {
+        c.finds.notes.push(
+            "The card's list of files could not be read to its end, so healthy files can be in this \
+             list too."
                 .into(),
         );
     }
@@ -412,6 +420,14 @@ impl<'a> Card<'a> {
                 });
                 continue;
             }
+            // A box that is not known here can lie in front of the index.
+            let index = |&(at, size): &(u64, u64)| {
+                let p = s.position_of(at).filter(|&p| p >= b.end)?;
+                Index::read(&s, p, size, self.ftyp(&s), s.size()).filter(|i| i.belongs(&s))
+            };
+            if b.open.is_none() && self.moovs.iter().any(|m| index(m).is_some()) {
+                continue;
+            }
             // Canon's own search has its files.
             let never = kind == StartKind::Rsv || b.find(b"moov").is_none();
             if !never || !(b.open.is_some() || b.broken.is_some() || kind != StartKind::Ftyp) {
@@ -431,6 +447,7 @@ impl<'a> Card<'a> {
                     open_joins: 0,
                     gone: 0,
                     unchecked: 0,
+                    blind: false,
                     may_go_on: false,
                     seconds: None,
                     clip: None,
@@ -578,6 +595,12 @@ impl<'a> Card<'a> {
         if !fragments && index.span.end > length {
             return None;
         }
+        // In some codecs nothing shows whether a picture is in place. A newer recording can lie among them,
+        // and has to be found first.
+        let blind = !fragments && !index.can_check();
+        if strict && blind {
+            return None;
+        }
         // Newer files may have taken a part of a deleted one. Enough must be left. Otherwise every
         // picture has to be in place, or the rest lies elsewhere.
         let mut gone_bytes = self.space.not_free(&cut(extents, length));
@@ -626,12 +649,8 @@ impl<'a> Card<'a> {
             true => length - end,
             false => 0,
         };
-        // An index behind the media data proves that they lie in one piece. One in front of data that
-        // nothing can check proves nothing.
-        if let (Some(i), Some(m)) = (b.find(b"moov"), b.find(b"mdat")) {
-            if !fragments && !index.can_check() && i.offset < m.offset {
-                unchecked = length - m.offset;
-            }
+        if let Some(m) = b.find(b"mdat").filter(|_| blind) {
+            unchecked = length - m.offset;
         }
         let more = !sized && entry.is_some_and(|f| f.size > length);
         let mut pieces: Vec<Piece> = Vec::new();
@@ -665,6 +684,7 @@ impl<'a> Card<'a> {
             open_joins: 0,
             gone: gone_bytes,
             unchecked,
+            blind,
             may_go_on: more,
             seconds: index.seconds,
             clip: None,
@@ -786,6 +806,7 @@ impl<'a> Card<'a> {
                     open_joins: f.breaks.iter().filter(|b| !b.proven).count(),
                     gone: f.damaged + f.lost.iter().map(|l| l.end - l.start).sum::<u64>(),
                     unchecked: 0,
+                    blind: false,
                     may_go_on: entry.as_ref().is_some_and(|f| f.size > length),
                     seconds: index.seconds,
                     clip: None,
@@ -910,7 +931,11 @@ impl<'a> Card<'a> {
             } else {
                 let b = boxes(&s);
                 match (b.open, &b.broken) {
-                    _ if b.in_fragments() => (0, u64::MAX, Some(b.end)),
+                    _ if b.in_fragments() => {
+                        // Written when the recording is finished.
+                        let done = b.list.last().is_some_and(|l| l.kind.0 == *b"mfra");
+                        (0, u64::MAX, Some((b.end, done)))
+                    }
                     (Some(p), _) => (p, u64::MAX, None),
                     (None, Some(m)) => (m.start, m.end, None),
                     // Not a recording: a header alone, or boxes that lead nowhere.
@@ -919,9 +944,11 @@ impl<'a> Card<'a> {
             };
             let unit = self.space.unit(at);
             // A recording in fragments has its index in small parts, as far as it goes.
-            if let Some(end) = fragments {
+            if let Some((end, done)) = fragments {
                 let clip = self.clip_for(&s, at, kind)?;
-                self.unfinished_file(at, kind, &s, end, entry.as_ref(), None, clip, on);
+                let more = (end + unfinished::BLANK).min(s.size());
+                let done = done || is_blank(&s, end..more);
+                self.unfinished_file(at, kind, &s, end, entry.as_ref(), None, !done, clip, on);
                 continue;
             }
             // The table can still know where the file lies, when the camera got to write it. But it can
@@ -1008,6 +1035,7 @@ impl<'a> Card<'a> {
                     f.end,
                     entry.as_ref(),
                     Some(&f),
+                    f.ended == Ended::OtherData,
                     clip,
                     on,
                 );
@@ -1094,6 +1122,7 @@ impl<'a> Card<'a> {
         end: u64,
         entry: Option<&CardFile>,
         found: Option<&unfinished::Found>,
+        may_go_on: bool,
         clip: Option<usize>,
         on: &mut dyn FnMut(&ScanEvent),
     ) {
@@ -1118,7 +1147,8 @@ impl<'a> Card<'a> {
                 open_joins: breaks.iter().filter(|b| !b.proven).count(),
                 gone: 0,
                 unchecked: 0,
-                may_go_on: found.is_some_and(|f| f.ended == Ended::OtherData),
+                blind: false,
+                may_go_on,
                 seconds: None,
                 clip,
             },
@@ -1295,7 +1325,13 @@ impl Recording {
                 size(self.gone)
             ));
         }
-        if self.unchecked > 0 {
+        if self.blind {
+            out.push(format!(
+                "FootageFix cannot check this kind of video against its index. Another file's data may \
+                 lie in these {}.",
+                size(self.unchecked)
+            ));
+        } else if self.unchecked > 0 {
             out.push(format!(
                 "The last {}, behind the video, could not be checked. Cameras keep motion data \
                  there. It may be another file's.",

@@ -241,6 +241,19 @@ impl Card {
         self.entries.extend(e);
     }
 
+    /// Puts the files so far into a folder, in a folder, and so on, `n` deep.
+    pub fn put_in_folders(&mut self, n: usize) {
+        assert!(self.exfat);
+        for _ in 0..n {
+            let files = std::mem::take(&mut self.entries);
+            let c = self.next;
+            self.next += 1;
+            let at = self.offset_of(c);
+            self.img[at..at + files.len()].copy_from_slice(&files);
+            self.exfat_entry("DEEP", c, self.cluster, false, true, true);
+        }
+    }
+
     /// The finished image.
     pub fn image(mut self) -> Vec<u8> {
         let files = std::mem::take(&mut self.entries);

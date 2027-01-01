@@ -226,6 +226,188 @@ fn a_recording_does_not_go_on_in_an_older_one() {
     }
 }
 
+/// The same while a preview copy is written in turn: where the next piece of the recording would be lies an
+/// older one. The pieces before it met the same distances again and again.
+#[test]
+fn an_older_recording_in_the_next_turn_stays_out() {
+    let b = Bench::new();
+    let small: &[&str] = &["-b:v", "1M"];
+    let Some(clip) = b.make("clip.mp4", SIZE, 2, &[&H264, &AAC, &OTHER]) else {
+        return;
+    };
+    let small_clip = b
+        .make("small.mp4", "320x180", 2, &[&H264, small, &AAC, &OTHER])
+        .unwrap();
+    let old = b
+        .make("old.mp4", SIZE, 6, &[&H264, &AAC, &["-vf", "negate"]])
+        .unwrap();
+    let new = b.make("new.mp4", SIZE, 6, &[&H264, &AAC]).unwrap();
+    let proxy = b
+        .make("proxy.mp4", "320x180", 6, &[&H264, small, &AAC])
+        .unwrap();
+    let (unit, turn) = (32 * KB, 4);
+    let all = samples(&new);
+    let pictures: Vec<Sample> = samples(&old).into_iter().filter(|s| s.video).collect();
+    let old = read(&old);
+    for (n, k) in [
+        (60, 60),
+        (80, 61),
+        (95, 67),
+        (110, 68),
+        (125, 63),
+        (140, 65),
+    ] {
+        // The power fails at the end of a turn, inside a picture.
+        let (cut, end) = cut_picture(&all, n, turn * unit);
+        let turns = cut / (turn * unit);
+        assert!(turns >= 4, "{turns} turns");
+        let mut card = Card::new(true, unit, 16 * MB, true);
+        card.add("GX010001.MP4", &read(&clip), Entry::Listed);
+        card.add("GL010001.LRV", &read(&small_clip), Entry::Listed);
+        let (at, _) = card.add_pair(
+            (
+                "GX010002.MP4",
+                &unfinished(&new, 0)[..cut],
+                Entry::Missing,
+                turn,
+            ),
+            (
+                "GL010002.LRV",
+                &unfinished(&proxy, 0)[..turns * unit],
+                Entry::Missing,
+                1,
+            ),
+        );
+        let mut rest = Rng(5).bytes(end - cut);
+        rest.extend(&old[pictures[k].at..]);
+        card.add("OLD.BIN", &rest, Entry::Missing);
+        let r = b.fix(&card.image());
+        let c = child(&r, &format!("recovered_{at}.MP4"));
+        assert!(
+            read(&c.input).len() <= cut,
+            "picture {k} behind {turns} turns: {} bytes of {cut}",
+            read(&c.input).len()
+        );
+        check(&format!("picture {k}"), &new, c, some(0.3));
+        assert!(says(c, "did not find the rest"), "{k}: {:#?}", c.summary);
+        std::fs::remove_dir_all(b.dir.path().join("out")).unwrap();
+    }
+}
+
+/// Nothing can check MPEG-4 pictures against an index. Such a deleted file comes back, but not with the
+/// recording that was made in its place, and never without a doubt.
+#[test]
+fn a_file_that_nothing_can_check_does_not_swallow_a_newer_recording() {
+    let b = Bench::new();
+    let Some(clip) = b.make("clip.mp4", SIZE, 2, &[&H264, &AAC, &OTHER]) else {
+        return;
+    };
+    let new = b.make("new.mp4", SIZE, 3, &[&H264, &AAC]).unwrap();
+    let mpeg4: &[&str] = &["-c:v", "mpeg4", "-b:v", "6M"];
+    let front: &[&str] = &["-movflags", "+faststart"];
+    let behind: &[&str] = &[];
+    let unit = 32 * KB;
+    for (name, index) in [("behind.mp4", behind), ("front.mp4", front)] {
+        let old = read(&b.make(name, SIZE, 10, &[mpeg4, &AAC, index]).unwrap());
+        for (entry, used) in [
+            (Entry::Deleted, true),
+            (Entry::Missing, true),
+            (Entry::Deleted, false),
+        ] {
+            let what = format!("{name} {entry:?} {used}");
+            let mut card = Card::new(true, unit, 16 * MB, false);
+            card.add("DJI_0001.MP4", &read(&clip), Entry::Listed);
+            let first = card.next();
+            let a = card.add("DJI_0002.MP4", &old, entry);
+            let data = unfinished(&new, 0);
+            let own = clusters(first + 30, data.len(), unit);
+            let at = card.offset_of(first + 30);
+            if used {
+                card.add_at("DJI_0003.MP4", &data, Entry::Missing, &own);
+            }
+            let r = b.fix(&card.image());
+            assert_eq!(
+                r.children.len(),
+                1 + used as usize,
+                "{what}: {:?}",
+                names(&r)
+            );
+            let lost = format!("recovered_{at}.MP4");
+            if used {
+                check(&what, &new, child(&r, &lost), most());
+            }
+            let c = (r.children.iter())
+                .find(|c| !c.input.ends_with(&lost))
+                .unwrap();
+            let got = read(&c.input);
+            assert_eq!(got.len(), old.len(), "{what} at {a}");
+            let (from, to) = (30 * unit, (30 + own.len()) * unit);
+            if !used {
+                assert!(got == old, "{what}");
+            } else if name == "front.mp4" && entry == Entry::Missing {
+                // Nothing says whether the newer one lies on this one or between two pieces of it.
+                let other = &data[data.len() / 2..][..64];
+                assert!(memchr::memmem::find(&got, other).is_none(), "{what}");
+            } else {
+                // The newer one can end a little early, in front of its last cluster.
+                assert!(
+                    got[from..to - unit].iter().all(|&x| x == 0),
+                    "{what}: the newer recording is in the older one"
+                );
+                assert!(got[..from] == old[..from] && got[to..] == old[to..]);
+            }
+            assert!(!c.lost.is_empty(), "{what}: {:#?}", c.summary);
+            std::fs::remove_dir_all(b.dir.path().join("out")).unwrap();
+        }
+    }
+}
+
+/// A recording in fragments says where each one ends, but not whether another one followed.
+#[test]
+fn a_recording_in_fragments_with_other_data_behind_it_may_go_on() {
+    let b = Bench::new();
+    let parts: &[&str] = &["-movflags", "frag_keyframe+empty_moov"];
+    let Some(main) = b.make("main.mp4", SIZE, 4, &[&H264, &AAC, parts]) else {
+        return;
+    };
+    let data = read(&main);
+    let last = memchr::memmem::rfind(&data, b"mdat").unwrap() + 4;
+    let end = memchr::memmem::rfind(&data, b"mfra").unwrap() - 4;
+    let unit = 32 * KB;
+    // All of it, then without the small index at the end, then with a part overwritten.
+    for (length, taken, more) in [(data.len(), 0, false), (end, 0, false), (end, 3000, true)] {
+        let mut card = Card::new(true, unit, 12 * MB, false);
+        let mut part = data[..length].to_vec();
+        if taken > 0 {
+            part.truncate(last + 2000);
+            part.extend(Rng(7).bytes(end - last - 2000 + 4 * unit));
+        }
+        let at = card.add("DASH0001.MP4", &part, Entry::Missing);
+        let r = b.fix(&card.image());
+        let c = child(&r, &format!("recovered_{at}.MP4"));
+        assert_eq!(says(c, "did not find the rest"), more, "{:#?}", c.summary);
+        std::fs::remove_dir_all(b.dir.path().join("out")).unwrap();
+    }
+}
+
+/// A list of files that is too deep to read to its end: the files that were not seen are not lost.
+#[test]
+fn a_list_that_was_not_read_to_its_end_is_reported() {
+    let b = Bench::new();
+    let Some(clip) = b.make("clip.mp4", SIZE, 2, &[&H264, &AAC, &OTHER]) else {
+        return;
+    };
+    for (depth, said) in [(3, false), (14, true)] {
+        let mut card = Card::new(true, 32 * KB, 12 * MB, false);
+        card.add("GX010001.MP4", &read(&clip), Entry::Listed);
+        card.put_in_folders(depth);
+        let (finds, _) = search(card.image(), 13 * MB as u64);
+        assert_eq!(finds.recordings.is_empty(), !said, "{finds:#?}");
+        let note = finds.notes.iter().any(|n| n.contains("healthy files"));
+        assert_eq!(note, said, "{:#?}", finds.notes);
+    }
+}
+
 /// A new recording was cut off in the middle of the space of an older, deleted one.
 #[test]
 fn a_half_overwritten_recording_does_not_swallow_a_newer_one() {

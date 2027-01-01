@@ -342,6 +342,15 @@ impl std::fmt::Debug for Judged {
     }
 }
 
+/// What the pictures around a join show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scene {
+    One,
+    /// A fast pan, or another recording: about 1 in 100 real stretches looks like this.
+    Unclear,
+    Another,
+}
+
 impl Judged {
     /// No picture stands out.
     pub fn is_calm(&self) -> bool {
@@ -351,25 +360,33 @@ impl Judged {
     /// Whether the last `behind` pictures show the same scene as those before. Counted from the end: a
     /// decoder leaves out the first ones when they need a keyframe from before. With `ahead` the last one
     /// is not looked at: pictures between it and the one before are not there.
-    pub fn same_scene(&self, behind: usize, ahead: bool) -> bool {
+    pub fn scene(&self, behind: usize, ahead: bool) -> Scene {
         let mut all: Vec<&[u8]> = self.view.chunks_exact(SIDE * SIDE).collect();
         let n = all.len().saturating_sub(behind).max(1);
         if ahead {
             all.pop();
         }
         let (Some(before), Some(last)) = (all.get(n - 1), all.last()) else {
-            return false;
+            return Scene::Another;
         };
-        if self.errors > 0 || cuts(&all).skip(n - 1).any(|c| c) {
-            return false;
+        let worst = (steps(&all).skip(n - 1)).fold(Scene::One, |a, b| match (a, b) {
+            (Scene::Another, _) | (_, Scene::Another) => Scene::Another,
+            (Scene::Unclear, _) | (_, Scene::Unclear) => Scene::Unclear,
+            _ => Scene::One,
+        });
+        if self.errors > 0 || worst == Scene::Another {
+            return Scene::Another;
         }
         // Pictures that only hold what changes turn one scene into another little by little. At the break or
         // at the next keyframe there is a jump, and what comes out is something else. In the same 47 clips,
         // 1 of 100 stretches of 25 pictures is like that.
-        let steps = &self.changes[..all.len() - 1];
-        let jump = (steps.iter().skip(n - 1)).fold(0.0, |a: f64, &b| a.max(b));
+        let changes = &self.changes[..all.len() - 1];
+        let jump = (changes.iter().skip(n - 1)).fold(0.0, |a: f64, &b| a.max(b));
         let jumps = jump > 12.0 && jump > self.usual * 2.5;
-        !(jumps && likeness(before, last) < 0.4)
+        match jumps && likeness(before, last) < 0.4 {
+            true => Scene::Unclear,
+            false => worst,
+        }
     }
 
     /// Clearly better than `other`.
@@ -393,10 +410,10 @@ fn likeness(a: &[u8], b: &[u8]) -> f64 {
     both / (va * vb).sqrt().max(1e-9)
 }
 
-/// For each step from one picture to the next: whether the two have nothing to do with each other. In a fast
+/// For each step from one picture to the next: whether the two have anything to do with each other. In a fast
 /// pan the steps beside it are large as well. Of 5,276 steps in 47 clips of several makes, fast pans among
-/// them, none is called a cut. Where one clip was put behind another one of the same make, 99 in 100 are.
-fn cuts<'a>(all: &'a [&[u8]]) -> impl Iterator<Item = bool> + 'a {
+/// them, all show one scene. Where one clip was put behind another one of the same make, 99 in 100 do not.
+fn steps<'a>(all: &'a [&[u8]]) -> impl Iterator<Item = Scene> + 'a {
     let alike: Vec<f64> = all.windows(2).map(|w| likeness(w[0], w[1])).collect();
     all.windows(2).enumerate().map(move |(i, w)| {
         let change: u64 = (w[0].iter().zip(w[1]))
@@ -404,11 +421,14 @@ fn cuts<'a>(all: &'a [&[u8]]) -> impl Iterator<Item = bool> + 'a {
             .sum();
         // Dark and even pictures are all noise, and differ little.
         if change as f64 / w[0].len().max(1) as f64 <= 6.0 || alike[i] >= 0.7 {
-            return false;
+            return Scene::One;
+        }
+        if alike[i] < 0.5 {
+            return Scene::Another;
         }
         let beside = [i.checked_sub(1), Some(i + 1)].into_iter().flatten();
         let pan = (beside.filter_map(|k| alike.get(k))).any(|&a| a < alike[i] + 0.2);
-        !(pan && alike[i] >= 0.5)
+        if pan { Scene::One } else { Scene::Unclear }
     })
 }
 
@@ -604,21 +624,21 @@ mod tests {
                 .collect()
         };
         let first = picture(0, 0, false);
-        let is_cut = |a: &Vec<u8>, b: &Vec<u8>| cuts(&[a, b]).any(|c| c);
-        assert!(!is_cut(&first, &first));
-        assert!(!is_cut(&first, &picture(5, 0, false)), "a pan");
-        assert!(!is_cut(&first, &picture(1, 40, false)), "a flash");
-        assert!(is_cut(&first, &picture(0, 0, true)), "another scene");
+        let step = |a: &Vec<u8>, b: &Vec<u8>| steps(&[a, b]).next().unwrap();
+        assert_eq!(step(&first, &first), Scene::One);
+        assert_eq!(step(&first, &picture(5, 0, false)), Scene::One, "a pan");
+        assert_eq!(step(&first, &picture(1, 40, false)), Scene::One, "a flash");
+        assert_eq!(step(&first, &picture(0, 0, true)), Scene::Another);
         // 9 points to the left each time: two pictures alone could be two scenes.
         let fast: Vec<Vec<u8>> = (0..4).map(|k| picture(k * 9, 0, false)).collect();
         let a = likeness(&fast[0], &fast[1]);
         assert!((0.5..0.7).contains(&a), "{a}");
-        assert!(is_cut(&fast[0], &fast[1]));
+        assert_eq!(step(&fast[0], &fast[1]), Scene::Unclear);
         let fast: Vec<&[u8]> = fast.iter().map(Vec::as_slice).collect();
-        assert!(!cuts(&fast).any(|c| c), "a fast pan");
+        assert!(steps(&fast).all(|s| s == Scene::One), "a fast pan");
         // Noise in the dark.
         let dark = |k: usize| (0..96 * 96).map(|i| (i * k % 7) as u8).collect::<Vec<_>>();
-        assert!(!is_cut(&dark(3), &dark(5)));
+        assert_eq!(step(&dark(3), &dark(5)), Scene::One);
         let (pan, other) = (picture(3, 0, false), picture(0, 0, true));
         let j = |errors, view: &[&Vec<u8>], jump| Judged {
             errors,
@@ -627,14 +647,32 @@ mod tests {
             changes: vec![jump; view.len() - 1],
             view: view.iter().flat_map(|v| v.iter().copied()).collect(),
         };
-        assert!(j(0, &[&first, &pan, &first], 4.0).same_scene(2, false));
-        assert!(!j(0, &[&first, &pan, &other], 4.0).same_scene(2, false));
-        assert!(!j(1, &[&first, &pan, &first], 4.0).same_scene(2, false));
+        assert_eq!(
+            j(0, &[&first, &pan, &first], 4.0).scene(2, false),
+            Scene::One
+        );
+        assert_eq!(
+            j(0, &[&first, &pan, &other], 4.0).scene(2, false),
+            Scene::Another
+        );
+        assert_ne!(
+            j(1, &[&first, &pan, &first], 4.0).scene(2, false),
+            Scene::One
+        );
         // A cut before the break says nothing about the join.
-        assert!(j(0, &[&other, &first, &pan], 4.0).same_scene(1, false));
+        assert_eq!(
+            j(0, &[&other, &first, &pan], 4.0).scene(1, false),
+            Scene::One
+        );
         // A picture from further on, in a fast pan.
-        assert!(!j(0, &[&first, &pan, &other], 30.0).same_scene(2, false));
-        assert!(j(0, &[&first, &pan, &other], 4.0).same_scene(2, true));
+        assert_ne!(
+            j(0, &[&first, &pan, &other], 30.0).scene(2, false),
+            Scene::One
+        );
+        assert_eq!(
+            j(0, &[&first, &pan, &other], 4.0).scene(2, true),
+            Scene::One
+        );
         // Little by little into another scene.
         let between: Vec<Vec<u8>> = (0..=8)
             .map(|k| {
@@ -643,7 +681,11 @@ mod tests {
             })
             .collect();
         let between: Vec<&Vec<u8>> = between.iter().collect();
-        assert!(!j(0, &between, 30.0).same_scene(8, false));
-        assert!(j(0, &between, 5.0).same_scene(8, false), "a slow pan");
+        assert_eq!(j(0, &between, 30.0).scene(8, false), Scene::Unclear);
+        assert_eq!(
+            j(0, &between, 5.0).scene(8, false),
+            Scene::One,
+            "a slow pan"
+        );
     }
 }

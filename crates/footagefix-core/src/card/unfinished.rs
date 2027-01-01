@@ -17,7 +17,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::debug;
 use super::finished::{Shifted, boxes, skips};
-use super::stream::{Break, BreakPlace, Look, Stream, decode_errors, judge, place_break};
+use super::stream::{Break, BreakPlace, Look, Scene, Stream, decode_errors, judge, place_break};
 use crate::error::Result;
 use crate::mp4::reference::Reference;
 use crate::mp4::remux;
@@ -66,7 +66,7 @@ const MOST_BEHIND: u64 = 32 << 20;
 const SHOWN_BEFORE: u32 = 8;
 /// Bytes that must be empty for "nothing was written here". Healthy GoPro and Sony clips have stretches of
 /// 4 KB zeros, which fill a small cluster.
-const BLANK: u64 = 64 << 10;
+pub const BLANK: u64 = 64 << 10;
 
 /// Settings for the search, from a healthy clip or a built-in profile.
 pub struct Fit {
@@ -716,40 +716,39 @@ impl Search<'_> {
         let Some(mut place) = place else {
             return Ok(None);
         };
-        // The camera took turns like this before.
+        // The camera took turns like this before. Then a picture that is only odd does not end the recording:
+        // one with thousands of pieces has some at a break. But the join is not proven.
         let piece = place.at - s.last_break();
         let turns = gap.met.iter().filter(|&&m| m == n.skip).count() >= 2
             && s.lengths().iter().take(4).filter(|&&l| l == piece).count() >= 2;
-        if !turns {
-            let t = s.with_break(place.at, n.skip);
-            let look = fit.look.as_ref().filter(|_| self.decode);
-            let broken = pics.len();
-            let end = pics.last().map_or(0, |p| p.0 + p.1 as u64);
-            let (behind, past_key) = self.up_to_keyframe(&t, fit, &pics, n.goes_on)?;
-            pics.extend(behind);
-            // Something from behind the break has to be among them.
-            let look = look.filter(|_| pics.len() > broken || place.at < end);
-            let judged = look.and_then(|l| judge(&t, l, &pics, self.cancel));
-            // The last picture can be some ahead of the one shown before it: those between come later.
-            let ahead = past_key && fit.reorders;
-            debug(|| format!("  join {n:?} at {place:?}: {broken} + {judged:?}"));
-            match judged {
-                Some(j) if j.same_scene(pics.len() + 1 - broken, ahead) => {}
-                Some(_) => {
-                    gap.refused.set(gap.refused.get() + 1);
-                    return Ok(None);
-                }
-                // Nothing can decode it. Then the other file has to start right there, or the distance was
-                // met before.
-                None => {
-                    if !self.starts.contains(&s.place(place.at)) && !gap.met.contains(&n.skip) {
-                        gap.refused.set(gap.refused.get() + 1);
-                        return Ok(None);
-                    }
-                    place.proven = false;
-                }
-            }
+        let t = s.with_break(place.at, n.skip);
+        let look = fit.look.as_ref().filter(|_| self.decode);
+        let broken = pics.len();
+        let end = pics.last().map_or(0, |p| p.0 + p.1 as u64);
+        let (behind, past_key) = self.up_to_keyframe(&t, fit, &pics, n.goes_on)?;
+        pics.extend(behind);
+        // Something from behind the break has to be among them.
+        let look = look.filter(|_| pics.len() > broken || place.at < end);
+        let judged = look.and_then(|l| judge(&t, l, &pics, self.cancel));
+        // The last picture can be some ahead of the one shown before it: those between come later.
+        let ahead = past_key && fit.reorders;
+        let scene = judged
+            .as_ref()
+            .map(|j| j.scene(pics.len() + 1 - broken, ahead));
+        debug(|| format!("  join {n:?} at {place:?}: {broken} + {judged:?}: {scene:?}"));
+        let goes_on = match scene {
+            Some(Scene::One) => true,
+            Some(Scene::Unclear) => turns,
+            Some(Scene::Another) => false,
+            // Nothing can decode it. Then the other file has to start right there, or the distance was met
+            // before.
+            None => self.starts.contains(&s.place(place.at)) || gap.met.contains(&n.skip),
+        };
+        if !goes_on {
+            gap.refused.set(gap.refused.get() + 1);
+            return Ok(None);
         }
+        place.proven &= scene == Some(Scene::One);
         Ok(Some(Next {
             place: Some(place),
             ..n
