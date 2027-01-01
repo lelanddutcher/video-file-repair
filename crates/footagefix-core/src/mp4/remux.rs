@@ -501,7 +501,9 @@ fn plan<R: ReadAt + ?Sized>(
         }
         if i == video {
             let sync = sync_samples(&moov.children()[t.moov_index]);
-            gaps = drop_damaged_gops(t, &mut masks[i], &list, sync.as_deref());
+            gaps = drop_damaged_gops(t, &mut masks[i], &list, sync.as_deref(), &|key, i| {
+                starts.is_some() && stands_alone(src, moov, t, key, i)
+            });
         } else {
             for &s in &list {
                 if let Some(m) = masks[i].get_mut(s as usize) {
@@ -533,7 +535,6 @@ fn plan<R: ReadAt + ?Sized>(
     let first_picture = masks[video].iter().position(|&k| k).unwrap_or(0);
     let mut begin: Option<Begin> = None;
     let mut start_seconds = 0.0;
-    let mut leading = 0;
     if let Some(starts) = starts {
         let movie_ts = movie_timescale(moov)? as f64;
         let mut at: Vec<f64> = tracks
@@ -551,10 +552,6 @@ fn plan<R: ReadAt + ?Sized>(
                 known + wait
             })
             .collect();
-        // Pictures shown before it build on lost ones. When none is lost, they can be shown.
-        if first_picture > 0 {
-            leading = drop_leading(v, &mut masks[video], first_picture);
-        }
         start_seconds = at[video] + v.seconds_of(first_picture);
         let shown = shown_after(moov, v, &masks[video]);
         at[video] += shown as f64 / v.timescale.max(1) as f64;
@@ -622,7 +619,7 @@ fn plan<R: ReadAt + ?Sized>(
         before = v.seconds_of(first_picture);
         gaps.retain(|&(a, _)| a >= first_picture);
     }
-    let start_frames = begin.as_ref().map_or(0, |_| first_picture + leading);
+    let start_frames = begin.as_ref().map_or(0, |_| first_picture);
     Ok(RemuxPlan {
         ftyp,
         moov: moov_out.to_bytes(),
@@ -678,12 +675,14 @@ fn sync_samples(trak: &Atom) -> Option<Vec<u32>> {
 }
 
 /// Clears the mask for every damaged frame and the frames that depend on it. Returns the
-/// dropped runs as `[first, end)` sample ranges.
+/// dropped runs as `[first, end)` sample ranges. `stands(key, i)`: picture `i`, stored behind the
+/// keyframe `key` and shown before it, does not need the pictures before the keyframe.
 fn drop_damaged_gops(
     t: &TrackTables,
     mask: &mut [bool],
     damaged: &[u32],
     sync: Option<&[u32]>,
+    stands: &dyn Fn(usize, usize) -> bool,
 ) -> Vec<(usize, usize)> {
     let n = mask.len();
     let is_sync = |i: usize| sync.is_none_or(|s| s.binary_search(&(i as u32 + 1)).is_ok());
@@ -710,10 +709,8 @@ fn drop_damaged_gops(
                 while j < n && display[j] < display[e] {
                     j += 1;
                 }
-                if j > e + 1 {
-                    for m in &mut mask[e + 1..j] {
-                        *m = false;
-                    }
+                for (i, m) in mask.iter_mut().enumerate().take(j).skip(e + 1) {
+                    *m &= stands(e, i);
                 }
             }
         }
@@ -1041,23 +1038,56 @@ fn preparing(codec: FourCC) -> usize {
     }
 }
 
-/// Leaves out the pictures that are stored behind the keyframe `key` and shown before it. How many.
-fn drop_leading(v: &TrackTables, mask: &mut [bool], key: usize) -> usize {
-    let Some(&late) = v.composition.get(key) else {
-        return 0;
-    };
-    let (mut time, mut dropped) = (v.durations[key] as i64, 0);
-    for i in (key + 1..mask.len()).take(32) {
-        if time >= late {
-            break;
-        }
-        if mask[i] && time + v.composition[i] < late {
-            mask[i] = false;
-            dropped += 1;
-        }
-        time += v.durations[i] as i64;
+/// Whether the picture `i`, stored behind the keyframe `key` and shown before it, can be decoded without
+/// the pictures before the keyframe.
+fn stands_alone<R: ReadAt + ?Sized>(
+    src: &R,
+    moov: &Atom,
+    t: &TrackTables,
+    key: usize,
+    i: usize,
+) -> bool {
+    use crate::diagnose::probe;
+    let length = probe::sample_entry(&moov.children()[t.moov_index])
+        .and_then(|e| probe::video_from_entry(t.codec, &e))
+        .and_then(|f| f.nal_length_size)
+        .unwrap_or(4) as usize;
+    let kind = |i: usize, hevc| picture_kind(src, t.offsets[i], t.sizes[i] as u64, length, hevc);
+    match &t.codec.0 {
+        // Nothing behind an IDR picture builds on what is before it, whenever it is shown.
+        b"avc1" | b"avc3" => kind(key, false) == Some(5),
+        // RADL pictures need only the keyframe.
+        b"hvc1" | b"hev1" => matches!(kind(i, true), Some(6 | 7)),
+        _ => false,
     }
-    dropped
+}
+
+/// The type of the first unit (NAL) of a sample that holds a part of the picture.
+fn picture_kind<R: ReadAt + ?Sized>(
+    src: &R,
+    offset: u64,
+    size: u64,
+    length: usize,
+    hevc: bool,
+) -> Option<u8> {
+    let (mut at, end) = (offset, offset.checked_add(size)?);
+    for _ in 0..32 {
+        if at + length as u64 >= end {
+            return None;
+        }
+        let b = src.read_vec(at, length + 1).ok()?;
+        let (n, head) = (&b[..length], b[length]);
+        let (kind, picture) = if hevc {
+            (head >> 1 & 63, head >> 1 & 63 < 32)
+        } else {
+            (head & 31, matches!(head & 31, 1..=5))
+        };
+        if picture {
+            return Some(kind);
+        }
+        at += length as u64 + n.iter().fold(0u64, |a, &x| a << 8 | x as u64);
+    }
+    None
 }
 
 /// How many ticks after the first picture kept is decoded a picture is shown, beyond what the edit
@@ -1317,18 +1347,51 @@ mod tests {
     }
 
     #[test]
+    fn pictures_that_need_only_the_keyframe_stay() {
+        // Keyframes are samples 1 and 5; the sixth is shown before the fifth.
+        let t = tables(vec![1, 1, 1, 1, 2, 0, 1]);
+        for stands in [false, true] {
+            let mut mask = vec![true; 7];
+            drop_damaged_gops(&t, &mut mask, &[1], Some(&[1, 5]), &|key, i| {
+                assert_eq!((key, i), (4, 5));
+                stands
+            });
+            assert_eq!(mask, [true, false, false, false, true, stands, true]);
+        }
+    }
+
+    #[test]
+    fn the_type_of_a_picture_is_read_behind_its_other_units() {
+        let unit = |head: u8, n: usize| {
+            let mut b = (n as u32).to_be_bytes().to_vec();
+            b.push(head);
+            b.resize(4 + n, 0x55);
+            b
+        };
+        // H.264: delimiter, message, IDR picture.
+        let avc = [unit(9, 2), unit(6, 30), unit(0x65, 50)].concat();
+        let kind = |b: &Vec<u8>, hevc| picture_kind(b, 0, b.len() as u64, 4, hevc);
+        assert_eq!(kind(&avc, false), Some(5));
+        // HEVC: delimiter, RADL picture.
+        let hevc = [unit(35 << 1, 3), unit(7 << 1, 50)].concat();
+        assert_eq!(kind(&hevc, true), Some(7));
+        assert_eq!(kind(&vec![0; 40], false), None);
+        assert_eq!(kind(&unit(9, 2), false), None);
+    }
+
+    #[test]
     fn damaged_frame_takes_its_gop_and_the_next_keyframes_leading_pictures() {
         // Decode order: I0 P1 B2 B3 | I4 B5 B6 P7 (I4 at 4; B5, B6 shown before I4).
         // Display:      0  3  1  2  |  6  4  5  9
         let mut t = tables(vec![0, 2, -1, -1, 2, -1, -1, 2]);
         t.durations = vec![1; 8];
         let mut mask = vec![true; 8];
-        let runs = drop_damaged_gops(&t, &mut mask, &[1], Some(&[1, 5]));
+        let runs = drop_damaged_gops(&t, &mut mask, &[1], Some(&[1, 5]), &|_, _| false);
         assert_eq!(runs, vec![(1, 4)]);
         assert_eq!(mask, [true, false, false, false, true, false, false, true]);
         // Without stss every frame is a keyframe: only the damaged one goes.
         let mut mask = vec![true; 8];
-        drop_damaged_gops(&t, &mut mask, &[6], None);
+        drop_damaged_gops(&t, &mut mask, &[6], None, &|_, _| false);
         assert_eq!(mask.iter().filter(|&&k| !k).count(), 1);
     }
 
