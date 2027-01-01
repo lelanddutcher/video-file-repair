@@ -348,10 +348,11 @@ impl Judged {
         self.errors == 0 && self.change <= self.usual * 1.6 + 2.0
     }
 
-    /// Whether the pictures from number `n` on show the same scene as those before.
-    pub fn same_scene(&self, n: usize) -> bool {
-        let n = n.max(1);
+    /// Whether the last `behind` pictures show the same scene as those before. Counted from the end: a
+    /// decoder leaves out the first ones when they need a keyframe from before.
+    pub fn same_scene(&self, behind: usize) -> bool {
         let all: Vec<&[u8]> = self.view.chunks_exact(SIDE * SIDE).collect();
+        let n = all.len().saturating_sub(behind).max(1);
         let (Some(before), Some(last)) = (all.get(n - 1), all.last()) else {
             return false;
         };
@@ -604,11 +605,11 @@ mod tests {
             changes: vec![jump; view.len() - 1],
             view: view.iter().flat_map(|v| v.iter().copied()).collect(),
         };
-        assert!(j(0, &[&first, &pan, &first], 4.0).same_scene(1));
-        assert!(!j(0, &[&first, &pan, &other], 4.0).same_scene(1));
-        assert!(!j(1, &[&first, &pan, &first], 4.0).same_scene(1));
+        assert!(j(0, &[&first, &pan, &first], 4.0).same_scene(2));
+        assert!(!j(0, &[&first, &pan, &other], 4.0).same_scene(2));
+        assert!(!j(1, &[&first, &pan, &first], 4.0).same_scene(2));
         // A cut before the break says nothing about the join.
-        assert!(j(0, &[&other, &first, &pan], 4.0).same_scene(2));
+        assert!(j(0, &[&other, &first, &pan], 4.0).same_scene(1));
         // Little by little into another scene.
         let between: Vec<Vec<u8>> = (0..=8)
             .map(|k| {
@@ -617,7 +618,7 @@ mod tests {
             })
             .collect();
         let between: Vec<&Vec<u8>> = between.iter().collect();
-        assert!(!j(0, &between, 30.0).same_scene(1));
-        assert!(j(0, &between, 5.0).same_scene(1), "a slow pan");
+        assert!(!j(0, &between, 30.0).same_scene(8));
+        assert!(j(0, &between, 5.0).same_scene(8), "a slow pan");
     }
 }

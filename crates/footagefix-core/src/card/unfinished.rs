@@ -726,7 +726,7 @@ impl Search<'_> {
             let judged = look.and_then(|l| judge(&t, l, &pics, self.cancel));
             debug(|| format!("  join {n:?} at {place:?}: {broken} + {judged:?}"));
             match judged {
-                Some(j) if j.same_scene(broken.saturating_sub(1)) => {}
+                Some(j) if j.same_scene(pics.len() + 1 - broken) => {}
                 Some(_) => {
                     gap.refused.set(gap.refused.get() + 1);
                     return Ok(None);
@@ -757,6 +757,8 @@ impl Search<'_> {
         from: u64,
     ) -> Result<Vec<(u64, u32)>> {
         let known = before.last().map_or(0, |p| p.0 + p.1 as u64);
+        // The cut picture can have a unit more behind the break, and the scan knows no picture by that.
+        let from = from.max(known);
         let room = crate::ffmpeg::SMALL_FRAMES.saturating_sub(before.len());
         let mut length = BEHIND;
         loop {

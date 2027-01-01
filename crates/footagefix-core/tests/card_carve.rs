@@ -158,6 +158,19 @@ fn an_unfinished_hevc_recording_and_its_preview_copy_are_taken_apart() {
     unfinished_pair(&HEVC, 5);
 }
 
+/// A phone's pictures depend on ones from both sides of a keyframe. A decoder that starts at a keyframe
+/// shows fewer pictures than it was given. Each picture has a short unit behind it, so what follows a cut
+/// one does not start with a picture.
+#[test]
+fn an_unfinished_recording_with_open_groups_and_its_preview_copy_are_taken_apart() {
+    let mut video = HEVC;
+    video[11] =
+        "log-level=error:keyint=15:min-keyint=15:scenecut=0:bframes=3:b-adapt=0:open-gop=1:hash=1";
+    for turn in [4, 5, 7] {
+        unfinished_pair(&video, turn);
+    }
+}
+
 fn unfinished_pair(video: &[&str], turn: usize) {
     {
         let b = Bench::new();
