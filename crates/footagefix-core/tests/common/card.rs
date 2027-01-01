@@ -35,11 +35,16 @@ const FOLDER: usize = 3;
 impl Card {
     /// A card of `size` bytes, with old noise in the free space when `noise` is set.
     pub fn new(exfat: bool, cluster: usize, size: usize, noise: bool) -> Card {
+        Card::large(exfat, cluster, size, size, noise)
+    }
+
+    /// A card of `size` bytes of which the image holds only the first `used`: see [`Large`].
+    pub fn large(exfat: bool, cluster: usize, size: usize, used: usize, noise: bool) -> Card {
         let count = size / cluster;
         let fat_len = ((count + 2) * 4).next_multiple_of(512);
         let fat = if exfat { 64 * 512 } else { 32 * 512 };
         let heap = (fat + fat_len * 2).next_multiple_of(cluster);
-        let mut img = vec![0u8; heap + count * cluster];
+        let mut img = vec![0u8; heap + used];
         if noise {
             let mut x = 0x9e37_79b9_7f4a_7c15u64;
             for w in img[heap + 2 * cluster..].chunks_exact_mut(8) {
@@ -89,7 +94,8 @@ impl Card {
         c
     }
 
-    fn link(&mut self, clusters: &[usize]) {
+    /// Writes a chain into the allocation table.
+    pub fn link(&mut self, clusters: &[usize]) {
         for (i, &c) in clusters.iter().enumerate() {
             let v = clusters.get(i + 1).map_or(0x0fff_ffffu32, |&n| n as u32);
             let v = if self.exfat && v == 0x0fff_ffff {
@@ -100,6 +106,17 @@ impl Card {
             let at = self.fat + c * 4;
             self.img[at..at + 4].copy_from_slice(&v.to_le_bytes());
         }
+    }
+
+    /// Lets the table lead from one cluster to another: a broken table can lead in a circle.
+    pub fn point(&mut self, from: usize, to: usize) {
+        let at = self.fat + from * 4;
+        self.img[at..at + 4].copy_from_slice(&(to as u32).to_le_bytes());
+    }
+
+    /// The cluster that the next file starts at.
+    pub fn next(&self) -> usize {
+        self.next
     }
 
     /// Leaves `n` clusters as they are.
@@ -143,7 +160,8 @@ impl Card {
     }
 
     pub fn add_at(&mut self, name: &str, data: &[u8], entry: Entry, clusters: &[usize]) -> u64 {
-        assert!(clusters.iter().all(|&c| c < self.count), "the card is full");
+        let room = (self.img.len() - self.heap) / self.cluster;
+        assert!(clusters.iter().all(|&c| c < room), "the card is full");
         for (part, &c) in data.chunks(self.cluster).zip(clusters) {
             let at = self.offset_of(c);
             self.img[at..at + part.len()].copy_from_slice(part);
@@ -238,5 +256,44 @@ impl Card {
         let root = std::mem::take(&mut self.entries);
         self.img[at..at + root.len()].copy_from_slice(&root);
         self.img
+    }
+}
+
+/// An image that is empty from its last stored byte on, and counts what is read from it.
+pub struct Large {
+    img: Vec<u8>,
+    size: u64,
+    read: std::sync::atomic::AtomicU64,
+}
+
+impl Large {
+    pub fn new(img: Vec<u8>, size: u64) -> Large {
+        Large {
+            img,
+            size,
+            read: Default::default(),
+        }
+    }
+
+    /// Bytes read so far.
+    pub fn read(&self) -> u64 {
+        self.read.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl footagefix_core::read_at::ReadAt for Large {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        let n = self.size.saturating_sub(offset).min(buf.len() as u64) as usize;
+        let stored = self.img.get(offset as usize..).unwrap_or_default();
+        let k = n.min(stored.len());
+        buf[..k].copy_from_slice(&stored[..k]);
+        buf[k..n].fill(0);
+        self.read
+            .fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(n)
     }
 }

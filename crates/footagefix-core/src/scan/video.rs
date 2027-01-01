@@ -165,6 +165,8 @@ pub struct Probe {
     pub vcl_end: u64,
     /// A valid NAL unit (or the end of the data) follows that slice.
     pub next_valid: bool,
+    /// The header cannot follow from the last frame's.
+    pub contradicts: bool,
 }
 
 /// Facts about the last frame, for continuity checks.
@@ -817,7 +819,8 @@ impl VideoScanner {
                     if !v.first {
                         return Ok(None);
                     }
-                    let mut score = v.score + bonus.min(1) + self.continuity(v);
+                    let continuity = self.continuity(v);
+                    let mut score = v.score + bonus.min(1) + continuity;
                     let mut next_valid = true;
                     if nal.end == limit {
                         score += 1;
@@ -845,6 +848,7 @@ impl VideoScanner {
                         score,
                         vcl_end: nal.end,
                         next_valid,
+                        contradicts: continuity < 0,
                     }));
                 }
                 Class::Prefix { strong, param } => {

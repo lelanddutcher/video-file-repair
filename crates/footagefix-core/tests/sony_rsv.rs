@@ -386,3 +386,44 @@ fn lost_recordings_on_a_card() {
             .starts_with(&std::fs::read(&r.children[0].input).unwrap())
     );
 }
+
+/// Every picture of a `.RSV` has a packet of camera data that looks like the start of one. When nothing
+/// says how to read the recording, it must be asked about once and not once for each picture.
+#[test]
+fn a_recording_that_no_clip_fits_is_looked_at_once() {
+    use common::card::{Card, Entry, Large};
+    use footagefix_core::card::{self, Options};
+    let mut a = X264.to_vec();
+    a.extend(["-c:a", "pcm_s16be"]);
+    let Some(s) = setup("stereo.mov", "25", 12, 23_040 * 4, &a) else {
+        return;
+    };
+    // Clusters as small as the packets' sectors: each packet lies where a file could start.
+    let cluster = 512;
+    let used = s.rsv.len() + (4 << 20);
+    let size = used + (256 << 20);
+    let mut card = Card::large(false, cluster, size, used, false);
+    let at = card.add("C0001.RSV", &s.rsv, Entry::Missing);
+    let card = Large::new(card.image(), size as u64);
+    let mut asked = 0;
+    let (_, finds) = card::search(
+        &card,
+        &Options {
+            join: true,
+            decode: true,
+            ..Default::default()
+        },
+        &mut |_| {
+            asked += 1;
+            None
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(finds.recordings.is_empty());
+    assert_eq!(asked, 1, "times the settings were looked for");
+    assert_eq!(finds.notes.len(), 1, "{:#?}", finds.notes);
+    assert!(finds.notes[0].contains(&at.to_string()));
+    let read = footagefix_core::read_at::ReadAt::size(&card) + (64 << 20);
+    assert!(card.read() < read, "{} MB read", card.read() >> 20);
+}

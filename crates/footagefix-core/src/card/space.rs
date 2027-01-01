@@ -8,7 +8,7 @@
 //! The deleted entries help too. They keep the name and the first cluster, and on exFAT also the
 //! size and whether the file lay in one piece.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 
 use crate::carve::fs::{FsKind, FsTime, find_volumes, parse_exfat_dir, parse_fat32_dir};
@@ -19,8 +19,8 @@ const MAX_DEPTH: usize = 10;
 const MAX_FILES: usize = 200_000;
 /// A folder's own data is never larger.
 const MAX_FOLDER: u64 = 64 << 20;
-/// Largest allocation table kept in memory: a card of 2 TB with clusters of 32 KB.
-const MAX_FAT: u64 = 256 << 20;
+/// Most of an allocation table that is kept in memory: a full card of 1 TB with clusters of 4 KB.
+const MAX_FAT: usize = 1 << 30;
 
 /// A stretch of the image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +66,56 @@ impl CardFile {
     }
 }
 
+/// An allocation table. exFAT cameras hardly use it, and much of a FAT32 one is empty too, so only the
+/// parts that hold something are kept.
+struct Fat {
+    blocks: HashMap<usize, Vec<u8>>,
+    /// The whole table was read.
+    whole: bool,
+}
+
+impl Fat {
+    const BLOCK: usize = 64 << 10;
+
+    fn read<R: ReadAt + ?Sized>(src: &R, at: u64, len: u64) -> Fat {
+        let mut fat = Fat {
+            blocks: HashMap::new(),
+            whole: false,
+        };
+        let mut done = 0u64;
+        while done < len {
+            let n = (len - done).min(64 * Self::BLOCK as u64) as usize;
+            let Ok(b) = src.read_vec(at + done, n) else {
+                return fat;
+            };
+            for (i, part) in b.chunks(Self::BLOCK).enumerate() {
+                if part.iter().any(|&x| x != 0) {
+                    if fat.blocks.len() >= MAX_FAT / Self::BLOCK {
+                        return fat;
+                    }
+                    let n = done as usize / Self::BLOCK + i;
+                    fat.blocks.insert(n, part.to_vec());
+                }
+            }
+            done += n as u64;
+        }
+        fat.whole = true;
+        fat
+    }
+
+    /// The raw entry of a cluster. `None`: it is not known.
+    fn get(&self, cluster: u32) -> Option<u32> {
+        let at = cluster as usize * 4;
+        match self.blocks.get(&(at / Self::BLOCK)) {
+            Some(b) => {
+                let i = at % Self::BLOCK;
+                Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?))
+            }
+            None => self.whole.then_some(0),
+        }
+    }
+}
+
 /// One FAT32 or exFAT file system.
 struct Volume {
     kind: FsKind,
@@ -73,8 +123,7 @@ struct Volume {
     /// Image offset of cluster 2.
     heap: u64,
     count: u32,
-    /// The allocation table, when it could be read.
-    fat: Vec<u8>,
+    fat: Fat,
 }
 
 impl Volume {
@@ -83,9 +132,16 @@ impl Volume {
             .then(|| self.heap + (cluster - 2) as u64 * self.cluster)
     }
 
+    fn end(&self) -> u64 {
+        self.heap + self.count as u64 * self.cluster
+    }
+
+    fn starts_cluster(&self, offset: u64) -> bool {
+        (self.heap..self.end()).contains(&offset) && (offset - self.heap) % self.cluster == 0
+    }
+
     fn entry(&self, cluster: u32) -> Option<u32> {
-        let at = cluster as usize * 4;
-        let v = u32::from_le_bytes(self.fat.get(at..at + 4)?.try_into().ok()?);
+        let v = self.fat.get(cluster)?;
         Some(match self.kind {
             FsKind::Fat32 => v & 0x0fff_ffff,
             FsKind::ExFat => v,
@@ -93,7 +149,8 @@ impl Volume {
     }
 
     /// Follows the allocation table from `first`, for at most `most` clusters. The flag says
-    /// whether it came to an end mark or to `most`.
+    /// whether it came to an end mark or to `most`. A broken table can lead in a circle; that ends the
+    /// walk after two or three rounds.
     fn chain(&self, first: u32, most: u64) -> (Vec<Extent>, bool) {
         let end = match self.kind {
             FsKind::Fat32 => 0x0fff_fff8,
@@ -101,6 +158,8 @@ impl Volume {
         };
         let mut out: Vec<Extent> = Vec::new();
         let mut c = first;
+        // Brent: a place on the way, renewed after 1, 2, 4... steps. A circle comes back to it.
+        let (mut mark, mut left, mut steps) = (first, 1u64, 1u64);
         for n in 1..=most.min(self.count as u64) {
             let Some(at) = self.offset_of(c) else {
                 return (out, false);
@@ -119,6 +178,14 @@ impl Volume {
                 Some(v) if v >= end => return (out, true),
                 Some(v) => c = v,
                 None => return (out, false),
+            }
+            if c == mark {
+                return (out, false);
+            }
+            left -= 1;
+            if left == 0 {
+                steps *= 2;
+                (mark, left) = (c, steps);
             }
         }
         (out, false)
@@ -167,12 +234,7 @@ impl Space {
                     (v.offset + reserved * sector, le32(44))
                 }
             };
-            let fat_len = (v.cluster_count as u64 + 2) * 4;
-            let fat = if fat_len <= MAX_FAT {
-                src.read_vec(fat_at, fat_len as usize).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+            let fat = Fat::read(src, fat_at, (v.cluster_count as u64 + 2) * 4);
             let vol = Volume {
                 kind: v.kind,
                 cluster: v.cluster_size,
@@ -217,15 +279,26 @@ impl Space {
         !self.volumes.is_empty()
     }
 
+    /// Whether a file can start at `offset`: files start with a cluster.
+    pub fn can_start(&self, offset: u64) -> bool {
+        self.volumes.is_empty() || self.volumes.iter().any(|v| v.starts_cluster(offset))
+    }
+
+    /// Everything from `offset` to the end of its volume in an image of `size` bytes, free or not.
+    pub fn rest_of_volume(&self, offset: u64, size: u64) -> Option<Extent> {
+        let v = self.volumes.iter().find(|v| v.starts_cluster(offset))?;
+        let end = v.end().min(size);
+        (offset < end).then(|| Extent {
+            offset,
+            length: end - offset,
+        })
+    }
+
     /// The size of a cluster at `offset`; without a file system the smallest that cards use.
     pub fn unit(&self, offset: u64) -> u64 {
         self.volumes
             .iter()
-            .find(|v| {
-                offset >= v.heap
-                    && offset < v.heap + v.count as u64 * v.cluster
-                    && (offset - v.heap) % v.cluster == 0
-            })
+            .find(|v| v.starts_cluster(offset))
             .map_or(4096, |v| v.cluster)
     }
 
@@ -337,19 +410,15 @@ impl Space {
     /// What the allocation table says of a file that starts at `offset`: its stretches, when it
     /// names more than one cluster and comes to an end.
     pub fn chain_at(&self, offset: u64) -> Option<Vec<Extent>> {
-        let v = self.volumes.iter().find(|v| {
-            offset >= v.heap
-                && offset < v.heap + v.count as u64 * v.cluster
-                && (offset - v.heap) % v.cluster == 0
-        })?;
+        let v = self.volumes.iter().find(|v| v.starts_cluster(offset))?;
         let first = 2 + ((offset - v.heap) / v.cluster) as u32;
         let (extents, whole) = v.chain(first, v.count as u64);
         (whole && extents.iter().map(|e| e.length).sum::<u64>() > v.cluster).then_some(extents)
     }
 
     /// The entry in the card's list for a recording that starts at `offset`. A listed one goes
-    /// before a deleted one, then the newest.
-    pub fn entry_at(&self, offset: u64) -> Option<&CardFile> {
+    /// before a deleted one, then the newest. `taken`: whether a recording starts at a place.
+    pub fn entry_at(&self, offset: u64, taken: impl Fn(u64) -> bool) -> Option<&CardFile> {
         let exact = self
             .files
             .iter()
@@ -358,14 +427,15 @@ impl Space {
         if exact.is_some() {
             return exact;
         }
-        // Windows clears the upper half of the first cluster when it deletes a file on FAT32.
+        // Windows clears the upper half of the first cluster when it deletes a file on FAT32. An entry
+        // that leads to a recording without that half has lost nothing.
         let mut half = self.files.iter().filter(|f| {
             f.low_half.is_some_and(|(v, low)| {
                 let v = &self.volumes[v];
-                offset >= v.heap
-                    && (offset - v.heap) % v.cluster == 0
+                v.starts_cluster(offset)
                     && (2 + (offset - v.heap) / v.cluster) & 0xffff == low as u64
             }) && is_video_name(f)
+                && !f.start.is_some_and(&taken)
         });
         match (half.next(), half.next()) {
             (Some(f), None) => Some(f),
@@ -428,7 +498,9 @@ impl<R: ReadAt + ?Sized> Walk<'_, R> {
                     // The table forgot the folder; its first cluster is still there.
                     self.vol.stretch(e.first_cluster, 1).unwrap_or_default()
                 } else {
-                    self.vol.chain(e.first_cluster, u64::MAX).0
+                    self.vol
+                        .chain(e.first_cluster, MAX_FOLDER / self.vol.cluster.max(1) + 1)
+                        .0
                 }
             } else if exfat && in_one_piece {
                 self.vol
@@ -443,7 +515,7 @@ impl<R: ReadAt + ?Sized> Walk<'_, R> {
                 } else {
                     Vec::new()
                 }
-            } else if self.vol.fat.is_empty() {
+            } else if !self.vol.fat.whole {
                 // No table: cameras write most files in one piece.
                 self.vol
                     .stretch(e.first_cluster, e.size)
@@ -467,7 +539,8 @@ impl<R: ReadAt + ?Sized> Walk<'_, R> {
                 extents,
                 created: e.created,
                 modified: e.modified,
-                low_half: (gone && !exfat && e.first_cluster >> 16 == 0)
+                // Without data there was no cluster whose half could be lost.
+                low_half: (gone && !exfat && e.size > 0 && e.first_cluster >> 16 == 0)
                     .then_some((self.at, e.first_cluster as u16)),
             });
         }
@@ -479,13 +552,15 @@ pub struct Joined<'a> {
     src: &'a (dyn ReadAt + Sync),
     /// `(offset in the whole, stretch)`.
     parts: Vec<(u64, Extent)>,
+    /// Numbers of the parts, by their place in the image.
+    order: Vec<u32>,
     size: u64,
 }
 
 impl<'a> Joined<'a> {
     pub fn new(src: &'a (dyn ReadAt + Sync), extents: &[Extent]) -> Self {
         let mut size = 0;
-        let parts = extents
+        let parts: Vec<(u64, Extent)> = extents
             .iter()
             .map(|&e| {
                 let at = size;
@@ -493,7 +568,14 @@ impl<'a> Joined<'a> {
                 (at, e)
             })
             .collect();
-        Joined { src, parts, size }
+        let mut order: Vec<u32> = (0..parts.len() as u32).collect();
+        order.sort_by_key(|&i| parts[i as usize].1.offset);
+        Joined {
+            src,
+            parts,
+            order,
+            size,
+        }
     }
 
     /// The stretches of the image behind `from..to`.
@@ -516,10 +598,10 @@ impl<'a> Joined<'a> {
 
     /// Where the byte at `image` of the image lies in the whole.
     pub fn place_of(&self, image: u64) -> Option<u64> {
-        self.parts
-            .iter()
-            .find(|(_, e)| (e.offset..e.end()).contains(&image))
-            .map(|(at, e)| at + image - e.offset)
+        let part = |i: u32| &self.parts[i as usize];
+        let n = self.order.partition_point(|&i| part(i).1.offset <= image);
+        let (at, e) = part(*self.order.get(n.checked_sub(1)?)?);
+        (image < e.end()).then(|| at + image - e.offset)
     }
 }
 
@@ -582,5 +664,53 @@ mod tests {
         assert_eq!(j.extents(3, 7), [ext(13, 2), ext(50, 2)]);
         assert_eq!(j.place_of(51), Some(6));
         assert_eq!(j.place_of(20), None);
+    }
+
+    /// A card with FAT32, clusters of 512 bytes, and these deleted files: `(name, size, first cluster)`.
+    fn deleted(files: &[(&str, u32, u32)]) -> Space {
+        let mut img = vec![0u8; 4096 + 512];
+        let boot = &mut img[..512];
+        boot[11..13].copy_from_slice(&512u16.to_le_bytes());
+        boot[13] = 1;
+        boot[14..16].copy_from_slice(&1u16.to_le_bytes());
+        boot[16] = 1;
+        boot[32..36].copy_from_slice(&200_000u32.to_le_bytes());
+        boot[36..40].copy_from_slice(&7u32.to_le_bytes());
+        boot[44..48].copy_from_slice(&2u32.to_le_bytes());
+        boot[82..90].copy_from_slice(b"FAT32   ");
+        boot[510..].copy_from_slice(&[0x55, 0xaa]);
+        for (i, (name, size, first)) in files.iter().enumerate() {
+            let e = &mut img[4096 + i * 32..][..32];
+            e[..11].copy_from_slice(name.as_bytes());
+            e[0] = 0xe5;
+            e[11] = 0x20;
+            e[20..22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+            e[26..28].copy_from_slice(&(*first as u16).to_le_bytes());
+            e[28..32].copy_from_slice(&size.to_le_bytes());
+        }
+        Space::read(&img)
+    }
+
+    #[test]
+    fn half_of_a_first_cluster_names_a_recording_only_when_the_rest_was_lost() {
+        let s = deleted(&[
+            ("XLOST   MP4", 9000, 300),
+            ("XKNOWN  MP4", 9000, 400),
+            ("XEMPTY  MP4", 0, 0),
+        ]);
+        let at = |cluster: u64| 4096 + (cluster - 2) * 512;
+        // Recordings start at cluster 400 and at three places in the upper half.
+        let taken = |x| {
+            [400, 0x1_0000, 0x1_0000 + 300, 0x1_0000 + 400]
+                .map(at)
+                .contains(&x)
+        };
+        let name = |cluster| Some(s.entry_at(at(cluster), taken)?.name().to_string());
+        assert_eq!(name(400).as_deref(), Some("_KNOWN.MP4"));
+        assert_eq!(name(0x1_0000 + 300).as_deref(), Some("_LOST.MP4"));
+        assert_eq!(name(0x1_0000 + 400), None);
+        assert_eq!(name(0x1_0000), None);
+        // Behind the end of the card.
+        assert_eq!(name(0x4_0000 + 300), None);
     }
 }

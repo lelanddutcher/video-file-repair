@@ -15,9 +15,13 @@ use crate::read_at::ReadAt;
 /// Files start on a sector.
 const SECTOR: u64 = 512;
 /// Bytes carried over from one read to the next, so that no sign is split.
-const CARRY: usize = 32;
+const CARRY: usize = 64;
 /// An index is never larger.
 pub const MAX_MOOV: u64 = 512 << 20;
+
+/// The last bytes of a file from an Insta360 camera. The length of the camera's own data, which they end,
+/// stands 8 bytes before them.
+const TRAILER: &[u8; 32] = b"8db42d694ccc418790edff439fe026bf";
 
 /// What a recording starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +40,8 @@ pub struct Signs {
     pub starts: Vec<(u64, StartKind)>,
     /// Boxes that hold an index: `(offset, size)`. They can stand anywhere.
     pub moovs: Vec<(u64, u64)>,
+    /// Data that a camera puts behind the video: `(its end, its length)`.
+    pub trailers: Vec<(u64, u64)>,
 }
 
 struct State {
@@ -88,6 +94,8 @@ impl<'a> Listener<'a> {
         s.signs.starts.dedup_by_key(|x| x.0);
         s.signs.moovs.sort();
         s.signs.moovs.dedup();
+        s.signs.trailers.sort();
+        s.signs.trailers.dedup();
         Ok(s.signs)
     }
 }
@@ -166,6 +174,14 @@ fn look(data: &[u8], base: u64, limit: usize, out: &mut Signs) {
             out.moovs.push((base + p as u64, size));
         }
     }
+    for t in Finder::new(TRAILER).find_iter(data) {
+        let Some(p) = t.checked_sub(8).filter(|&p| p < limit) else {
+            continue;
+        };
+        let length = u32::from_le_bytes(data[p..p + 4].try_into().unwrap()) as u64;
+        out.trailers
+            .push((base + (t + TRAILER.len()) as u64, length));
+    }
     let mut p = (SECTOR - base % SECTOR) % SECTOR;
     while (p as usize) < limit {
         if crate::scan::rsv::starts(&data[p as usize..]) {
@@ -214,6 +230,8 @@ mod tests {
         put(&mut img, 1536, &DAT_HEADER); // Canon's search finds these
         put(&mut img, 2048, b"\0\0\0\x08wide\0\0\0\0mdat");
         put(&mut img, 4090, b"\0\0\x02\0moov\0\0\0\x6cmvhd");
+        put(&mut img, 5100, &900u32.to_le_bytes());
+        put(&mut img, 5108, TRAILER);
         for step in [7, 512, 4096, 8192] {
             let l = Listener::new(&img);
             l.read_vec(0, 512).unwrap();
@@ -231,6 +249,7 @@ mod tests {
                 "reads of {step}"
             );
             assert_eq!(s.moovs, [(4090, 512)]);
+            assert_eq!(s.trailers, [(5140, 900)]);
         }
     }
 }

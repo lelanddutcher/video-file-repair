@@ -30,8 +30,10 @@ pub mod space;
 pub mod stream;
 pub mod unfinished;
 
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -62,6 +64,9 @@ const HEAD: u64 = 32 << 20;
 /// A recording shorter than this is not worth a file.
 const SMALLEST: u64 = 16 << 10;
 const BLOCK: usize = 8 << 20;
+/// Every picture of a `.RSV` has a packet that looks like the start of one. Two of them are never further
+/// apart.
+const RSV_APART: u64 = 64 << 20;
 
 /// Prints what the search does, for work on this code.
 pub(crate) fn debug(what: impl FnOnce() -> String) {
@@ -112,8 +117,9 @@ pub struct Recording {
     pub reason: Reason,
     /// Its entry in the card's list.
     pub file: Option<FileRef>,
-    /// The entry is a guess: it is the only one without data, and this the only recording without
-    /// a name.
+    /// The entry is a guess. It is the only one without data, and this the only recording without
+    /// a name. Or it is of a deleted file that started at the same place, and its size does not fit:
+    /// then it can be of an older file.
     pub name_guessed: bool,
     /// Places where it was put together from pieces with another file between them.
     pub joins: usize,
@@ -162,6 +168,8 @@ pub struct Options {
     pub join: bool,
     /// Check with ffmpeg where pieces meet.
     pub decode: bool,
+    /// A healthy clip that the user gave, for recordings that no clip on the card fits.
+    pub reference: Option<PathBuf>,
 }
 
 /// Searches a card or its image for recordings of every camera. The Canon search is part of it.
@@ -206,11 +214,31 @@ pub fn search(
         })
         .collect();
     space.take(&of_canon);
+    // Sony's packets lie on every sector of a card.
+    let mut starts = signs.starts;
+    starts.retain(|s| space.can_start(s.0));
+    let given = match &opts.reference {
+        Some(p) => {
+            let f = crate::read_at::FileSource::open(p)
+                .map_err(|e| Error::io(format!("cannot open {}", p.display()), e))?;
+            Fit::new(Reference::from_source(p, &f)?, Some(&f)).map(Rc::new)
+        }
+        None => None,
+    };
+    let named = (space.files.iter())
+        .filter(|f| is_video_name(f))
+        .filter_map(|f| f.start)
+        .collect();
     let mut c = Card {
         src,
         space,
-        starts: signs.starts,
+        starts,
         moovs: signs.moovs,
+        trailers: signs.trailers,
+        named,
+        given,
+        kinds: HashMap::new(),
+        known: HashMap::new(),
         finds: Finds::default(),
         opts,
         cancel,
@@ -219,7 +247,12 @@ pub fn search(
     c.whole_files(on_event)?;
     c.files_in_pieces(on_event)?;
     c.clips_for_listed()?;
-    c.without_index(other_settings, on_event)?;
+    let rest = c.without_index(other_settings, on_event)?;
+    // Last, because what was recorded over a deleted file lies in its place.
+    for (at, kind) in rest {
+        c.check_cancel()?;
+        c.try_whole(at, kind, false, on_event);
+    }
     c.guess_a_name();
     debug(|| format!("{} recordings", c.finds.recordings.len()));
     c.finds.recordings.sort_by_key(|r| r.offset);
@@ -237,10 +270,24 @@ struct Card<'a> {
     space: Space,
     starts: Vec<(u64, StartKind)>,
     moovs: Vec<(u64, u64)>,
+    trailers: Vec<(u64, u64)>,
+    /// Where the files of the card's list start, listed or deleted.
+    named: HashSet<u64>,
+    /// The user's clip.
+    given: Option<Rc<Fit>>,
+    /// What each clip on the card records, and the settings for that.
+    kinds: HashMap<usize, Option<Kind>>,
+    known: HashMap<Kind, Option<Rc<Fit>>>,
     finds: Finds,
     opts: &'a Options,
     cancel: Arc<AtomicBool>,
 }
+
+/// The sample entries of a clip: clips with the same ones have the same settings.
+type Kind = Vec<Vec<u8>>;
+
+/// Settings, and the clip on the card that they are from.
+type Choice = (Rc<Fit>, Option<usize>);
 
 fn pieces_of(extents: &[Extent]) -> Vec<Piece> {
     extents
@@ -302,35 +349,6 @@ fn file_ref(f: &CardFile) -> FileRef {
     }
 }
 
-/// The part of a file behind its last box that belongs to it: Insta360 cameras put their motion
-/// data there, and end it with its length and a fixed text.
-fn trailer(src: &dyn ReadAt, end: u64) -> u64 {
-    const MARK: &[u8] = b"8db42d694ccc418790edff439fe026bf";
-    const FURTHEST: u64 = 512 << 20;
-    let mut at = end;
-    let mut buf = Vec::new();
-    while at < src.size().min(end + FURTHEST) {
-        let keep = buf.len().min(80);
-        let mut data = buf.split_off(buf.len() - keep);
-        let n = (src.size() - at).min(4 << 20) as usize;
-        let Ok(b) = src.read_vec(at, n) else { break };
-        let base = at - keep as u64;
-        data.extend(b);
-        for p in memchr::memmem::find_iter(&data, MARK) {
-            let stop = base + p as u64 + 32;
-            // The length stands 40 bytes before the end.
-            let len =
-                (p >= 8).then(|| u32::from_le_bytes(data[p - 8..p - 4].try_into().unwrap()) as u64);
-            if len == Some(stop - end) {
-                return stop;
-            }
-        }
-        at += n as u64;
-        buf = data;
-    }
-    end
-}
-
 impl<'a> Card<'a> {
     fn check_cancel(&self) -> Result<()> {
         if self.cancel.load(Ordering::Relaxed) {
@@ -341,6 +359,20 @@ impl<'a> Card<'a> {
 
     fn stream(&self, extents: &[Extent]) -> Stream<'a> {
         Stream::new(Joined::new(self.src, extents))
+    }
+
+    /// The entry in the card's list for a recording that starts at `at`.
+    fn entry(&self, at: u64) -> Option<CardFile> {
+        let taken = |x: u64| self.starts.binary_search_by_key(&x, |s| s.0).is_ok();
+        self.space.entry_at(at, taken).cloned()
+    }
+
+    /// The end of a file whose last box ends at `end`. Insta360 cameras put their motion data behind it.
+    fn trailer(&self, s: &Stream, end: u64) -> u64 {
+        (self.trailers.iter())
+            .filter_map(|&(stop, length)| Some((s.position_of(stop - 1)? + 1, length)))
+            .find(|&(stop, length)| stop.checked_sub(end) == Some(length))
+            .map_or(end, |t| t.0)
     }
 
     fn ftyp(&self, s: &dyn ReadAt) -> Vec<u8> {
@@ -426,6 +458,24 @@ impl<'a> Card<'a> {
         self.finds.recordings.push(r);
     }
 
+    /// The name for a recording of `length` bytes, why it is not listed, and whether both are a guess. Of
+    /// a deleted file the entry stays, also when something else was recorded at its place.
+    fn named(
+        &self,
+        f: Option<&CardFile>,
+        state: State,
+        length: u64,
+    ) -> (Option<FileRef>, Reason, bool) {
+        let fits = |f: &CardFile| match state {
+            State::Finished => f.size >= length,
+            // The end is not exact.
+            State::Unfinished => f.size.abs_diff(length) <= (f.size / 8).min(2 << 20),
+        };
+        let guess = f.is_some_and(|f| f.deleted && f.size > 0 && !fits(f));
+        let reason = self.reason(f.filter(|_| !guess));
+        (f.map(file_ref), reason, guess)
+    }
+
     fn reason(&self, f: Option<&CardFile>) -> Reason {
         match f {
             _ if !self.space.has_list() => Reason::NoList,
@@ -467,10 +517,29 @@ impl<'a> Card<'a> {
         strict: bool,
         on: &mut dyn FnMut(&ScanEvent),
     ) -> bool {
-        if kind == StartKind::Rsv || !self.space.is_free(at) {
+        let Some(r) = self.find_whole(at, kind, strict) else {
             return false;
+        };
+        // What nothing can check may be another recording's.
+        let mut left = r.length - r.unchecked;
+        let sure: Vec<Piece> = (r.pieces.iter())
+            .map(|p| {
+                let length = p.length.min(left);
+                left -= length;
+                Piece { length, ..*p }
+            })
+            .filter(|p| p.length > 0)
+            .collect();
+        self.take_file(at, &sure);
+        self.add(r, on);
+        true
+    }
+
+    fn find_whole(&self, at: u64, kind: StartKind, strict: bool) -> Option<Recording> {
+        if kind == StartKind::Rsv || !self.space.is_free(at) {
+            return None;
         }
-        let entry = self.space.entry_at(at).cloned();
+        let entry = self.entry(at);
         // The card's own word first: the deleted entry, then the allocation table.
         let mut ways: Vec<(Vec<Extent>, bool)> = Vec::new();
         if let Some(f) = entry.as_ref().filter(|f| !f.extents.is_empty()) {
@@ -482,24 +551,12 @@ impl<'a> Card<'a> {
             }
         }
         ways.push((self.space.free_from(at), false));
-        for (extents, sized) in ways {
-            if let Some(r) = self.whole_file(at, kind, &extents, sized, entry.as_ref(), strict) {
-                // What nothing can check may be another recording's.
-                let mut left = r.length - r.unchecked;
-                let sure: Vec<Piece> = (r.pieces.iter())
-                    .map(|p| {
-                        let length = p.length.min(left);
-                        left -= length;
-                        Piece { length, ..*p }
-                    })
-                    .filter(|p| p.length > 0)
-                    .collect();
-                self.take_file(at, &sure);
-                self.add(r, on);
-                return true;
-            }
-        }
-        false
+        // In one piece, and newer files lie on it.
+        let rest = self.space.rest_of_volume(at, self.src.size());
+        ways.extend(rest.map(|e| (vec![e], false)));
+        (ways.iter()).find_map(|(extents, sized)| {
+            self.whole_file(at, kind, extents, *sized, entry.as_ref(), strict)
+        })
     }
 
     fn whole_file(
@@ -524,15 +581,20 @@ impl<'a> Card<'a> {
         // Newer files may have taken a part of a deleted one. Enough must be left. Otherwise every
         // picture has to be in place, or the rest lies elsewhere.
         let mut gone_bytes = self.space.not_free(&cut(extents, length));
+        let mut foreign: Vec<std::ops::Range<u64>> = Vec::new();
         if !fragments && index.can_check() {
             let least = if gone_bytes > 0 { 0.1 } else { 0.5 };
             if index.share(&s, 64) < least {
                 return None;
             }
-            if gone_bytes == 0 {
-                gone_bytes = index.missing(&s);
-                if strict && gone_bytes > 0 {
-                    return None;
+            for m in index.missing(&s) {
+                // Nothing that is listed lies there: an unfinished recording can.
+                if self.space.not_free(&s.extents(m.at.clone())) == 0 {
+                    if strict {
+                        return None;
+                    }
+                    gone_bytes += m.bytes;
+                    foreign.push(m.at);
                 }
             }
         }
@@ -544,11 +606,11 @@ impl<'a> Card<'a> {
             .max()
             .unwrap_or(b.end);
         if !sized {
-            length = trailer(&s, length);
+            length = self.trailer(&s, length);
         }
         let sure = [end, b.end]
             .iter()
-            .any(|&e| trailer(&s, e) == length && e < length);
+            .any(|&e| e < length && self.trailer(&s, e) == length);
         let mut unchecked = match end < length && !sure && !is_blank(&s, end..length) {
             true => length - end,
             false => 0,
@@ -561,22 +623,39 @@ impl<'a> Card<'a> {
             }
         }
         let more = !sized && entry.is_some_and(|f| f.size > length);
-        let mut pieces = Vec::new();
-        for (e, free) in self.space.split(&cut(extents, length)) {
-            pieces.push(Piece {
-                offset: free.then_some(e.offset),
-                length: e.length,
-            });
+        // Clusters without any of its pictures in place are not its own.
+        let unit = self.space.unit(at);
+        let inner = |r: &std::ops::Range<u64>| r.start.next_multiple_of(unit)..r.end / unit * unit;
+        let holes: Vec<std::ops::Range<u64>> = (foreign.iter().map(inner))
+            .filter(|r| r.start < r.end)
+            .collect();
+        let mut pieces: Vec<Piece> = Vec::new();
+        let mut from = 0;
+        for hole in holes.iter().chain([&(length..length)]) {
+            for (e, free) in self.space.split(&s.extents(from..hole.start)) {
+                pieces.push(Piece {
+                    offset: free.then_some(e.offset),
+                    length: e.length,
+                });
+            }
+            if hole.start < hole.end {
+                pieces.push(Piece {
+                    offset: None,
+                    length: hole.end - hole.start,
+                });
+            }
+            from = hole.end;
         }
+        let (file, reason, name_guessed) = self.named(entry, State::Finished, length);
         Some(Recording {
             offset: at,
             length,
             pieces,
             state: State::Finished,
-            reason: self.reason(entry),
-            extension: extension(entry, &self.ftyp(&s), kind),
-            file: entry.map(file_ref),
-            name_guessed: false,
+            reason,
+            extension: extension(entry.filter(|_| !name_guessed), &self.ftyp(&s), kind),
+            file,
+            name_guessed,
             joins: 0,
             open_joins: 0,
             gone: gone_bytes,
@@ -672,7 +751,7 @@ impl<'a> Card<'a> {
             let Some((f, index, size)) = hit else {
                 continue;
             };
-            let length = trailer(&f.stream, media.end + size);
+            let length = self.trailer(&f.stream, media.end + size);
             let mut pieces: Vec<Piece> = Vec::new();
             let mut from = 0;
             for l in f.lost.iter().chain([&(length..length)]) {
@@ -685,21 +764,22 @@ impl<'a> Card<'a> {
                 }
                 from = l.end;
             }
-            let entry = self.space.entry_at(at).cloned();
+            let entry = self.entry(at);
             self.take_file(at, &pieces);
+            let (file, reason, name_guessed) = self.named(entry.as_ref(), State::Finished, length);
             self.add(
                 Recording {
                     offset: at,
                     length,
                     pieces,
                     state: State::Finished,
-                    reason: self.reason(entry.as_ref()),
-                    extension: extension(entry.as_ref(), &ftyp, kind),
-                    file: entry.as_ref().map(file_ref),
-                    name_guessed: false,
+                    reason,
+                    extension: extension(entry.as_ref().filter(|_| !name_guessed), &ftyp, kind),
+                    file,
+                    name_guessed,
                     joins: f.breaks.len(),
                     open_joins: f.breaks.iter().filter(|b| !b.proven).count(),
-                    gone: f.lost.iter().map(|l| l.end - l.start).sum(),
+                    gone: f.damaged + f.lost.iter().map(|l| l.end - l.start).sum::<u64>(),
                     unchecked: 0,
                     may_go_on: entry.as_ref().is_some_and(|f| f.size > length),
                     seconds: index.seconds,
@@ -721,7 +801,7 @@ impl<'a> Card<'a> {
                 let past = (offset + p.length).abs_diff(at) % unit;
                 let rest = match past {
                     0 => 0,
-                    n if offset >= at => unit - n,
+                    n if offset + p.length >= at => unit - n,
                     n => n,
                 };
                 Some(Extent {
@@ -733,21 +813,22 @@ impl<'a> Card<'a> {
         self.space.take(&used);
     }
 
-    /// Where other files start, as places in the free space of `s`.
+    /// Where other files start, as places in the free space of `s`. Sony's packets say that only together
+    /// with an entry.
     fn places(&self, s: &Stream, but: u64) -> Vec<u64> {
         (self.starts.iter())
-            .filter(|x| x.0 != but)
+            .filter(|x| x.0 != but && (x.1 != StartKind::Rsv || self.named.contains(&x.0)))
             .filter_map(|x| s.space().place_of(x.0))
             .collect()
     }
 
-    /// Settings from the clips on the card, the nearest first, each kind once.
-    fn fits(&self, at: u64) -> Vec<Fit> {
+    /// The user's clip, then the clips on the card, the nearest first, each kind once.
+    fn fits(&mut self, at: u64) -> Vec<Choice> {
+        let mut out: Vec<Choice> = (self.given.iter()).map(|f| (f.clone(), None)).collect();
         let mut order: Vec<usize> = (0..self.finds.clips.len()).collect();
         order.sort_by_key(|&i| self.finds.clips[i].offset.abs_diff(at));
         // Each kind once, with the shortest of its clips: that one is copied off the card.
-        let mut seen: Vec<(Vec<Vec<u8>>, Option<usize>)> = Vec::new();
-        let mut out: Vec<Fit> = Vec::new();
+        let mut seen: HashMap<Kind, Option<usize>> = HashMap::new();
         for i in order.into_iter().take(MAX_CLIPS) {
             let c = &self.finds.clips[i];
             if c.pieces.iter().any(|p| p.offset.is_none()) {
@@ -760,52 +841,72 @@ impl<'a> Card<'a> {
                 })
                 .collect();
             let j = Joined::new(self.src, &extents);
-            let Ok(r) = Reference::from_source(Path::new("a clip on the card"), &j) else {
-                continue;
-            };
-            let key: Vec<Vec<u8>> = (crate::scan::templates_from_reference(&r).into_iter())
-                .map(|t| t.sample_entry)
-                .collect();
-            if let Some((_, had)) = seen.iter().find(|s| s.0 == key) {
-                if let Some(f) = had.and_then(|n| out.get_mut(n)) {
+            let read = || Reference::from_source(Path::new("a clip on the card"), &j).ok();
+            let kind = self.kinds.entry(i).or_insert_with(|| {
+                let t = crate::scan::templates_from_reference(&read()?);
+                Some(t.into_iter().map(|t| t.sample_entry).collect())
+            });
+            let Some(kind) = kind.clone() else { continue };
+            if let Some(had) = seen.get(&kind) {
+                if let Some((_, clip)) = had.and_then(|n| out.get_mut(n)) {
                     let length = |i: usize| self.finds.clips[i].length;
-                    let now = f.clip.map_or(u64::MAX, length);
+                    let now = clip.map_or(u64::MAX, length);
                     if c.length >= LONG_ENOUGH && c.length < now {
-                        f.clip = Some(i);
+                        *clip = Some(i);
                     }
                 }
                 continue;
             }
-            let fit = (out.len() < MAX_FITS)
-                .then(|| Fit::new(r, Some(&j), Some(i)))
-                .flatten();
-            seen.push((key, fit.is_some().then_some(out.len())));
-            out.extend(fit);
+            let fit = match self.known.get(&kind) {
+                _ if out.len() >= MAX_FITS => None,
+                Some(f) => f.clone(),
+                None => {
+                    let f = read().and_then(|r| Fit::new(r, Some(&j))).map(Rc::new);
+                    self.known.insert(kind.clone(), f.clone());
+                    f
+                }
+            };
+            seen.insert(kind, fit.is_some().then_some(out.len()));
+            out.extend(fit.map(|f| (f, Some(i))));
         }
         out
     }
 
-    /// Recordings that the camera did not finish.
+    /// Recordings that the camera did not finish. Returns the places of finished ones that are not
+    /// whole.
     fn without_index(
         &mut self,
         other_settings: &mut OtherSettings,
         on: &mut dyn FnMut(&ScanEvent),
-    ) -> Result<()> {
+    ) -> Result<Vec<(u64, StartKind)>> {
+        let mut rest = Vec::new();
+        // The last packet of a `.RSV` that nothing could read.
+        let mut unread: Option<u64> = None;
         for (at, kind) in self.free_starts() {
             self.check_cancel()?;
-            if self.try_whole(at, kind, false, on) || !self.space.is_free(at) {
+            if !self.space.is_free(at) || self.try_whole(at, kind, true, on) {
                 continue;
             }
-            let entry = self.space.entry_at(at).cloned();
+            if self.find_whole(at, kind, false).is_some() {
+                rest.push((at, kind));
+                continue;
+            }
+            if kind == StartKind::Rsv && !self.named.contains(&at) {
+                if let Some(u) = unread.as_mut().filter(|u| at - **u <= RSV_APART) {
+                    *u = at;
+                    continue;
+                }
+            }
+            let entry = self.entry(at);
             let free = self.space.free_from(at);
             let s = self.stream(&free);
             let (start, limit, fragments) = if kind == StartKind::Rsv {
-                (0, s.size(), None)
+                (0, u64::MAX, None)
             } else {
                 let b = boxes(&s);
                 match (b.open, &b.broken) {
-                    _ if b.in_fragments() => (0, s.size(), Some(b.end)),
-                    (Some(p), _) => (p, s.size(), None),
+                    _ if b.in_fragments() => (0, u64::MAX, Some(b.end)),
+                    (Some(p), _) => (p, u64::MAX, None),
                     (None, Some(m)) => (m.start, m.end, None),
                     // Not a recording: a header alone, or boxes that lead nowhere.
                     _ => continue,
@@ -818,87 +919,112 @@ impl<'a> Card<'a> {
                 self.unfinished_file(at, kind, &s, end, entry.as_ref(), None, clip, on);
                 continue;
             }
-            // The table still knows where the file lies, when the camera got to write it.
-            if let Some(chain) = self.space.chain_at(at) {
-                if self.space.not_free(&chain) == 0 {
-                    let s = self.stream(&chain);
-                    let end = written(&s, s.size());
-                    let clip = self.clip_for(&s, at, kind)?;
-                    self.unfinished_file(at, kind, &s, end, entry.as_ref(), None, clip, on);
-                    continue;
+            // The table can still know where the file lies, when the camera got to write it. But it can
+            // be an older file's, or have clusters that were never written.
+            let chain = (self.space.chain_at(at))
+                .filter(|c| self.space.not_free(c) == 0)
+                .map(|c| self.stream(&c));
+            let in_blocks = kind == StartKind::Rsv;
+            let (mut fit, mut second) = (None, None);
+            for s in chain.iter().chain([&s]) {
+                let (best, next) = self.best_fit(s, at, start, in_blocks)?;
+                fit = best;
+                second = second.or(next);
+                if fit.is_some() {
+                    break;
                 }
             }
-            let in_blocks = kind == StartKind::Rsv;
-            let (mut fit, second) = self.best_fit(&s, at, start, in_blocks)?;
             if fit.is_none() {
                 on(&ScanEvent::Note {
                     message: "no clip on the card fits; trying the built-in settings".into(),
                 });
                 let head = Head(&s, written(&s, HEAD.min(s.size())));
-                fit = other_settings(&head).and_then(|r| Fit::new(r, None, None));
+                if let Some(f) = other_settings(&head).and_then(|r| Fit::new(r, None)) {
+                    let starts = self.places(&s, at);
+                    let p = f.probe(
+                        &s,
+                        start,
+                        &starts,
+                        in_blocks,
+                        self.opts.decode,
+                        &self.cancel,
+                    )?;
+                    debug(|| format!("start {at}: built-in settings: {p:?}"));
+                    if p.errors.is_none_or(|e| e < stream::MANY_ERRORS) {
+                        fit = Some((Rc::new(f), None));
+                    }
+                }
             }
-            fit = fit.or(second);
-            debug(|| {
-                format!(
-                    "start {at}: settings of clip {:?}",
-                    fit.as_ref().map(|f| f.clip)
-                )
-            });
-            let Some(fit) = fit else {
+            let Some((fit, clip)) = fit.or(second) else {
                 self.finds.notes.push(format!(
                     "Something that starts like a recording lies at byte {at}, but nothing on the \
-                     card or in FootageFix says how to read it."
+                     card or in FootageFix says how to read it. A healthy clip of the same camera \
+                     with the same settings can (--reference)."
                 ));
+                if kind == StartKind::Rsv {
+                    unread = Some(at);
+                }
                 continue;
             };
-            let starts = self.places(&s, at);
-            let search = Search {
-                unit,
-                join: self.opts.join,
-                starts: &starts,
-                in_blocks,
-                decode: self.opts.decode,
-                cancel: &self.cancel,
-            };
-            let whole = s.size();
-            let found = search.follow(s, &fit, start, limit, &mut |done| {
-                on(&ScanEvent::Progress {
-                    phase: ScanPhase::Following,
-                    done,
-                    total: whole,
-                })
-            })?;
-            let Some(f) = found else {
-                continue;
-            };
-            let clip = fit.clip;
-            self.unfinished_file(
-                at,
-                kind,
-                &f.stream,
-                f.end,
-                entry.as_ref(),
-                Some(&f),
-                clip,
-                on,
-            );
+            debug(|| format!("start {at}: settings of clip {clip:?}"));
+            let mut best: Option<unfinished::Found> = None;
+            for s in chain.into_iter().chain([s]) {
+                let starts = self.places(&s, at);
+                let search = Search {
+                    unit,
+                    join: self.opts.join,
+                    starts: &starts,
+                    in_blocks,
+                    decode: self.opts.decode,
+                    cancel: &self.cancel,
+                };
+                let total = s.size();
+                let found = search.follow(s, &fit, start, limit, &mut |done| {
+                    on(&ScanEvent::Progress {
+                        phase: ScanPhase::Following,
+                        done,
+                        total,
+                    })
+                })?;
+                let Some(f) = found else { continue };
+                if best.as_ref().is_none_or(|b| f.pictures > b.pictures) {
+                    best = Some(f);
+                }
+                // The table led to an end.
+                if best.as_ref().is_some_and(|b| b.ended != Ended::OtherData) {
+                    break;
+                }
+            }
+            if let Some(f) = best {
+                self.unfinished_file(
+                    at,
+                    kind,
+                    &f.stream,
+                    f.end,
+                    entry.as_ref(),
+                    Some(&f),
+                    clip,
+                    on,
+                );
+            }
         }
-        Ok(())
+        Ok(rest)
     }
 
     /// The settings that fit the recording best: those that decode, and the next best ones that find
     /// pictures at all.
     fn best_fit(
-        &self,
+        &mut self,
         s: &Stream,
         at: u64,
         start: u64,
         in_blocks: bool,
-    ) -> Result<(Option<Fit>, Option<Fit>)> {
+    ) -> Result<(Option<Choice>, Option<Choice>)> {
         let mut fits = self.fits(at);
+        let starts = self.places(s, at);
         let mut best: Option<(unfinished::Probe, usize)> = None;
-        for (i, f) in fits.iter().enumerate() {
-            let p = f.probe(s, start, in_blocks, self.opts.decode, &self.cancel)?;
+        for (i, (f, _)) in fits.iter().enumerate() {
+            let p = f.probe(s, start, &starts, in_blocks, self.opts.decode, &self.cancel)?;
             debug(|| format!("start {at}: settings {i}: {p:?}"));
             if p.bytes > 0 && best.is_none_or(|(b, _)| p.rank() < b.rank()) {
                 best = Some((p, i));
@@ -906,13 +1032,15 @@ impl<'a> Card<'a> {
         }
         Ok(match best {
             Some((p, i)) if p.errors.unwrap_or(0) == 0 => (Some(fits.swap_remove(i)), None),
+            // A few errors can be damage. So many on a whole picture are the wrong settings.
+            Some((p, _)) if p.errors.is_some_and(|e| e >= stream::MANY_ERRORS) => (None, None),
             Some((_, i)) => (None, Some(fits.swap_remove(i))),
             None => (None, None),
         })
     }
 
     /// The clip for a recording whose place is already known.
-    fn clip_for(&self, s: &Stream, at: u64, kind: StartKind) -> Result<Option<usize>> {
+    fn clip_for(&mut self, s: &Stream, at: u64, kind: StartKind) -> Result<Option<usize>> {
         let b = boxes(s);
         let start = match kind {
             StartKind::Rsv => 0,
@@ -924,7 +1052,7 @@ impl<'a> Card<'a> {
             },
         };
         let (fit, _) = self.best_fit(s, at, start, kind == StartKind::Rsv)?;
-        Ok(fit.and_then(|f| f.clip))
+        Ok(fit.and_then(|f| f.1))
     }
 
     /// Listed recordings that the camera did not finish get their clip once all clips are known.
@@ -970,16 +1098,17 @@ impl<'a> Card<'a> {
         let pieces = pieces_of(&s.extents(0..end));
         self.take_file(at, &pieces);
         let breaks = found.map_or(&[][..], |f| &f.breaks);
+        let (file, reason, name_guessed) = self.named(entry, State::Unfinished, end);
         self.add(
             Recording {
                 offset: at,
                 length: end,
                 pieces,
                 state: State::Unfinished,
-                reason: self.reason(entry),
-                extension: extension(entry, &self.ftyp(s), kind),
-                file: entry.map(file_ref),
-                name_guessed: false,
+                reason,
+                extension: extension(entry.filter(|_| !name_guessed), &self.ftyp(s), kind),
+                file,
+                name_guessed,
                 joins: breaks.len(),
                 open_joins: breaks.iter().filter(|b| !b.proven).count(),
                 gone: 0,
@@ -1003,7 +1132,7 @@ impl<'a> Card<'a> {
         let open: Vec<usize> = (0..self.finds.recordings.len())
             .filter(|&i| {
                 let r = &self.finds.recordings[i];
-                r.file.is_none() && r.state == State::Unfinished
+                (r.file.is_none() || r.name_guessed) && r.state == State::Unfinished
             })
             .collect();
         if let ([f], [i]) = (&empty[..], &open[..]) {
@@ -1012,6 +1141,13 @@ impl<'a> Card<'a> {
             r.reason = Reason::Empty;
             r.name_guessed = true;
         }
+    }
+}
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..100_000 => format!("{} KB", bytes.div_ceil(1000)),
+        n => format!("{:.1} MB", n as f64 / 1e6),
     }
 }
 
@@ -1081,7 +1217,8 @@ impl Recording {
 
     /// What the card says about the recording, for its date in the repaired file.
     pub fn hint(&self) -> RecordingHint {
-        let f = self.file.as_ref();
+        // The dates of an entry that may be another file's are worth nothing.
+        let f = (self.file.as_ref()).filter(|f| !(self.name_guessed && f.deleted));
         RecordingHint {
             name: self.original_name(),
             created_local: f.and_then(|f| f.created).map(|t| t.local),
@@ -1114,7 +1251,13 @@ impl Recording {
             }
             .to_string(),
         ];
-        if self.name_guessed {
+        if self.name_guessed && self.file.as_ref().is_some_and(|f| f.deleted) {
+            out.push(
+                "Its name is a guess: a deleted file of this name started at the same place, but had \
+                 another size."
+                    .into(),
+            );
+        } else if self.name_guessed {
             out.push(
                 "Its name is a guess: it is the only recording without a name, and the card has \
                  only one empty file."
@@ -1143,15 +1286,15 @@ impl Recording {
         }
         if self.gone > 0 {
             out.push(format!(
-                "{:.1} MB of it are gone: newer files took their place, or they were not found.",
-                self.gone as f64 / 1e6
+                "{} of it are gone: newer files took their place, or they were not found.",
+                size(self.gone)
             ));
         }
         if self.unchecked > 0 {
             out.push(format!(
-                "The last {:.1} MB, behind the video, could not be checked. Cameras keep motion data \
+                "The last {}, behind the video, could not be checked. Cameras keep motion data \
                  there. It may be another file's.",
-                self.unchecked as f64 / 1e6
+                size(self.unchecked)
             ));
         }
         if self.may_go_on {

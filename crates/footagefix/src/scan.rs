@@ -38,6 +38,10 @@ pub struct ScanArgs {
     /// Also save headerless fragments (pieces no .DAT start leads to) as fragment_<offset>.DAT.
     #[arg(long, requires = "out")]
     pub fragments: bool,
+    /// A healthy clip of the same camera and settings, for recordings that no clip on the card fits.
+    /// Not used for Canon .DAT recordings.
+    #[arg(short, long)]
+    pub reference: Option<PathBuf>,
     /// Do not join fragmented recordings.
     #[arg(long)]
     pub no_stitch: bool,
@@ -78,8 +82,12 @@ pub fn run(args: &ScanArgs, json: bool) -> footagefix_core::Result<()> {
         stitch: !args.no_stitch,
         ..Default::default()
     };
-    let (src, report, others) =
-        strategies::scan_card(&args.image, opts.stitch, &mut scan_printer(json))?;
+    let (src, report, others) = strategies::scan_card(
+        &args.image,
+        opts.stitch,
+        args.reference.as_deref(),
+        &mut scan_printer(json),
+    )?;
     if json {
         emit_json(&serde_json::json!({
             "event": "result", "scan": report, "other_cameras": others,
@@ -112,6 +120,7 @@ pub fn run(args: &ScanArgs, json: bool) -> footagefix_core::Result<()> {
         dir,
         &mut names,
         args.repair,
+        args.reference.as_deref(),
         &mut notes,
         &mut scan_printer(json),
     )?;

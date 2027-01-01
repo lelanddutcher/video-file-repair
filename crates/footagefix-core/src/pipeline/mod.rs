@@ -617,7 +617,10 @@ fn fix_item_with(
                 reference: Some(other.clone()),
                 ..own
             };
-            fix_with(&item.path, &again, strategies, events).unwrap_or(r)
+            match fix_with(&item.path, &again, strategies, events) {
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                again => again.unwrap_or(r),
+            }
         }
         (Err(_), Some(other)) => {
             let again = FixOptions {

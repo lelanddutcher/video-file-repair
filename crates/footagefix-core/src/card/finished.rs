@@ -130,6 +130,13 @@ pub fn boxes(src: &dyn ReadAt) -> Boxes {
     out
 }
 
+/// Pictures that are not in place.
+pub struct Missing {
+    pub at: Range<u64>,
+    /// Bytes of the pictures alone.
+    pub bytes: u64,
+}
+
 /// An index, and the pictures it lists that can be checked.
 pub struct Index {
     pub reference: Reference,
@@ -218,12 +225,28 @@ impl Index {
         ok as f64 / all.max(1) as f64
     }
 
-    /// Bytes of the pictures that are not where the index says.
-    pub fn missing(&self, src: &dyn ReadAt) -> u64 {
-        (0..self.pictures.len())
-            .filter(|&i| !self.fits(src, i))
-            .map(|i| self.pictures[i].1 as u64)
-            .sum()
+    /// The stretches whose pictures are not where the index says: each from the first such picture to the
+    /// next one in place.
+    pub fn missing(&self, src: &dyn ReadAt) -> Vec<Missing> {
+        let mut out: Vec<Missing> = Vec::new();
+        let mut open = false;
+        for (i, &(at, size, _)) in self.pictures.iter().enumerate() {
+            let fits = self.fits(src, i);
+            match out.last_mut() {
+                Some(m) if open && fits => m.at.end = at,
+                Some(m) if open => {
+                    m.at.end = at + size as u64;
+                    m.bytes += size as u64;
+                }
+                _ if !fits => out.push(Missing {
+                    at: at..at + size as u64,
+                    bytes: size as u64,
+                }),
+                _ => {}
+            }
+            open = !fits;
+        }
+        out
     }
 
     /// Whether this index belongs to the file that starts here: one of its first pictures is in place.
@@ -288,6 +311,8 @@ pub struct Followed<'a> {
     pub breaks: Vec<BreakPlace>,
     /// File ranges whose data is gone.
     pub lost: Vec<Range<u64>>,
+    /// Bytes of single pictures that are damaged, with others in place behind them.
+    pub damaged: u64,
 }
 
 /// Follows a finished recording through the free space. `index_place` is where its index lies
@@ -309,6 +334,7 @@ pub fn follow<'a>(
         stream,
         breaks: Vec::new(),
         lost: Vec::new(),
+        damaged: 0,
     };
     let space = f.stream.space().size();
     let n = index.pictures.len();
@@ -344,11 +370,13 @@ pub fn follow<'a>(
         }
         let found = (bad..n.min(bad + 8)).find_map(|t| {
             let place = f.stream.place(at(t));
-            skips(&met, unit, MAX_STEPS)
-                .take_while(|&s| {
-                    index_place.is_none_or(|p| place + s < p) && place + s < space
-                        || met.contains(&s)
-                })
+            // Not behind the index, nor behind the end of the card.
+            let most = index_place
+                .unwrap_or(space)
+                .min(space)
+                .saturating_sub(place + 1);
+            skips(&met, unit, MAX_STEPS.min(most / unit))
+                .filter(|&s| s <= most)
                 .find(|&skip| {
                     let shifted = Shifted {
                         space: f.stream.space(),
@@ -387,6 +415,11 @@ pub fn follow<'a>(
         met.push(skip);
         (i, low) = (t, at(t));
     }
+    let all_lost = f.lost.clone();
+    let damaged = index.missing(&f.stream).into_iter();
+    f.damaged = (damaged.filter(|m| !all_lost.iter().any(|l| l.contains(&m.at.start))))
+        .map(|m| m.bytes)
+        .sum();
     let Some(index_place) = index_place else {
         return Some(f);
     };

@@ -2,123 +2,19 @@
 //! cluster the way such a camera fills it, with recordings made by ffmpeg, then handed to the
 //! pipeline as an image. Every recovered picture is compared with the original.
 
+#[path = "common/bench.rs"]
+mod bench;
 mod common;
 #[path = "common/streams.rs"]
 mod streams;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use bench::*;
 
 use common::card::{Card, Entry};
-use footagefix_core::pipeline::{self, FixOptions, FixReport, FixResult};
-use streams::{Expect, check, make_long};
-
-const KB: usize = 1 << 10;
-const MB: usize = 1 << 20;
-
-const H264: [&str; 12] = [
-    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-b:v", "3M", "-bf", "0",
-    "-g", "15",
-];
-const HEVC: [&str; 12] = [
-    "-c:v",
-    "libx265",
-    "-preset",
-    "ultrafast",
-    "-pix_fmt",
-    "yuv420p",
-    "-b:v",
-    "3M",
-    "-tag:v",
-    "hvc1",
-    "-x265-params",
-    "log-level=error:keyint=15:bframes=0",
-];
-const AAC: [&str; 4] = ["-c:a", "aac", "-b:a", "128k"];
-/// Another scene: no picture of it is a picture of the lost recording.
-const OTHER: [&str; 2] = ["-vf", "hue=h=90"];
-
-struct Bench {
-    dir: tempfile::TempDir,
-}
-
-impl Bench {
-    fn new() -> Bench {
-        Bench {
-            dir: tempfile::tempdir().unwrap(),
-        }
-    }
-
-    fn make(&self, name: &str, size: &str, seconds: u32, args: &[&[&str]]) -> Option<PathBuf> {
-        make_long(self.dir.path(), name, size, "30", &args.concat(), seconds)
-    }
-
-    /// Repairs the card. Its image must stay as it is.
-    fn fix(&self, image: &[u8]) -> FixReport {
-        let path = self.dir.path().join("card.img");
-        std::fs::write(&path, image).unwrap();
-        let r = pipeline::fix(
-            &path,
-            &FixOptions {
-                out_dir: Some(self.dir.path().join("out")),
-                ..Default::default()
-            },
-            &mut |_| {},
-        )
-        .unwrap();
-        assert!(std::fs::read(&path).unwrap() == image, "the card changed");
-        assert_eq!(r.result, FixResult::Collection, "{:#?}", r.summary);
-        r
-    }
-}
-
-fn read(p: &Path) -> Vec<u8> {
-    std::fs::read(p).unwrap()
-}
-
-/// The recording as the camera leaves it when the power fails: no index, no length, and the last
-/// `lost` bytes never written.
-fn unfinished(p: &Path, lost: usize) -> Vec<u8> {
-    let mut b = read(p);
-    let at = |b: &[u8], k: &[u8]| memchr::memmem::find(b, k).unwrap();
-    b.truncate(memchr::memmem::rfind(&b, b"moov").unwrap() - 4 - lost);
-    let mdat = at(&b, b"mdat");
-    b[mdat - 4..mdat].fill(0);
-    b
-}
-
-fn names(r: &FixReport) -> Vec<String> {
-    r.children
-        .iter()
-        .map(|c| c.input.file_name().unwrap().to_string_lossy().into_owned())
-        .collect()
-}
-
-fn child<'r>(r: &'r FixReport, name: &str) -> &'r FixReport {
-    r.children
-        .iter()
-        .find(|c| c.input.ends_with(name))
-        .unwrap_or_else(|| {
-            panic!(
-                "no {name} in {:?}: {:#?} {:#?}",
-                names(r),
-                r.summary,
-                r.notes
-            )
-        })
-}
-
-fn says(r: &FixReport, what: &str) -> bool {
-    r.summary.iter().any(|s| s.contains(what))
-}
-
-/// A cut-off recording keeps all but its last moment.
-fn most() -> Expect {
-    Expect {
-        pictures: 0.93,
-        sound: 0.95,
-        ..Expect::default()
-    }
-}
+use footagefix_core::pipeline::{self, FixResult};
+use streams::{Expect, check};
 
 #[test]
 fn a_deleted_recording_comes_back_whole_and_healthy_files_are_left_alone() {
@@ -614,7 +510,7 @@ fn a_first_piece_alone_is_not_called_whole() {
     );
     let image = b.dir.path().join("card.img");
     std::fs::write(&image, card.image()).unwrap();
-    let (_, _, finds) = pipeline::strategies::scan_card(&image, false, &mut |_| {}).unwrap();
+    let (_, _, finds) = pipeline::strategies::scan_card(&image, false, None, &mut |_| {}).unwrap();
     let r = finds.recordings.iter().find(|r| r.offset == m).unwrap();
     assert!(r.length <= 8 * 32 * KB as u64, "{r:#?}");
     assert!(!r.doubts().is_empty(), "{r:#?}");

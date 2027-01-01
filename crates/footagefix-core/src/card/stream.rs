@@ -22,7 +22,7 @@ const DECODE_LIMIT: Duration = Duration::from_secs(120);
 /// Places tried for one break.
 const MAX_PLACES: usize = 32;
 /// So many errors in a few pictures leave no doubt.
-const MANY_ERRORS: u32 = 100;
+pub const MANY_ERRORS: u32 = 100;
 /// Most data decoded for one break, once a few places were tried.
 const MOST_DECODED: u64 = 64 << 20;
 /// Most data handed to the decoder for one check.
@@ -64,6 +64,12 @@ impl<'a> Stream<'a> {
     pub fn place(&self, x: u64) -> u64 {
         let i = self.segs.partition_point(|s| s.0 <= x).max(1) - 1;
         self.segs[i].1 + (x - self.segs[i].0)
+    }
+
+    /// The file position of the byte at `image` of the image, when it lies in the open piece.
+    pub fn position_of(&self, image: u64) -> Option<u64> {
+        let (at, place) = self.segs[self.segs.len() - 1];
+        Some(at + self.space.place_of(image)?.checked_sub(place)?)
     }
 
     /// The start of the open piece.
@@ -310,19 +316,32 @@ fn raw_stream(src: &dyn ReadAt, look: &Look, pictures: &[(u64, u32)]) -> Option<
 }
 
 /// What decoded pictures look like.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Judged {
     pub errors: u32,
     /// The largest change from one picture to the next in any strip of the picture.
     pub change: f64,
     /// The usual change.
     pub usual: f64,
+    /// All of them, in the order of time.
+    pub changes: Vec<f64>,
 }
 
 impl Judged {
     /// No picture stands out.
     pub fn is_calm(&self) -> bool {
         self.errors == 0 && self.change <= self.usual * 1.6 + 2.0
+    }
+
+    /// Whether the pictures from number `n` on show the same scene as those before, as far as pictures
+    /// can say that: no change is much larger than what this recording does without a break.
+    pub fn same_scene(&self, n: usize) -> bool {
+        let (before, after) = self
+            .changes
+            .split_at(n.saturating_sub(1).min(self.changes.len()));
+        let most = |c: &[f64]| c.iter().copied().fold(0.0, f64::max);
+        let jump = most(after);
+        self.errors == 0 && (jump <= self.usual * 1.6 + 2.0 || jump <= most(before) * 1.5 + 1.0)
     }
 
     /// Clearly better than `other`.
@@ -349,7 +368,7 @@ pub fn judge(
     let (hevc, stream) = raw_stream(src, look, pictures)?;
     let (c, view) = ffmpeg::picture_check_with_view(hevc, stream, SIDE, DECODE_LIMIT, cancel)?;
     let shown: Vec<&[u8]> = view.chunks_exact(SIDE * SIDE).collect();
-    let mut changes: Vec<f64> = shown
+    let changes: Vec<f64> = shown
         .windows(2)
         .map(|w| {
             (w[0].chunks(STRIP).zip(w[1].chunks(STRIP)))
@@ -360,15 +379,18 @@ pub fn judge(
                 .fold(0.0, f64::max)
         })
         .collect();
-    changes.sort_by(f64::total_cmp);
+    let mut sorted = changes.clone();
+    sorted.sort_by(f64::total_cmp);
     Some(Judged {
         errors: c.errors + c.missing_blocks,
-        change: changes.last().copied()?,
-        usual: changes[(changes.len() - 1) / 2],
+        change: sorted.last().copied()?,
+        usual: sorted[(sorted.len() - 1) / 2],
+        changes,
     })
 }
 
 /// Where a piece ends inside `(low, high]`.
+#[derive(Clone, Copy, Debug)]
 pub struct BreakPlace {
     pub at: u64,
     /// Only one place was possible, or one gave clearly better pictures than all others.
@@ -455,13 +477,14 @@ pub fn place_break(
         }
         bad += (j.errors >= MANY_ERRORS) as u32;
         match &best {
-            Some((_, had)) if j.beats(had) => (best, clear) = (Some((p, j)), true),
-            // As good as the best one: nothing tells them apart.
-            Some((_, had)) => clear &= had.beats(&j),
-            None => best = Some((p, j)),
+            Some((_, had)) if !j.beats(had) => {
+                // As good as the best one: nothing tells them apart.
+                clear &= had.beats(&j);
+            }
+            had => (best, clear) = (Some((p, j)), had.is_some() || clear),
         }
         // Where the decoder notices every wrong place, the one without an error is the right one.
-        if tried >= 4 && bad == tried - 1 && best.is_some_and(|(_, b)| b.errors == 0) {
+        if tried >= 4 && bad == tried - 1 && best.as_ref().is_some_and(|(_, b)| b.errors == 0) {
             clear = true;
             break;
         }

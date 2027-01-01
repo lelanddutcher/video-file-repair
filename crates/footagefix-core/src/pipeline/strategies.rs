@@ -926,7 +926,7 @@ impl Strategy for CardCarve {
         let saved = save_others(&src, &others, &dir, &mut names, ctx, &mut notes, &mut on)?;
         for (rec, path) in saved {
             items.push(other_item(
-                &src, &others, rec, path, &dir, &items, ctx, &mut on,
+                &src, &others, rec, path, &dir, &items, ctx, &mut notes, &mut on,
             )?);
         }
         Ok(Outcome::Expanded { items, notes })
@@ -947,20 +947,26 @@ pub fn search_card(
         cancel: Some(ctx.cancel.clone()),
         join,
         decode: ctx.decode,
+        reference: match &ctx.reference {
+            ReferenceSource::File(p) => Some(p.clone()),
+            _ => None,
+        },
     };
     let (mut report, finds) = card::search(&src, &opts, &mut |h| settings_of(h, ctx), on)?;
     report.is_device = src.is_device;
     Ok((src, report, finds))
 }
 
-/// [`search_card`] on its own, for `footagefix scan`.
+/// [`search_card`] on its own, for `footagefix scan`. `reference`: a healthy clip for recordings that
+/// no clip on the card fits.
 pub fn scan_card(
     image: &Path,
     join: bool,
+    reference: Option<&Path>,
     on: &mut dyn FnMut(&ScanEvent),
 ) -> Result<(carve::ImageSource, carve::ScanReport, card::Finds)> {
     crate::init();
-    let mut ctx = super::planning_context(None);
+    let mut ctx = super::planning_context(reference.map(|p| ReferenceSource::File(p.into())));
     ctx.work_dir = super::make_work_dir(&std::env::temp_dir().join("footagefix scan"))?;
     let found = search_card(image, &ctx, join, on);
     let _ = std::fs::remove_dir_all(&ctx.work_dir);
@@ -969,22 +975,26 @@ pub fn scan_card(
 
 /// Copies what [`scan_card`] found besides Canon's unfinished recordings into `dir`. `names` are
 /// taken. The items can go to [`super::fix_item`]; `clips` also copies the clips they need for that.
+#[allow(clippy::too_many_arguments)]
 pub fn save_found(
     src: &carve::ImageSource,
     finds: &card::Finds,
     dir: &Path,
     names: &mut std::collections::HashSet<PathBuf>,
     clips: bool,
+    reference: Option<&Path>,
     notes: &mut Vec<String>,
     on: &mut dyn FnMut(&ScanEvent),
 ) -> Result<Vec<ExpandedItem>> {
-    let mut ctx = super::planning_context(None);
+    let mut ctx = super::planning_context(reference.map(|p| ReferenceSource::File(p.into())));
     if !clips {
         ctx.reference = ReferenceSource::Builtin;
     }
     let mut items = Vec::new();
     for (rec, path) in save_others(src, finds, dir, names, &ctx, notes, on)? {
-        items.push(other_item(src, finds, rec, path, dir, &items, &ctx, on)?);
+        items.push(other_item(
+            src, finds, rec, path, dir, &items, &ctx, notes, on,
+        )?);
     }
     Ok(items)
 }
@@ -1083,15 +1093,21 @@ fn other_item(
     dir: &Path,
     before: &[ExpandedItem],
     ctx: &Context,
+    notes: &mut Vec<String>,
     on: &mut dyn FnMut(&ScanEvent),
 ) -> Result<ExpandedItem> {
     // The search followed the recording with this clip, so it fits. A search of the folder judges by the
     // first bytes and can miss it.
     let mut or_reference = None;
     let reference = match (&ctx.reference, rec.clip) {
-        (ReferenceSource::File(_) | ReferenceSource::Builtin, _) => ctx.reference.clone(),
+        (ReferenceSource::Builtin, _) => ReferenceSource::Builtin,
+        // The search tried the user's clip along with those on the card.
+        (ReferenceSource::File(_), None) => {
+            or_reference = Some(ReferenceSource::Builtin);
+            ctx.reference.clone()
+        }
         (_, None) => ReferenceSource::Builtin,
-        (_, Some(i)) => {
+        (given, Some(i)) => {
             let c = &finds.clips[i];
             let clips = dir.join("clips");
             std::fs::create_dir_all(&clips)
@@ -1102,11 +1118,30 @@ fn other_item(
                 p = clips.join(format!("clip_{}_{n}.MP4", c.offset));
                 n += 1;
             }
-            if !p.exists() {
-                card::extract(src, &c.pieces, &p, Some(&ctx.cancel), on)?;
+            let room = match p.exists() {
+                true => Ok(()),
+                false => crate::volume::check_fits(dir, c.length),
+            };
+            or_reference = Some(match given {
+                ReferenceSource::File(_) => given.clone(),
+                _ => ReferenceSource::Dir(clips),
+            });
+            match room {
+                Ok(()) => {
+                    if !p.exists() {
+                        card::extract(src, &c.pieces, &p, Some(&ctx.cancel), on)?;
+                    }
+                    ReferenceSource::File(p)
+                }
+                Err(e) => {
+                    notes.push(format!(
+                        "The healthy clip at byte {} was not saved: {}",
+                        c.offset,
+                        e.user_message().message
+                    ));
+                    ReferenceSource::Builtin
+                }
             }
-            or_reference = Some(ReferenceSource::Dir(clips));
-            ReferenceSource::File(p)
         }
     };
     // A camera gives a recording and its preview copy one name (`DJI_0001.MP4`, `DJI_0001.LRF`), and
