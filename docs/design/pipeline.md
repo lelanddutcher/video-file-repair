@@ -192,7 +192,10 @@ size in the parameter sets, samples that start and end where their codec says), 
 (a display width more than three times off). `tests/healthy_index.rs` holds these files.
 
 Each fragment of a fragmented file has a small index of its own (`mp4/flatten.rs`). A start time that is later than that of the
-next fragment is wrong and not used. A fragment whose header cannot be read is left out like a lost one.
+next fragment is wrong and not used. When the samples of a header do not fill the media behind it, and with one bit changed
+they do exactly, that bit was flipped. A header that stays unreadable is left out like a lost one. The length of a box can be
+wrong too: the next fragment is then looked for from the start of that box, also when it claims to reach past the end of the file.
+All of these count as `index_fixes`.
 
 An index can also be made to cost much. Every step of the corrections is counted against a fixed amount of work
 (`MOST_WORK`), not against a clock, so the answer is the same on every computer; tables of more than four million

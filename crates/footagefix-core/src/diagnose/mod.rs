@@ -790,8 +790,15 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
             // The samples of a fragmented file are listed in its fragments.
             let whole = moov.as_ref().filter(|_| facts.fragmented).and_then(|m| {
                 use crate::mp4::flatten;
-                let boxes = flatten::all_boxes(src).ok()?;
-                flatten::flatten(src, m, &boxes).ok()
+                let (boxes, breaks) = flatten::chain(src).ok()?;
+                let whole = flatten::flatten(src, m, &boxes).ok()?;
+                facts.index_fixes += whole.mended;
+                // Every fragment is there, and the length of a box does not lead to the next one.
+                if breaks > 0 && whole.lost.is_empty() {
+                    facts.index_fixes += breaks;
+                    facts.last_fragment_complete = probe::last_fragment_complete(&boxes, len);
+                }
+                Some(whole)
             });
             facts.lost_fragments = whole
                 .as_ref()

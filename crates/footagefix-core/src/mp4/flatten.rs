@@ -45,13 +45,21 @@ const WINDOW: usize = 4 << 20;
 const MAX_SEARCH: u64 = 4 << 30;
 /// Holes stepped over, at most.
 const MAX_HOLES: usize = 256;
+/// Bytes of fragment headers read again to find a flipped bit, for a whole file.
+const MOST_WORK: u64 = 1 << 28;
 /// A longer pause between two fragments is a lost one, in seconds.
 const MIN_LOST: f64 = 0.05;
 
-/// The top-level boxes of a fragmented file, also behind damage: when the chain of boxes breaks,
-/// it goes on at the next `moof`.
+/// The top-level boxes of a fragmented file, also behind damage ([`chain`]).
 pub fn all_boxes<R: ReadAt + ?Sized>(src: &R) -> std::io::Result<Vec<TopBox>> {
+    chain(src).map(|c| c.0)
+}
+
+/// The top-level boxes of a fragmented file, and how often their chain breaks: it then goes on at the next
+/// `moof`. That one can lie inside the last box too, when the length of that box is wrong.
+pub fn chain<R: ReadAt + ?Sized>(src: &R) -> std::io::Result<(Vec<TopBox>, u64)> {
     let mut boxes = scan_top_level(src)?;
+    let mut breaks = 0;
     let len = src.size();
     for _ in 0..MAX_HOLES {
         // The last box a writer of fragments knows; what follows is not a box.
@@ -75,15 +83,20 @@ pub fn all_boxes<R: ReadAt + ?Sized>(src: &R) -> std::io::Result<Vec<TopBox>> {
         }) {
             boxes.pop();
         }
-        let from = boxes
-            .last()
-            .map_or(0, |b| b.offset.saturating_add(b.size.max(8)));
-        if from.saturating_add(16) > len {
+        let end = |b: &TopBox| b.offset.saturating_add(b.size.max(8));
+        let to = boxes.last().map_or(0, end);
+        // Too little is left for another box.
+        if to <= len && to.saturating_add(16) > len {
             break;
         }
+        let from = boxes.last().map_or(0, |b| b.offset + 8);
         let Some(at) = next_moof(src, from, len)? else {
             break;
         };
+        breaks += 1;
+        if let Some(b) = boxes.last_mut().filter(|b| end(b) > at) {
+            b.size = at - b.offset;
+        }
         // `scan_top_level` of the rest, moved to its place.
         let rest = scan_top_level(&Tail { src, from: at })?;
         boxes.extend(rest.into_iter().map(|b| TopBox {
@@ -91,7 +104,7 @@ pub fn all_boxes<R: ReadAt + ?Sized>(src: &R) -> std::io::Result<Vec<TopBox>> {
             ..b
         }));
     }
-    Ok(boxes)
+    Ok((boxes, breaks))
 }
 
 /// The part of a file from `from` on.
@@ -139,6 +152,8 @@ pub struct Flat {
     /// Stretches of video no fragment covers, `(from, to)` in seconds: fragments whose header is
     /// gone. The frame before one lasts until the next.
     pub lost: Vec<(f64, f64)>,
+    /// Fragment headers with a flipped bit that was corrected.
+    pub mended: u64,
 }
 
 /// The `moov` of a fragmented file with the samples of all its fragments. `boxes` are the
@@ -153,12 +168,25 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
         .filter(|(_, b)| b.kind.0 == *b"moof" && b.size <= MAX_MOOF && b.size >= b.header_len)
         .collect();
     let mut read = Vec::new();
+    let mut work = MOST_WORK;
+    let mut mended = 0;
     for (n, &(i, b)) in moofs.iter().enumerate() {
-        let Ok(bytes) = src.read_vec(b.offset + b.header_len, (b.size - b.header_len) as usize)
+        let Ok(mut bytes) = src.read_vec(b.offset + b.header_len, (b.size - b.header_len) as usize)
         else {
             continue; // cut inside this header
         };
-        let fragments = match fragment::parse_moof(&bytes, &defaults) {
+        let mut fragments = fragment::parse_moof(&bytes, &defaults);
+        // A wrong length can also hide a track without an error.
+        let media = (boxes.get(i + 1))
+            .filter(|m| m.kind.0 == *b"mdat")
+            .map(|m| m.size.saturating_sub(m.header_len));
+        if let Some(m) = media.filter(|&m| fragments.as_ref().map_or(true, |f| bytes_in(f) != m)) {
+            if let Some((f, b)) = mend_header(&bytes, &defaults, m, &mut work) {
+                mended += 1;
+                (fragments, bytes) = (Ok(f), b);
+            }
+        }
+        let fragments = match fragments {
             Ok(f) => f,
             // The times of its neighbours show what is missing. Nothing does for the first and the last one.
             Err(_) if n > 0 && n + 1 < moofs.len() => continue,
@@ -268,7 +296,55 @@ pub fn flatten<R: ReadAt + ?Sized>(src: &R, moov: &Atom, boxes: &[TopBox]) -> Re
     Ok(Flat {
         moov: Atom::container(b"moov", out),
         lost,
+        mended,
     })
+}
+
+/// Bytes of all samples of a fragment.
+fn bytes_in(fragments: &[fragment::TrackFragment]) -> u64 {
+    (fragments.iter().flat_map(|f| &f.runs))
+        .flat_map(|r| &r.samples)
+        .map(|s| s.size as u64)
+        .sum()
+}
+
+/// The header of a fragment that cannot be read, with the one flipped bit corrected after which its samples
+/// fill the `media` bytes behind it exactly. `work`: bytes that may still be read for this.
+fn mend_header(
+    bytes: &[u8],
+    defaults: &fragment::TrackDefaults,
+    media: u64,
+    work: &mut u64,
+) -> Option<(Vec<fragment::TrackFragment>, Vec<u8>)> {
+    // The head of each box: its length, its name, its flags, and a count.
+    let mut places = vec![false; bytes.len()];
+    for (i, w) in bytes.windows(4).enumerate() {
+        // The name can be what is wrong.
+        let w = u32::from_be_bytes([w[0], w[1], w[2], w[3]]);
+        let names = [b"mfhd", b"traf", b"tfhd", b"tfdt", b"trun"];
+        if (names.iter()).any(|n| (u32::from_be_bytes(**n) ^ w).count_ones() <= 1) {
+            let to = (i + 12).min(bytes.len());
+            places[i.saturating_sub(4)..to].fill(true);
+        }
+    }
+    let mut found = None;
+    let mut b = bytes.to_vec();
+    for i in (0..b.len()).filter(|&i| places[i]) {
+        *work = work.checked_sub(8 * bytes.len() as u64)?;
+        for bit in 0..8 {
+            b[i] ^= 1 << bit;
+            if let Ok(f) = fragment::parse_moof(&b, defaults) {
+                if bytes_in(&f) == media {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some((f, b.clone()));
+                }
+            }
+            b[i] ^= 1 << bit;
+        }
+    }
+    found
 }
 
 /// The start times (`tfdt`) that cannot be right, by number of the fragment and of the track in it: later than

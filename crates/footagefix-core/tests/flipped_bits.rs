@@ -331,10 +331,10 @@ fn fragments_that_start_late_lose_no_more_than_others() {
     }
 }
 
-/// Each fragment has a small index of its own. A wrong time there costs nothing, as the next fragment contradicts
-/// it. One that cannot be read costs its fragment, not the recording.
+/// Each fragment has a small index of its own. A wrong time there is contradicted by the next fragment, and the
+/// samples of a header fill the media behind it, which shows the bit that is wrong.
 #[test]
-fn a_flipped_bit_in_the_index_of_a_fragment_costs_at_most_that_fragment() {
+fn a_flipped_bit_in_the_index_of_a_fragment_costs_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let Some(clip) = make(dir.path(), "h264-fragments.mp4", &[H264, FRAGMENTS]) else {
         return;
@@ -356,8 +356,16 @@ fn a_flipped_bit_in_the_index_of_a_fragment_costs_at_most_that_fragment() {
             FRAMES,
         ),
         ("the time of the first", place(0, b"tfdt") + 6, 0x02, FRAMES),
-        ("a count", place(3, b"trun") + 6, 0x08, FRAMES - GROUP),
-        ("a length", place(3, b"traf") - 6, 0x01, FRAMES - GROUP),
+        ("a count", place(3, b"trun") + 6, 0x08, FRAMES),
+        ("a length", place(3, b"traf") - 6, 0x01, FRAMES),
+        (
+            "a count in the last",
+            place(last, b"trun") + 6,
+            0x08,
+            FRAMES,
+        ),
+        ("a length in the first", place(0, b"traf") - 6, 0x80, FRAMES),
+        ("a name", place(2, b"trun") - 2, 0x04, FRAMES),
     ] {
         let mut c = b.clone();
         c[flip] ^= bit;
@@ -371,6 +379,40 @@ fn a_flipped_bit_in_the_index_of_a_fragment_costs_at_most_that_fragment() {
         assert_eq!(r.winner, Some(StrategyId::Salvage), "{what}");
         let got = only_true_pictures(&clip, &out, &what).len();
         assert!(got + 5 >= kept, "{got} pictures, {what}");
+    }
+}
+
+/// The length of a box leads to the next one. When it is wrong, the fragments behind it are still there.
+#[test]
+fn a_wrong_length_in_front_of_a_fragment_hides_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "h264-fragments.mp4", &[H264, FRAGMENTS]) else {
+        return;
+    };
+    let b = std::fs::read(&clip).unwrap();
+    for (case, kind, byte, bit) in [
+        ("media past the end", b"mdat", 0, 0x01),
+        ("a header past the end", b"moof", 0, 0x40),
+        ("media over the next ones", b"mdat", 1, 0x04),
+        ("media too short", b"mdat", 2, 0),
+    ] {
+        let mut c = b.clone();
+        let place = at(&b, kind, 2) - 8 + byte;
+        // The third byte loses its highest bit.
+        c[place] ^= if bit == 0 {
+            0x80 >> c[place].leading_zeros()
+        } else {
+            bit
+        };
+        let (r, out) = repair(dir.path(), &clip, &c);
+        let what = format!("{case}: {:?} {:?}", r.summary, r.lost);
+        assert_eq!(r.result, FixResult::Repaired, "{what}");
+        assert!(r.lost.is_empty(), "{what}");
+        assert_eq!(
+            only_true_pictures(&clip, &out, &what).len(),
+            FRAMES,
+            "{what}"
+        );
     }
 }
 

@@ -70,7 +70,7 @@ impl Strategy for Remux {
         if m.fragmented && !m.lost_fragments.is_empty() {
             return applicable("a fragment in the middle is gone; the ones after it are kept");
         }
-        if m.fragmented {
+        if m.fragmented && m.index_fixes == 0 {
             if !m.last_fragment_complete {
                 return applicable(
                     "the file was cut inside its last fragment; the complete fragments are kept",
@@ -119,7 +119,9 @@ impl Strategy for Remux {
             .ok_or(Error::Unsupported("no index".into()))?;
         let fragmented = d.mp4.as_ref().is_some_and(|m| m.fragmented);
         let hurt = |m: &crate::diagnose::Mp4Facts| {
-            m.data_check.as_ref().is_some_and(|c| c.is_damaged()) || !m.lost_fragments.is_empty()
+            m.data_check.as_ref().is_some_and(|c| c.is_damaged())
+                || !m.lost_fragments.is_empty()
+                || m.index_fixes > 0
         };
         // One index for the whole file can leave out the damaged samples.
         let whole;

@@ -294,16 +294,20 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
         },
     };
     if f.fragmented {
-        // The last fragment pair must end inside the file.
-        let last_moof = boxes.iter().rposition(|b| b.kind.0 == *b"moof");
-        f.last_fragment_complete = last_moof.is_some_and(|i| {
-            boxes[i..]
-                .iter()
-                .all(|b| b.offset.saturating_add(b.size) <= len)
-                && boxes[i..].iter().any(|b| b.kind.0 == *b"mdat")
-        });
+        f.last_fragment_complete = last_fragment_complete(boxes, len);
     }
     f
+}
+
+/// Whether the last fragment and its media end inside the file.
+pub(super) fn last_fragment_complete(boxes: &[TopBox], len: u64) -> bool {
+    let last_moof = boxes.iter().rposition(|b| b.kind.0 == *b"moof");
+    last_moof.is_some_and(|i| {
+        boxes[i..]
+            .iter()
+            .all(|b| b.offset.saturating_add(b.size) <= len)
+            && boxes[i..].iter().any(|b| b.kind.0 == *b"mdat")
+    })
 }
 
 /// The index with its damaged values corrected, when that makes it readable.
