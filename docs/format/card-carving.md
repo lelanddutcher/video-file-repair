@@ -267,7 +267,8 @@ listed files, except for ones the camera never finished.
      step between two pictures that have nothing to do with each other (brightness of 96 by 96 points, correlation
      below 0.7). In 47 real clips 1 step in 1,000 is like that; of pairs from two clips of one make 99 in 100
      are. Nor may the scene turn into another one little by little, which a jump and the last picture give away
-     (1 in 100 real stretches of 25 pictures look like that). A join that nothing can decode (ProRes, no ffmpeg) is only made where another file is known to start or
+     (1 in 100 real stretches of 25 pictures look like that). When the camera stores pictures in another order
+     than they are shown in, the last decoded one is left out of this, because those before it are not there yet. A join that nothing can decode (ProRes, no ffmpeg) is only made where another file is known to start or
      over a distance met before, and counts as not proven.
    - Neither: the recording ends here.
 5. **Where exactly a piece ends** (`card/stream.rs`). The lengths only show that the break lies inside one

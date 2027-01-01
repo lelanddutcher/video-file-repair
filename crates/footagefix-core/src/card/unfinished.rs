@@ -62,8 +62,8 @@ const MOST_REFUSED: u32 = 24;
 /// Bytes looked at behind a break for the pictures up to the next keyframe.
 const BEHIND: u64 = 4 << 20;
 const MOST_BEHIND: u64 = 32 << 20;
-/// Pictures taken along behind that keyframe.
-const SHOWN_BEFORE: u32 = 4;
+/// Pictures taken along behind that keyframe. Up to 7 of them are shown before it.
+const SHOWN_BEFORE: u32 = 8;
 /// Bytes that must be empty for "nothing was written here". Healthy GoPro and Sony clips have stretches of
 /// 4 KB zeros, which fill a small cluster.
 const BLANK: u64 = 64 << 10;
@@ -90,6 +90,8 @@ pub struct Fit {
     wide: Vec<u64>,
     /// Bytes between the start of the clip's media data and its first sample.
     lead: Option<u64>,
+    /// The clip's pictures are stored in another order than they are shown in.
+    reorders: bool,
 }
 
 impl Fit {
@@ -121,6 +123,7 @@ impl Fit {
         let mut lengths: HashMap<u64, u32> = HashMap::new();
         let mut between = 0;
         let mut lead = None;
+        let mut reorders = false;
         if let Some(s) = src {
             let all: Vec<_> = (remux::read_tracks(&reference.moov, reference.file_size))
                 .into_iter()
@@ -135,6 +138,7 @@ impl Fit {
                 if t.handler.0 != *b"vide" || t.len() < 2 {
                     continue;
                 }
+                reorders = t.composition.windows(2).any(|w| w[0] != w[1]);
                 let mut end = u64::MAX;
                 for (&o, &n) in t.offsets.iter().zip(&t.sizes) {
                     let gap = o.saturating_sub(end);
@@ -172,6 +176,7 @@ impl Fit {
             gaps,
             reference,
             lead,
+            reorders,
         })
     }
 
@@ -720,13 +725,16 @@ impl Search<'_> {
             let look = fit.look.as_ref().filter(|_| self.decode);
             let broken = pics.len();
             let end = pics.last().map_or(0, |p| p.0 + p.1 as u64);
-            pics.extend(self.up_to_keyframe(&t, fit, &pics, n.goes_on)?);
+            let (behind, past_key) = self.up_to_keyframe(&t, fit, &pics, n.goes_on)?;
+            pics.extend(behind);
             // Something from behind the break has to be among them.
             let look = look.filter(|_| pics.len() > broken || place.at < end);
             let judged = look.and_then(|l| judge(&t, l, &pics, self.cancel));
+            // The last picture can be some ahead of the one shown before it: those between come later.
+            let ahead = past_key && fit.reorders;
             debug(|| format!("  join {n:?} at {place:?}: {broken} + {judged:?}"));
             match judged {
-                Some(j) if j.same_scene(pics.len() + 1 - broken) => {}
+                Some(j) if j.same_scene(pics.len() + 1 - broken, ahead) => {}
                 Some(_) => {
                     gap.refused.set(gap.refused.get() + 1);
                     return Ok(None);
@@ -748,14 +756,15 @@ impl Search<'_> {
         }))
     }
 
-    /// The whole pictures from `from` up to the first keyframe and a few more, as far as one piece goes.
+    /// The whole pictures from `from` up to the first keyframe and a few more, as far as one piece goes, and
+    /// whether it goes that far.
     fn up_to_keyframe(
         &self,
         t: &Stream,
         fit: &Fit,
         before: &[(u64, u32)],
         from: u64,
-    ) -> Result<Vec<(u64, u32)>> {
+    ) -> Result<(Vec<(u64, u32)>, bool)> {
         let known = before.last().map_or(0, |p| p.0 + p.1 as u64);
         // The cut picture can have a unit more behind the break, and the scan knows no picture by that.
         let from = from.max(known);
@@ -786,7 +795,7 @@ impl Search<'_> {
                 || length >= MOST_BEHIND
                 || out.len() >= room
             {
-                return Ok(out);
+                return Ok((out, left == Some(0)));
             }
             length *= 2;
         }

@@ -349,10 +349,14 @@ impl Judged {
     }
 
     /// Whether the last `behind` pictures show the same scene as those before. Counted from the end: a
-    /// decoder leaves out the first ones when they need a keyframe from before.
-    pub fn same_scene(&self, behind: usize) -> bool {
-        let all: Vec<&[u8]> = self.view.chunks_exact(SIDE * SIDE).collect();
+    /// decoder leaves out the first ones when they need a keyframe from before. With `ahead` the last one
+    /// is not looked at: pictures between it and the one before are not there.
+    pub fn same_scene(&self, behind: usize, ahead: bool) -> bool {
+        let mut all: Vec<&[u8]> = self.view.chunks_exact(SIDE * SIDE).collect();
         let n = all.len().saturating_sub(behind).max(1);
+        if ahead {
+            all.pop();
+        }
         let (Some(before), Some(last)) = (all.get(n - 1), all.last()) else {
             return false;
         };
@@ -363,7 +367,8 @@ impl Judged {
         // Pictures that only hold what changes turn one scene into another little by little. At the break or
         // at the next keyframe there is a jump, and what comes out is something else. In the same 47 clips,
         // 1 of 100 stretches of 25 pictures is like that.
-        let jump = (self.changes.iter().skip(n - 1)).fold(0.0, |a: f64, &b| a.max(b));
+        let steps = &self.changes[..all.len() - 1];
+        let jump = (steps.iter().skip(n - 1)).fold(0.0, |a: f64, &b| a.max(b));
         let jumps = jump > 12.0 && jump > self.usual * 2.5;
         !(jumps && likeness(before, last) < 0.4)
     }
@@ -605,11 +610,14 @@ mod tests {
             changes: vec![jump; view.len() - 1],
             view: view.iter().flat_map(|v| v.iter().copied()).collect(),
         };
-        assert!(j(0, &[&first, &pan, &first], 4.0).same_scene(2));
-        assert!(!j(0, &[&first, &pan, &other], 4.0).same_scene(2));
-        assert!(!j(1, &[&first, &pan, &first], 4.0).same_scene(2));
+        assert!(j(0, &[&first, &pan, &first], 4.0).same_scene(2, false));
+        assert!(!j(0, &[&first, &pan, &other], 4.0).same_scene(2, false));
+        assert!(!j(1, &[&first, &pan, &first], 4.0).same_scene(2, false));
         // A cut before the break says nothing about the join.
-        assert!(j(0, &[&other, &first, &pan], 4.0).same_scene(1));
+        assert!(j(0, &[&other, &first, &pan], 4.0).same_scene(1, false));
+        // A picture from further on, in a fast pan.
+        assert!(!j(0, &[&first, &pan, &other], 30.0).same_scene(2, false));
+        assert!(j(0, &[&first, &pan, &other], 4.0).same_scene(2, true));
         // Little by little into another scene.
         let between: Vec<Vec<u8>> = (0..=8)
             .map(|k| {
@@ -618,7 +626,7 @@ mod tests {
             })
             .collect();
         let between: Vec<&Vec<u8>> = between.iter().collect();
-        assert!(!j(0, &between, 30.0).same_scene(8));
-        assert!(j(0, &between, 5.0).same_scene(8), "a slow pan");
+        assert!(!j(0, &between, 30.0).same_scene(8, false));
+        assert!(j(0, &between, 5.0).same_scene(8, false), "a slow pan");
     }
 }
