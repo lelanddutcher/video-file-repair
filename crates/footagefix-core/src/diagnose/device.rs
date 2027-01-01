@@ -27,6 +27,10 @@ pub struct Device {
     pub model: Option<String>,
     /// A writing app, when the file was exported rather than recorded ("FFmpeg", "Adobe").
     pub writer: Option<String>,
+    /// `model` was found by searching the header for a maker's prefix. It may stand in a title, with
+    /// other words after it.
+    #[serde(skip)]
+    pub model_searched: bool,
     /// Where each fact came from, for the technical details.
     pub evidence: Vec<String>,
 }
@@ -539,6 +543,7 @@ pub fn identify(moov: &[u8], head: &[u8], tail: &[u8]) -> Device {
             d.make = Some("Fujifilm".into());
             d.evidence.push(format!("model string \"{m}\""));
             d.model = Some(m);
+            d.model_searched = true;
         }
     }
     // Maker strings that carry the model.
@@ -561,6 +566,7 @@ pub fn identify(moov: &[u8], head: &[u8], tail: &[u8]) -> Device {
                 d.make.get_or_insert_with(|| make.into());
                 d.evidence.push(format!("model string \"{m}\""));
                 d.model = Some(m);
+                d.model_searched = true;
                 break;
             }
         }

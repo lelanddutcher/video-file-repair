@@ -44,6 +44,74 @@ CLIPS = {
 }
 
 
+# A camera profile of a test picture, as `footagefix profiles export` writes it.
+POSTED = json.loads(
+    r"""
+{
+ "footagefix_camera_profile": 1,
+ "make": "Example",
+ "model": "Camera One",
+ "summary": "H.264 1920x1080 25 fps, mp4a 2ch 48000",
+ "file_type": [
+  "isom",
+  "isom",
+  "iso2",
+  "avc1",
+  "mp41"
+ ],
+ "clock": 48000,
+ "bytes_per_frame": 1500,
+ "tracks": [
+  {
+   "kind": "vide",
+   "codec": "avc1",
+   "picture": "1920x1080",
+   "settings": {
+    "avcC": "01640028ffe1001b67640028acd940780227e5c044000003000400000300c83c60c65801000668ebe3cb22c0fdf8f800",
+    "pasp": "0000000100000001"
+   },
+   "clock": 12800,
+   "sample_ticks": "2x512",
+   "starts_at": 1024,
+   "reordered": true,
+   "keyframes_marked": true,
+   "sample_range": {
+    "smallest": 430,
+    "average": 1500,
+    "largest": 12000
+   }
+  },
+  {
+   "kind": "soun",
+   "codec": "mp4a",
+   "sound": {
+    "channels": 2,
+    "bits": 16,
+    "rate": 48000
+   },
+   "settings": {
+    "esds": "0000000003808080250000000480808017401500000000000000000000000580808005119056e500068080800102"
+   },
+   "clock": 48000,
+   "sample_ticks": "2x1024",
+   "starts_at": 1024,
+   "group": 1,
+   "sample_range": {
+    "smallest": 300,
+    "average": 340,
+    "largest": 400
+   }
+  }
+ ],
+ "layout": [
+  "1:2 2:1 1:1 2:2 1:1 2:2 1:1 2:2 1:1 2:2 1:1 2:2",
+  "1:1 2:2 1:1 2:2 1:1 2:1 1:1 2:2 1:1 2:2 1:1 2:2",
+  "1:1 2:2 1:1"
+ ]
+}
+"""
+)
+
 def make(path, video, sound, more):
     size = "128x96" if "prores" not in video else "64x64"
     if "svtav1" in video:
@@ -120,6 +188,10 @@ def main():
             one = json.dumps({"version": bank["version"], "profiles": [p]}).encode()
             put("saved_files", "general-%d" % i, b"\0" + one)
             put("saved_files", "canon-%d" % i, b"\1" + one)
+        put("saved_files", "posted", b"\4" + json.dumps(POSTED).encode())
+        for t in POSTED["tracks"]:
+            for name, body in t["settings"].items():
+                put("saved_files", "box-" + name, b"\5" + name.encode() + bytes.fromhex(body))
         put("saved_files", "settings", b"\2{}")
         put("saved_files", "detail", b'\3{"id":1,"log":[]}')
     finally:

@@ -319,7 +319,8 @@ settings itself, in this order:
    entry, timescale, mean frame duration, and the first 120 video samples' table (offsets,
    sizes, chunks, keyframes: the camera's layout, no media). `udta`, `meta`, `uuid`, Apple
    `mebx` tracks, times and the display matrix are removed. Built with `footagefix profiles
-   harvest-general <list.json> -o general.json`; `FOOTAGEFIX_PROFILE_BANK` names another bank
+   harvest-general <list.json> -o general.json`, and from the profiles people send
+   ([camera-profiles.md](../dev/camera-profiles.md)); `FOOTAGEFIX_PROFILE_BANK` names another bank
    file.
 
    Android phones do not keep a steady frame length. Their profiles say so (`varies`): the

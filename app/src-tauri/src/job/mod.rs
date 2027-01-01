@@ -2014,6 +2014,8 @@ impl JobHandle {
         d.output = f.output.as_ref().map(|p| p.display().to_string());
         d.output_notice = f.output_notice.clone();
         d.others = f.others.len() as u32;
+        d.can_share = f.row.status == Status::Healthy
+            && (d.format.contains("MP4") || d.format.contains("MOV"));
         d.actions = use_anyway_actions(f);
         if f.moved_from.is_some() {
             d.actions.push(DetailAction {
@@ -2152,6 +2154,20 @@ impl JobHandle {
         };
         let detail = self.detail(id)?;
         Some(report::build(&path, &row, &detail, camera))
+    }
+
+    /// "Share camera settings" for one healthy file ([`report::profile`]). Reads the file; call off
+    /// the main thread.
+    pub fn camera_profile(&self, id: FileId) -> Result<job_protocol::ProfileText, String> {
+        let path = {
+            let j = self.lock();
+            let f = j
+                .files
+                .get(&id)
+                .ok_or("This file is no longer in the list.")?;
+            f.path.clone()
+        };
+        report::profile(&path)
     }
 
     /// Runs a back-end action from the inspector ([`FileDetail::actions`]). Returns false
@@ -2768,6 +2784,7 @@ fn blank_detail(f: &FileRec) -> FileDetail {
         repair: None,
         nothing_recorded: false,
         others: 0,
+        can_share: false,
         moved_from: None,
     }
 }

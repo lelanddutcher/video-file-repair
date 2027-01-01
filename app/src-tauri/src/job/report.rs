@@ -18,22 +18,23 @@ use std::path::Path;
 
 use footagefix_core::diagnose::private::{FileIds, PrivateDiagnosis};
 use footagefix_core::diagnose::{Container, DiagnoseOptions, MoovState};
-use footagefix_core::pipeline;
+use footagefix_core::{pipeline, share};
 use job_protocol::i18n::scrub;
-use job_protocol::{FileDetail, FileRow, LossKind, ReportText, Status};
+use job_protocol::{FileDetail, FileRow, LossKind, ProfileText, ReportText, Status};
 use serde::Serialize;
 
 /// The issue forms of the public repository (`.github/ISSUE_TEMPLATE`).
 const FORM_REPAIR: &str = "repair-report.yml";
 const FORM_CANON: &str = "camera-report.yml";
 const FORM_SAMPLE: &str = "broken-sample.yml";
+const FORM_PROFILE: &str = "camera-profile.yml";
 
 /// Boxes listed at most: a fragmented file has thousands.
 const MAX_BOXES: usize = 16;
 
 /// The address of an issue form. `None` for a name that is not one of ours.
 pub fn form_url(form: &str) -> Option<String> {
-    [FORM_REPAIR, FORM_CANON, FORM_SAMPLE]
+    [FORM_REPAIR, FORM_CANON, FORM_SAMPLE, FORM_PROFILE]
         .contains(&form)
         .then(|| {
             format!(
@@ -63,6 +64,21 @@ pub fn build(path: &Path, row: &FileRow, detail: &FileDetail, camera: bool) -> R
         text: write(row, detail, &diagnosis, camera),
         form: form.to_string(),
     }
+}
+
+/// The camera profile of a healthy file ([`share`]). Reads the file's structure; call off the main
+/// thread. An error is a sentence for the page.
+pub fn profile(path: &Path) -> Result<ProfileText, String> {
+    let p = share::export(path).map_err(|e| e.message().to_string())?;
+    let known = share::to_bank(&p)
+        .is_ok_and(|made| share::same_settings(&made, footagefix_core::bank::bank()).is_some());
+    Ok(ProfileText {
+        text: p.to_text(),
+        form: FORM_PROFILE.to_string(),
+        known,
+        unnamed: [&p.make, &p.model].contains(&&share::UNKNOWN.to_string()),
+        exported_with: p.exported_with,
+    })
 }
 
 /// `writeln!` to a `String` cannot fail.
@@ -342,6 +358,7 @@ mod tests {
     #[test]
     fn only_our_own_forms_open() {
         assert!(form_url(FORM_CANON).unwrap().ends_with("camera-report.yml"));
+        assert!(form_url(FORM_PROFILE).is_some());
         assert_eq!(form_url("x&body=secret"), None);
     }
 

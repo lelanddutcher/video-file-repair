@@ -90,6 +90,7 @@
         "  methods that apply: generic_scan (needs a clip)",
       ].join("\n"),
     }),
+    file_profile: () => scenario.profile,
     // The kept result plays as segments; `scenario.play` holds what the player may show.
     player_open: () => scenario.play || [],
     player_segment: (a) => segment(a.part),

@@ -30,6 +30,12 @@ msgstr "29.97p o 30p"
 msgid "59.94p or 60p"
 msgstr "59.94p o 60p"
 
+msgid "A camera profile can be made only from an MP4 or MOV file."
+msgstr "Los ajustes de cámara solo se pueden leer de un archivo MP4 o MOV."
+
+msgid "A camera profile needs a healthy file, straight from the camera."
+msgstr "Se necesita un archivo en buen estado, directamente de la cámara."
+
 msgid "A new folder is closed to other users of this computer."
 msgstr "Una carpeta nueva queda cerrada para los demás usuarios de este ordenador."
 
@@ -68,6 +74,36 @@ msgstr "Hay un agente conectado. El sistema no le deja entrar en tus carpetas."
 
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "Un agente de IA repara tus vídeos a través de FootageFix, que nunca se los muestra. Recibes los archivos reparados con sus nombres reales."
+
+msgid "Check the lines “make” and “model”. They come from the file. If they say more than the camera's name, change them after you paste."
+msgstr "Revise las líneas «make» y «model». Vienen del archivo. Si dicen algo más que el nombre de la cámara, cámbielas después de pegar el texto."
+
+msgid "FootageFix already has these settings, so there is no need to send them. Thank you!"
+msgstr "FootageFix ya tiene estos ajustes, así que no hace falta enviarlos. ¡Gracias!"
+
+msgid "FootageFix can't use the settings of this kind of video yet."
+msgstr "FootageFix todavía no puede usar los ajustes de este tipo de vídeo."
+
+msgid "Help FootageFix repair files from this camera, without sending your video"
+msgstr "Ayude a FootageFix a reparar archivos de esta cámara sin enviar su vídeo"
+
+msgid "Share camera settings"
+msgstr "Compartir ajustes de cámara"
+
+msgid "Share camera settings…"
+msgstr "Compartir ajustes de cámara…"
+
+msgid "The camera settings"
+msgstr "Los ajustes de cámara"
+
+msgid "The file does not name its camera. Write the camera's name in the form."
+msgstr "El archivo no dice con qué cámara se grabó. Escriba el nombre de la cámara en el formulario."
+
+msgid "With these settings, FootageFix can repair broken files from this camera when no healthy clip is left. This is all of it, in English. FootageFix sends nothing: you paste the text into a public form on GitHub."
+msgstr "Con estos ajustes, FootageFix puede reparar archivos dañados de esta cámara aunque no quede ningún clip en buen estado. Esto es todo lo que contiene, en inglés. FootageFix no envía nada: usted pega el texto en un formulario público de GitHub."
+
+msgid "an editing app"
+msgstr "una aplicación de edición"
 
 msgid "and {n} more"
 msgstr "y {n} más"
@@ -1133,6 +1169,9 @@ msgstr "Podrá repararlos también después de moverlos."
 
 msgid "You pressed Stop."
 msgstr "Pulsó «Detener»."
+
+msgid "{app} seems to have written this file. Please use a file straight from the camera."
+msgstr "Parece que este archivo lo escribió {app}. Use un archivo directamente de la cámara."
 
 msgid "{name} was not put back. {why}"
 msgstr "{name} no se devolvió. {why}"

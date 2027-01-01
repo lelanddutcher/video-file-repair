@@ -78,7 +78,7 @@ impl ScanKind {
 }
 
 /// Sound sample entry types that carry uncompressed PCM.
-const PCM_CODECS: [&[u8; 4]; 12] = [
+pub(crate) const PCM_CODECS: [&[u8; 4]; 12] = [
     b"ipcm", b"fpcm", b"lpcm", b"sowt", b"twos", b"in24", b"in32", b"raw ", b"NONE", b"fl32",
     b"fl64", b"in16",
 ];

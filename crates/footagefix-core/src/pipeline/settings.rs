@@ -1381,7 +1381,7 @@ fn entries_key(r: &Reference) -> Vec<u8> {
 }
 
 /// `H.264`, `HEVC`, `ProRes`, `AV1` or the codec's FourCC.
-fn family_of(codec: crate::FourCC) -> &'static str {
+pub(crate) fn family_of(codec: crate::FourCC) -> &'static str {
     match &codec.0 {
         b"avc1" | b"avc3" => "H.264",
         b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" => "HEVC",

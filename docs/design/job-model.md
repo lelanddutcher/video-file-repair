@@ -284,7 +284,11 @@ guide has the same steps ("What to do right now").
 from the app's own sentences with their values taken out (`i18n::scrub`): a sentence that is not in
 the catalogue becomes "(text left out)". `nothing_personal_gets_into_the_report` puts names,
 dates, places and serial numbers in every field and in the file, and looks for them in the report.
-`open_report_form(form)` opens one of three fixed addresses, without the report in it.
+`open_report_form(form)` opens one of four fixed addresses, without the report in it.
+
+`file_profile(id)` returns the camera profile of a healthy MP4 or MOV file, for "Share camera settings"
+(`footagefix_core::share`; [the user page](../user/camera-profiles.md)). `FileDetail::can_share` says
+whether the page offers it. The text is made from listed settings only. `open_report_form` opens its form.
 
 ## Saved job
 

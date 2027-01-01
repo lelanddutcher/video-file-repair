@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use job_protocol::i18n::{self, message};
 use job_protocol::{
     CacheInfo, ClipCheck, ExportFormat, FileDetail, FileId, JobEvent, MoveAsk, MovePlan,
-    MoveReport, MovedFile, PlayResult, Preview, ReportText, Settings, ThumbEvent, Waveform,
+    MoveReport, MovedFile, PlayResult, Preview, ProfileText, ReportText, Settings, ThumbEvent,
+    Waveform,
 };
 use job_protocol::{t, tf};
 use tauri::ipc::Channel;
@@ -353,6 +354,15 @@ pub async fn file_report(
         .await
         .map_err(err)?
         .ok_or_else(|| "This file is no longer in the list.".to_string())
+}
+
+/// The text of "Share camera settings" for one healthy file.
+#[tauri::command]
+pub async fn file_profile(job: State<'_, JobHandle>, id: FileId) -> Result<ProfileText, String> {
+    let job = job.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || job.camera_profile(id))
+        .await
+        .map_err(err)?
 }
 
 /// Opens an empty issue form in the browser.

@@ -234,6 +234,7 @@ pub fn run() {
             job::commands::file_detail,
             job::commands::file_previews,
             job::commands::file_report,
+            job::commands::file_profile,
             job::commands::player_open,
             job::commands::player_segment,
             job::commands::player_close,

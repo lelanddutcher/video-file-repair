@@ -16,6 +16,9 @@ broken file of that kind and the result passes every check. One sample can chang
 
 We use samples only to test FootageFix. We never commit media to the repository.
 
+**No broken file, or nothing you want to share?** Send your camera's settings instead. It takes a minute
+and needs no video: [Share your camera's settings](docs/user/camera-profiles.md).
+
 ## 2. Contribute code
 
 ### Layout

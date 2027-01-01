@@ -46,6 +46,7 @@ pub mod mp4;
 pub mod pipeline;
 pub mod playability;
 pub mod scan;
+pub mod share;
 
 // The Canon engine and the MP4 code, shared with DATfix. Changes to it are made in
 // `lelanddutcher/dat-file-repair` (`docs/dev/canon-dat.md` there).

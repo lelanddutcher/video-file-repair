@@ -14,7 +14,7 @@ It keeps the changed files that reach new code and changes those further.
 | `codec_units` | One frame or record | Each small parser directly: AV1, H.264 and HEVC settings, AAC, AC-3, Opus, camera metadata |
 | `fix` | A damaged file, with or without a healthy clip | A whole repair on disk, without ffmpeg |
 | `containers` | A transport stream, MXF, MKV, WebM or AVI | Each container's examination and rebuild, without ffmpeg |
-| `saved_files` | JSON | The profile bank, the settings, a job's file details |
+| `saved_files` | JSON | A posted camera profile, the profile bank, the settings, a job's file details |
 
 - The Canon `.DAT` index, the slice headers and the clip parser have their targets in the crate
   they live in: `crates/canon-dat/fuzz` in `lelanddutcher/dat-file-repair`, with the same workflow.

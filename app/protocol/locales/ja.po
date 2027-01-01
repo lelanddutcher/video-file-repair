@@ -30,6 +30,12 @@ msgstr "29.97pまたは30p"
 msgid "59.94p or 60p"
 msgstr "59.94pまたは60p"
 
+msgid "A camera profile can be made only from an MP4 or MOV file."
+msgstr "カメラの設定を読み取れるのは、MP4またはMOVファイルだけです。"
+
+msgid "A camera profile needs a healthy file, straight from the camera."
+msgstr "カメラで記録したままの正常なファイルが必要です。"
+
 msgid "A new folder is closed to other users of this computer."
 msgstr "新しいフォルダは、このコンピュータのほかのユーザーからは開けません。"
 
@@ -68,6 +74,36 @@ msgstr "エージェントが接続しています。システムがフォルダ
 
 msgid "An AI agent repairs your videos through FootageFix, which never shows them to it. You get the repaired files under their real names."
 msgstr "AIエージェントがFootageFixを通じて動画を修復します。FootageFixが動画をエージェントに見せることはありません。修復したファイルは元の名前で受け取れます。"
+
+msgid "Check the lines “make” and “model”. They come from the file. If they say more than the camera's name, change them after you paste."
+msgstr "「make」と「model」の行を確認してください。ファイルから読み取った内容です。カメラ名以外のことが書かれていたら、貼り付けた後に書き換えてください。"
+
+msgid "FootageFix already has these settings, so there is no need to send them. Thank you!"
+msgstr "この設定はすでにFootageFixに入っているため、送る必要はありません。ありがとうございます。"
+
+msgid "FootageFix can't use the settings of this kind of video yet."
+msgstr "FootageFixは、この種類の動画の設定をまだ使えません。"
+
+msgid "Help FootageFix repair files from this camera, without sending your video"
+msgstr "動画を送らずに、このカメラのファイルの修復に協力できます"
+
+msgid "Share camera settings"
+msgstr "カメラの設定を共有"
+
+msgid "Share camera settings…"
+msgstr "カメラの設定を共有…"
+
+msgid "The camera settings"
+msgstr "カメラの設定"
+
+msgid "The file does not name its camera. Write the camera's name in the form."
+msgstr "ファイルにカメラ名がありません。フォームにカメラ名を書いてください。"
+
+msgid "With these settings, FootageFix can repair broken files from this camera when no healthy clip is left. This is all of it, in English. FootageFix sends nothing: you paste the text into a public form on GitHub."
+msgstr "この設定があれば、正常なクリップが残っていなくても、このカメラの壊れたファイルをFootageFixで修復できます。内容は下の英文がすべてです。FootageFixは何も送信しません。GitHubの公開フォームに、ご自分で貼り付けてください。"
+
+msgid "an editing app"
+msgstr "編集アプリ"
 
 msgid "and {n} more"
 msgstr "ほか {n} 個"
@@ -1133,6 +1169,9 @@ msgstr "移動した後でも修復できます。"
 
 msgid "You pressed Stop."
 msgstr "「停止」が押されました。"
+
+msgid "{app} seems to have written this file. Please use a file straight from the camera."
+msgstr "このファイルは{app}で書き出されたようです。カメラで記録したままのファイルを使ってください。"
 
 msgid "{name} was not put back. {why}"
 msgstr "{name} は元に戻せませんでした。{why}"
