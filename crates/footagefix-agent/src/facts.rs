@@ -39,14 +39,15 @@ pub(crate) fn share(part: f64, whole: f64) -> f64 {
     }
 }
 
-/// True for a healthy file whose settings a repair can use.
+/// True for a healthy file whose settings a repair can use. One in Matroska, WebM or AVI helps files of its
+/// own kind.
 pub fn can_lend_settings(d: &Diagnosis) -> bool {
     d.is_healthy()
-        && matches!(
-            d.container,
-            Container::Mp4 | Container::Mov | Container::FragmentedMp4
-        )
-        && d.video_track().is_some()
+        && match d.container {
+            Container::Mp4 | Container::Mov | Container::FragmentedMp4 => d.video_track().is_some(),
+            Container::Matroska | Container::WebM | Container::Avi => d.video.is_some(),
+            _ => false,
+        }
 }
 
 /// Files with the same picture settings share this key. It stays with the broker, which gives

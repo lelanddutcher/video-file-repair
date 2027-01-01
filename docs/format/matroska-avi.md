@@ -45,7 +45,8 @@ in the row.
 The stream descriptions stand only at the start. When it is empty or overwritten, nothing at the start says
 what the file is. FootageFix then looks for what the format repeats all through the file: a cluster with its
 time and a row of blocks (the first 64 MiB are searched), or a row of AVI chunks, whose index at the end
-must agree with them when it is there. A few letters by chance are not enough.
+must agree with them when it is there. A few letters by chance are not enough, and neither are rows
+without a picture in them.
 
 The packets say which stream they belong to, and most of them say what they are (`lost.rs`):
 
@@ -54,10 +55,12 @@ The packets say which stream they belong to, and most of them say what they are 
 | AV1, VP9, VP8, Motion JPEG, ProRes, DNxHD, DNxHR, DV | Named by the pictures themselves |
 | MPEG-4, MPEG-2, H.264, HEVC | When the settings are repeated in the pictures. That is usual in AVI. Most programs that write MKV store the settings of H.264, HEVC and MPEG-4 only at the start |
 | AC-3, E-AC-3, MP3, FLAC, Opus | Named by the frames |
-| AAC, PCM | Worked out from the shape of the frames and the time from one to the next |
-| Vorbis, and anything else | Left out, and named in the report |
+| AAC with one or two channels, 16-bit PCM | Worked out from the shape of the frames and the time from one to the next, or from the bytes for each picture (AVI) |
+| Vorbis, ADPCM, and anything else | Left out, and named in the report |
 
-At least half of a stream's keyframes must agree: plain sound looks like a picture now and then.
+At least half of a stream's keyframes must agree: plain sound looks like a picture now and then. The
+first keyframe can be many seconds away; up to 60,000 packets are looked at for it. Sound counts as PCM
+only when its samples follow each other as sound does: packed sound read as PCM is loud noise.
 
 When the picture settings are nowhere in the file, a healthy file from the same program, recorded with the
 same settings, gives them. FootageFix looks for one beside the damaged file, or takes the one it is given.
@@ -122,7 +125,8 @@ A finished file, a lost index and lost first bytes cost no picture. One damaged 
 `tests/container_noise.rs` damages files at random and checks that nothing panics or hangs.
 
 `tests/lost_start.rs` removes the first 64 KiB of MKV, WebM, AVI, MP4 and MOV recordings, once with zeros and once with
-other data, and checks that noise and archives that hold a recording are not taken for one.
+other data, and checks that noise and archives that hold a recording are not taken for one. When only the
+description is gone and the first picture is there, nothing counts as lost.
 
 Known limits: no real broken camera or OBS file was tested yet. Damage inside a block that leaves
 its structure whole is only found by the test decode, which runs for files up to 2 GB.

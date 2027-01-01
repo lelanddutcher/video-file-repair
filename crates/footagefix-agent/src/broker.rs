@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use footagefix_core::container;
 use footagefix_core::diagnose::{Container, DiagnoseOptions};
 use footagefix_core::pipeline::{self, settings};
 use footagefix_core::read_at::FileSource;
@@ -873,7 +874,11 @@ impl Broker {
             )
             .map(|((i, _), (w, s))| (i, w, s))
             .collect();
-        rows.sort_by(|a, b| b.2.unwrap_or(-1.0).total_cmp(&a.2.unwrap_or(-1.0)));
+        let rank = |r: &(Id, &str, Option<f64>)| (r.1 == "good", r.2.unwrap_or(-1.0));
+        rows.sort_by(|a, b| {
+            let (a, b) = (rank(a), rank(b));
+            b.0.cmp(&a.0).then(b.1.total_cmp(&a.1))
+        });
         let list = rows.into_iter().map(|(i, w, share)| {
             let mut f = facts::Fields::default();
             f.put("file", Val::Id(i)).put("fit", Val::Word(w)).maybe(
@@ -1039,10 +1044,24 @@ fn fits(path: &Path, clips: &[(Id, PathBuf)]) -> Vec<(&'static str, Option<f64>)
         structure_only: true,
     };
     let d = pipeline::diagnose_and_plan_with(path, Some(ReferenceSource::Builtin), &opts);
+    let d = d.ok();
+    // Without its description, a file in packets says only whether the clip describes it.
+    if let Some(d) = d
+        .as_ref()
+        .filter(|d| d.contents.as_ref().is_some_and(|f| f.lost_settings))
+    {
+        let Ok(src) = FileSource::open(path) else {
+            return Vec::new();
+        };
+        return (clips.iter())
+            .map(|(_, p)| match container::clip_fits(&src, d.container, p) {
+                true => ("good", None),
+                false => ("no", None),
+            })
+            .collect();
+    }
     // Canon's own recovery index needs no scan; its method picks the clip itself.
-    let Some(d) = d
-        .ok()
-        .filter(|d| d.payload_offset.is_some() && d.container != Container::CanonDat)
+    let Some(d) = d.filter(|d| d.payload_offset.is_some() && d.container != Container::CanonDat)
     else {
         return Vec::new();
     };
@@ -1200,6 +1219,43 @@ mod tests {
         drop(held);
         assert!(lock(&p).is_ok());
         drop(copy);
+    }
+
+    /// A Matroska file without its start needs a healthy one of its own kind.
+    #[test]
+    fn a_healthy_file_in_packets_helps_one_like_it() {
+        let t = tempfile::tempdir().unwrap();
+        let make = |name: &str, size: &str| {
+            let out = t.path().join(name);
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+                .arg(format!("testsrc2=s={size}:r=25:d=4"))
+                .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p"])
+                .arg(&out)
+                .status();
+            made.is_ok_and(|s| s.success()).then_some(out)
+        };
+        let (Some(whole), Some(like), Some(mp4)) = (
+            make("a.mkv", "320x240"),
+            make("b.mkv", "320x240"),
+            make("c.mp4", "320x240"),
+        ) else {
+            return;
+        };
+        let mut b = std::fs::read(&whole).unwrap();
+        b[..8192].fill(0);
+        let broken = t.path().join("broken.mkv");
+        std::fs::write(&broken, b).unwrap();
+        let clips: Vec<(Id, PathBuf)> = [&like, &mp4]
+            .map(|p| (Id::random(IdKind::File), p.clone()))
+            .to_vec();
+        for (_, p) in &clips {
+            let d = footagefix_core::diagnose::diagnose(p).unwrap();
+            assert!(facts::can_lend_settings(&d), "{}", p.display());
+        }
+        assert_eq!(fits(&broken, &clips), [("good", None), ("no", None)]);
+        let d = footagefix_core::diagnose::diagnose(&broken).unwrap();
+        assert!(!facts::can_lend_settings(&d));
     }
 
     #[test]

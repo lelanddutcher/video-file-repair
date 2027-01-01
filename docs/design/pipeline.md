@@ -100,12 +100,21 @@ For a file that nothing else explains, the diagnosis looks for
 - else a Matroska or AVI file (`matroska-avi.md`), or the first ProRes or AV1 picture (`scan/first.rs`), which
   must be followed by another one of the same kind.
 
+An archive, a document or a database can hold a whole recording too. Its first bytes name it, but they do not prove
+it: a disk that loses the start of a recording often puts the start of another file there. So a file with such a
+start is left alone only when it also ends the way its kind does (a ZIP's table of contents, a PDF's `%%EOF`), or when the
+recording inside it still has its own start (`diagnose/inside.rs`).
+
+These searches run on every file that nothing else explains, also in agent mode. So each has a limit: bytes
+read, places tried, boxes listed (`tests/hostile_start.rs`).
+
 `Mp4Facts.lost_start` then says how many bytes are zero (0: other data stands there). With an index the verdict is
 `DamagedData` and `remux` starts the new file at the first picture that can be shown. Samples inside the damage
 are left out. Zeros end where they end; other data ends behind the last damaged sample that the data check finds near the
 start, and in a codec that cannot be checked at least the first picture is left out. Without a first index
 (fragmented files) the settings come from a clip or a profile, and the places and times of the samples from
-the fragments (`pipeline/fragments.rs`).
+the fragments (`pipeline/fragments.rs`). Where a fragment leaves the length of a sample to the first index, the time
+from one fragment to the next gives it. A fragment whose `moof` is whole is kept whole.
 
 Headerless detection (no index, no `repi`): a run of length-prefixed H.264/HEVC NAL units
 (four with a slice, or three large slices), eight one-NAL frames at most 16 KiB apart (DJI,
@@ -149,6 +158,7 @@ it lists:
 - ProRes: the `size`/`icpf` frame header, then zero probes.
 - AV1: the units (OBUs) follow each other to the end of the sample, each with a legal header. Where one does not, only
   zeros count as damage; behind a lost start anything does.
+- AAC shows zeros only. Where other data was written over the start, the pictures say how far it reaches.
 - Other video (VP9, DNxHD/DNxHR, DV, CineForm, raw formats) is not data-checked. Some of
   these codecs pad every frame to a fixed size with zeros, so a zero run proves nothing (a
   healthy DNxHR export was called damaged). The first-frame decode judges them.

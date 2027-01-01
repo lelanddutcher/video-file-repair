@@ -53,6 +53,21 @@ struct Chunk {
     len: u64,
 }
 
+/// Whether the code of a chunk can start at `i`. At the end of `b`, where it is cut, it can.
+fn can_be_code(b: &[u8], i: usize) -> bool {
+    match b[i] {
+        b'0'..=b'9' => b
+            .get(i + 2..i + 4)
+            .is_none_or(|x| matches!(x, b"dc" | b"db" | b"wb" | b"pc" | b"tx" | b"iv")),
+        b'i' => b
+            .get(i + 1..i + 4)
+            .is_none_or(|x| x == b"dx1" || x[0] == b'x'),
+        b'L' => b.get(i + 1..i + 4).is_none_or(|x| x == b"IST"),
+        b'R' => b.get(i + 1..i + 4).is_none_or(|x| x == b"IFF"),
+        _ => false,
+    }
+}
+
 /// The stream a data chunk belongs to.
 fn stream_of(code: &Code) -> Option<usize> {
     let n = |b: u8| (b as char).to_digit(16).map(|d| d as usize);
@@ -174,18 +189,7 @@ impl<'a> Chunks<'a> {
         while at < to {
             let b = self.w.get(at, READ.min((to - at) as usize))?.to_vec();
             for i in 0..b.len() {
-                let hit = match b[i] {
-                    b'0'..=b'9' => b
-                        .get(i + 2..i + 4)
-                        .is_none_or(|x| matches!(x, b"dc" | b"db" | b"wb" | b"pc" | b"tx" | b"iv")),
-                    b'i' => b
-                        .get(i + 1..i + 4)
-                        .is_none_or(|x| x == b"dx1" || x[0] == b'x'),
-                    b'L' => b.get(i + 1..i + 4).is_none_or(|x| x == b"IST"),
-                    b'R' => b.get(i + 1..i + 4).is_none_or(|x| x == b"IFF"),
-                    _ => false,
-                };
-                if hit && self.row(at + i as u64, 3)? {
+                if can_be_code(&b, i) && self.row(at + i as u64, 3)? {
                     return Ok(Some(at + i as u64));
                 }
             }
@@ -239,10 +243,20 @@ impl<'a> Chunks<'a> {
 
     /// The next few data chunks from `pos` on, without moving.
     fn ahead(&mut self, n: usize) -> io::Result<Vec<Chunk>> {
+        Ok(self.follow(self.pos, n)?.0)
+    }
+
+    /// Up to `n` data chunks in the row that starts at `at`, and the last place of the row that was
+    /// looked at. Lists and fillers may stand between them, but not without end.
+    fn follow(&mut self, mut at: u64, n: usize) -> io::Result<(Vec<Chunk>, u64)> {
         let mut v = Vec::new();
-        let mut at = self.pos;
-        while v.len() < n {
+        let mut last = at;
+        for _ in 0..4 * n {
+            if v.len() == n {
+                break;
+            }
             let Some(c) = self.chunk(at)? else { break };
+            last = at;
             if c.open() {
                 at = c.data;
                 continue;
@@ -255,7 +269,7 @@ impl<'a> Chunks<'a> {
                 _ => break,
             }
         }
-        Ok(v)
+        Ok((v, last))
     }
 }
 
@@ -327,6 +341,8 @@ struct Probe {
     bad_start: bool,
     /// The header is gone. The streams come from a healthy file and from the chunks themselves.
     lost: bool,
+    /// Behind a lost header: a stream holds what looks like pictures.
+    pictures: bool,
     /// Nothing in the file or a healthy one says how many pictures there are in a second.
     rate_guessed: bool,
 }
@@ -407,39 +423,55 @@ const FIRST_CHUNK: u64 = 64 << 20;
 /// Chunks in a row that prove an AVI, and the most streams it may have.
 const PROOF: usize = 12;
 const MOST_STREAMS: usize = 16;
+/// Places that are tried, at most. Other data holds about a thousand by chance.
+const MOST_PLACES: usize = 100_000;
 
 /// The first chunk of a row that proves an AVI whose header is gone.
 fn first_chunk(src: &(dyn ReadAt + Sync)) -> io::Result<Option<u64>> {
     let size = src.size();
-    let mut at = 0;
-    let mut c = Chunks::new(src, 0, MOST_STREAMS);
     // Zeros hold no chunk.
-    while at < size {
-        let b = c.w.get(at, READ)?;
-        if let Some(i) = b.iter().position(|&x| x != 0) {
-            at += i as u64;
-            break;
-        }
-        at += b.len() as u64;
-    }
+    let mut at = crate::diagnose::head_zeros_of(src);
     let to = at.saturating_add(FIRST_CHUNK).min(size);
-    while let Some(p) = c.search(at, to)? {
-        if c.row(p, PROOF)? {
-            c.pos = p;
+    let mut c = Chunks::new(src, 0, MOST_STREAMS);
+    let mut tried = 0;
+    // What a row that proved nothing has used up.
+    let mut done = at;
+    while at < to {
+        let b = c.w.get(at, READ.min((to - at) as usize))?.to_vec();
+        for i in 0..b.len() {
+            let p = at + i as u64;
+            if p < done || !can_be_code(&b, i) {
+                continue;
+            }
+            tried += 1;
+            if tried > MOST_PLACES {
+                return Ok(None);
+            }
+            if !c.row(p, 3)? {
+                continue;
+            }
+            let (next, last) = c.follow(p, PROOF)?;
             // Pictures, not only what looks like chunks up to the end of the file.
-            let next = c.ahead(PROOF)?;
-            let pictures = next.iter().any(|c| matches!(&c.code[2..], b"dc" | b"db"));
-            if next.len() >= 4 && pictures {
+            let full = next.iter().filter(|c| c.len > 0).count();
+            let pictures =
+                (next.iter()).any(|c| matches!(&c.code[2..], b"dc" | b"db") && c.len > 0);
+            if full >= 4 && pictures && c.row(p, PROOF)? {
                 return Ok(Some(p));
             }
+            done = last + 1;
         }
-        at = p + 1;
+        at += b.len() as u64;
     }
     Ok(None)
 }
 
 /// Chunks looked at to tell the streams apart.
 const LOOKED_AT: usize = 4000;
+/// The same while no picture says what it is.
+const FAR_CHUNKS: usize = 60_000;
+/// Bytes of pictures read to find out what they are, and of sound.
+const KEPT: usize = 256 << 20;
+const SOUND: usize = 1 << 20;
 
 /// The streams of a file whose header is gone: those of a healthy file from the same program, when
 /// the chunks agree with them, and else what the chunks say.
@@ -448,7 +480,7 @@ fn lost_streams(
     from: u64,
     clip: Option<&(dyn ReadAt + Sync)>,
     p: &mut Probe,
-) -> io::Result<Vec<Raw>> {
+) -> io::Result<(Vec<Raw>, Vec<Vec<u8>>)> {
     #[derive(Default)]
     struct Seen {
         sound: bool,
@@ -456,12 +488,19 @@ fn lost_streams(
         bytes: u64,
         /// The first picture that says what it is.
         picture: Option<(lost::Picture, Vec<u8>)>,
+        /// Pictures that only show their form: H.264 and others with start codes or lengths.
+        formed: u64,
+        /// The first bytes of the sound.
         data: Vec<u8>,
-        first: Vec<u8>,
     }
     let mut seen: Vec<Seen> = Vec::new();
     let mut c = Chunks::new(src, from, MOST_STREAMS);
-    for _ in 0..LOOKED_AT {
+    let mut room = KEPT;
+    for n in 0..FAR_CHUNKS {
+        // The first picture that says what it is can be many seconds away.
+        if n >= LOOKED_AT && seen.iter().any(|s| s.picture.is_some()) {
+            break;
+        }
         let Some(step) = c.next()? else { break };
         let Step::Data {
             stream,
@@ -479,17 +518,26 @@ fn lost_streams(
         s.sound = chunk.code[2..] == *b"wb";
         s.chunks += 1;
         s.bytes += chunk.len;
-        let b = c.w.get(chunk.data, chunk.len.min(16 << 20) as usize)?;
-        if s.first.is_empty() {
-            s.first = b.to_vec();
+        if s.sound && s.data.len() < SOUND {
+            let n = chunk.len.min((SOUND - s.data.len()) as u64) as usize;
+            s.data.extend_from_slice(c.w.get(chunk.data, n)?);
         }
-        if s.sound && s.data.len() < 1 << 20 {
-            s.data.extend_from_slice(b);
-        }
-        if !s.sound && s.picture.is_none() {
+        if !s.sound && s.picture.is_none() && room > 0 {
+            let b = c.w.get(chunk.data, chunk.len.min(16 << 20) as usize)?;
+            room = room.saturating_sub(b.len());
             s.picture = lost::picture(b).map(|k| (k, b.to_vec()));
+            s.formed += (b.starts_with(&[0, 0, 1])
+                || b.starts_with(&[0, 0, 0, 1])
+                || lost::unit_codec(b).is_some()) as u64;
         }
     }
+    p.pictures = (seen.iter())
+        .any(|s| !s.sound && (s.picture.is_some() || s.formed > 0 && s.formed * 2 >= s.chunks));
+    let samples = |seen: Vec<Seen>| {
+        (seen.into_iter())
+            .map(|s| s.picture.map_or(s.data, |p| p.1))
+            .collect()
+    };
     // Numbers that no stream uses, and data of another kind.
     let mut known: Vec<Raw> = Vec::new();
     if let Some(clip) = clip {
@@ -522,7 +570,8 @@ fn lost_streams(
                         .and_then(|c| codecs::fourcc_video(&c, &d(b)));
                     name(theirs) == name(codecs::fourcc_video(&k.fourcc, &d(b)))
                 };
-                s.sound || s.picture.as_ref().is_none_or(|(k, _)| same(k))
+                // A picture that does not say what it is must at least have a known form.
+                s.sound || (s.picture.as_ref()).map_or(s.formed > 0, |(k, _)| same(k))
             }
     };
     if !known.is_empty()
@@ -533,7 +582,7 @@ fn lost_streams(
             // Where the other file has its index.
             r.index.clear();
         }
-        return Ok(known);
+        return Ok((known, samples(seen)));
     }
     p.step = 0;
 
@@ -591,7 +640,7 @@ fn lost_streams(
         // A code nobody reads, when the picture does not say what it is.
         r.format[16..20].copy_from_slice(if known { &code } else { b"????" });
     }
-    Ok(out)
+    Ok((out, samples(seen)))
 }
 
 /// A stream header (`strh`).
@@ -622,7 +671,7 @@ const RATES: [f64; 13] = [
 ];
 
 /// The headers of a sound stream, from its data and its bytes for each picture. The second value is the
-/// rate of the pictures that follows from it.
+/// rate of the pictures that follows from it. A format that only the header named stays unnamed.
 fn lost_sound(data: &[u8], per_picture: f64, fps: Option<f64>) -> (Raw, Option<f64>) {
     let wave = |tag: u16, channels: u16, rate: u32, per_second: u32, unit: u16, bits: u16| {
         let mut w = Vec::new();
@@ -690,7 +739,13 @@ fn lost_sound(data: &[u8], per_picture: f64, fps: Option<f64>) -> (Raw, Option<f
             }
         }
     }
-    let (rate, own) = best.map_or((48_000, None), |b| (b.1, Some(b.2)));
+    let Some((_, rate, own)) = best.filter(|_| lost::plain_sound(data)) else {
+        let raw = Raw {
+            head: stream_head(b"auds", 1, 48_000, 1),
+            ..Raw::default()
+        };
+        return (raw, None);
+    };
     let channels = if one { 1 } else { 2 };
     let unit = channels * 2;
     let raw = Raw {
@@ -698,7 +753,7 @@ fn lost_sound(data: &[u8], per_picture: f64, fps: Option<f64>) -> (Raw, Option<f
         format: wave(1, channels, rate, rate * unit as u32, unit, 16),
         index: Vec::new(),
     };
-    (raw, own)
+    (raw, Some(own))
 }
 
 /// What the header says. When it is gone, `clip` (a healthy file from the same program) says what
@@ -713,6 +768,8 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
         p.bad_start = true;
     }
     let (mut raw, at) = header(&head, &mut p);
+    // The first bytes of every stream.
+    let mut samples: Vec<Vec<u8>> = Vec::new();
     if p.movi == 0 {
         // The header is there, but the list's own start is damaged.
         let known = raw.len();
@@ -725,14 +782,13 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
                 };
                 p.movi = first;
                 p.lost = true;
-                raw = lost_streams(src, first, clip, &mut p)?;
+                (raw, samples) = lost_streams(src, first, clip, &mut p)?;
             }
         }
     }
-    // The first bytes of every stream.
-    let mut samples: Vec<Vec<u8>> = vec![Vec::new(); raw.len()];
+    samples.resize(raw.len(), Vec::new());
     let mut c = Chunks::new(src, p.movi, raw.len());
-    for _ in 0..600 {
+    for _ in 0..if p.lost { 0 } else { 600 } {
         match c.next()? {
             Some(Step::Data {
                 stream,
@@ -741,13 +797,6 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
                 ..
             }) => {
                 let s = &mut samples[stream];
-                // Behind a lost start the first picture may not say what a decoder needs.
-                if p.lost && s.is_empty() && raw[stream].head.starts_with(b"vids") {
-                    let b = c.w.get(chunk.data, chunk.len.min(4 << 20) as usize)?;
-                    if lost::picture(b).is_none() {
-                        continue;
-                    }
-                }
                 if s.len() < 8000 {
                     let b = c.w.get(chunk.data, chunk.len.min(4 << 20) as usize)?;
                     s.extend_from_slice(b);
@@ -833,6 +882,7 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
             s.kind = match codecs::wave_sound(&r.format, sample, stream) {
                 None if sample.is_empty() => Kind::Empty,
                 Some(a) => Kind::Sound(Box::new(a)),
+                None if p.lost && r.format.is_empty() => Kind::Other(lost::UNNAMED.into()),
                 None => Kind::Other(format!(
                     "sound in the format 0x{:04x}",
                     u16_at(&r.format, 0).unwrap_or(0)
@@ -975,7 +1025,7 @@ fn look_up(index: &[Entry], from: usize, next: &[Chunk], shift: i64) -> Option<u
 
 /// True when a header list and pictures, or a row of chunks, follow a damaged start.
 pub fn find(src: &(dyn ReadAt + Sync)) -> bool {
-    probe(src, None).is_ok_and(|p| p.picture().is_some() || p.lost)
+    probe(src, None).is_ok_and(|p| p.picture().is_some() || p.lost && p.pictures)
 }
 
 /// Whether a healthy file gives the picture settings of `src`, whose header is gone.
@@ -1335,9 +1385,9 @@ pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<R
     if p.lost {
         let loss = match begins {
             Some(t) => super::lost_seconds(t as f64 / 1e9, p.movi, size, &mut built),
-            None => super::lost_start(p.movi, size, &mut built.expected_seconds),
+            None => Some(super::lost_start(p.movi, size, &mut built.expected_seconds)),
         };
-        losses.insert(0, loss);
+        losses.splice(0..0, loss);
         if p.rate_guessed {
             losses.push(
                 Loss::new(

@@ -5,6 +5,7 @@
 //! there is no row, but each describes itself in detail. One picture that reads well is not enough
 //! to call unknown data a recording: a second one that agrees with it must follow.
 
+use std::collections::HashMap;
 use std::io;
 
 use crate::codec::av1;
@@ -31,18 +32,25 @@ const READ: usize = 1 << 20;
 /// A sequence header is short.
 const MAX_SEQUENCE: usize = 128;
 
-/// Looks for the first picture that starts in `from..to`.
+/// Most different pictures remembered. Data that is none has a handful by chance.
+const MOST: usize = 10_000;
+
+/// Looks for the first picture that starts in `from..to`. The data is read once: every picture is
+/// compared with those before it.
 pub fn find(src: &dyn ReadAt, from: u64, to: u64) -> io::Result<Option<First>> {
     let size = src.size();
     let to = to.min(size);
     let mut w = Window::new(src, 8 << 20);
+    // What no second picture was found for yet.
+    let mut alone: HashMap<(FramedKind, u32, u32, Vec<u8>), First> = HashMap::new();
+    let mut newest = None;
     let mut at = from;
-    while at < to {
+    while at < to || newest.is_some_and(|n: u64| at < n.saturating_add(SECOND).min(size)) {
         // A little more than the piece, for a picture that starts at its end.
         let b = w.get(at, READ + 256)?.to_vec();
-        let n = READ.min(b.len()).min((to - at) as usize);
+        let n = READ.min(b.len());
         for i in memchr::memchr2_iter(b'i', 0x0a, &b[..n]) {
-            let first = if b[i] == b'i' {
+            let found = if b[i] == b'i' {
                 match i.checked_sub(4) {
                     Some(i) if b[i + 4..].starts_with(b"icpf") => {
                         prores(&mut w, at + i as u64, size)?
@@ -58,9 +66,29 @@ pub fn find(src: &dyn ReadAt, from: u64, to: u64) -> io::Result<Option<First>> {
                     sequence: b[i..i + n].to_vec(),
                 })
             };
-            let Some(first) = first else { continue };
-            if confirmed(&mut w, &first, size)? {
-                return Ok(Some(first));
+            let Some(found) = found else { continue };
+            let key = (
+                found.kind,
+                found.width,
+                found.height,
+                found.sequence.clone(),
+            );
+            let first = alone.get(&key);
+            // Two reads share a few bytes.
+            if first.is_some_and(|f| f.at == found.at) || first.is_none() && found.at >= to {
+                continue;
+            }
+            let Some(more) = whole(&mut w, &found, size)? else {
+                continue;
+            };
+            match first {
+                Some(f) if found.at - f.at <= SECOND => return Ok(Some(f.clone())),
+                _ if more && found.at < to => return Ok(Some(found)),
+                _ if found.at < to && alone.len() < MOST => {
+                    newest = Some(found.at);
+                    alone.insert(key, found);
+                }
+                _ => {}
             }
         }
         // `icpf` stands 4 bytes behind the start of its picture.
@@ -100,44 +128,15 @@ fn sequence(b: &[u8]) -> Option<(u32, u32, usize)> {
     (ok && matches!(next.obu_type, 3 | 5 | 6)).then_some((s.max_width, s.max_height, n))
 }
 
-/// Whether the picture is whole and another one like it follows.
-fn confirmed(w: &mut Window, f: &First, size: u64) -> io::Result<bool> {
+/// Whether another picture follows right behind this one. `None`: it is no whole picture itself, or
+/// decoding cannot start at it.
+fn whole(w: &mut Window, f: &First, size: u64) -> io::Result<Option<bool>> {
     let mut s = FramedScanner::new(f.kind, None, 0, 0);
+    // Two pictures are enough.
+    s.stop_after = 2;
     let run = s.walk_run(w, f.at, size)?;
-    let Some(first) = run.aus.first().filter(|a| a.keyframe) else {
-        return Ok(false);
-    };
-    if run.aus.len() > 1 {
-        return Ok(true);
-    }
-    let mut at = first.offset + first.size;
-    let to = at.saturating_add(SECOND).min(size);
-    while at < to {
-        let b = w.get(at, READ + MAX_SEQUENCE)?.to_vec();
-        let n = READ.min(b.len()).min((to - at) as usize);
-        let next = match f.kind {
-            FramedKind::ProRes => memchr::memmem::find_iter(&b, b"icpf")
-                .filter_map(|i| i.checked_sub(4))
-                .map(|i| at + i as u64)
-                .collect::<Vec<_>>(),
-            FramedKind::Av1 => memchr::memmem::find_iter(&b, &f.sequence)
-                .map(|i| at + i as u64)
-                .collect(),
-        };
-        for p in next {
-            let mut s = FramedScanner::new(f.kind, None, 0, 0);
-            let run = s.walk_run(w, p, size)?;
-            let same = f.kind == FramedKind::Av1 || s.dims == Some((f.width, f.height));
-            if same && run.aus.first().is_some_and(|a| a.keyframe) {
-                return Ok(true);
-            }
-        }
-        if n < READ {
-            break;
-        }
-        at += n as u64 - 8;
-    }
-    Ok(false)
+    let first = run.aus.first().filter(|a| a.keyframe);
+    Ok(first.map(|_| run.aus.len() > 1))
 }
 
 #[cfg(test)]

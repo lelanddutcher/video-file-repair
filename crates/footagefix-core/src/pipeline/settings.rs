@@ -1610,11 +1610,16 @@ fn is_mov(d: &Diagnosis) -> bool {
 const CLIP_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "insv", "lrv"];
 
 /// The extensions of files that can be a healthy clip for `input`: a Matroska or AVI file needs one of
-/// its own kind.
-fn clip_extensions(input: &Path) -> &'static [&'static str] {
-    let own = input
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+/// its own kind. What was found in the file says more than its name.
+fn clip_extensions(input: &Path, found: Option<Container>) -> &'static [&'static str] {
+    let own = match found {
+        Some(Container::Matroska | Container::WebM) => Some("mkv".into()),
+        Some(Container::Avi) => Some("avi".into()),
+        Some(_) => None,
+        None => input
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase()),
+    };
     match own.as_deref() {
         Some("mkv" | "webm") => &["mkv", "webm"],
         Some("avi") => &["avi"],
@@ -1680,8 +1685,8 @@ pub fn clips_in(dir: &Path, depth: u32) -> Vec<PathBuf> {
 }
 
 /// [`clips_in`] for files that can be a healthy clip for `input`.
-pub fn clips_like(dir: &Path, depth: u32, input: &Path) -> Vec<PathBuf> {
-    clips_of(dir, depth, clip_extensions(input))
+pub fn clips_like(dir: &Path, depth: u32, input: &Path, found: Option<Container>) -> Vec<PathBuf> {
+    clips_of(dir, depth, clip_extensions(input, found))
 }
 
 fn clips_of(dir: &Path, depth: u32, extensions: &[&str]) -> Vec<PathBuf> {
@@ -1710,7 +1715,12 @@ fn is_card_folder(name: &str) -> bool {
 /// `out_dir`'s work folders, or FootageFix outputs. For a file FootageFix moved out of the way,
 /// "near" is where it came from ([`crate::moved::home`]), then the folder it is in now.
 pub fn nearby_clips(input: &Path, out_dir: &Path) -> Vec<PathBuf> {
-    let like = clip_extensions(input);
+    nearby_clips_of(input, out_dir, None)
+}
+
+/// [`nearby_clips`] for a file whose container is known.
+pub fn nearby_clips_of(input: &Path, out_dir: &Path, found: Option<Container>) -> Vec<PathBuf> {
+    let like = clip_extensions(input, found);
     let me = input.canonicalize().ok();
     let dir = crate::moved::home(input);
     let mut out: Vec<PathBuf> = clip_files(&dir, like);

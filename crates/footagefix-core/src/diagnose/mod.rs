@@ -11,6 +11,7 @@ mod behind;
 pub mod datacheck;
 pub mod device;
 mod empty;
+mod inside;
 pub mod private;
 pub(crate) mod probe;
 pub mod unfinished;
@@ -715,9 +716,15 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
         Some(Container::Image)
     ) && !boxes.iter().any(|b| b.kind.0 == *b"moov");
     let mut iso = probe::is_iso(&boxes) && !photo;
+    d.tail_zero_bytes = tail_zeros(src, &tail);
+    let all_zero = !head.is_empty() && head.iter().all(|&b| b == 0) && d.tail_zero_bytes == len;
+    // An archive or a document may hold a recording, but it is none.
+    let other = inside::is_other_file(src, &head, &tail);
     // The start may be gone and the rest of an MP4 or MOV still be there.
     let mut lost_start = None;
     let unknown = !photo
+        && !all_zero
+        && !other
         && !looks_like_card(&head)
         && if iso {
             // A few boxes, and then nothing that can be read.
@@ -743,6 +750,8 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
         c
     } else if looks_like_card(&head) {
         Container::CardImage
+    } else if all_zero || other {
+        Container::Unknown
     } else if let Some(c) = crate::container::find_inside(&crate::container::ByRef(src)) {
         // The first bytes are damaged, but the rows of packets behind them are not.
         c
@@ -752,8 +761,6 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
     if crate::container::handles(d.container) {
         d.contents = crate::container::examine(&crate::container::ByRef(src), d.container);
     }
-    d.tail_zero_bytes = tail_zeros(src, &tail);
-    let all_zero = !head.is_empty() && head.iter().all(|&b| b == 0) && d.tail_zero_bytes == len;
 
     if iso {
         let mut moov = None;
@@ -843,6 +850,7 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
         .is_some_and(|m| m.moov == MoovState::Absent && m.mdat.is_none() && !m.fragmented);
     if (matches!(d.container, Container::Empty | Container::Unknown) || boxes_without_media)
         && !all_zero
+        && !other
         && len > 0
     {
         let after_boxes = if boxes_without_media {
@@ -906,7 +914,7 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
                     d.notes.push(format!(
                         "DJI metadata records fill the {e} bytes before the first frame"
                     ));
-                } else if pcm_before(&buf[..f as usize]) {
+                } else if buf.get(..f as usize).is_some_and(pcm_before) {
                     // Apple writes the first audio chunk before the first frame.
                     d.payload_offset = Some(at);
                     d.notes
@@ -1100,6 +1108,12 @@ fn has_repi<R: ReadAt + ?Sized>(src: &R, len: u64) -> bool {
         pos += n as u64;
     }
     false
+}
+
+/// [`head_zeros`] for a file nothing was read of yet.
+pub(crate) fn head_zeros_of<R: ReadAt + ?Sized>(src: &R) -> u64 {
+    let n = src.size().min(64 << 10) as usize;
+    src.read_vec(0, n).map_or(0, |head| head_zeros(src, &head))
 }
 
 /// Zero bytes at the start of the file. Probes 64 KiB every 1 MiB forwards (at most 512 MiB),
@@ -1749,6 +1763,20 @@ fn vlc_check(d: &mut Diagnosis) {
 
 /// The verdict of a container FootageFix rewrites ([`crate::container`]): from its own packets
 /// first, then from the "VLC-class" check. `None` when neither found anything wrong.
+/// Whether all that is known to be damaged in a file with a lost start is a small part at its start.
+fn only_the_first_moments(m: &Mp4Facts, zeros: u64, size: u64) -> bool {
+    const SMALL: f64 = 0.05;
+    let Some(c) = m.data_check.as_ref().filter(|c| c.complete) else {
+        return false;
+    };
+    let video = m.tracks.iter().find(|t| t.handler.0 == *b"vide");
+    let samples = video.map_or(0, |t| t.samples) as f64;
+    // Damaged pictures in one row from the first one on.
+    let bad = video.map_or(&[][..], |t| c.damaged_of(t.track_id));
+    let in_a_row = bad.iter().enumerate().all(|(i, &b)| i as u32 == b);
+    zeros as f64 <= SMALL * size as f64 && in_a_row && bad.len() as f64 <= SMALL * samples
+}
+
 fn contents_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
     use crate::container::Problem;
     use crate::playability::{Issue, Plays, WhyUnknown};
@@ -2151,10 +2179,18 @@ fn verdict(d: &Diagnosis) -> Verdict {
         return if m.moov == MoovState::Present {
             v(
                 K::DamagedData,
-                format!(
-                    "{start}, so no player can open it. Its index at the end of the file is still \
-                     there and says where every picture is. Only the first moments are lost."
-                ),
+                if only_the_first_moments(m, zeros, d.file_size) {
+                    format!(
+                        "{start}, so no player can open it. Its index at the end of the file is \
+                         still there and says where every picture is. Only the first moments are \
+                         lost."
+                    )
+                } else {
+                    format!(
+                        "{start}, so no player can open it. Its index at the end of the file is \
+                         still there and says where every picture is."
+                    )
+                },
             )
         } else {
             v(

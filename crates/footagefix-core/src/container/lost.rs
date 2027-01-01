@@ -42,29 +42,8 @@ pub(super) fn picture(b: &[u8]) -> Option<Picture> {
     if b.starts_with(&[0, 0, 1]) || b.starts_with(&[0, 0, 0, 1]) {
         return start_codes(b);
     }
-    if lengths_fit(b) {
-        let v = inband_video_in(b)?;
-        let config = if v.hevc {
-            let rbsp = crate::codec::bits::unescape(&v.sps[0][2..]);
-            let (c, d, e) = (v.chroma, v.bit_depth, v.bit_depth_chroma);
-            synth::hvcc(&v.vps, &v.sps, &v.pps, &rbsp, c, d, e)
-        } else {
-            synth::avcc(&v.sps, &v.pps)
-        };
-        let private = config.as_ref().and_then(Atom::payload)?.to_vec();
-        return Some(if v.hevc {
-            Picture {
-                id: "V_MPEGH/ISO/HEVC",
-                fourcc: *b"HEVC",
-                private,
-            }
-        } else {
-            Picture {
-                id: "V_MPEG4/ISO/AVC",
-                fourcc: *b"H264",
-                private,
-            }
-        });
+    if let Some(p) = lengths_fit(b).then(|| units(b)).flatten() {
+        return Some(p);
     }
     if has_av1_header(b) {
         return is("V_AV1", b"AV01");
@@ -90,6 +69,29 @@ pub(super) fn picture(b: &[u8]) -> Option<Picture> {
     let i = Intra::read(&named)?;
     (i.in_order(&named) && b.len() > 1000 && size((i.width, i.height)))
         .then(|| is("V_PRORES", b"apcn"))?
+}
+
+/// The codec and the settings of a picture in units with lengths, when it has the settings.
+fn units(b: &[u8]) -> Option<Picture> {
+    let v = inband_video_in(b)?;
+    let config = if v.hevc {
+        let rbsp = crate::codec::bits::unescape(&v.sps[0][2..]);
+        let (c, d, e) = (v.chroma, v.bit_depth, v.bit_depth_chroma);
+        synth::hvcc(&v.vps, &v.sps, &v.pps, &rbsp, c, d, e)
+    } else {
+        synth::avcc(&v.sps, &v.pps)
+    };
+    let private = config.as_ref().and_then(Atom::payload)?.to_vec();
+    let (id, fourcc) = if v.hevc {
+        ("V_MPEGH/ISO/HEVC", *b"HEVC")
+    } else {
+        ("V_MPEG4/ISO/AVC", *b"H264")
+    };
+    Some(Picture {
+        id,
+        fourcc,
+        private,
+    })
 }
 
 /// The codec of a stream with start codes, when its settings are in `b`.
@@ -170,7 +172,11 @@ pub(super) fn same_kind(b: &[u8], id: &str, private: &[u8]) -> bool {
             let hevc = id == "V_MPEGH/ISO/HEVC";
             lengths_fit(b) && reads_as(b, hevc)
         }
-        _ => picture(b).is_none_or(|p| p.id == id),
+        // The pictures of some streams show only their form; the settings are in the description.
+        "V_MPEG4/ISO/ASP" => unit(b, |h| h == 0xb6),
+        "V_MPEG4/ISO/AVC" | "V_MPEGH/ISO/HEVC" | "V_MPEG2" => unit(b, |_| true),
+        "V_MS/VFW/FOURCC" => !b.is_empty(),
+        _ => picture(b).is_some_and(|p| p.id == id),
     }
 }
 
@@ -216,6 +222,9 @@ pub(super) struct Sound {
     pub channels: u16,
     pub bits: u16,
 }
+
+/// A track that nothing tells the format of.
+pub(super) const UNNAMED: &str = "track whose format was named only at the lost start";
 
 /// Fewer frames than this do not prove a format.
 const ENOUGH: usize = 8;
@@ -266,13 +275,12 @@ pub(super) fn sound(frames: &[&[u8]], step: f64) -> Option<Sound> {
     }
     // AAC: a frame starts with its channels (one or a pair) and ends with a mark of three ones, then
     // zeros to the end of the byte. It holds 1024 samples.
-    let ends = |f: &[u8]| {
-        let last = f.iter().rev().find(|&&b| b != 0);
-        last.is_some_and(|&b| (b >> b.trailing_zeros()) & 7 == 7 || b.trailing_zeros() > 5)
-    };
-    let one = |f: &[u8]| f[0] >> 5 == 0;
+    // Sound with more than two channels starts with a single one too, and needs more bytes.
+    const MOST_OF_ONE: usize = 400;
+    let small = frames.iter().map(|f| f.len()).sum::<usize>() <= MOST_OF_ONE * frames.len();
+    let one = |f: &[u8]| f[0] >> 5 == 0 && small;
     let pair = |f: &[u8]| f[0] >> 5 == 1;
-    if nearly_all(&|f| f.len() > 5 && ends(f)) {
+    if nearly_all(&|f| f.len() > 5 && ends_as_aac(f)) {
         let channels = if nearly_all(&pair) {
             2
         } else if nearly_all(&one) {
@@ -302,10 +310,21 @@ pub(super) fn sound(frames: &[&[u8]], step: f64) -> Option<Sound> {
     })
 }
 
+/// Whether the last bits of a frame are the mark of the end: three ones, then zeros to the end of the byte.
+fn ends_as_aac(f: &[u8]) -> bool {
+    let last = f.iter().rev().find(|&&b| b != 0);
+    last.is_some_and(|&b| (b >> b.trailing_zeros()) & 7 == 7 || b.trailing_zeros() > 5)
+}
+
+/// Whether `f` can be a frame of AAC. A frame can also start with data or a filler.
+pub(crate) fn may_be_aac(f: &[u8]) -> bool {
+    f.first().is_some_and(|b| matches!(b >> 5, 0 | 1 | 4 | 6)) && ends_as_aac(f)
+}
+
 /// Sample rate, channels and bits of uncompressed sound with so many bytes in a second.
 pub(super) fn pcm(per_second: f64, sample: &[u8]) -> Option<(u32, u16, u16)> {
-    let mono = one_channel(sample);
-    [
+    let (mono, silent) = (one_channel(sample), sample.iter().all(|&b| b == 0));
+    let formats = [
         (48_000, 2, 16),
         (44_100, 2, 16),
         (48_000, 1, 16),
@@ -317,12 +336,39 @@ pub(super) fn pcm(per_second: f64, sample: &[u8]) -> Option<(u32, u16, u16)> {
         (16_000, 1, 16),
         (11_025, 1, 16),
         (8_000, 1, 16),
-    ]
-    .into_iter()
-    .find(|&(rate, channels, bits)| {
+    ];
+    // Silence does not show its channels; each of these rates has one reading.
+    (formats.into_iter()).find(|&(rate, channels, bits)| {
         let n = (rate * channels as u32 * bits as u32 / 8) as f64;
-        (per_second / n - 1.0).abs() < 0.01 && (bits != 16 || mono == (channels == 1))
+        (per_second / n - 1.0).abs() < 0.01
+            && (bits != 16 || silent || mono == (channels == 1) && plain_sound(sample))
     })
+}
+
+/// Whether `b` can be uncompressed 16-bit sound. Read as such, packed sound and sound with larger samples
+/// is loud noise: each value is far from the ones before it. In sound with 8-bit samples the lower byte is
+/// a sample too, close to the ones before it; in loud 16-bit sound it is anything.
+pub(super) fn plain_sound(b: &[u8]) -> bool {
+    let s: Vec<i32> = b
+        .chunks_exact(2)
+        .take(200_000)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]) as i32)
+        .collect();
+    let mean = |v: &mut dyn Iterator<Item = i32>| {
+        let (sum, n) = v.fold((0f64, 0f64), |(a, n), x| (a + x.abs() as f64, n + 1.0));
+        sum / n.max(1.0)
+    };
+    let loud = mean(&mut s.iter().copied());
+    let apart = |lag: usize| mean(&mut s.iter().zip(s.iter().skip(lag)).map(|(a, b)| a - b));
+    let low = |lag: usize| {
+        let pairs = s.iter().zip(s.iter().skip(lag));
+        // Around the circle, where the bytes of noise are 64 apart.
+        mean(&mut pairs.map(|(a, b)| (a - b) as u8 as i8 as i32))
+    };
+    // A few samples prove nothing.
+    s.len() >= 1000
+        && loud < 24_000.0
+        && (loud < 4000.0 || apart(1).min(apart(2)) < 1.1 * loud && low(1).min(low(2)) > 32.0)
 }
 
 /// Whether 16-bit sound has one channel: then each sample is closer to the next than to the one after
@@ -419,6 +465,48 @@ mod tests {
         assert_eq!(pcm(96_000.0, &mono), Some((48_000, 1, 16)));
         assert_eq!(pcm(192_000.0, &stereo), Some((48_000, 2, 16)));
         assert_eq!(pcm(150_000.0, &stereo), None);
+    }
+
+    #[test]
+    fn silence_and_small_differences() {
+        let silence = vec![0u8; 20_000];
+        assert_eq!(pcm(96_000.0, &silence), Some((48_000, 1, 16)));
+        assert_eq!(pcm(192_000.0, &silence), Some((48_000, 2, 16)));
+        // 24-bit sound read as 16-bit is noise.
+        let wave = |i: usize| ((i as f64 * 0.05).sin() * 2e6) as i32;
+        let deep: Vec<u8> = (0..20_000)
+            .flat_map(|i| wave(i).to_le_bytes()[..3].to_vec())
+            .collect();
+        assert!(!plain_sound(&deep));
+        // 5.1 AAC starts with its middle channel alone, as sound with one channel does.
+        let frame = |n: usize| {
+            let mut f = vec![0x5a; n];
+            (f[0], f[n - 1]) = (0x01, 0x0e);
+            f
+        };
+        let sound_of = |n: usize| {
+            let frames = vec![frame(n); 20];
+            let row: Vec<&[u8]> = frames.iter().map(|f| &f[..]).collect();
+            sound(&row, 1024.0 / 48_000.0)
+        };
+        assert_eq!(
+            sound_of(200).map(|s| (s.id, s.channels)),
+            Some(("A_AAC", 1))
+        );
+        assert_eq!(sound_of(900), None);
+    }
+
+    #[test]
+    fn a_healthy_file_of_another_codec_does_not_fit() {
+        assert!(!same_kind(&[], "V_VP9", &[]));
+        assert!(!same_kind(&[0x5a; 900], "V_AV1", &[]));
+        // An MPEG-4 picture shows its form; its settings are in the description.
+        assert!(same_kind(
+            &[0, 0, 1, 0xb6, 0x10, 0x20],
+            "V_MPEG4/ISO/ASP",
+            &[]
+        ));
+        assert!(!same_kind(&[0x5a; 900], "V_MPEG4/ISO/ASP", &[]));
     }
 
     #[test]

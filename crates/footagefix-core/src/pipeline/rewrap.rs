@@ -25,7 +25,7 @@ use super::{
 /// MP4 players do not expect in an MP4, else `MP4`.
 pub fn output_extension(d: &Diagnosis) -> &'static str {
     match &d.contents {
-        Some(f) if f.quicktime && f.repairable => "MOV",
+        Some(f) if f.quicktime && (f.repairable || f.needs_clip()) => "MOV",
         _ => "MP4",
     }
 }
@@ -55,8 +55,8 @@ fn clip_for(d: &Diagnosis, reference: &ReferenceSource, out_dir: &Path) -> Optio
     let fits = |p: &PathBuf| container::clip_fits(&src, d.container, p);
     let near = match reference {
         ReferenceSource::File(p) => return Some(p.clone()).filter(fits),
-        ReferenceSource::Dir(dir) => settings::clips_like(dir, 3, &d.path),
-        ReferenceSource::Auto => settings::nearby_clips(&d.path, out_dir),
+        ReferenceSource::Dir(dir) => settings::clips_like(dir, 3, &d.path, Some(d.container)),
+        ReferenceSource::Auto => settings::nearby_clips_of(&d.path, out_dir, Some(d.container)),
         ReferenceSource::Builtin => Vec::new(),
     };
     near.into_iter().take(MOST_CLIPS).find(fits)

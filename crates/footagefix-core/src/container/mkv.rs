@@ -50,6 +50,8 @@ const READ: usize = 1 << 20;
 const MAX_BLOCK: u64 = 256 << 20;
 /// Bytes at the start in which the tracks are looked for.
 const PROBE: u64 = 64 << 20;
+/// Elements in a group of blocks that are looked at. Programs write a handful.
+const MOST_IN_GROUP: usize = 64;
 
 // ---------------------------------------------------------------------------------------------
 // Elements
@@ -208,6 +210,8 @@ struct Elements<'a> {
     cut: bool,
     /// The end of the cluster, when it says so.
     cluster_end: Option<u64>,
+    /// Bytes that may still be searched for a place where the row goes on.
+    left: u64,
 }
 
 impl<'a> Elements<'a> {
@@ -218,6 +222,15 @@ impl<'a> Elements<'a> {
             tracks,
             cut: false,
             cluster_end: None,
+            left: u64::MAX,
+        }
+    }
+
+    /// For data that may be anything: the search ends after [`SEARCHED`] bytes.
+    fn careful(src: &'a (dyn ReadAt + Sync)) -> Self {
+        Elements {
+            left: SEARCHED,
+            ..Elements::new(src, Vec::new())
         }
     }
 
@@ -263,7 +276,10 @@ impl<'a> Elements<'a> {
             let mut block = None;
             let mut at = e.data;
             let mut reference = false;
-            while at < e.end() {
+            for _ in 0..MOST_IN_GROUP {
+                if at >= e.end() {
+                    break;
+                }
                 let b = self.w.get(at, 16)?;
                 let Some((id, n)) = id(b) else { break };
                 let Some((Some(len), m)) = b.get(n..).and_then(vint) else {
@@ -293,11 +309,17 @@ impl<'a> Elements<'a> {
         if flags & 0x70 != 0 || !self.tracks.is_empty() && !self.tracks.contains(&track) {
             return Ok(None);
         }
+        let time = i16::from_be_bytes([h[0], h[1]]);
+        let data = from + n as u64 + 3;
+        // Shorter than its own header.
+        if data > end {
+            return Ok(None);
+        }
         Ok(Some(Block {
             track,
-            time: i16::from_be_bytes([h[0], h[1]]),
+            time,
             flags,
-            data: from + n as u64 + 3,
+            data,
             end,
             whole: true,
             key: key.unwrap_or(flags & 0x80 != 0),
@@ -320,6 +342,19 @@ impl<'a> Elements<'a> {
         Ok(Some((n, false)))
     }
 
+    /// Whether the row of elements at `at` has blocks with something in them, not only fillers.
+    fn holds_blocks(&mut self, mut at: u64) -> io::Result<bool> {
+        let mut n = 0;
+        for _ in 0..PROOF {
+            let Some(e) = self.element(at)? else { break };
+            if matches!(e.id, SIMPLE_BLOCK | BLOCK_GROUP) {
+                n += self.header(&e)?.is_some_and(|b| b.end > b.data) as usize;
+            }
+            at = if e.open() { e.data } else { e.end() };
+        }
+        Ok(n >= PROOF_BLOCKS)
+    }
+
     /// Whether the file goes on at `at`. The ids of the small elements are single bytes that
     /// also stand in any data by chance, so what comes after them must fit too.
     fn goes_on(&mut self, at: u64) -> io::Result<bool> {
@@ -336,8 +371,9 @@ impl<'a> Elements<'a> {
         // The last block of a cut-off file reaches past its end, and so does a chance hit with
         // an absurd length. Such a row counts only when there is no better one.
         let mut last: Option<(usize, u64)> = None;
-        while at < to {
+        while at < to && self.left > 0 {
             let b = self.w.get(at, READ.min((to - at) as usize))?.to_vec();
+            self.left = self.left.saturating_sub(b.len() as u64);
             for (i, w) in b.iter().enumerate() {
                 let p = at + i as u64;
                 let hit = match w {
@@ -583,7 +619,9 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
     let size = e.w.size;
     let mut at = 0;
     let mut clusters = 0;
-    while at < size.min(PROBE) && clusters < 1 {
+    // Names of elements by chance can claim the same bytes again and again.
+    let mut room = DESCRIPTIONS;
+    while at < size.min(PROBE) && clusters < 1 && room > 0 {
         let Some(x) = e.element(at)? else {
             // Search for the info or the tracks.
             let head = e.w.get(at, 4 << 20)?;
@@ -606,6 +644,7 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
             SEGMENT => p.end = x.len.map(|_| x.end()),
             CLUSTER => clusters += 1,
             INFO | TRACKS | SEEK_HEAD if x.len.is_some_and(|l| l < 16 << 20) => {
+                room = room.saturating_sub(x.len.unwrap_or(0));
                 let b = e.w.get(x.data, x.len.unwrap_or(0) as usize)?.to_vec();
                 match x.id {
                     INFO => {
@@ -651,6 +690,8 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
             _ => {}
         }
     }
+    // What the blocks of a track start with, when the description is gone.
+    let mut samples: Vec<(u64, Vec<u8>)> = Vec::new();
     if tracks.is_empty() {
         if let Some(first) = first_cluster(src)? {
             let clip = match clip {
@@ -660,12 +701,14 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
             p.lost = true;
             p.bad_start = first;
             p.scale = clip.as_ref().map_or(p.scale, |c| c.scale);
-            tracks = lost_tracks(src, first, clip.as_ref())?;
-            at = first;
+            for (t, sample) in lost_tracks(src, first, clip.as_ref())? {
+                samples.push((t.number, sample));
+                tracks.push(t);
+            }
         }
     }
     // Some formats are only known from the data.
-    let mut first: Vec<(u64, Vec<u8>)> = Vec::new();
+    let mut first = samples;
     let sampled: Vec<u64> = tracks
         .iter()
         .filter(|t| matches!(t.kind, 1 | 2))
@@ -674,7 +717,10 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
     let mut e = Elements::new(src, tracks.iter().map(|t| t.number).collect());
     e.pos = at.min(size);
     let mut blocks = 0;
-    while blocks < 400 && first.iter().filter(|f| f.1.len() > 8000).count() < sampled.len() {
+    while !p.lost
+        && blocks < 400
+        && first.iter().filter(|f| f.1.len() > 8000).count() < sampled.len()
+    {
         match e.next()? {
             None => break,
             Some(Step::Block(b)) if b.whole => {
@@ -722,23 +768,14 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
         } else if t.kind == 1 {
             match codecs::matroska_video(&d) {
                 Some(v) => Kind::Video(v),
-                None if p.lost => Kind::Other(format!(
-                    "{} video",
-                    if t.codec.contains("HEVC") {
-                        "HEVC"
-                    } else {
-                        "H.264"
-                    }
-                )),
+                None if p.lost => Kind::Other(format!("{} video", codec_name(&t.codec))),
                 None => Kind::Other(format!("video in the format {}", t.codec)),
             }
         } else {
             match codecs::matroska_sound(&d) {
                 None if sample.is_empty() => continue,
                 Some(s) => Kind::Sound(s),
-                None if t.codec == UNKNOWN => {
-                    Kind::Other("track whose format was named only at the lost start".into())
-                }
+                None if t.codec == UNKNOWN => Kind::Other(lost::UNNAMED.into()),
                 None => Kind::Other(format!("sound in the format {}", t.codec)),
             }
         };
@@ -751,22 +788,42 @@ fn probe(src: &(dyn ReadAt + Sync), clip: Option<&(dyn ReadAt + Sync)>) -> io::R
     Ok(p)
 }
 
+/// "H.264" for "V_MPEG4/ISO/AVC".
+fn codec_name(id: &str) -> &str {
+    match id {
+        "V_MPEG4/ISO/AVC" => "H.264",
+        "V_MPEGH/ISO/HEVC" => "HEVC",
+        _ => id.trim_start_matches("V_"),
+    }
+}
+
 /// How far the first cluster is looked for behind a lost start.
 const FIRST_CLUSTER: u64 = 64 << 20;
-/// Elements in a row that prove a cluster.
+/// Elements in a row that prove a cluster, and the blocks with data among them.
 const PROOF: usize = 12;
+const PROOF_BLOCKS: usize = 2;
+/// Places with the id of a cluster that are looked at, at most.
+const MOST_CLUSTERS: usize = 20_000;
+/// Limits for data that may be anything: bytes searched, and bytes of descriptions read.
+const SEARCHED: u64 = 1 << 30;
+const DESCRIPTIONS: u64 = 128 << 20;
 
 /// The first cluster of a file without a description. The letters of its id also occur by chance, so
 /// a row of elements must follow, or a few up to the end of the file.
 fn first_cluster(src: &(dyn ReadAt + Sync)) -> io::Result<Option<u64>> {
-    let mut e = Elements::new(src, Vec::new());
+    let mut e = Elements::careful(src);
     let size = e.w.size;
-    let mut at = first_data(src)?;
+    let mut at = crate::diagnose::head_zeros_of(src);
+    let mut tried = 0;
     let to = at.saturating_add(FIRST_CLUSTER).min(size);
     while at < to {
         let b = e.w.get(at, READ + 3)?.to_vec();
         for i in memchr::memmem::find_iter(&b, &CLUSTER.to_be_bytes()) {
             let p = at + i as u64;
+            tried += 1;
+            if tried > MOST_CLUSTERS {
+                return Ok(None);
+            }
             let Some(c) = e.element(p)? else { continue };
             // Its time comes first, or a checksum and then its time.
             let mut inner = e.element(c.data)?;
@@ -776,7 +833,7 @@ fn first_cluster(src: &(dyn ReadAt + Sync)) -> io::Result<Option<u64>> {
             if inner.is_none_or(|x| x.id != TIME) {
                 continue;
             }
-            if e.row(p, PROOF)?.is_some_and(|(n, _)| n >= 4) {
+            if e.row(p, PROOF)?.is_some_and(|(n, _)| n >= 4) && e.holds_blocks(p)? {
                 return Ok(Some(p));
             }
         }
@@ -788,20 +845,6 @@ fn first_cluster(src: &(dyn ReadAt + Sync)) -> io::Result<Option<u64>> {
     Ok(None)
 }
 
-/// The first byte that is not zero.
-fn first_data(src: &(dyn ReadAt + Sync)) -> io::Result<u64> {
-    let size = src.size();
-    let mut at = 0;
-    while at < size {
-        let b = src.read_vec(at, (size - at).min(READ as u64) as usize)?;
-        if let Some(i) = b.iter().position(|&x| x != 0) {
-            return Ok(at + i as u64);
-        }
-        at += b.len() as u64;
-    }
-    Ok(size)
-}
-
 /// What the blocks of one track look like.
 #[derive(Default)]
 struct Seen {
@@ -809,11 +852,14 @@ struct Seen {
     /// A picture where decoding can start: one that says how, when there is one.
     picture: Vec<u8>,
     says_how: bool,
+    /// `picture` has the form of H.264 or HEVC.
+    in_units: bool,
     /// Blocks looked at for `picture`, and those that say how. Sound looks like a picture now and then.
     keys: usize,
     hows: usize,
-    /// Sound frames, or whatever is in the blocks.
+    /// The first frames: sound, or whatever is in the blocks. And their bytes.
     frames: Vec<Vec<u8>>,
+    kept: usize,
     /// Time of the first and the last block, and the frames before the last block.
     first: Option<i64>,
     last: i64,
@@ -821,23 +867,58 @@ struct Seen {
     count: usize,
 }
 
+impl Seen {
+    /// Its keyframes look like pictures so far.
+    fn is_picture(&self) -> bool {
+        self.keys > 0 && (self.says_how && self.hows * 2 >= self.keys || self.in_units)
+    }
+
+    /// H.264 or HEVC whose settings are not in the stream.
+    fn units(&self) -> Option<super::video::Codec> {
+        if !self.picture.is_empty() {
+            return lost::unit_codec(&self.picture);
+        }
+        // No keyframe was found; other pictures have the same form.
+        let some: Vec<_> = (self.frames.iter().take(8))
+            .map(|f| lost::unit_codec(f))
+            .collect();
+        let first = (*some.first()?)?;
+        (some.len() >= 4 && some.iter().all(|c| *c == Some(first))).then_some(first)
+    }
+}
+
 /// Blocks looked at to tell the tracks apart, and frames kept of each.
 const LOOKED_AT: usize = 4000;
 const KEPT_FRAMES: usize = 200;
+/// The same while no picture track is known: a keyframe can be many seconds away.
+const FAR_BLOCKS: usize = 60_000;
+const FAR: u64 = 1 << 30;
+/// Bytes of pictures kept in all, of frames kept of a track, and of a sample that says what the format
+/// is.
+const KEPT_BYTES: usize = 128 << 20;
+const KEPT_OF_TRACK: usize = 4 << 20;
+const SAMPLE: usize = 64 << 10;
+/// Most tracks.
+const MOST_TRACKS: usize = 64;
 
-/// The tracks of a file whose description is gone: those of a healthy file from the same program, as
-/// far as the blocks agree with them, and else what the blocks say.
+/// The tracks of a file whose description is gone, each with a sample of its data: those of a healthy
+/// file from the same program, as far as the blocks agree with them, and else what the blocks say.
 fn lost_tracks(
     src: &(dyn ReadAt + Sync),
     from: u64,
     clip: Option<&Probe>,
-) -> io::Result<Vec<Track>> {
+) -> io::Result<Vec<(Track, Vec<u8>)>> {
     let mut seen: Vec<Seen> = Vec::new();
-    let mut e = Elements::new(src, Vec::new());
+    let mut e = Elements::careful(src);
     e.pos = from;
     let mut cluster = None;
     let mut blocks = 0;
-    while blocks < LOOKED_AT && e.pos < from.saturating_add(FIRST_CLUSTER) {
+    let mut room = KEPT_BYTES;
+    // One of the tracks is a picture.
+    let mut known = false;
+    while (blocks < LOOKED_AT && e.pos < from.saturating_add(FIRST_CLUSTER))
+        || (!known && blocks < FAR_BLOCKS && e.pos < from.saturating_add(FAR))
+    {
         let Some(step) = e.next()? else { break };
         match step {
             Step::Cluster { .. } => cluster = None,
@@ -846,6 +927,7 @@ fn lost_tracks(
                 blocks += 1;
                 let i = match seen.iter().position(|s| s.number == b.track) {
                     Some(i) => i,
+                    None if seen.len() == MOST_TRACKS => continue,
                     None => {
                         seen.push(Seen {
                             number: b.track,
@@ -855,27 +937,46 @@ fn lost_tracks(
                     }
                 };
                 let s = &mut seen[i];
-                let n = (b.end - b.data).min(16 << 20) as usize;
-                let v = e.w.get(b.data, n)?;
-                if b.key && s.keys < KEPT_FRAMES {
+                let for_picture = b.key && s.keys < KEPT_FRAMES;
+                let keep = s.frames.len() < KEPT_FRAMES && s.kept < KEPT_OF_TRACK;
+                // The sizes of the frames stand at the start.
+                let n = if for_picture || keep {
+                    16 << 20
+                } else {
+                    SAMPLE
+                };
+                let v = e.w.get(b.data, (b.end - b.data).min(n as u64) as usize)?;
+                if for_picture {
                     let how = lost::picture(v).is_some();
                     s.keys += 1;
                     s.hows += how as usize;
-                    if how && !s.says_how || s.picture.is_empty() {
+                    if (how && !s.says_how || s.picture.is_empty()) && v.len() <= room {
+                        room -= v.len();
                         s.picture = v.to_vec();
                         s.says_how = how;
+                        s.in_units = lost::unit_codec(v).is_some();
                     }
                 }
-                let frames = laces(b.flags, v);
+                let frames = match (b.flags >> 1) & 3 {
+                    0 => 1,
+                    _ => v.first().map_or(0, |&n| n as usize + 1),
+                };
                 if let Some(t) = cluster.map(|c| c + b.time as i64) {
                     s.first.get_or_insert(t);
                     s.last = t;
                     s.before = s.count;
                 }
-                s.count += frames.len();
-                if s.frames.len() < KEPT_FRAMES {
-                    s.frames
-                        .extend(frames.iter().map(|&(a, n)| v[a..a + n].to_vec()));
+                s.count += frames;
+                if keep {
+                    for (a, n) in laces(b.flags, v) {
+                        if s.kept < KEPT_OF_TRACK && s.frames.len() < KEPT_FRAMES {
+                            s.kept += n;
+                            s.frames.push(v[a..a + n].to_vec());
+                        }
+                    }
+                }
+                if for_picture {
+                    known = seen.iter().any(Seen::is_picture);
                 }
             }
             _ => {}
@@ -883,7 +984,7 @@ fn lost_tracks(
     }
     let scale = clip.map_or(1_000_000, |c| c.scale) as f64 / 1e9;
     Ok(seen
-        .iter()
+        .into_iter()
         // A track number by chance.
         .filter(|s| s.count * 200 >= blocks || s.count > 20)
         .map(|s| {
@@ -892,7 +993,20 @@ fn lost_tracks(
                 .flat_map(|c| &c.streams)
                 .map(|x| &x.track)
                 .find(|t| t.number == s.number);
-            describe(s, known, scale)
+            let t = describe(&s, known, scale);
+            let sample = if t.kind == 1 {
+                s.picture
+            } else {
+                let mut b = Vec::new();
+                for f in s.frames {
+                    if b.len() >= SAMPLE {
+                        break;
+                    }
+                    b.extend(f);
+                }
+                b
+            };
+            (t, sample)
         })
         .collect())
 }
@@ -907,14 +1021,21 @@ fn describe(s: &Seen, known: Option<&Track>, scale: f64) -> Track {
     let step = (s.last - s.first.unwrap_or(s.last)) as f64 * scale / s.before.max(1) as f64;
     let frames: Vec<&[u8]> = s.frames.iter().map(|f| &f[..]).collect();
     let picture = lost::picture(&s.picture).filter(|_| s.hows * 2 >= s.keys);
-    let sound = (picture.is_none() && lost::unit_codec(&s.picture).is_none())
+    let units = s.units();
+    let sound = (picture.is_none() && units.is_none())
         .then(|| lost::sound(&frames, step))
         .flatten();
     if let Some(k) = known {
         let whole = |b: &[u8]| [&k.stripped[..], b].concat();
         let family = |c: &str| c.split(['/', ' ']).next().unwrap_or("").to_string();
         let fits = match k.kind {
-            1 => sound.is_none() && lost::same_kind(&whole(&s.picture), &k.codec, &k.private),
+            1 => {
+                let some = match &s.picture[..] {
+                    [] => frames.first().copied().unwrap_or_default(),
+                    p => p,
+                };
+                sound.is_none() && lost::same_kind(&whole(some), &k.codec, &k.private)
+            }
             _ => {
                 picture.is_none()
                     && sound
@@ -939,9 +1060,8 @@ fn describe(s: &Seen, known: Option<&Track>, scale: f64) -> Track {
         t.bits = x.bits as u32;
     } else {
         // The settings stood only in the description.
-        let codec = lost::unit_codec(&s.picture);
-        t.kind = if codec.is_some() { 1 } else { 2 };
-        t.codec = match codec {
+        t.kind = if units.is_some() { 1 } else { 2 };
+        t.codec = match units {
             Some(super::video::Codec::Hevc) => "V_MPEGH/ISO/HEVC",
             Some(_) => "V_MPEG4/ISO/AVC",
             None => UNKNOWN,
@@ -1029,7 +1149,8 @@ fn laces(flags: u8, b: &[u8]) -> Vec<(usize, usize)> {
                 } else {
                     last + v - ((1i64 << (7 * m - 1)) - 1)
                 };
-                if last < 0 {
+                // No frame is larger than its block.
+                if last < 0 || last > b.len() as i64 {
                     return Vec::new();
                 }
                 sizes.push(last as usize);
@@ -1037,15 +1158,15 @@ fn laces(flags: u8, b: &[u8]) -> Vec<(usize, usize)> {
         }
     }
     if sizes.len() < n {
-        let used: usize = at + sizes.iter().sum::<usize>();
-        let Some(rest) = b.len().checked_sub(used) else {
+        let used = (sizes.iter()).try_fold(at, |sum, &s| sum.checked_add(s));
+        let Some(rest) = used.and_then(|u| b.len().checked_sub(u)) else {
             return Vec::new();
         };
         sizes.push(rest);
     }
     let mut out = Vec::with_capacity(n);
     for s in sizes {
-        if at + s > b.len() {
+        if s > b.len() - at {
             return Vec::new();
         }
         out.push((at, s));
@@ -1461,7 +1582,8 @@ pub fn find(src: &(dyn ReadAt + Sync)) -> bool {
     let Ok(p) = probe(src, None) else {
         return false;
     };
-    p.picture().is_some() || p.lost
+    // Clusters alone are not enough: a track must look like pictures.
+    p.picture().is_some() || p.lost && p.streams.iter().any(|s| s.track.kind == 1)
 }
 
 /// Whether a healthy file gives the picture settings of `src`, whose description is gone.
@@ -1567,7 +1689,7 @@ pub fn examine(src: &(dyn ReadAt + Sync), limit: Duration) -> io::Result<Facts> 
             Step::Time(_) => {}
         }
         n += 1;
-        if n % 1024 == 0 && started.elapsed() > limit {
+        if n % 64 == 0 && started.elapsed() > limit {
             f.complete = false;
             break;
         }
@@ -1698,7 +1820,7 @@ pub fn rebuild(src: &(dyn ReadAt + Sync), out: &Path, job: &mut Job) -> Result<R
     if probe.lost {
         let begins = begins.unwrap_or(0) as f64 / 1e9;
         let loss = super::lost_seconds(begins, probe.bad_start, src.size(), &mut built);
-        losses.insert(0, loss);
+        losses.splice(0..0, loss);
     }
     built.losses.extend(losses);
     built.notes.extend(notes);

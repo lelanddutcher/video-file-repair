@@ -278,6 +278,10 @@ pub(super) fn write_plan(
         );
     }
     for &[from, to] in lost_fragments {
+        let (from, to) = (from - plan.start_cut, to - plan.start_cut);
+        if from < 0.0 {
+            continue; // part of the lost beginning
+        }
         // Frames before it that were left out as damaged end at the same place.
         let known = losses
             .iter()

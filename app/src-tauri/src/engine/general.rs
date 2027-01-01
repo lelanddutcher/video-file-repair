@@ -1601,7 +1601,10 @@ pub fn quality(
     let reason = if broken {
         "many pictures are broken".into()
     } else if damaged > 0.0 && damaged < 0.05 {
-        "one damaged picture left out".into()
+        format!(
+            "less than 0.1 s of damaged video {}",
+            if held { "skipped" } else { "left out" }
+        )
     } else if damaged > 0.0 {
         format!(
             "{} of damaged video {}",

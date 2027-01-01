@@ -61,6 +61,8 @@ impl Samples {
 /// Bytes read at a time while looking for the next fragment, and how far past damage to look.
 const WINDOW: usize = 4 << 20;
 const MAX_SEARCH: u64 = 4 << 30;
+/// Most boxes listed behind a lost start or damage: days of fragments.
+const MAX_BOXES: usize = 2_000_000;
 /// Holes stepped over, at most.
 const MAX_HOLES: usize = 256;
 /// A longer pause between two fragments is a lost one, in seconds.
@@ -74,12 +76,40 @@ pub fn all_boxes<R: ReadAt + ?Sized>(src: &R) -> std::io::Result<Vec<TopBox>> {
 
 /// [`all_boxes`] from the box at `at` on: what is before it is lost.
 pub fn all_boxes_from<R: ReadAt + ?Sized>(src: &R, at: u64) -> std::io::Result<Vec<TopBox>> {
-    let boxes = scan_top_level(&Tail { src, from: at })?;
-    let moved = boxes.into_iter().map(|b| TopBox {
-        offset: b.offset + at,
-        ..b
-    });
-    go_on(src, moved.collect())
+    go_on(src, chain(src, at, MAX_BOXES)?)
+}
+
+/// The boxes in a row from `at` on, `most` at most. Else as [`scan_top_level`] reads them.
+pub(crate) fn chain<R: ReadAt + ?Sized>(
+    src: &R,
+    mut at: u64,
+    most: usize,
+) -> std::io::Result<Vec<TopBox>> {
+    let len = src.size();
+    let mut out = Vec::new();
+    while out.len() < most && at.saturating_add(8) <= len {
+        let h = src.read_vec(at, (len - at).min(16) as usize)?;
+        let kind = FourCC::from_slice(&h[4..8]);
+        let (size, header_len) = match u32::from_be_bytes([h[0], h[1], h[2], h[3]]) {
+            0 => (len - at, 8),
+            1 => match h.get(8..16) {
+                Some(n) => (u64::from_be_bytes(n.try_into().expect("eight bytes")), 16),
+                None => break,
+            },
+            n => (n as u64, 8),
+        };
+        if size < header_len || !kind.is_printable() {
+            break;
+        }
+        out.push(TopBox {
+            kind,
+            offset: at,
+            header_len,
+            size,
+        });
+        at = at.saturating_add(size);
+    }
+    Ok(out)
 }
 
 /// Whether writers of fragments put such a box at the top level.
@@ -118,30 +148,12 @@ fn go_on<R: ReadAt + ?Sized>(src: &R, mut boxes: Vec<TopBox>) -> std::io::Result
         let Some(at) = next_moof(src, from, len)? else {
             break;
         };
-        // `scan_top_level` of the rest, moved to its place.
-        let rest = scan_top_level(&Tail { src, from: at })?;
-        boxes.extend(rest.into_iter().map(|b| TopBox {
-            offset: b.offset + at,
-            ..b
-        }));
+        boxes.extend(chain(src, at, MAX_BOXES.saturating_sub(boxes.len()))?);
+        if boxes.len() >= MAX_BOXES {
+            break;
+        }
     }
     Ok(boxes)
-}
-
-/// The part of a file from `from` on.
-pub(crate) struct Tail<'a, R: ?Sized> {
-    pub src: &'a R,
-    pub from: u64,
-}
-
-impl<R: ReadAt + ?Sized> ReadAt for Tail<'_, R> {
-    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
-        self.src.read_at(buf, self.from.saturating_add(offset))
-    }
-
-    fn size(&self) -> u64 {
-        self.src.size().saturating_sub(self.from)
-    }
 }
 
 /// Where the next `moof` starts: its size, its name and the `mfhd` it begins with.

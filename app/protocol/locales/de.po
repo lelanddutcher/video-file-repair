@@ -3318,8 +3318,11 @@ msgstr "FootageFix konnte das Verschieben von {name} nicht abschließen. {why}"
 msgid "This file holds only an index. The index says that the video is in another file, so FootageFix cannot check it."
 msgstr "Diese Datei enthält nur einen Index. Laut Index liegt das Video in einer anderen Datei, daher kann FootageFix sie nicht prüfen."
 
-msgid "one damaged picture left out"
-msgstr "ein beschädigtes Bild ausgelassen"
+msgid "less than 0.1 s of damaged video left out"
+msgstr "weniger als 0,1 s beschädigtes Video ausgelassen"
+
+msgid "less than 0.1 s of damaged video skipped"
+msgstr "weniger als 0,1 s beschädigtes Video übersprungen"
 
 msgid "The first {time} are lost: the start of the file is empty or overwritten. The new file starts at the first picture after it that can be shown."
 msgstr "Die ersten {time} sind verloren: Der Anfang der Datei ist leer oder überschrieben. Die neue Datei beginnt mit dem ersten Bild danach, das gezeigt werden kann."

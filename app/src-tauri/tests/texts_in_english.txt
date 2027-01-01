@@ -272,3 +272,4 @@ The first 7 of 7 are zeros
 The pictures and the sound are still there. FootageFix needs a healthy file from the same app or camera, recorded with the same settings, to rebuild it.
 The start of 7 is damaged
 the start of the file is gone, but its index at the end is whole
+7, so no player can open it. Its index at the end of the file is still there and says where every picture is.

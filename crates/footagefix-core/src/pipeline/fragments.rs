@@ -18,9 +18,10 @@ use std::path::Path;
 use crate::diagnose::{Diagnosis, datacheck};
 use crate::error::{Error, Result};
 use crate::ffmpeg;
-use crate::mp4::atom::Atom;
+use crate::mp4::atom::{Atom, TopBox};
 use crate::mp4::bytes::PutBe;
 use crate::mp4::flatten::{self, Samples};
+use crate::mp4::fragment;
 use crate::mp4::reference::{RefTrack, Reference, TrackKind};
 use crate::mp4::tables::{self, MP4_EPOCH_OFFSET, TimedHeader};
 use crate::mp4::{remux, synth};
@@ -69,7 +70,13 @@ pub(super) fn rebuild(
         .and_then(|m| m.boxes.iter().find(|b| b.kind.0 == *b"moof"))
         .map_or(0, |b| b.offset);
     let boxes = flatten::all_boxes_from(&src, first).map_err(io)?;
-    let found = flatten::listed(&src, None, &boxes).map_err(fail)?;
+    let mut found = flatten::listed(&src, None, &boxes).map_err(fail)?;
+    // Some programs write the usual length of a sample only in the first index.
+    let lengths = lost_lengths(&src, &boxes);
+    if !lengths.is_empty() {
+        let moov = Atom::container(b"moov", vec![defaults(&lengths)]);
+        found = flatten::listed(&src, Some(&moov), &boxes).map_err(fail)?;
+    }
     let matches = matches(&src, &found, r)?;
     let time = settings.creation_time.unwrap_or_else(|| {
         std::fs::metadata(&d.path)
@@ -78,17 +85,15 @@ pub(super) fn rebuild(
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |t| t.as_secs() + MP4_EPOCH_OFFSET)
     });
-    let moov = first_index(r, &matches, &found, time).map_err(fail)?;
+    let moov = first_index(r, &matches, &lengths, time).map_err(fail)?;
     let flat = flatten::flatten_apart(&src, &moov, &boxes).map_err(fail)?;
     let tables: Vec<_> = remux::read_tracks(&flat.moov, src.size())
         .into_iter()
         .flatten()
         .collect();
     let zeros = d.mp4.as_ref().and_then(|m| m.lost_start);
-    let mut check = datacheck::check_for(&src, &flat.moov, &tables, src.size(), None);
-    if let Some(lost) = zeros {
-        datacheck::add_lost_start(&mut check, &src, &flat.moov, &tables, lost);
-    }
+    // A fragment whose own index is whole lies behind the lost start, with all its samples.
+    let check = datacheck::check_for(&src, &flat.moov, &tables, src.size(), None);
 
     // Fragments count from the start of the recording, so the first one says how much is lost before
     // it. A piece cut out of a longer stream counts from the start of that: nothing is lost there.
@@ -148,6 +153,55 @@ pub(super) fn rebuild(
     Ok(Outcome::Candidate(c))
 }
 
+/// The usual length of a sample of each track whose fragments do not say it, in ticks of the track: the
+/// time from one fragment to the next, shared out to its samples.
+fn lost_lengths<R: ReadAt + ?Sized>(src: &R, boxes: &[TopBox]) -> Vec<(u32, u32)> {
+    // Track, lengths seen, and time and samples of the last fragment.
+    type Seen = (u32, Vec<u32>, Option<(u64, u64)>);
+    const ENOUGH: usize = 200;
+    let mut tracks: Vec<Seen> = Vec::new();
+    for b in boxes.iter().filter(|b| b.kind.0 == *b"moof").take(ENOUGH) {
+        let size = b.size.saturating_sub(b.header_len).min(64 << 20);
+        let Ok(bytes) = src.read_vec(b.offset + b.header_len, size as usize) else {
+            continue;
+        };
+        for tf in fragment::parse_moof(&bytes, &Vec::new()).unwrap_or_default() {
+            let samples = || tf.runs.iter().flat_map(|r| &r.samples);
+            if samples().next().is_none() || samples().any(|s| s.duration > 0) {
+                continue;
+            }
+            let i = match tracks.iter().position(|t| t.0 == tf.track_id) {
+                Some(i) => i,
+                None => {
+                    tracks.push((tf.track_id, Vec::new(), None));
+                    tracks.len() - 1
+                }
+            };
+            let Some(at) = tf.decode_time else { continue };
+            let t = &mut tracks[i];
+            if let Some((from, n)) = t.2.filter(|l| l.0 < at) {
+                t.1.push(((at - from) as f64 / n as f64).round().min(u32::MAX as f64) as u32);
+            }
+            t.2 = Some((at, samples().count() as u64));
+        }
+    }
+    (tracks.into_iter())
+        .map(|(id, lengths, _)| (id, usual(&lengths)))
+        .collect()
+}
+
+/// An `mvex` box with the usual length of a sample of each track.
+fn defaults(lengths: &[(u32, u32)]) -> Atom {
+    let trex = |&(id, length): &(u32, u32)| {
+        let mut p = Vec::new();
+        for v in [0, id, 1, length, 0, 0] {
+            p.put_u32(v);
+        }
+        Atom::leaf(b"trex", p)
+    };
+    Atom::container(b"mvex", lengths.iter().map(trex).collect())
+}
+
 /// Generous upper limit, in seconds, for what the first `bytes` of the file can have held.
 fn could_hold(bytes: u64, tracks: &[remux::TrackTables], size: u64) -> f64 {
     let seconds = tracks
@@ -201,6 +255,11 @@ fn matches<R: ReadAt + ?Sized>(
 
     // The sound: each frame lasts as long as the settings say, in ticks of its sample rate.
     let usual = |s: &Samples| usual(&s.durations);
+    // Tracks with the number they have in the settings come first, then the larger ones.
+    ids.sort_by_key(|id| {
+        let same = (r.tracks.iter()).any(|t| t.track_id == *id && t.kind != TrackKind::Video);
+        (!same, std::cmp::Reverse(bytes(&found[id])))
+    });
     let mut out: Vec<Match> = Vec::new();
     let mut seconds = None;
     for &id in ids.iter().filter(|&&id| id != picture) {
@@ -210,6 +269,7 @@ fn matches<R: ReadAt + ?Sized>(
             free(i)
                 && matches!(t.kind, TrackKind::CompressedAudio | TrackKind::PcmAudio)
                 && t.sample_delta > 0
+                && (t.codec.0 != *b"mp4a" || is_aac(src, &s.places()))
         };
         let track = (r.tracks.iter().enumerate())
             .filter(|(i, t)| fits(*i, t))
@@ -217,10 +277,14 @@ fn matches<R: ReadAt + ?Sized>(
             .map(|(i, _)| i);
         let Some(track) = track else { continue };
         let t = &r.tracks[track];
-        let ticks = usual(s).max(1) as f64 / t.sample_delta as f64;
+        // Without any length (a single fragment), the clock of the settings is the best there is.
+        let (ticks, time) = match usual(s) {
+            0 => (1.0, s.sizes.len() as f64 * t.sample_delta as f64),
+            n => (n as f64 / t.sample_delta as f64, s.time as f64),
+        };
         let timescale = (t.timescale as f64 * ticks).round().max(1.0) as u32;
         if seconds.is_none() {
-            seconds = Some(s.time as f64 / timescale as f64);
+            seconds = Some(time / timescale as f64);
         }
         out.push(Match {
             id,
@@ -240,6 +304,20 @@ fn matches<R: ReadAt + ?Sized>(
     Ok(out)
 }
 
+/// Whether some samples of a track can be AAC: each starts with a channel, a pair of them or data, and
+/// ends with the mark of the end.
+fn is_aac<R: ReadAt + ?Sized>(src: &R, places: &[(u64, u32)]) -> bool {
+    let (mut good, mut tried) = (0, 0);
+    for &(at, n) in places.iter().step_by(places.len().div_ceil(64).max(1)) {
+        let Ok(b) = src.read_vec(at, n.min(1 << 16) as usize) else {
+            continue;
+        };
+        tried += 1;
+        good += crate::container::may_be_aac(&b) as usize;
+    }
+    good * 4 >= tried * 3
+}
+
 /// The most common length of a sample.
 fn usual(d: &[u32]) -> u32 {
     let mut count: HashMap<u32, usize> = HashMap::new();
@@ -255,14 +333,19 @@ fn usual(d: &[u32]) -> u32 {
 /// Ticks in a second of the picture: those of the settings when picture and sound then last equally
 /// long, else the usual clock that makes them so.
 fn picture_clock(s: &Samples, t: &RefTrack, sound: Option<f64>) -> u32 {
-    let off = |scale: f64, seconds: f64| (s.time as f64 / scale / seconds - 1.0).abs();
+    // Without any length of its own, the track gets the one of the settings.
+    let (step, time) = match usual(&s.durations) {
+        0 => (t.sample_delta, s.sizes.len() as u64 * t.sample_delta as u64),
+        n => (n, s.time),
+    };
+    let off = |scale: f64, seconds: f64| (time as f64 / scale / seconds - 1.0).abs();
     match sound.filter(|&s| s > 0.5) {
         Some(seconds) => {
             if off(t.timescale as f64, seconds) <= SAME_LENGTH {
                 return t.timescale;
             }
-            let exact = s.time as f64 / seconds;
-            let step = usual(&s.durations).max(1) as f64;
+            let exact = time as f64 / seconds;
+            let step = step.max(1) as f64;
             [
                 600, 1000, 2500, 3000, 10_000, 11_988, 12_288, 12_800, 15_360, 16_000, 19_200,
                 24_000, 25_000, 30_000, 48_000, 50_000, 57_600, 60_000, 90_000, 120_000, 1_000_000,
@@ -275,7 +358,7 @@ fn picture_clock(s: &Samples, t: &RefTrack, sound: Option<f64>) -> u32 {
         }
         None => {
             // The settings' rate, whatever the clock.
-            let step = usual(&s.durations) as f64;
+            let step = step as f64;
             let fps = t.timescale as f64 / t.sample_delta.max(1) as f64;
             if step == 0.0 || rate_error(t.timescale as f64 / step) < 1e-3 {
                 t.timescale
@@ -313,7 +396,7 @@ fn rate_error(fps: f64) -> f64 {
 fn first_index(
     r: &Reference,
     matches: &[Match],
-    found: &HashMap<u32, Samples>,
+    lengths: &[(u32, u32)],
     time: u64,
 ) -> std::result::Result<Atom, String> {
     const MOVIE: u32 = 90_000;
@@ -355,7 +438,6 @@ fn first_index(
         }
         children.push(trak);
 
-        let s = &found[&m.id];
         // What a sample is when a fragment does not say.
         let flags = clip
             .into_iter()
@@ -368,10 +450,10 @@ fn first_index(
         p.put_u32(0);
         p.put_u32(m.id);
         p.put_u32(1);
-        p.put_u32(if s.durations.iter().all(|&d| d == 0) {
-            t.sample_delta
-        } else {
-            0
+        p.put_u32(match lengths.iter().find(|l| l.0 == m.id) {
+            Some((_, 0)) => t.sample_delta,
+            Some(&(_, n)) => n,
+            None => 0,
         });
         p.put_u32(0);
         p.put_u32(flags);

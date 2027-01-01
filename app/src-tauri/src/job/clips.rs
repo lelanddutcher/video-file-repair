@@ -89,7 +89,7 @@ pub fn candidates(need: &Need) -> Vec<PathBuf> {
         if r.is_dir() {
             // The files of a group are of one kind, so the first says what a clip looks like.
             out.extend(match need.broken.first() {
-                Some(b) => settings::clips_like(r, 3, b),
+                Some(b) => settings::clips_like(r, 3, b, None),
                 None => settings::clips_in(r, 3),
             });
         }

@@ -177,12 +177,11 @@ fn overwritten<R: ReadAt + ?Sized>(
     end
 }
 
-/// Whether [`check_for`] can tell a damaged sample of this codec from a whole one.
+/// Whether a sample of this codec shows that other data was written over it. AAC does not: only zeros are
+/// found there.
 fn checked(codec: FourCC) -> bool {
-    matches!(
-        &codec.0,
-        b"avc1" | b"avc3" | b"hvc1" | b"hev1" | b"av01" | b"mp4a"
-    ) || codec.0.starts_with(b"ap")
+    matches!(&codec.0, b"avc1" | b"avc3" | b"hvc1" | b"hev1" | b"av01")
+        || codec.0.starts_with(b"ap")
 }
 
 fn kind_of(fourcc: FourCC, trak: &Atom) -> Option<Kind> {
@@ -393,21 +392,27 @@ fn check_sample<R: ReadAt + ?Sized>(
             use crate::codec::av1;
             let mut pos = offset;
             let mut units = 0;
+            // A unit that holds a picture or a part of one was there.
+            let mut picture = false;
             while pos < end && units < MAX_UNITS {
                 let n = (end - pos).min(16) as usize;
                 let b = c.get(pos, n)?;
                 // Zeros behind the last unit are padding.
-                if units > 0 && b.iter().all(|&b| b == 0) {
+                if picture && b.iter().all(|&b| b == 0) {
                     break;
                 }
-                // A unit without a length runs to the end of the sample.
-                let h = if b[0] & 0x82 == 0 && !matches!((b[0] >> 3) & 15, 0 | 9..=14) {
+                let kind = (b[0] >> 3) & 15;
+                // A unit without a length runs to the end of the sample: the last one may do that. Tiles
+                // alone need a header before them.
+                let last = b[0] & 0x82 == 0 && !matches!(kind, 0 | 9..=14);
+                if last && (!strict || b[0] & 0x05 == 0 && (kind == 6 || kind == 4 && picture)) {
                     break;
-                } else {
-                    av1::obu_header(b)
-                };
+                }
+                let h = av1::obu_header(b).filter(|_| !last);
                 let next = h
                     .filter(|h| !matches!(h.obu_type, 0 | 9..=14))
+                    // A mark between two pictures is empty.
+                    .filter(|h| h.obu_type != 2 || h.payload_len == 0)
                     .and_then(|h| pos.checked_add(h.header_len as u64 + h.payload_len))
                     .filter(|&e| e <= end);
                 let Some(next) = next else {
@@ -419,6 +424,7 @@ fn check_sample<R: ReadAt + ?Sized>(
                         pos - offset
                     ));
                 };
+                picture |= matches!(kind, 3 | 4 | 6);
                 pos = next;
                 units += 1;
             }
@@ -748,6 +754,41 @@ mod tests {
         let mut f = nal_frame(1000, 0x5a);
         f.extend(mark(0x41));
         assert!(run(f, AVC, 0, 1005).is_some());
+    }
+
+    #[test]
+    fn other_data_is_no_av1_picture() {
+        const STRICT: Kind = Kind::Av1 { strict: true };
+        const LOOSE: Kind = Kind::Av1 { strict: false };
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut passed = 0;
+        for _ in 0..5000 {
+            let noise: Vec<u8> = (0..600)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x >> 24) as u8
+                })
+                .collect();
+            passed += run(noise, STRICT, 0, 600).is_none() as u32;
+        }
+        // One in 128 looks like a picture that runs to the end.
+        assert!(passed < 100, "{passed} of 5000");
+        assert!(run(vec![b' '; 600], STRICT, 0, 600).is_some());
+        // A mark and a picture of 500 bytes; then the picture is gone, or only padding follows.
+        let mut f = vec![0x12, 0, 0x32, 0xf4, 0x03];
+        f.resize(5 + 500, 0x5a);
+        let size = f.len() as u32;
+        for kind in [STRICT, LOOSE] {
+            assert_eq!(run(f.clone(), kind, 0, size), None);
+            let mut padded = f.clone();
+            padded.extend([0; 40]);
+            assert_eq!(run(padded, kind, 0, size + 40), None);
+            let mut gone = f.clone();
+            gone[2..].fill(0);
+            assert!(run(gone, kind, 0, size).is_some());
+        }
     }
 
     #[test]

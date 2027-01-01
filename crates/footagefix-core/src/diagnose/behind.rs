@@ -13,7 +13,7 @@ use std::io;
 
 use crate::fourcc::FourCC;
 use crate::mp4::atom::{self, Atom, TopBox};
-use crate::mp4::flatten::{self, Tail};
+use crate::mp4::flatten;
 use crate::mp4::remux::{self, TrackTables};
 use crate::read_at::ReadAt;
 
@@ -24,8 +24,12 @@ const FROM_END: u64 = 64 << 20;
 /// How far behind the lost start the first fragment is looked for.
 const FROM_START: u64 = 64 << 20;
 const READ: u64 = 4 << 20;
-/// Largest index read.
-const MAX_MOOV: u64 = 1 << 30;
+/// Limits for data that may be anything: places that look like an index or a fragment, and bytes of
+/// indexes read.
+const MOST_PLACES: usize = 64;
+const MOST_BYTES: u64 = 256 << 20;
+/// Boxes listed behind the index.
+const MOST_BEHIND: usize = 1000;
 
 /// The boxes behind a lost start of `lost` bytes, in the order of the file. The first is an `mdat`
 /// without a header that stands for everything before the index. `None` when nothing proves that
@@ -43,21 +47,29 @@ fn index<R: ReadAt + Sync + ?Sized>(src: &R, lost: u64) -> io::Result<Option<Vec
     let len = src.size();
     let floor = len.saturating_sub(FROM_END).max(lost);
     let mut hi = len;
+    let (mut places, mut room) = (MOST_PLACES, MOST_BYTES);
     while hi > floor {
         let lo = hi.saturating_sub(READ).max(floor);
         // A name that lies across the edge of two reads.
         let b = src.read_vec(lo, ((hi + 16).min(len) - lo) as usize)?;
         for i in memchr::memmem::rfind_iter(&b, b"moov") {
             let Some(at) = i.checked_sub(4) else { continue };
-            // Every index starts with the movie header.
-            if b.get(at + 12..at + 16) != Some(b"mvhd") {
+            // Every index starts with the movie header, which has two sizes.
+            if b.get(at + 12..at + 16) != Some(b"mvhd")
+                || !matches!(b[at + 8..at + 12], [0, 0, 0, 108 | 120])
+            {
                 continue;
             }
             let size = u32::from_be_bytes(b[at..i].try_into().expect("four bytes")) as u64;
             let at = lo + at as u64;
-            if size > MAX_MOOV || at + size > len {
+            if size < 116 || at + size > len {
                 continue;
             }
+            if places == 0 || size > room {
+                return Ok(None);
+            }
+            places -= 1;
+            room -= size;
             let bytes = src.read_vec(at, size as usize)?;
             let Some(moov) = atom::parse_atoms(&bytes).ok().and_then(|mut v| v.pop()) else {
                 continue;
@@ -69,25 +81,13 @@ fn index<R: ReadAt + Sync + ?Sized>(src: &R, lost: u64) -> io::Result<Option<Vec
                     header_len: 0,
                     size: at,
                 }];
-                out.extend(boxes_from(src, at)?);
+                out.extend(flatten::chain(src, at, MOST_BEHIND)?);
                 return Ok(Some(out));
             }
         }
         hi = lo;
     }
     Ok(None)
-}
-
-/// The chain of boxes that starts at `at`.
-fn boxes_from<R: ReadAt + ?Sized>(src: &R, at: u64) -> io::Result<Vec<TopBox>> {
-    let rest = atom::scan_top_level(&Tail { src, from: at })?;
-    Ok(rest
-        .into_iter()
-        .map(|b| TopBox {
-            offset: b.offset + at,
-            ..b
-        })
-        .collect())
 }
 
 /// Whether the places an index at `at` lists hold what it says.
@@ -121,7 +121,8 @@ fn describes<R: ReadAt + Sync + ?Sized>(src: &R, moov: &Atom, at: u64, lost: u64
                 .map(|(&o, &s)| o + s as u64)
                 .max()
                 .unwrap_or(0);
-            end == at || boxes_from(src, end).is_ok_and(|b| b.iter().any(|b| b.offset == at))
+            end == at
+                || flatten::chain(src, end, 16).is_ok_and(|b| b.iter().any(|b| b.offset == at))
         }
     }
 }
@@ -130,17 +131,23 @@ fn describes<R: ReadAt + Sync + ?Sized>(src: &R, moov: &Atom, at: u64, lost: u64
 fn fragments<R: ReadAt + ?Sized>(src: &R, lost: u64) -> io::Result<Option<Vec<TopBox>>> {
     let len = src.size();
     let to = lost.saturating_add(FROM_START).min(len);
-    let mut from = lost;
-    while let Some(at) = flatten::next_moof(src, from, to)? {
-        let chain = boxes_from(src, at)?;
-        let is = |i: usize, k: &[u8; 4]| chain.get(i).is_some_and(|b| b.kind.0 == *k);
+    // The size of the first one may start with the last of the zeros.
+    let mut from = lost.saturating_sub(3);
+    for _ in 0..MOST_PLACES {
+        let Some(at) = flatten::next_moof(src, from, to)? else {
+            break;
+        };
+        let row = flatten::chain(src, at, 3)?;
+        let is = |i: usize, k: &[u8; 4]| row.get(i).is_some_and(|b| b.kind.0 == *k);
         let next = |b: &TopBox| {
             b.offset.saturating_add(b.size) >= len
-                || chain
-                    .get(2)
-                    .is_some_and(|n| flatten::is_fragment_box(&n.kind))
+                || (row.get(2)).is_some_and(|n| flatten::is_fragment_box(&n.kind))
         };
-        if is(0, b"moof") && is(1, b"mdat") && next(&chain[1]) {
+        if is(0, b"moof") && is(1, b"mdat") && next(&row[1]) {
+            // With its first index in front, the recording is whole and only stored in this file.
+            if super::inside::starts_before(src, at)? {
+                return Ok(None);
+            }
             return flatten::all_boxes_from(src, at).map(Some);
         }
         from = at + 8;

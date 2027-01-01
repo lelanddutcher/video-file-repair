@@ -20,7 +20,7 @@ use super::video::{Au, Probe, Run, VideoScanner};
 use super::window::Window;
 
 /// Codecs with self-delimiting frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FramedKind {
     ProRes,
     Av1,
@@ -82,6 +82,8 @@ pub struct FramedScanner {
     /// Frames may have been lost since the last one: no order-hint continuity.
     stale: bool,
     pub max_frame: u64,
+    /// A run ends after so many frames.
+    pub stop_after: usize,
     pub in_band_params: u32,
     seen: u64,
     largest: u64,
@@ -116,6 +118,7 @@ impl FramedScanner {
             },
             stale: false,
             max_frame: 256 << 20,
+            stop_after: usize::MAX,
             in_band_params: 0,
             seen: 0,
             largest: 0,
@@ -497,7 +500,7 @@ impl FramedScanner {
             truncated: false,
         };
         let mut p = pos;
-        while p < limit {
+        while p < limit && run.aus.len() < self.stop_after {
             let (end, key) = match self.kind {
                 FramedKind::ProRes => match self.prores_at(w, p, limit)? {
                     Some((size, score, dims)) if p + size <= limit => {

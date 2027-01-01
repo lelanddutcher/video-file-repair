@@ -368,6 +368,8 @@ pub struct RemuxPlan {
     pub start_seconds: f64,
     /// Video frames of the index before that picture.
     pub start_frames: usize,
+    /// Seconds of video in the index that stand before it. Places in the new file count without them.
+    pub start_cut: f64,
     /// First entry kept of each track, by track id.
     pub first_kept: Vec<(u32, usize)>,
 }
@@ -650,8 +652,8 @@ fn plan<R: ReadAt + ?Sized>(
             .map(|&(a, b)| DroppedGap {
                 first: a,
                 frames: b - a,
-                start_seconds: v.duration_of(a) as f64 / ts,
-                end_seconds: v.duration_of(b) as f64 / ts,
+                start_seconds: v.duration_of(a) as f64 / ts - before,
+                end_seconds: v.duration_of(b) as f64 / ts - before,
             })
             .collect(),
         dropped_tracks,
@@ -660,6 +662,7 @@ fn plan<R: ReadAt + ?Sized>(
         misplaced,
         start_seconds,
         start_frames,
+        start_cut: before,
         first_kept: (tracks.iter().zip(&masks))
             .filter_map(|(t, m)| Some((t.track_id, m.iter().position(|&k| k)?)))
             .collect(),
@@ -843,7 +846,7 @@ fn cut_trak(
             };
             if let Some((segment, media_time)) = edit {
                 let seg = segment.saturating_sub(cut).saturating_sub(inside_movie);
-                let media_time = media_time + inside + shown;
+                let media_time = media_time.saturating_add(inside).saturating_add(shown);
                 *elst = if lead_movie > 0 {
                     build_elst_entries(&[(lead_movie, -1), (seg, media_time)])
                 } else {
@@ -862,7 +865,10 @@ fn cut_trak(
             .position(|a| a.kind.0 == *b"mdia")
             .unwrap_or(0);
         let media = super::writer::rescale(media_duration, ts, movie_ts);
-        let media = (media.saturating_sub(inside_movie), inside + shown);
+        let media = (
+            media.saturating_sub(inside_movie),
+            inside.saturating_add(shown),
+        );
         let edits = if lead_movie > 0 {
             vec![(lead_movie, -1), media]
         } else {
@@ -1072,7 +1078,7 @@ fn picture_kind<R: ReadAt + ?Sized>(
 ) -> Option<u8> {
     let (mut at, end) = (offset, offset.checked_add(size)?);
     for _ in 0..32 {
-        if at + length as u64 >= end {
+        if at.saturating_add(length as u64) >= end {
             return None;
         }
         let b = src.read_vec(at, length + 1).ok()?;
@@ -1085,7 +1091,8 @@ fn picture_kind<R: ReadAt + ?Sized>(
         if picture {
             return Some(kind);
         }
-        at += length as u64 + n.iter().fold(0u64, |a, &x| a << 8 | x as u64);
+        let size = n.iter().fold(0u64, |a, &x| a << 8 | x as u64);
+        at = at.checked_add(length as u64)?.checked_add(size)?;
     }
     None
 }
@@ -1101,16 +1108,16 @@ fn shown_after(moov: &Atom, v: &TrackTables, mask: &[bool]) -> i64 {
         None => 0,
     };
     let first = mask.iter().position(|&k| k).unwrap_or(0);
-    let mut time = 0;
+    let mut time = 0i64;
     (first..mask.len())
         .take(32)
         .filter_map(|i| {
-            let shown = time + v.composition.get(i)?;
-            time += v.durations[i] as i64;
+            let shown = time.saturating_add(*v.composition.get(i)?);
+            time = time.saturating_add(v.durations[i] as i64);
             mask[i].then_some(shown)
         })
         .min()
-        .map_or(0, |t| (t - media_time).max(0))
+        .map_or(0, |t| t.saturating_sub(media_time).max(0))
 }
 
 /// Where a new file starts that begins later than the old one. Times in seconds of the old one.
@@ -1441,23 +1448,24 @@ mod tests {
         assert_eq!(of(&[0, 0]).len(), 20);
     }
 
-    #[test]
-    fn hours_of_uncompressed_sound_are_cut_with_the_picture() {
+    const RATE: u32 = 48_000;
+    /// Where second `s` of [`film`] starts: one frame of 1,000 bytes, then a second of sound.
+    fn second_at(s: u32) -> u64 {
+        100 + s as u64 * (1000 + RATE as u64 * 4)
+    }
+
+    /// The index of a film with one picture in a second and uncompressed sound.
+    fn film(seconds: u32) -> Atom {
         use crate::mp4::synth;
-        const SECONDS: u32 = 7200;
-        const RATE: u32 = 48_000;
         let mut video = synth::video_trak(1, vec![0; 16], 25, 25, (64, 36));
         let mut sound = synth::pcm_trak(2, synth::PcmKind::Twos);
-        // Each second: one frame of 1,000 bytes, then a second of sound.
-        let second = 1000 + RATE as u64 * 4;
-        let at = |s: u32| 100 + s as u64 * second;
         let set = |trak: &mut Atom, count: u32, sizes: Atom, per_chunk: u32, first: u64| {
             let stbl = trak.find_mut(&[b"mdia", b"minf", b"stbl"]).unwrap();
-            let offsets: Vec<u64> = (0..SECONDS).map(|s| at(s) + first).collect();
-            let delta = count.div_ceil(SECONDS).min(1) * if first == 0 { 25 } else { 1 };
+            let offsets: Vec<u64> = (0..seconds).map(|s| second_at(s) + first).collect();
+            let delta = count.div_ceil(seconds).min(1) * if first == 0 { 25 } else { 1 };
             let new = [
                 tables::build_stts(&[(count, delta)]),
-                tables::build_stsc(&vec![per_chunk; SECONDS as usize]),
+                tables::build_stsc(&vec![per_chunk; seconds as usize]),
                 sizes,
                 tables::build_co64(&offsets),
             ];
@@ -1473,15 +1481,22 @@ mod tests {
             p.put_u32(count);
             Atom::leaf(b"stsz", p)
         };
-        set(&mut video, SECONDS, one_size(1000, SECONDS), 1, 0);
+        set(&mut video, seconds, one_size(1000, seconds), 1, 0);
         set(
             &mut sound,
-            SECONDS * RATE,
-            one_size(4, SECONDS * RATE),
+            seconds * RATE,
+            one_size(4, seconds * RATE),
             RATE,
             1000,
         );
-        let moov = synth::movie(vec![video, sound]).unwrap();
+        synth::movie(vec![video, sound]).unwrap()
+    }
+
+    #[test]
+    fn hours_of_uncompressed_sound_are_cut_with_the_picture() {
+        const SECONDS: u32 = 7200;
+        let moov = film(SECONDS);
+        let at = second_at;
 
         // Cut in the middle of the sound of second 5,000.
         let size = at(5000) + 1000 + 4 * 30_000;
@@ -1500,6 +1515,32 @@ mod tests {
         let delta = t.offsets[0] - (at(0) + 1000);
         assert_eq!(t.chunks.len(), 5001);
         assert_eq!(t.chunks[4000].0, at(4000) + 1000 + delta);
+    }
+
+    #[test]
+    fn places_in_a_file_that_begins_later_count_from_its_start() {
+        let mut moov = film(20);
+        let size = second_at(20);
+        let damaged = [(1, vec![0, 1, 2, 10, 11])];
+        // The sound starts half a second before the picture.
+        let starts = [(1, 0.5), (2, 0.0)];
+        let plan =
+            plan_remux_from_first_picture(&Sized(size), None, &moov, size, &damaged, &starts)
+                .unwrap();
+        assert_eq!(plan.start_frames, 3);
+        let gap = &plan.dropped_gaps[0];
+        assert_eq!((gap.start_seconds, gap.end_seconds), (7.0, 9.0));
+        assert!(gap.end_seconds < plan.video_seconds_kept);
+
+        // An edit list with a media time that nothing can be added to.
+        for trak in moov.children_mut().iter_mut().skip(1) {
+            let elst = build_elst_entries(&[(1000, i64::MAX)]);
+            trak.children_mut()
+                .insert(1, Atom::container(b"edts", vec![elst]));
+        }
+        let plan =
+            plan_remux_from_first_picture(&Sized(size), None, &moov, size, &damaged, &starts);
+        assert!(plan.is_ok(), "{plan:?}");
     }
 
     fn atom_of(bytes: &[u8]) -> Atom {
