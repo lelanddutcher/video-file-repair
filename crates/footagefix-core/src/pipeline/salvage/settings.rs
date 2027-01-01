@@ -13,6 +13,8 @@ use super::Broken;
 
 /// Keyframes that all have to fail before the settings are in doubt.
 const KEYS: usize = 3;
+/// Pictures between keyframes that show whether the settings suit them too.
+const BETWEEN: usize = 12;
 /// Keyframes larger than this are not tried.
 const MOST_BYTES: u32 = 32 << 20;
 /// The parameter sets come first in the settings. What lies behind this many bytes is something else.
@@ -72,11 +74,9 @@ pub(super) fn mend(
     let good = |p: &Picture, f: &Vec<u8>| {
         p.decodes(f, cancel) && (!hevc || p.filled(f, cancel) != Some(false))
     };
-    if let Some(p) = &now {
-        if frames.iter().any(|f| good(p, f)) {
-            return None;
-        }
-    }
+    let keys_decode = now
+        .as_ref()
+        .is_some_and(|p| frames.iter().any(|f| good(p, f)));
     let kind: &[u8; 4] = if hevc { b"hvcC" } else { b"avcC" };
     let from = memchr::memmem::find(&stsd[..end], kind)? + 4;
     let to = (from + u32::from_be_bytes(stsd.get(from - 8..from - 4)?.try_into().ok()?) as usize)
@@ -86,9 +86,8 @@ pub(super) fn mend(
     if to <= from {
         return None;
     }
-    let raw: Vec<Vec<u8>> = (keys.iter())
-        .filter_map(|&i| src.read_vec(t.offsets[i], t.sizes[i] as usize).ok())
-        .collect();
+    let sample = |i: &usize| src.read_vec(t.offsets[*i], t.sizes[*i] as usize).ok();
+    let mut raw: Vec<Vec<u8>> = keys.iter().filter_map(sample).collect();
     // A reader of the coded data is exact and fast: the bits it agrees with come first, and only
     // when none of them works does the decoder try the others.
     let changed = |k: usize| {
@@ -96,11 +95,29 @@ pub(super) fn mend(
         b[from - 8 + k / 8] ^= 0x80 >> (k % 8);
         b
     };
+    let whole = |v: Verdict| matches!(v, Verdict::Whole | Verdict::Likely);
+    if keys_decode {
+        // Some settings matter only between keyframes, such as the list of pictures to refer to.
+        let between: Vec<Vec<u8>> = (0..t.len())
+            .step_by((t.len() / (2 * BETWEEN)).max(1))
+            .filter(|i| !sync.contains(&(*i as u32 + 1)) && t.sizes[*i] <= MOST_BYTES)
+            .take(BETWEEN)
+            .filter_map(|i| sample(&i))
+            .collect();
+        let check = check_entry(&t.codec.0, &stsd[8..end])?;
+        let bad = between.iter().filter(|f| check(f) == Verdict::Broken);
+        if bad.count() * 2 <= between.len() {
+            return None;
+        }
+        raw.extend(between);
+    }
     let fits = |k: &usize| {
-        check_entry(&t.codec.0, &changed(*k))
-            .is_some_and(|c| raw.iter().all(|f| c(f) == Verdict::Whole))
+        check_entry(&t.codec.0, &changed(*k)).is_some_and(|c| raw.iter().all(|f| whole(c(f))))
     };
     let (first, rest): (Vec<usize>, Vec<usize>) = (0..(to - from) * 8).partition(fits);
+    if keys_decode && first.is_empty() {
+        return None;
+    }
     let works = [first, rest].iter().find_map(|bits| {
         let next = AtomicUsize::new(0);
         let found: Mutex<Vec<(usize, Shown)>> = Mutex::default();

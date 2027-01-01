@@ -5,14 +5,14 @@
 //! picture between two others, ffmpeg reports about one flipped bit in four. The slice then does not
 //! end where the encoder ended it, and [`check`] tests that.
 //!
-//! Not followed: 4:4:4, pictures that mix frame and field blocks (MBAFF), and slices with variable-length
-//! codes (CAVLC). Of 120 pictures of the last kind with one flipped bit, ffmpeg reported 70.
+//! Slices with variable-length codes (CAVLC) are read in [`super::h264_vlc`]. Not followed: 4:4:4, and
+//! pictures that mix frame and field blocks (MBAFF).
 
 use crate::codec::bits::unescape;
 use crate::scan::avc_check::{self, FullPps, FullSps, SliceInfo};
 
 use super::cabac::{Cabac, Context, start_on};
-use super::{Check, Verdict};
+use super::{Check, Verdict, h264_vlc};
 
 const CONTEXTS: usize = 460;
 
@@ -913,9 +913,13 @@ pub(super) fn check(entry: &[u8]) -> Option<Check> {
 fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
     let mut own: Option<Sets> = None;
     let mut blocks: Vec<Block> = Vec::new();
+    let mut counts: Vec<h264_vlc::Counts> = Vec::new();
+    // Macroblocks in the picture.
+    let mut all = 0;
     // The macroblock the next slice must start with.
     let mut next = 0;
     let mut slices = 0;
+    let mut whole = Verdict::Whole;
     let mut at = 0;
     while at + length <= b.len() {
         let n = b[at..at + length]
@@ -964,8 +968,7 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
         let Some(sps) = s.sps.iter().find(|s| s.id == pps.sps_id) else {
             return Verdict::Broken;
         };
-        if !pps.cabac
-            || sps.chroma_array_type == 3
+        if sps.chroma_array_type == 3
             || sps.separate_colour_plane
             || (sps.mbaff && !h.field)
             || h.slice_type % 5 > 2
@@ -974,23 +977,31 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
             return Verdict::Unknown;
         }
         let first = h.first_mb as usize;
-        if first == 0 && next == blocks.len() {
-            let n = (sps.mbs / if h.field { 2 } else { 1 }) as usize;
+        if first == 0 && next == all {
+            all = (sps.mbs / if h.field { 2 } else { 1 }) as usize;
             blocks.clear();
-            blocks.resize(n, Block::default());
-        } else if first != next || first >= blocks.len() {
+            counts.clear();
+        } else if first != next || first >= all {
             return Verdict::Broken;
         }
         slices += 1;
-        match slice(&rbsp, &h, sps, pps, &mut blocks, slices) {
+        let read = if pps.cabac {
+            blocks.resize(all, Block::default());
+            slice(&rbsp, &h, sps, pps, &mut blocks, slices)
+        } else {
+            whole = Verdict::Likely;
+            counts.resize(all, Default::default());
+            h264_vlc::slice(&rbsp, &h, sps, pps, &mut counts, slices)
+        };
+        match read {
             Ok(n) => next = n,
             Err(_) => return Verdict::Broken,
         }
     }
     if slices == 0 {
         Verdict::Unknown
-    } else if next == blocks.len() {
-        Verdict::Whole
+    } else if next == all {
+        whole
     } else {
         Verdict::Broken
     }

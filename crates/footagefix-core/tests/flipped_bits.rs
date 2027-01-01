@@ -233,22 +233,31 @@ fn flipped_bits_in_pictures_cost_only_what_builds_on_them() {
     }
 }
 
-/// Only a decoder judges variable-length codes, and it misses many broken pictures.
+/// H.264 with variable-length codes. ffmpeg shows a half overwritten picture without a message, and a wrong
+/// bit can leave a picture that nobody can tell from a whole one, so the report does not vouch for the rest.
 #[test]
-fn pictures_that_only_a_decoder_judged_are_not_vouched_for() {
+fn overwritten_pictures_are_found_with_variable_length_codes_too() {
     let dir = tempfile::tempdir().unwrap();
     let Some(clip) = make(dir.path(), "cavlc.mp4", &[H264, &["-coder", "0"]]) else {
         return;
     };
     let p = packets(&clip);
     let mut b = std::fs::read(&clip).unwrap();
-    for i in [GROUP, 3 * GROUP + 5] {
+    let hit = [GROUP, 3 * GROUP + 5];
+    for i in hit {
         b[p[i].at + p[i].len / 4..][..p[i].len / 2].fill(0xff);
     }
-    let (r, _) = repair(dir.path(), &clip, &b);
+    let (r, out) = repair(dir.path(), &clip, &b);
     let what = format!("{:?} {:?}", r.summary, r.lost);
     assert_eq!(r.winner, Some(StrategyId::Salvage), "{what}");
     assert!(warns_of_others(&r), "{what}");
+    let got = only_true_pictures(&clip, &out, &what);
+    for t in showable(&p, &hit) {
+        assert!(
+            got.iter().any(|g| (g - t).abs() < 0.5 / FPS),
+            "{what}: the picture at {t:.3} is missing"
+        );
+    }
 }
 
 fn at(b: &[u8], kind: &[u8; 4], nth: usize) -> usize {

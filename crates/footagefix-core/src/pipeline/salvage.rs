@@ -103,13 +103,13 @@ impl Strategy for Salvage {
                     .to_string(),
             );
         }
-        // Pictures that only a decoder judges.
+        // Pictures of which nobody can say that they are whole.
         let video = tracks.iter().find(|t| t.handler.0 == *b"vide");
         let mut unread = video.map_or(0, TrackTables::len);
         for r in crate::codec::strict::read(&src, &moov, &tracks, &ctx.cancel) {
             if r.trusted() {
                 if video.is_some_and(|t| t.track_id == r.track_id) {
-                    unread = r.inside - r.known;
+                    unread = r.inside - r.known + r.likely;
                 }
                 broken.entry(r.track_id).or_default().extend(r.broken);
             }
@@ -192,7 +192,7 @@ impl Strategy for Salvage {
                 .kind(LossKind::Damaged),
             );
         }
-        // Decoders do not report every broken picture, and nothing else read these.
+        // Decoders do not report every broken picture.
         let quiet = video.is_some_and(|t| {
             unread
                 > broken

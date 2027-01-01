@@ -537,10 +537,11 @@ layout says how many pictures each block has, so losses are counted, not estimat
 A flipped bit in a picture leaves no sign in the index and seldom one in the structure of the data. Three
 witnesses name the broken samples of an MP4 or MOV:
 
-1. **`codec/strict`** reads the coded data of H.264 (CABAC), HEVC and AAC LC to its last bit, without making a
+1. **`codec/strict`** reads the coded data of H.264, HEVC and AAC LC to its last bit, without making a
    picture. The arithmetic coding gives a value for any bits, so a decoder goes on after a wrong one and
    shows nonsense. The slice then does not end where the encoder ended it, and that is the test. A check that calls more
-   than half of a track broken does not understand the recording, and its answer counts for nothing.
+   than half of a track broken does not understand the recording, and its answer counts for nothing, unless the decoder
+   complains too: then the decoder settings are in doubt.
 2. **`salvage/locate.rs`** decodes with ffmpeg, one thread, in parts of 30 s cut at keyframes. `-debug_ts` prints each
    frame in step with the decoder's messages, so a message names a picture. The parts depend on the recording
    only, so the answer is the same on every computer. Sound messages come from another thread, so for sound
@@ -553,15 +554,20 @@ gives the time as a loss. Nothing is concealed: every picture in the new file is
 
 **Decoder settings** (`salvage/settings.rs`). When none of the first keyframes decodes, one flipped bit in `avcC` or `hvcC`
 may be the reason. Each bit is tried; those after which the strict check reads the keyframes to their end come first,
-and the decoder confirms. Several bits can give a picture. Those that disagree with the picture size stated elsewhere drop
+and the decoder confirms. Some settings matter only between keyframes: when the keyframes decode but the strict check calls
+most pictures between them broken, it chooses the bit alone. Several bits can give a picture. Those that disagree with the picture size stated elsewhere drop
 out; when the rest still show different pictures, the report says that the picture may be wrong.
 
 **Measured** with single flipped bits in clips of x264, x265 and Apple's encoder: of 119 wrong H.264 pictures ffmpeg reported
 79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 35 encoder settings was called
 broken.
 
-**Not seen:** H.264 with variable-length codes (CAVLC), with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes,
-AV1 and VP9, get witness 2 only. When pictures were not read by witness 1, the report says that others may be broken too.
+H.264 with variable-length codes (CAVLC) has its own reader (`h264_vlc.rs`). A wrong sign there leaves a slice that ends
+right, so single flipped bits stay hard to see: of 360 wrong pictures ffmpeg reported 230 and the reader named 237.
+Overwritten stretches do not: ffmpeg reported 242 of 360, the reader 360. No whole picture of 57 encoder settings was called broken.
+
+**Not seen:** H.264 with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes, AV1 and VP9, get witness 2 only. For
+pictures that witness 1 did not read, and for CAVLC, the report says that others may be broken too.
 
 ## 5. Scorer
 

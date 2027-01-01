@@ -29,13 +29,15 @@ None of the 337 cases since #110 (50 on the first run).
    ProRes data has no end mark a stricter reader could test. The label is `partly` and the report says that other pictures may be
    broken too.
 6. **Transport streams, MKV and AVI with flipped bits** keep 5 to 35 broken pictures. `codec/strict` reads MP4 and MOV only.
-7. **H.264 with variable-length codes (CAVLC; many Canon EOS cameras and baseline-profile recorders), with mixed frame and field
-   blocks (MBAFF) or with 4:4:4** is judged by the decoder alone. Of 120 CAVLC pictures that a flipped bit changed,
-   ffmpeg reported 70. A damaged file can be called healthy. A repaired one says that other pictures may
-   be broken too. The gate has no such clip.
-8. **A flipped bit in the decoder settings after which everything still decodes** is not seen: the pictures can be wrong, and
+7. **H.264 with mixed frame and field blocks (MBAFF) or 4:4:4** is judged by the decoder alone, which misses about one broken
+   picture in three. Such a file can be called healthy. A repaired one says that other pictures may be broken too. The gate has
+   no such clip.
+8. **Single flipped bits in H.264 with variable-length codes** (CAVLC; many Canon EOS cameras and baseline-profile recorders): a third
+   leave data that is valid and wrong, which nothing can tell. Such a file can be called healthy; a repaired one carries
+   the same warning. Overwritten stretches are all found. The gate has no such clip.
+9. **A flipped bit in the decoder settings after which everything still decodes** is not seen: the pictures can be wrong, and
    nothing in the file says so.
-9. **Index values that contradict each other without one clear correction** stay as they are. Of 84 sets of six random flips,
+10. **Index values that contradict each other without one clear correction** stay as they are. Of 84 sets of six random flips,
    70 came back complete, 13 were labelled `partly` and 1 failed. None had a label that was too good.
 
 ## Since the first run
@@ -64,5 +66,5 @@ None of the 337 cases since #110 (50 on the first run).
 
 ## Found beside the matrix
 
-10. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
+11. **A cut fragment that loses exactly one sample** can be refused: "the rebuilt fragment header leaves too little
     room for padding" (`plan_trim`). A run that lists only sizes gets 4 bytes shorter, and a padding box needs 8.

@@ -250,6 +250,8 @@ pub struct SliceInfo {
     pub qp: i32,
     /// First byte of the slice data in the RBSP, with CABAC.
     pub data_at: usize,
+    /// First bit of the slice data in the RBSP.
+    pub data_bit: usize,
     /// The whole header parsed and every check that exists for it passed (CABAC alignment
     /// included). False when the stream uses features the parser skips (slice groups).
     pub complete: bool,
@@ -422,6 +424,7 @@ pub fn parse_slice(
         cabac_init: 0,
         qp: 0,
         data_at: 0,
+        data_bit: 0,
         complete: false,
     };
     if pps.slice_groups {
@@ -497,6 +500,7 @@ pub fn parse_slice(
     }
     info.qp = qp;
     info.data_at = r.bit_pos() / 8;
+    info.data_bit = r.bit_pos();
     info.complete = true;
     Ok(info)
 }

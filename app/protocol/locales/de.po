@@ -1146,6 +1146,9 @@ msgstr "Das ist eine Verknüpfung zu einer Datei an einem anderen Ort."
 msgid "This {what} has an index with {count} damaged value(s), so players show broken pictures, stop or do not open it. The rest of the index and the recording say what the values were. FootageFix can write a copy with a correct index."
 msgstr "Diese Datei ({what}) hat einen Index mit {count} beschädigten Wert(en). Player zeigen deshalb kaputte Bilder, bleiben stehen oder öffnen sie nicht. Der Rest des Index und die Aufnahme sagen, welche Werte dort standen. FootageFix kann eine Kopie mit richtigem Index schreiben."
 
+msgid "This {what} looks complete, but most of its pictures do not decode as they should. The decoder settings in its index, or the pictures, are damaged."
+msgstr "Diese Datei ({what}) sieht vollständig aus, aber die meisten Bilder lassen sich nicht richtig decodieren. Die Decoder-Einstellungen im Index oder die Bilder sind beschädigt."
+
 msgid "This {what} looks complete, but its pictures or sound are damaged in {count} place(s), the first at about {time}. Players show broken pictures there, mostly without a message."
 msgstr "Diese Datei ({what}) sieht vollständig aus, aber Bild oder Ton sind an {count} Stelle(n) beschädigt, zuerst bei etwa {time}. Player zeigen dort kaputte Bilder, meist ohne Meldung."
 

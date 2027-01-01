@@ -1672,8 +1672,23 @@ pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::A
     }
     // What the decoder said nothing clear about, a reader of the coded data can still find.
     if out.damaged.is_empty() && c.coverage == DecodeCoverage::Full {
-        if let Some(StrictRead { all, places }) = read_strictly(d, cancel) {
+        if let Some(StrictRead { all, places, most }) = read_strictly(d, cancel) {
             out.hides_damage &= !all;
+            // Either alone may only not know this kind of recording. Wrong decoder settings give both.
+            if most && c.class == Some(LineClass::Unknown) {
+                d.verdict = Verdict {
+                    kind: VerdictKind::DamagedData,
+                    message: format!(
+                        "This {} looks complete, but most of its pictures do not decode as they \
+                         should. The decoder settings in its index, or the pictures, are damaged.",
+                        what_it_is(d)
+                    ),
+                };
+                d.playability.decision = decision_of(d);
+                d.advice = advice(d);
+                out.unchecked = None;
+                out.damaged = vec![(0.0, seconds)];
+            }
             if let Some(&(first, _)) = places.first() {
                 d.verdict = Verdict {
                     kind: VerdictKind::DamagedData,
@@ -1691,8 +1706,8 @@ pub fn play_through(d: &mut Diagnosis, full: bool, cancel: &std::sync::atomic::A
             }
             if !places.is_empty() {
                 out.unchecked = None;
+                out.damaged = places;
             }
-            out.damaged = places;
         }
     }
     d.decode.whole_file = Some(out);
@@ -1705,6 +1720,8 @@ pub(crate) struct StrictRead {
     all: bool,
     /// Broken places in seconds, of pictures and sound the diagnosis did not know of.
     places: Vec<(f64, f64)>,
+    /// More than half of the pictures look broken, so the check may not know this recording.
+    most: bool,
 }
 
 impl StrictRead {
@@ -1732,8 +1749,12 @@ pub(crate) fn read_strictly(
     let mut out = StrictRead::default();
     let mut times = Vec::new();
     let read = crate::codec::strict::read(&src, &moov, &tracks, cancel);
-    for r in read.iter().filter(|r| r.trusted()) {
+    for r in &read {
         let t = tracks.iter().find(|t| t.track_id == r.track_id)?;
+        if !r.trusted() {
+            out.most |= t.handler.0 == *b"vide" && r.known > 0;
+            continue;
+        }
         out.all |= t.handler.0 == *b"vide" && r.known == r.inside;
         let clock = t.timescale.max(1) as f64;
         times.extend(

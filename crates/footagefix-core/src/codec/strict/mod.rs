@@ -11,6 +11,7 @@
 mod aac;
 mod cabac;
 mod h264;
+mod h264_vlc;
 mod hevc;
 mod hevc_head;
 
@@ -31,6 +32,8 @@ const MOST_BYTES: u32 = 256 << 20;
 pub enum Verdict {
     /// It ends where an encoder ends it.
     Whole,
+    /// So does this one, but its codes are such that a wrong bit need not move the end.
+    Likely,
     Broken,
     /// It uses something the check does not follow.
     Unknown,
@@ -60,6 +63,8 @@ pub struct Read {
     pub broken: Vec<u32>,
     /// Samples the check could judge.
     pub known: usize,
+    /// Those of them that may be broken all the same ([`Verdict::Likely`]).
+    pub likely: usize,
     /// Samples inside the file.
     pub inside: usize,
 }
@@ -81,7 +86,7 @@ pub fn read<R: ReadAt + Sync + ?Sized>(
     (tracks.iter())
         .filter_map(|t| {
             let check = check_for(t, &moov.children()[t.moov_index])?;
-            let (broken, known) = track(src, t, &check, cancel);
+            let (broken, known, likely) = track(src, t, &check, cancel);
             let inside = (t.offsets.iter().zip(&t.sizes))
                 .filter(|(at, n)| at.saturating_add(**n as u64) <= src.size())
                 .count();
@@ -89,6 +94,7 @@ pub fn read<R: ReadAt + Sync + ?Sized>(
                 track_id: t.track_id,
                 broken,
                 known,
+                likely,
                 inside,
             })
         })
@@ -100,7 +106,7 @@ fn track<R: ReadAt + Sync + ?Sized>(
     t: &TrackTables,
     check: &Check,
     cancel: &AtomicBool,
-) -> (Vec<u32>, usize) {
+) -> (Vec<u32>, usize, usize) {
     let n = t.len();
     // Samples on top of each other are no recording, and reading them could take for ever.
     let bytes: u64 = (t.offsets.iter().zip(&t.sizes))
@@ -108,10 +114,10 @@ fn track<R: ReadAt + Sync + ?Sized>(
         .map(|(_, &n)| n as u64)
         .sum();
     if bytes > src.size() {
-        return (Vec::new(), 0);
+        return (Vec::new(), 0, 0);
     }
     let next = AtomicUsize::new(0);
-    let found: Mutex<(Vec<u32>, usize)> = Mutex::default();
+    let found: Mutex<(Vec<u32>, usize, usize)> = Mutex::default();
     let end = src.size();
     std::thread::scope(|s| {
         for _ in 0..workers().min(n.div_ceil(BATCH)) {
@@ -122,7 +128,7 @@ fn track<R: ReadAt + Sync + ?Sized>(
                     if from >= n || cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    let (mut bad, mut known) = (Vec::new(), 0);
+                    let (mut bad, mut known, mut likely) = (Vec::new(), 0, 0);
                     for i in from..(from + BATCH).min(n) {
                         let (at, size) = (t.offsets[i], t.sizes[i]);
                         if size > MOST_BYTES || at.saturating_add(size as u64) > end {
@@ -134,6 +140,10 @@ fn track<R: ReadAt + Sync + ?Sized>(
                         }
                         match check(&buf) {
                             Verdict::Whole => known += 1,
+                            Verdict::Likely => {
+                                known += 1;
+                                likely += 1;
+                            }
                             Verdict::Broken => {
                                 known += 1;
                                 bad.push(i as u32);
@@ -144,13 +154,14 @@ fn track<R: ReadAt + Sync + ?Sized>(
                     let mut f = found.lock().unwrap();
                     f.0.extend(bad);
                     f.1 += known;
+                    f.2 += likely;
                 }
             });
         }
     });
-    let (mut bad, known) = found.into_inner().unwrap();
+    let (mut bad, known, likely) = found.into_inner().unwrap();
     bad.sort_unstable();
-    (bad, known)
+    (bad, known, likely)
 }
 
 const BATCH: usize = 8;
