@@ -13,17 +13,22 @@
 //! parts depend on the recording only, so the answer does not depend on the computer.
 
 use std::collections::{BTreeSet, HashMap};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::ffmpeg::{self, LineClass};
 use crate::mp4::remux::TrackTables;
 
 /// Length of a part, in seconds.
 const PART: f64 = 30.0;
+/// And at least so many pictures. A time-lapse can show each one for a minute.
+const PICTURES: usize = 250;
+/// A decoder that says nothing for so long hangs. It speaks with each picture.
+const SILENCE: Duration = Duration::from_secs(300);
 /// A complaint belongs to a marked frame when that frame comes out within this many frames: a decoder
 /// holds back at most 16.
 const HELD: usize = 17;
@@ -79,13 +84,13 @@ pub(super) fn broken(
     only: Option<&BTreeSet<u32>>,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
-) -> Vec<u32> {
+) -> Result<Vec<u32>, Silent> {
     let Some(ff) = ffmpeg::ffmpeg_path() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let shown = display_times(t);
     if shown.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut parts = parts(t, &shown, sync.as_deref());
     let cut = parts.len() > 1;
@@ -100,6 +105,7 @@ pub(super) fn broken(
     let next = AtomicUsize::new(0);
     let done = AtomicU64::new(0);
     let running = AtomicUsize::new(0);
+    let silent = AtomicBool::new(false);
     let bad: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
     let workers = std::thread::available_parallelism()
         .map_or(1, |n| (n.get() / 2).clamp(1, 4))
@@ -109,11 +115,13 @@ pub(super) fn broken(
         for _ in 0..workers {
             s.spawn(|| {
                 while let Some(p) = parts.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if cancel.load(Ordering::Relaxed) {
+                    if cancel.load(Ordering::Relaxed) || silent.load(Ordering::Relaxed) {
                         break;
                     }
                     let mut log = Log::new(p, &shown, &by_time, known);
-                    run(&ff, path, t, p, cut, cancel, &done, &mut log);
+                    if run(&ff, path, t, p, cut, cancel, &done, &mut log).is_err() {
+                        silent.store(true, Ordering::Relaxed);
+                    }
                     bad.lock().unwrap().extend(log.finish());
                 }
                 running.fetch_sub(1, Ordering::SeqCst);
@@ -124,13 +132,62 @@ pub(super) fn broken(
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     });
-    bad.into_inner().unwrap().into_iter().collect()
+    if silent.into_inner() {
+        return Err(Silent);
+    }
+    Ok(bad.into_inner().unwrap().into_iter().collect())
+}
+
+/// The decoder hung, so nobody knows what is broken.
+#[derive(Debug)]
+pub(super) struct Silent;
+
+/// Lets `read` take what a program prints, line by line, until it ends or is stopped.
+fn listen(
+    mut child: Child,
+    out: impl Read + Send,
+    cancel: &AtomicBool,
+    silence: Duration,
+    mut line: impl FnMut(&[u8]) + Send,
+) -> Result<(), Silent> {
+    let heard = AtomicU64::new(0);
+    let over = AtomicBool::new(false);
+    let start = Instant::now();
+    let now = || start.elapsed().as_millis() as u64;
+    let mut hung = false;
+    std::thread::scope(|s| {
+        let reader = s.spawn(|| {
+            let mut lines = BufReader::new(out);
+            let mut raw = Vec::new();
+            while lines.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0) {
+                line(&raw);
+                raw.clear();
+                heard.store(now(), Ordering::Relaxed);
+            }
+            over.store(true, Ordering::Relaxed);
+        });
+        while !over.load(Ordering::Relaxed) && !reader.is_finished() {
+            hung |=
+                now().saturating_sub(heard.load(Ordering::Relaxed)) > silence.as_millis() as u64;
+            if hung || cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let _ = child.wait();
+    if hung { Err(Silent) } else { Ok(()) }
 }
 
 /// The 0-based numbers of the packets of the sound track `t` that give no sound.
-pub(super) fn broken_sound(path: &Path, t: &TrackTables, cancel: &AtomicBool) -> Vec<u32> {
+pub(super) fn broken_sound(
+    path: &Path,
+    t: &TrackTables,
+    cancel: &AtomicBool,
+) -> Result<Vec<u32>, Silent> {
     let Some(probe) = ffmpeg::ffprobe_path() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut c = Command::new(probe);
     let child = ffmpeg::no_window(&mut c)
@@ -143,20 +200,15 @@ pub(super) fn broken_sound(path: &Path, t: &TrackTables, cancel: &AtomicBool) ->
         .stderr(Stdio::null())
         .spawn();
     let Ok(mut child) = child else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut frames = BTreeSet::new();
     if let Some(out) = child.stdout.take() {
-        for l in BufReader::new(out).lines().map_while(Result::ok) {
-            frames.extend(l.trim().parse::<i64>());
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                break;
-            }
-        }
+        listen(child, out, cancel, SILENCE, |l| {
+            frames.extend(String::from_utf8_lossy(l).trim().parse::<i64>());
+        })?;
     }
-    let _ = child.wait();
-    silent_packets(&display_times(t), &frames)
+    Ok(silent_packets(&display_times(t), &frames))
 }
 
 /// The packets without a frame at their time. Empty when most have none: then the decoder gives its
@@ -203,7 +255,7 @@ fn parts(t: &TrackTables, shown: &[i64], sync: Option<&[u32]>) -> Vec<Part> {
         None => Box::new(0..n),
     };
     for k in keys.filter(|&k| k < n) {
-        if shown[k] - from >= step && k > cuts[cuts.len() - 1] {
+        if shown[k] - from >= step && k >= cuts[cuts.len() - 1] + PICTURES {
             cuts.push(k);
             from = shown[k];
         }
@@ -229,7 +281,7 @@ fn run(
     cancel: &AtomicBool,
     done: &AtomicU64,
     log: &mut Log,
-) {
+) -> Result<(), Silent> {
     let mut c = Command::new(ff);
     ffmpeg::no_window(&mut c)
         .args(["-nostdin", "-hide_banner", "-nostats", "-v", "level+info"])
@@ -247,22 +299,17 @@ fn run(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn();
-    let Ok(mut child) = child else { return };
-    if let Some(err) = child.stderr.take() {
-        let mut lines = BufReader::new(err);
-        let mut raw = Vec::new();
-        while lines.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0) {
-            if log.line(&String::from_utf8_lossy(&raw)) {
-                done.fetch_add(1, Ordering::Relaxed);
-            }
-            raw.clear();
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                break;
-            }
+    let Ok(mut child) = child else {
+        return Ok(());
+    };
+    let Some(err) = child.stderr.take() else {
+        return Ok(());
+    };
+    listen(child, err, cancel, SILENCE, |l| {
+        if log.line(&String::from_utf8_lossy(l)) {
+            done.fetch_add(1, Ordering::Relaxed);
         }
-    }
-    let _ = child.wait();
+    })
 }
 
 /// Reads what one run prints.
@@ -424,6 +471,52 @@ mod tests {
 
     fn frame(t: i64) -> String {
         format!("[vist#0:0/h264 @ 0x5b] [info] decoder -> pts:{t} pts_time:0.1 pkt_dts:0")
+    }
+
+    #[test]
+    fn a_decoder_that_hangs_is_stopped() {
+        // It waits for its input, which never ends.
+        let Some(ff) = ffmpeg::ffmpeg_path() else {
+            return;
+        };
+        let mut child = Command::new(ff)
+            .args([
+                "-v", "error", "-f", "h264", "-i", "pipe:0", "-f", "null", "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _open = child.stdin.take();
+        let err = child.stderr.take().unwrap();
+        let wait = Duration::from_millis(300);
+        let out = listen(child, err, &AtomicBool::new(false), wait, |_| {});
+        assert!(out.is_err());
+    }
+
+    #[test]
+    fn a_time_lapse_is_not_cut_at_each_picture() {
+        let n = 1000;
+        let t = TrackTables {
+            moov_index: 0,
+            track_id: 1,
+            handler: crate::fourcc::FourCC::new(b"vide"),
+            codec: crate::fourcc::FourCC::new(b"avc1"),
+            timescale: 1,
+            durations: vec![60; n],
+            sizes: vec![10; n],
+            offsets: vec![0; n],
+            chunk_of: vec![0; n],
+            chunks: vec![(0, 1)],
+            composition: Vec::new(),
+            offset_box: crate::fourcc::FourCC::new(b"stco"),
+            wrapped: false,
+            grouped: None,
+        };
+        let p = parts(&t, &display_times(&t), None);
+        assert_eq!(p.len(), 4);
+        assert!(p.iter().all(|p| p.to - p.from == 250));
     }
 
     #[test]

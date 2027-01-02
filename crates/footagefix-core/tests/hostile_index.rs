@@ -11,17 +11,21 @@ use footagefix_core::codec::strict;
 use footagefix_core::mp4::{atom, mend, remux};
 
 struct Counting;
+/// Bytes asked for since the last [`measured`].
+static ALL: AtomicUsize = AtomicUsize::new(0);
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static MOST: AtomicUsize = AtomicUsize::new(0);
 
 // SAFETY: every call goes to the system's allocator unchanged.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALL.fetch_add(l.size(), Ordering::Relaxed);
         let n = NOW.fetch_add(l.size(), Ordering::Relaxed) + l.size();
         MOST.fetch_max(n, Ordering::Relaxed);
         unsafe { System.alloc(l) }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        ALL.fetch_add(l.size(), Ordering::Relaxed);
         let n = NOW.fetch_add(l.size(), Ordering::Relaxed) + l.size();
         MOST.fetch_max(n, Ordering::Relaxed);
         unsafe { System.alloc_zeroed(l) }
@@ -42,6 +46,7 @@ static ALONE: Mutex<()> = Mutex::new(());
 fn measured(what: &str, mib: usize, limit: Duration, f: impl FnOnce()) {
     let before = NOW.load(Ordering::Relaxed);
     MOST.store(before, Ordering::Relaxed);
+    ALL.store(0, Ordering::Relaxed);
     let start = Instant::now();
     f();
     let took = start.elapsed();
@@ -290,12 +295,32 @@ fn tables_that_promise_too_much_cost_little() {
                 m.data = vec![1; 1 << 20];
             }),
         ),
+        (
+            "a piece in which every size can be the wrong one",
+            Box::new(move |m| {
+                let n = 1900;
+                let parts = [0, 0, 0, 1, 9].repeat(64);
+                m.stsz = [words(&[0, 0, 2 * n]), words(&vec![320; 2 * n as usize])].concat();
+                m.stts = table(&[2 * n, 1000], 1);
+                m.ctts = table(&[2 * n, 0], 1);
+                m.stsc = table(&[1, n, 1], 1);
+                m.stco = table(&[24, 24 + n * 320 + 128], 2);
+                let all = (2 * n * 320 + 128) as usize;
+                m.data = parts.iter().copied().cycle().take(all).collect();
+            }),
+        ),
     ];
     for (what, change) in cases {
         let mut m = plain();
         change(&mut m);
         let file = m.file(&m.moov());
-        measured(what, 400, Duration::from_secs(60), || answer(&file));
+        // Candidates are weighed together. One by one this took 12 s.
+        let limit = if what.starts_with("a piece in which") {
+            3
+        } else {
+            30
+        };
+        measured(what, 400, Duration::from_secs(limit), || answer(&file));
     }
     // Boxes in boxes side by side, more than a stack holds.
     let m = plain();
@@ -457,6 +482,10 @@ fn a_giant_picture_costs_little_memory() {
             println!("{r:?}");
             assert_eq!(r.len(), 1, "{what}: the settings are read");
         });
+        // Each sample asks for that picture again. Clearing it for a million of them would take an hour.
+        let all = ALL.load(Ordering::Relaxed) >> 20;
+        println!("{what}: {all} MiB in all");
+        assert!(all < 200, "{what}: {all} MiB in all");
     }
 }
 

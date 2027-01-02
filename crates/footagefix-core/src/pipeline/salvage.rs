@@ -22,7 +22,7 @@
 mod locate;
 mod settings;
 
-pub(crate) use settings::WrongBit;
+pub(crate) use settings::Search;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -40,15 +40,19 @@ use super::{Applicability, Candidate, Context, Outcome, PipelineEvent, Strategy,
 /// How many times the new file is written, decoded, and its broken places left out.
 const ROUNDS: usize = 5;
 
+/// An answer that depends on how busy the computer is would be worse than none.
+const TOO_SLOW: &str = "the decoder took too long on this computer. Try again when it is less busy";
+
 pub struct Salvage;
 
-/// The flipped bit in the decoder settings that explains why the pictures do not decode.
-pub(crate) fn wrong_settings(
-    d: &Diagnosis,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Option<WrongBit> {
-    let src = FileSource::open(&d.path).ok()?;
-    let moov = d.whole_moov(&src).ok()?;
+/// Whether a flipped bit in the decoder settings explains why the pictures do not decode.
+pub(crate) fn wrong_settings(d: &Diagnosis, cancel: &std::sync::atomic::AtomicBool) -> Search {
+    let Ok(src) = FileSource::open(&d.path) else {
+        return Search::Nothing;
+    };
+    let Ok(moov) = d.whole_moov(&src) else {
+        return Search::Nothing;
+    };
     let tracks = tracks_of(&moov, src.size());
     settings::find(&src, &moov, &tracks, &Broken::new(), cancel)
 }
@@ -108,8 +112,13 @@ impl Strategy for Salvage {
         let tracks: Vec<TrackTables> = tracks_of(&moov, src.size());
         // The diagnosis may have looked already.
         let wrong = (d.decode.whole_file.as_ref())
-            .and_then(|w| w.wrong_bit)
-            .or_else(|| settings::find(&src, &moov, &tracks, &broken, &ctx.cancel));
+            .and_then(|w| w.settings)
+            .unwrap_or_else(|| settings::find(&src, &moov, &tracks, &broken, &ctx.cancel));
+        let wrong = match wrong {
+            Search::Found(w) => Some(w),
+            Search::Nothing => None,
+            Search::TooSlow => return Err(Error::Unsupported(TOO_SLOW.into())),
+        };
         let mended = wrong.and_then(|w| w.mend(&moov));
         let new_settings = mended.is_some();
         let sure = wrong.is_none_or(|w| w.sure);
@@ -175,7 +184,18 @@ impl Strategy for Salvage {
                 .map(|(t, v)| (*t, v.iter().copied().collect()))
                 .collect();
             let (candidate, mut plan) =
-                rewrite_index(self.id(), d, ctx, &src, &moov, &list, out, events)?;
+                rewrite_index(self.id(), d, ctx, &src, &moov, &list, out, events).map_err(|e| {
+                    // The pictures can be whole: nobody can tell without the right settings.
+                    if e.to_string().contains(remux::ALL_DAMAGED) {
+                        Error::Unsupported(
+                        "no picture of this recording decodes: the decoder settings in its index, \
+                             or the pictures, are damaged"
+                            .into(),
+                    )
+                    } else {
+                        e
+                    }
+                })?;
             let masks: Masks = std::mem::take(&mut plan.masks).into_iter().collect();
             let before = written.replace((candidate, masks)).map(|w| w.1);
             if round + 1 == ROUNDS {
@@ -302,6 +322,7 @@ impl Salvage {
             } else {
                 locate::broken_sound(path, t, &ctx.cancel)
             };
+            let bad = bad.map_err(|_| Error::Unsupported(TOO_SLOW.into()))?;
             if ctx.cancelled() {
                 return Err(Error::Cancelled);
             }

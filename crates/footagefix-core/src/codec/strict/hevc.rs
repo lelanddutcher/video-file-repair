@@ -1194,7 +1194,7 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
             }
             // The old one goes first: a reader holds one at a time.
             drop(pic.take());
-            let Some(room) = room(Picture::memory(sps)) else {
+            let Some(room) = room(Picture::memory(sps), b.len()) else {
                 return Verdict::Unknown;
             };
             match Picture::new(sps, pps) {

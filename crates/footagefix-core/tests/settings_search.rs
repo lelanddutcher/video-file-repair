@@ -1,7 +1,8 @@
-//! The search for a wrong bit in the decoder settings has a fixed budget, and runs once for each file.
+//! The search for a wrong bit in the decoder settings has a fixed budget, runs once for each file, and gives the same
+//! answer on a slow computer.
 //!
 //! This is one test, in its own process, because it sets `FOOTAGEFIX_FFMPEG`: a script that counts how often
-//! ffmpeg is started.
+//! ffmpeg is started, and can hold each start.
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
@@ -33,9 +34,11 @@ fn settings_with_two_wrong_bits_are_given_up_in_time() {
         return;
     }
     let (starts, script) = (dir.path().join("starts"), dir.path().join("ffmpeg"));
+    let hold = dir.path().join("hold");
     let text = format!(
-        "#!/bin/sh\necho >> '{}'\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\necho >> '{}'\ncase \"$*\" in *pipe:0*) sleep $(cat '{}');; esac\nexec '{}' \"$@\"\n",
         starts.display(),
+        hold.display(),
         ffmpeg.display()
     );
     std::fs::write(&script, text).unwrap();
@@ -53,11 +56,13 @@ fn settings_with_two_wrong_bits_are_given_up_in_time() {
         .windows(2)
         .position(|w| w == [0x42, 0x01])
         .unwrap();
-    for (what, bits) in [
-        ("one bit", vec![(20, 0x08)]),
-        ("two bits", vec![(20, 0x08), (23, 0x10)]),
-        ("two other bits", vec![(17, 0x02), (26, 0x04)]),
+    for (what, bits, slow) in [
+        ("one bit", vec![(20, 0x08)], "0"),
+        ("two bits", vec![(20, 0x08), (23, 0x10)], "0"),
+        ("two other bits", vec![(17, 0x02), (26, 0x04)], "0"),
+        ("one bit on a busy computer", vec![(20, 0x08)], "4"),
     ] {
+        std::fs::write(&hold, slow).unwrap();
         let mut b = whole.clone();
         for &(i, bit) in &bits {
             b[sps + i] ^= bit;
@@ -81,8 +86,11 @@ fn settings_with_two_wrong_bits_are_given_up_in_time() {
         if bits.len() == 1 {
             assert_eq!(r.result, FixResult::Repaired, "{what}: {:?}", r.summary);
         }
-        // The search stops after 30 s. The rest of a repair takes some seconds.
-        assert!(time < Duration::from_secs(75), "{what}: {time:?}");
+        // The search takes some hundred starts at most, whatever the file holds.
+        assert!(
+            slow != "0" || time < Duration::from_secs(75),
+            "{what}: {time:?}"
+        );
         assert!(n < 400, "{what}: ffmpeg was started {n} times");
     }
 }

@@ -30,6 +30,7 @@ no compatible reference clip found in 7.\n7
 several built-in profiles fit this .DAT (7) and the frames alone cannot tell them apart:\n7\nPass --reference with a healthy clip from the same camera and mode.
 the .DAT file
 the 7 file
+the decoder took too long on this computer. Try again when it is less busy
 the output path is the same file as the input. The input is never modified.
 the recording
 the reference clip 7 cannot be used: 7
@@ -134,6 +135,7 @@ codec settings from 7 (scanner: 7)
 looking for the codec settings
 no index; estimate only
 no media data
+no picture of this recording decodes: the decoder settings in its index, or the pictures, are damaged
 no video plan
 no video track
 of zeros

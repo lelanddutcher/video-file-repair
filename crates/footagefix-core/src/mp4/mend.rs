@@ -373,6 +373,29 @@ impl Piece {
     }
 }
 
+/// The samples of a piece that look whole ([`Mender::whole_samples`]).
+struct Whole {
+    first: usize,
+    /// How many of the first `i` do in their places, and when one in front of them has another size.
+    own: Vec<usize>,
+    moved: Vec<usize>,
+    /// Whether each one does with that size.
+    resized: Vec<bool>,
+}
+
+impl Whole {
+    fn now(&self) -> usize {
+        self.own[self.own.len() - 1]
+    }
+
+    /// When sample `i` of the track has the other size.
+    fn with(&self, i: usize) -> usize {
+        let i = i - self.first;
+        self.own[i] + self.resized[i] as usize + self.moved[self.moved.len() - 1]
+            - self.moved[i + 1]
+    }
+}
+
 impl Row {
     /// How many times there is room between a piece and the next one.
     fn rooms(&self) -> usize {
@@ -1351,17 +1374,15 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
             if hits.is_empty() && p.count == 1 {
                 hits.push((p.first, want.min(u32::MAX as u64) as u32));
             }
-            // Reading a sample's marks takes some hundred steps.
-            if !self.afford((hits.len() + 2).saturating_mul(p.count).saturating_mul(256)) {
-                return false;
+            if hits.is_empty() {
+                continue;
             }
-            let kind = &kinds[p.track];
+            let Some(whole) = self.whole_samples(t, &kinds[p.track], p, want) else {
+                return false;
+            };
             if hits.len() > 1 {
-                let score = |&(i, to): &(usize, u32)| self.whole_samples(t, kind, p, i, to);
-                let scores: Vec<usize> = hits.iter().map(score).collect();
-                let best = scores.iter().copied().max().unwrap_or(0);
-                let mut of = scores.iter();
-                hits.retain(|_| of.next() == Some(&best));
+                let best = hits.iter().map(|h| whole.with(h.0)).max().unwrap_or(0);
+                hits.retain(|h| whole.with(h.0) == best);
                 let some = t.n.clamp(1, 4096);
                 let sum: u64 = (0..t.n.min(some)).map(|i| self.size_at(t, i)).sum();
                 let mean = sum / some as u64;
@@ -1371,12 +1392,10 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
                 // Pieces that overlap are always wrong. Room between two can be there on purpose: then only
                 // the samples themselves can say that one of them is longer. But nobody leaves room that is too
                 // small for a box, and only once in the file.
-                if want > p.len && !(want - p.len < 8 && rooms == 1) {
-                    let is = self.size_at(t, i) as u32;
-                    let whole = |to| self.whole_samples(t, kind, p, i, to);
-                    if whole(to) <= whole(is) {
-                        continue;
-                    }
+                let (now, then) = (whole.now(), whole.with(i));
+                let small = want.saturating_sub(p.len) < 8 && rooms == 1;
+                if want > p.len && (then < now || then == now && !small) {
+                    continue;
                 }
                 self.put32(sizes.body + 12 + i * 4, to, "sample size");
                 return true;
@@ -1385,26 +1404,41 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
         false
     }
 
-    /// How many samples of a piece look whole when sample `i` has the size `to`.
-    fn whole_samples(&self, t: &Tables, kind: &Kind, p: &Piece, i: usize, to: u32) -> usize {
+    /// Which samples of a piece look whole, now and when one of them has another size, so that the piece takes
+    /// `want` bytes. `None` when that is too much work.
+    fn whole_samples(&self, t: &Tables, kind: &Kind, p: &Piece, want: u64) -> Option<Whole> {
+        // Some codecs take up to 64 reads for a sample.
+        let each = match kind {
+            b"mp4a" | b"ac-3" | b"ec-3" | b"Opus" => 256,
+            _ => 1 << 14,
+        };
+        if !self.afford(p.count.saturating_mul(each)) {
+            return None;
+        }
+        // The packets of a recording start with the same kind of head; they do not say where they end.
+        let head = |at| self.src.read_vec(at, 1).ok().map(|b| b[0] >> 2);
+        let first = if kind == b"Opus" { head(p.start) } else { None };
+        let looks = |at: u64, size: u64| match first {
+            Some(_) => size > 0 && head(at) == first,
+            None => self.looks_whole(kind, at, size),
+        };
+        let other = |v: u64| v.saturating_add(want).saturating_sub(p.len);
+        let mut w = Whole {
+            first: p.first,
+            own: vec![0],
+            moved: vec![0],
+            resized: Vec::new(),
+        };
         let mut at = p.start;
-        let mut good = 0;
         for k in p.first..p.first + p.count {
-            let size = if k == i {
-                to as u64
-            } else {
-                self.size_at(t, k)
-            };
-            // The packets of a recording start with the same kind of head; they do not say where they end.
-            let head = |at| self.src.read_vec(at, 1).ok().map(|b| b[0] >> 2);
-            good += if kind == b"Opus" {
-                size > 0 && head(at).is_some() && head(at) == head(p.start)
-            } else {
-                self.looks_whole(kind, at, size)
-            } as usize;
+            let size = self.size_at(t, k);
+            let add = |v: &mut Vec<usize>, x: bool| v.push(v[v.len() - 1] + x as usize);
+            add(&mut w.own, looks(at, size));
+            add(&mut w.moved, looks(other(at), size));
+            w.resized.push(looks(at, other(size)));
             at = at.saturating_add(size);
         }
-        good
+        Some(w)
     }
 
     /// Whether the bytes at `at` start and end as a sample of this codec does. False for a codec whose
@@ -1768,11 +1802,52 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
         Some(be32(&self.b, at)).filter(|&c| c > 0 && self.has_fields(&p, 20, 32))
     }
 
-    /// The track's length in seconds, by its header and the movie's.
+    /// The length of the track's media in seconds, by the track's header and the movie's: what it shows, and what
+    /// lies in front of that.
     fn seconds_elsewhere(&self, t: &Place) -> Option<f64> {
-        let scale = self.movie_clock()?;
+        let scale = self.movie_clock()? as f64;
         let (d, _) = self.shown_length(t)?;
-        (d > 0).then(|| d as f64 / scale as f64)
+        let (wait, skipped) = self.start(t)?;
+        let skipped = skipped as f64 / self.clock_of(t).max(1) as f64;
+        (d > 0).then(|| d.saturating_sub(wait) as f64 / scale + skipped)
+    }
+
+    /// How a track starts: how long it waits (in the movie's ticks), and how much of its media it leaves out (in its
+    /// own). A cut without a new encoding keeps the pictures from the keyframe before it and starts behind them.
+    /// `None` when it shows several parts: then its length says little about its media.
+    fn start(&self, t: &Place) -> Option<(u64, u64)> {
+        let Some(p) = self.find(t, &[b"edts", b"elst"]) else {
+            return Some((0, 0));
+        };
+        let wide = self.version(&p) == 1;
+        let (n, each) = (
+            be32(&self.b, p.body + 4) as usize,
+            if wide { 20 } else { 12 },
+        );
+        if n == 0 || n > 8 || p.end - p.body != 8 + n * each {
+            return None;
+        }
+        let mut wait = 0u64;
+        for i in 0..n {
+            let at = p.body + 8 + i * each;
+            let (length, from) = if wide {
+                (be64(&self.b, at), be64(&self.b, at + 8) as i64)
+            } else {
+                let from = be32(&self.b, at + 4) as i32 as i64;
+                (be32(&self.b, at) as u64, from)
+            };
+            if from >= 0 {
+                // Pictures are stored in another order than they show, so the first one shows a little late. An edit
+                // that starts there leaves out nothing.
+                let first = self
+                    .find(t, &[b"mdia", b"minf", b"stbl", b"ctts"])
+                    .and_then(|p| self.rows(&p).first().map(|r| r.1 as i32))
+                    .map_or(0, |v| v.max(0) as u64);
+                return (i + 1 == n).then_some((wait, (from as u64).saturating_sub(first)));
+            }
+            wait = wait.saturating_add(length);
+        }
+        None
     }
 
     /// The duration in the track header, and where it is.
@@ -1986,8 +2061,10 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
             .iter()
             .filter_map(|t| {
                 let stts = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"])?;
-                let own = sums(&self.rows(&stts)).1;
+                let (wait, skipped) = self.start(t)?;
+                let own = sums(&self.rows(&stts)).1.saturating_sub(skipped);
                 let (shown, at) = self.shown_length(t)?;
+                let shown = shown.saturating_sub(wait);
                 (own > 0).then_some((own, self.clock_of(t), shown, at, *t))
             })
             .collect();
@@ -2016,11 +2093,20 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
         let exact = |own: u64, clock: u32, shown: u64, scale: u32| {
             (own as f64 / clock.max(1) as f64 * scale as f64 - shown as f64).abs() <= 1.5
         };
+        // A track can show less than it holds: editors cut without a new encoding. It cannot show more.
+        let more = |own: u64, clock: u32, shown: u64, scale: u32| {
+            shown as f64 / scale.max(1) as f64 > own as f64 / clock.max(1) as f64
+        };
+        let all_exact = |s: u32| lengths.iter().all(|l| exact(l.0, l.1, l.2, s));
         if wrong(scale) == lengths.len() && lengths.len() > 1 {
+            let sure = lengths.iter().all(|l| more(l.0, l.1, l.2, scale));
             let mut fit = (0..32)
                 .map(|b| scale ^ (1 << b))
                 .filter(|&s| s > 0 && round(s) && wrong(s) == 0)
-                .filter(|&s| lengths.iter().any(|l| exact(l.0, l.1, l.2, s)));
+                .filter(|&s| {
+                    all_exact(s) || sure && lengths.iter().any(|l| exact(l.0, l.1, l.2, s))
+                })
+                .filter(|_| sure || !round(scale));
             if let (Some(s), None) = (fit.next(), fit.next()) {
                 self.put32(scale_at, s, "clock");
             }
@@ -2058,7 +2144,8 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
                 None => {
                     let mut fit = (0..32)
                         .map(|b| clock ^ (1 << b))
-                        .filter(|&c| c > 0 && round(c) && exact(own, c, shown, scale));
+                        .filter(|&c| c > 0 && round(c) && exact(own, c, shown, scale))
+                        .filter(|_| more(own, clock, shown, scale));
                     if let (Some(c), None) = (fit.next(), fit.next()) {
                         let at = self.clock_at(&t);
                         self.put32(at, c, "clock");
@@ -2082,19 +2169,17 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
         if be32(&self.b, p.body + 4) != 1 || p.end - p.body != if wide { 28 } else { 20 } {
             return;
         }
-        let (length, start) = if wide {
-            (be64(&self.b, p.body + 8), be64(&self.b, p.body + 16) as i64)
+        let length = if wide {
+            be64(&self.b, p.body + 8)
         } else {
-            (
-                be32(&self.b, p.body + 8) as u64,
-                be32(&self.b, p.body + 12) as i32 as i64,
-            )
+            be32(&self.b, p.body + 8) as u64
         };
         let Some(stts) = self.find(t, &[b"mdia", b"minf", b"stbl", b"stts"]) else {
             return;
         };
         let rows = self.rows(&stts);
-        let own = sums(&rows).1.saturating_sub(start.max(0) as u64) as f64;
+        let skipped = self.start(t).map_or(0, |s| s.1);
+        let own = sums(&rows).1.saturating_sub(skipped) as f64;
         // The movie's ticks in one of the track's.
         let tick = movie as f64 / self.clock_of(t).max(1) as f64;
         // Lengths are rounded, and some writers count a part of a picture or of a sound packet.

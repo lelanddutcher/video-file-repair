@@ -592,6 +592,8 @@ pub enum FirstPicture {
     NoRaw,
     /// No picture came out.
     Nothing,
+    /// The time ran out, or the check was cancelled.
+    Stopped,
 }
 
 /// Decodes the first picture of a raw H.264 or HEVC stream (parameter sets, then frames).
@@ -614,7 +616,8 @@ pub fn first_picture(
         Ok(o) if String::from_utf8_lossy(&o.stderr).contains("Unknown encoder") => {
             FirstPicture::NoRaw
         }
-        _ => FirstPicture::Nothing,
+        Ok(_) => FirstPicture::Nothing,
+        Err(_) => FirstPicture::Stopped,
     }
 }
 

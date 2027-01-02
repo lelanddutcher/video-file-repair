@@ -387,6 +387,9 @@ impl RemuxPlan {
     }
 }
 
+/// Why there is no new index when no picture is left.
+pub(crate) const ALL_DAMAGED: &str = "every video frame in the file is damaged";
+
 /// A default `ftyp` for files that have none.
 fn default_ftyp() -> Vec<u8> {
     let mut p = Vec::new();
@@ -492,7 +495,7 @@ pub fn plan_remux_dropping<R: ReadAt + ?Sized>(
     }
     let v = &tracks[video];
     if !masks[video].iter().any(|&k| k) {
-        return Err("every video frame in the file is damaged".into());
+        return Err(ALL_DAMAGED.into());
     }
     // Other tracks end with the video, when the video's end was cut. (A full-length video
     // keeps the other tracks whole: AAC priming makes them look a little longer.)

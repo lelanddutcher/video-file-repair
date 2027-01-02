@@ -651,7 +651,8 @@ fn run(
 ) -> Result<FixReport> {
     let mut attempts: Vec<Attempt> = Vec::new();
     let mut scored: Vec<(Candidate, Score)> = Vec::new();
-    let mut nothing_broken_inside = false;
+    // Why nothing more needs to be looked for inside the recording.
+    let mut nothing_broken_inside = None;
     for (s, planned) in strategies.iter().zip(&d.strategies) {
         if ctx.cancelled() {
             return Err(Error::Cancelled);
@@ -696,8 +697,9 @@ fn run(
         };
         let skip = if s.id() == StrategyId::Salvage {
             // It decodes the whole recording to find what else is broken.
-            (!opts.try_all && nothing_broken_inside)
-                .then(|| "every picture that was kept decodes".to_string())
+            nothing_broken_inside
+                .filter(|_| !opts.try_all)
+                .map(|why: &str| why.to_string())
         } else if s.id() != StrategyId::BuiltinScan {
             None
         } else if opts.repair.force_reference && with_clip(&|_, sc| sc.passed_gates) {
@@ -866,8 +868,8 @@ fn run(
     Ok(r)
 }
 
-/// Decoders keep quiet about many broken pictures. Whether the recording has none that its new index
-/// still lists; when it has some, the result says so and a strategy that leaves them out wins. In a
+/// Decoders keep quiet about many broken pictures. Why the recording has none that its new index still lists, as far
+/// as anybody looked; when it has some, the result says so and a strategy that leaves them out wins. In a
 /// large file only parts are looked at, as in every other check.
 fn no_quiet_damage(
     d: &Diagnosis,
@@ -875,11 +877,13 @@ fn no_quiet_damage(
     opts: &FixOptions,
     c: &mut Candidate,
     sc: &mut Score,
-) -> bool {
+) -> Option<&'static str> {
     let all = opts.score.decode == DecodeMode::Full
         || std::fs::metadata(&d.path).is_ok_and(|m| m.len() <= ffmpeg::FULL_DECODE_LIMIT);
     if !all {
-        return true;
+        return Some(
+            "the file is large: only parts of it were decoded, and no broken picture was seen there",
+        );
     }
     let read = diagnose::read_strictly(d, &ctx.cancel).and_then(|r| r.damaged());
     if read == Some(true) {
@@ -890,7 +894,7 @@ fn no_quiet_damage(
         sc.total /= 2;
         sc.explain.push(WHY.into());
     }
-    !read.unwrap_or(d.hides_damage())
+    (!read.unwrap_or(d.hides_damage())).then_some("every picture that was kept decodes")
 }
 
 fn cleanup(scored: &[(Candidate, Score)]) {

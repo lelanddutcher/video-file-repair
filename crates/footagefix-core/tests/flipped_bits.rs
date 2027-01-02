@@ -591,6 +591,97 @@ fn flipped_bits_in_the_index_are_corrected() {
     }
 }
 
+/// A short clip has one keyframe. When it does not decode, it can be broken itself; the pictures behind it tell.
+#[test]
+fn a_clip_with_one_keyframe_gets_its_settings_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let long = ["-g", "600", "-x265-params", "log-level=error:keyint=600"];
+    for (name, options, settings, byte) in [
+        ("h264.mp4", H264, b"avcC", 15),
+        ("hevc.mp4", HEVC, b"hvcC", 60),
+    ] {
+        let Some(clip) = make(dir.path(), name, &[options, &long]) else {
+            continue;
+        };
+        let mut b = std::fs::read(&clip).unwrap();
+        assert_eq!(packets(&clip).iter().filter(|p| p.key).count(), 1);
+        let moov = b.windows(4).rposition(|w| w == b"moov").unwrap() - 4;
+        let i = moov + at(&b[moov..], settings, 0) + byte;
+        b[i] ^= 0x08;
+        let (r, out) = repair(dir.path(), &clip, &b);
+        let what = format!("{name}: {:?} {:?}", r.summary, r.lost);
+        assert_eq!(r.result, FixResult::Repaired, "{what}");
+        assert_eq!(
+            only_true_pictures(&clip, &out, &what).len(),
+            FRAMES,
+            "{what}"
+        );
+    }
+}
+
+/// Settings with more than one wrong bit are not found. The pictures can be whole, and the report must not say that
+/// they are damaged.
+#[test]
+fn settings_nobody_can_correct_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "h264.mp4", &[H264]) else {
+        return;
+    };
+    let mut b = std::fs::read(&clip).unwrap();
+    let moov = b.windows(4).rposition(|w| w == b"moov").unwrap() - 4;
+    let i = moov + at(&b[moov..], b"avcC", 0) + 15;
+    b[i] ^= 0x08;
+    b[i + 1] ^= 0x42;
+    b[i + 2] ^= 0x24;
+    let (r, _) = repair(dir.path(), &clip, &b);
+    let text = format!("{:?}", r.summary);
+    assert_eq!(r.result, FixResult::Failed, "{text}");
+    assert!(!text.contains("every video frame"), "{text}");
+    assert!(text.contains("the decoder settings in its index"), "{text}");
+}
+
+/// Of a file above 2 GB only parts are decoded, and the report says so.
+#[cfg(unix)]
+#[test]
+fn a_large_file_is_not_called_fully_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(clip) = make(dir.path(), "h264.mp4", &[H264, &["-af", "atrim=0:5"]]) else {
+        return;
+    };
+    let mut b = std::fs::read(&clip).unwrap();
+    // The sound ends before the picture, so the new file is not called complete and a second look would be next.
+    let moov = b.windows(4).rposition(|w| w == b"moov").unwrap() - 4;
+    let size = moov + at(&b[moov..], b"stsz", 0) + 12 + 4 * 70 + 2;
+    b[size] ^= 0x08;
+    let room = 2_100_000_000u32;
+    b.extend(room.to_be_bytes());
+    b.extend(b"free");
+    let size = b.len() as u64 - 8 + room as u64;
+    let input = dir.path().join("large.mp4");
+    std::fs::write(&input, &b).unwrap();
+    // A hole: it takes no room on the disk.
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&input)
+        .unwrap();
+    f.set_len(size).unwrap();
+    let r = pipeline::fix(
+        &input,
+        &FixOptions {
+            output: Some(dir.path().join("fixed.mp4")),
+            ..Default::default()
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(r.winner, Some(StrategyId::Remux), "{:?}", r.summary);
+    let why = (r.attempts.iter())
+        .find(|a| a.strategy == StrategyId::Salvage)
+        .map(|a| format!("{:?}", a.state))
+        .unwrap();
+    assert!(why.contains("only parts of it were decoded"), "{why}");
+}
+
 /// The index hides that a picture is broken too: the file with the corrected index alone would show it,
 /// and no decoder says a word.
 #[test]

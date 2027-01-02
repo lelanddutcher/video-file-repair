@@ -236,9 +236,14 @@ static FREED: Condvar = Condvar::new();
 /// The right to use some of that memory, until it is dropped.
 struct Room(usize);
 
-/// Waits for `bytes`. `None` when that is more than there is. A reader holds one at a time.
-fn room(bytes: usize) -> Option<Room> {
-    if bytes > MOST_MEMORY {
+/// Memory for a picture of 8192 x 4320, which any sample may ask for.
+const USUAL_MEMORY: usize = 16 << 20;
+
+/// Waits for `bytes`, for the picture in a sample of `size` bytes. `None` when that is more than there is, or far
+/// more than so small a sample can fill: clearing it for each of a million samples would take hours. A reader
+/// holds one at a time.
+fn room(bytes: usize, size: usize) -> Option<Room> {
+    if bytes > MOST_MEMORY || bytes > USUAL_MEMORY + size.saturating_mul(4096) {
         return None;
     }
     let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());

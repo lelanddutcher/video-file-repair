@@ -189,7 +189,9 @@ Healthy files say some things twice and not in the same words: lengths rounded u
 at 1.5x, a display width for pixels that are not square, a moved or scaled picture, room between the pieces. Two values
 that differ prove nothing there. Such a value is corrected only when a third one takes a side (the media length, the
 size in the parameter sets, samples that start and end where their codec says), or when no camera or editor writes it
-(a display width more than three times off). `tests/healthy_index.rs` holds these files.
+(a display width more than three times off). A track may also show less than it holds: a cut without a new encoding keeps
+the pictures from the keyframe before it. So a clock is in doubt only when a track would show more than it holds, or when
+the clock is no round number. `tests/healthy_index.rs` holds these files.
 
 Each fragment of a fragmented file has a small index of its own (`mp4/flatten.rs`). A start time that is later than that of the
 next fragment is wrong and not used. When the samples of a header do not fill the media behind it, and with one bit changed
@@ -575,11 +577,13 @@ gives the time as a loss. Nothing is concealed: every picture in the new file is
 **Decoder settings** (`salvage/settings.rs`). When none of the first keyframes decodes, one flipped bit in `avcC` or `hvcC`
 may be the reason. Only bits that a decoder uses are tried: the head and the parameter sets, not what an encoder adds beside
 them (x265 stores 2 kB of its options). The strict check reads the pictures with each of them, and with a wrong one they do not
-end where they must. ffmpeg judges only what is left. The search has 30 s and 1500 tries with a decoder, and runs once for
-each file. Some settings matter only between keyframes: when the keyframes decode but the strict check calls
+end where they must. ffmpeg judges only what is left. How many bits it may judge depends on the size of the picture only
+(`MOST_WORK`), so a busy computer gives the same answer. When a decoder does not answer within a minute, or the whole search
+takes ten, `salvage` fails and says that the decoder took too long. The search runs once for each file. Some settings matter only between keyframes: when the keyframes decode but the strict check calls
 most pictures between them broken, it chooses the bit alone. Several bits can give a picture. Those that disagree with the
-picture size stated elsewhere drop out. When the rest show different pictures, or nobody could compare them, or the time ran
-out, the report says that the picture may be wrong.
+picture size stated elsewhere drop out. When the rest show different pictures, or nobody could compare them, or not every bit
+could be tried, the report says that the picture may be wrong. A clip with one keyframe has no second one to compare: there
+the pictures behind it must read well too.
 
 **Measured** with single flipped bits in clips of x264, x265 and Apple's encoder: of 119 wrong H.264 pictures ffmpeg reported
 79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 35 encoder settings was called
@@ -593,8 +597,10 @@ Overwritten stretches do not: ffmpeg reported 242 of 360, the reader 360. No who
 the new file holds one picture that witness 1 did not prove whole, which is every picture of CAVLC, the report says that others
 may be broken too.
 
-**Memory.** The strict check holds at most 256 MiB of picture state at a time, whatever size the parameter sets claim, and reads
-no sample above 16 MiB. It reads 256 samples spread over the track first; when none is whole, it does not know the
+**Limits.** The strict check holds at most 256 MiB of picture state at a time, whatever size the parameter sets claim, and reads
+no sample above 16 MiB. A small sample that claims a picture far larger than 8K is not read. Above 2 GB `remux` looks at parts
+only, as every other check does, and the report says so. A decoder in `locate` that prints nothing for five minutes is stopped,
+and `salvage` fails with that reason. It reads 256 samples spread over the track first; when none is whole, it does not know the
 recording and skips the rest.
 
 ## 5. Scorer

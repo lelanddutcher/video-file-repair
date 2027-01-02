@@ -3,7 +3,10 @@
 //! Every bit that a decoder uses is tried. Most are ruled out without one: the strict reader
 //! ([`crate::codec::strict`]) reads the pictures with the changed settings, and with wrong ones they do not end where
 //! they must. ffmpeg judges the rest. What the settings say beside the parameter sets (x265 stores two kilobytes
-//! of its own options there) is not tried, and the search stops after [`MOST_TIME`].
+//! of its own options there) is not tried.
+//!
+//! How much is tried depends on the recording only ([`MOST_WORK`]), so that the answer is the same on every computer.
+//! When a computer is too slow for that, the search says so instead of an answer ([`Search::TooSlow`]).
 
 use std::ops::Range;
 use std::sync::Mutex;
@@ -15,7 +18,7 @@ use crate::mp4::atom::{Atom, Body};
 use crate::mp4::remux::{self, TrackTables};
 use crate::read_at::ReadAt;
 
-use super::super::picture::{Picture, Shown};
+use super::super::picture::{Picture, Shown, Stopped};
 use super::Broken;
 
 /// Keyframes that all have to fail before the settings are in doubt.
@@ -26,10 +29,21 @@ const BETWEEN: usize = 12;
 const MOST_BYTES: usize = 32 << 20;
 /// Parameter sets take some hundred bytes. What lies behind this many is not tried.
 const MOST_SETTINGS: usize = 1024;
-/// Bits tried with a decoder.
-const MOST_TRIES: usize = 1500;
-/// The whole search. A computer in use needs about a second for a small picture.
-const MOST_TIME: Duration = Duration::from_secs(30);
+/// Work for a decoder: 10 for each bit tried, and 1 for each 100,000 points of its picture. About 960 bits for
+/// 1920 x 1080.
+const MOST_WORK: u64 = 30_000;
+/// Nobody waits longer. A search takes seconds; a computer that needs this long is out of order or very busy.
+const MOST_TIME: Duration = Duration::from_secs(600);
+
+/// What the search found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Search {
+    /// The settings are fine, or no single bit explains what is wrong.
+    Nothing,
+    Found(WrongBit),
+    /// A decoder did not answer in time, so nobody knows.
+    TooSlow,
+}
 
 /// The bit that is wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,15 +133,28 @@ fn read_all(codec: &[u8; 4], entry: &[u8], pictures: &[Vec<u8>]) -> Verdict {
     all
 }
 
-/// Looks for the one bit that keeps every keyframe, or most pictures between them, from decoding. `None` when
-/// the settings are fine, or no single bit explains it.
+/// Looks for the one bit that keeps every keyframe, or most pictures between them, from decoding.
 pub(super) fn find(
     src: &(impl ReadAt + Sync),
     moov: &Atom,
     tracks: &[TrackTables],
     broken: &Broken,
     cancel: &AtomicBool,
-) -> Option<WrongBit> {
+) -> Search {
+    search(src, moov, tracks, broken, cancel, MOST_TIME).unwrap_or(Search::Nothing)
+}
+
+/// Bits that work, and what the first picture looks like with each.
+type Works = Vec<(usize, Option<Shown>)>;
+
+fn search(
+    src: &(impl ReadAt + Sync),
+    moov: &Atom,
+    tracks: &[TrackTables],
+    broken: &Broken,
+    cancel: &AtomicBool,
+    most_time: Duration,
+) -> Option<Search> {
     let t = tracks.iter().find(|t| t.handler.0 == *b"vide")?;
     let trak = &moov.children()[t.moov_index];
     let stsd = trak.find(&STSD)?.payload()?.to_vec();
@@ -162,7 +189,17 @@ pub(super) fn find(
     let frames: Vec<Vec<u8>> = (raw.iter())
         .filter_map(|b| start_codes(b, length(now.as_ref())).or_else(|| start_codes(b, 4)))
         .collect();
-    if frames.len() < 2 {
+    let between = || -> Vec<Vec<u8>> {
+        (0..t.len())
+            .step_by((t.len() / (2 * BETWEEN)).max(1))
+            .filter(|i| !sync.contains(&(*i as u32 + 1)) && fits(*i))
+            .take(BETWEEN)
+            .filter_map(|i| sample(&i))
+            .collect()
+    };
+    // One keyframe that does not decode can be broken itself. With wrong settings the others are too.
+    let single = frames.len() == 1;
+    if frames.is_empty() {
         return None;
     }
 
@@ -180,38 +217,44 @@ pub(super) fn find(
         .flat_map(|b| b * 8..b * 8 + 8)
         .collect();
 
-    // The clock runs for every search below; what runs then is stopped.
+    // `stop` ends what runs; `slow` says that it was no answer.
     let stop = AtomicBool::new(false);
-    let over = AtomicBool::new(false);
+    let slow = AtomicBool::new(false);
+    let late = |_: Stopped| {
+        slow.store(true, Ordering::Relaxed);
+        stop.store(true, Ordering::Relaxed);
+    };
     std::thread::scope(|s| {
         let clock = s.spawn(|| {
             let start = Instant::now();
             while !stop.load(Ordering::Relaxed) {
-                if cancel.load(Ordering::Relaxed) || start.elapsed() > MOST_TIME {
-                    stop.store(true, Ordering::Relaxed);
-                    over.store(true, Ordering::Relaxed);
+                if cancel.load(Ordering::Relaxed) || start.elapsed() > most_time {
+                    late(Stopped);
                 }
                 std::thread::park_timeout(Duration::from_millis(50));
             }
         });
-        let found = (|| -> Option<Vec<(usize, Option<Shown>)>> {
-            let good = |p: &Picture, f: &Vec<u8>| {
-                p.decodes(f, &stop) && (!hevc || p.filled(f, &stop) != Some(false))
-            };
-            let keys_decode = now
-                .as_ref()
-                .is_some_and(|p| frames.iter().any(|f| good(p, f)));
+        let found = (|| -> Option<(Works, bool)> {
+            let good = |p: &Picture, f: &Vec<u8>| p.suits(f, &stop).map_err(late);
+            let mut keys_decode = false;
+            for f in now.iter().flat_map(|p| frames.iter().map(move |f| (p, f))) {
+                keys_decode = good(f.0, f.1).ok()?;
+                if keys_decode {
+                    break;
+                }
+            }
             if keys_decode {
                 // Some settings matter only between keyframes, such as the list of pictures to refer to.
-                let between: Vec<Vec<u8>> = (0..t.len())
-                    .step_by((t.len() / (2 * BETWEEN)).max(1))
-                    .filter(|i| !sync.contains(&(*i as u32 + 1)) && fits(*i))
-                    .take(BETWEEN)
-                    .filter_map(|i| sample(&i))
-                    .collect();
+                let between = between();
                 let check = check_entry(&t.codec.0, &stsd[8..end])?;
                 let bad = between.iter().filter(|f| check(f) == Verdict::Broken);
                 if bad.count() * 2 <= between.len() {
+                    return None;
+                }
+                raw.extend(between);
+            } else if single {
+                let between = between();
+                if between.len() < 2 {
                     return None;
                 }
                 raw.extend(between);
@@ -230,50 +273,74 @@ pub(super) fn find(
                 news(k)?;
                 Some(read_all(&t.codec.0, &changed(k), &raw))
             });
-            let of = |v: Verdict| -> Vec<usize> {
-                (judged.iter().filter(|j| j.1 == v).map(|j| j.0))
-                    .take(MOST_TRIES)
-                    .collect()
+            let mut work = MOST_WORK;
+            let mut all_tried = true;
+            // Those the decoder has time for.
+            let mut of = |v: Verdict| -> Vec<usize> {
+                let mut out = Vec::new();
+                for &(k, _) in judged.iter().filter(|j| j.1 == v) {
+                    let points = news(k).and_then(|p| p.display()).unwrap_or((0, 0));
+                    let cost = 10 + points.0 as u64 * points.1 as u64 / 100_000;
+                    let Some(left) = work.checked_sub(cost) else {
+                        all_tried = false;
+                        break;
+                    };
+                    work = left;
+                    out.push(k);
+                }
+                out
             };
-            let works: Vec<(usize, Option<Shown>)> = if keys_decode {
+            if keys_decode {
                 // The decoder has nothing to say about the keyframes here, and all pictures read well.
-                of(Verdict::Whole).into_iter().map(|k| (k, None)).collect()
+                let works = of(Verdict::Whole).into_iter().map(|k| (k, None)).collect();
+                return Some((works, all_tried));
+            }
+            // Where the strict reader cannot tell, the decoder has to. One keyframe is too little for it.
+            let kinds: &[Verdict] = if single {
+                &[Verdict::Whole]
             } else {
-                // Where the strict reader cannot tell, the decoder has to.
-                [Verdict::Whole, Verdict::Unknown].iter().find_map(|&v| {
-                    let works = side_by_side(&of(v), &stop, |k| {
-                        let p = news(k)?;
-                        (frames.iter().all(|f| good(&p, f)))
-                            .then(|| Some(p.first_shown(&frames[0], &stop)))
-                    });
-                    (!works.is_empty()).then_some(works)
-                })?
+                &[Verdict::Whole, Verdict::Unknown]
             };
-            Some(works)
+            for &v in kinds {
+                let works = side_by_side(&of(v), &stop, |k| {
+                    let p = news(k)?;
+                    for f in &frames {
+                        if !good(&p, f).ok()? {
+                            return None;
+                        }
+                    }
+                    Some(Some(p.first_shown(&frames[0], &stop).map_err(late).ok()?))
+                });
+                if !works.is_empty() {
+                    return Some((works, all_tried));
+                }
+            }
+            None
         })();
         stop.store(true, Ordering::Relaxed);
         clock.thread().unpark();
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
+        if slow.load(Ordering::Relaxed) {
+            return Some(Search::TooSlow);
+        }
+        let (works, all_tried) = found?;
         // The sample description states the size of the picture too.
         let stated = |i: usize| u16::from_be_bytes([stsd[i], stsd[i + 1]]) as u32;
         let size = (stsd.len() > 44).then(|| (stated(40), stated(42)));
-        let (k, sure) = choose(found?, size)?;
-        Some(WrongBit {
+        let (k, sure) = choose(works, size)?;
+        Some(Search::Found(WrongBit {
             at: from + k / 8,
             mask: 0x80 >> (k % 8),
-            sure: sure && !over.load(Ordering::Relaxed),
-        })
+            sure: sure && all_tried,
+        }))
     })
 }
 
 /// The bit to take of those that work, and whether that is no guess. Those come first whose picture has the
 /// `size` the index states. What then still looks different, or could not be looked at, is a guess.
-fn choose(
-    mut works: Vec<(usize, Option<Shown>)>,
-    size: Option<(u32, u32)>,
-) -> Option<(usize, bool)> {
+fn choose(mut works: Works, size: Option<(u32, u32)>) -> Option<(usize, bool)> {
     let right = |w: &(usize, Option<Shown>)| w.1.is_some_and(|s| s.0 == size);
     if works.iter().any(right) {
         works.retain(right);

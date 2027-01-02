@@ -994,7 +994,7 @@ fn sample(b: &[u8], length: usize, sets: &Sets) -> Verdict {
             } else {
                 size_of::<h264_vlc::Counts>()
             };
-            _room = room(all * each);
+            _room = room(all * each, b.len());
             if _room.is_none() {
                 return Verdict::Unknown;
             }

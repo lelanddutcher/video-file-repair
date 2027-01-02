@@ -46,13 +46,16 @@ fn set(b: &mut [u8], at: usize, v: u32) {
     b[at..at + 4].copy_from_slice(&v.to_be_bytes());
 }
 
-fn left_alone(dir: &Path, what: &str, b: &[u8]) {
+/// What would be corrected in the index.
+fn fixes(b: &[u8]) -> Vec<mend::Fix> {
     let boxes = scan_top_level(b).unwrap();
     let m = boxes.iter().find(|x| x.kind.0 == *b"moov").unwrap();
     let moov = &b[m.offset as usize..(m.offset + m.size) as usize];
-    let fixes = mend::mend(moov, b, &mend::media_of(&boxes, b.len() as u64))
-        .map_or(Vec::new(), |m| m.fixes);
-    assert_eq!(fixes, [], "{what}");
+    mend::mend(moov, b, &mend::media_of(&boxes, b.len() as u64)).map_or(Vec::new(), |m| m.fixes)
+}
+
+fn left_alone(dir: &Path, what: &str, b: &[u8]) {
+    assert_eq!(fixes(b), [], "{what}");
     let file = dir.join("healthy.mp4");
     std::fs::write(&file, b).unwrap();
     let d = diagnose::diagnose(&file).unwrap();
@@ -241,4 +244,147 @@ fn a_wrong_size_of_an_opus_packet_is_corrected() {
     }
     eprintln!("{right} of {tried}");
     assert!(right * 10 >= tried * 9, "{right} of {tried}");
+}
+
+/// A cut without a new encoding keeps the pictures from the keyframe before it, and the edit starts later: each
+/// track holds more than it shows.
+#[test]
+fn a_clip_cut_without_encoding_is_not_damage() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ffmpeg) = ffmpeg_path() else { return };
+    let run = |args: &[&str], out: &Path| {
+        let o = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-y"])
+            .args(args)
+            .arg(out)
+            .output()
+            .unwrap();
+        o.status.success()
+    };
+    let mut cuts = 0;
+    for (rate, seconds, between) in [
+        ("24", "37.5", "0"),
+        ("25", "37.5", "2"),
+        ("30", "37.5", "0"),
+        ("60", "37.5", "2"),
+        ("30", "75", "0"),
+        ("30000/1001", "60", "2"),
+    ] {
+        let clip = dir.path().join("whole.mp4");
+        let source = format!("testsrc2=size=128x72:rate={rate}");
+        let sound = "sine=440:r=48000";
+        let made = run(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                &source,
+                "-f",
+                "lavfi",
+                "-i",
+                sound,
+                "-t",
+                seconds,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "250",
+                "-bf",
+                between,
+                "-c:a",
+                "aac",
+            ],
+            &clip,
+        );
+        if !made {
+            eprintln!("an encoder is missing; skipped");
+            return;
+        }
+        for from in [
+            "0.1", "0.2", "0.4", "0.5", "0.8", "1", "1.6", "2", "2.5", "3.2", "5", "6.4", "7.3",
+        ] {
+            for more in [
+                &[][..],
+                &["-t", "20"],
+                &["-t", "31.7"],
+                &["-movie_timescale", "1000"],
+                &["-movie_timescale", "600"],
+            ] {
+                let out = dir.path().join("cut.mp4");
+                let path = clip.to_str().unwrap();
+                let mut args = vec!["-ss", from, "-i", path, "-c", "copy"];
+                args.extend(more);
+                assert!(run(&args, &out));
+                let b = std::fs::read(&out).unwrap();
+                let what = format!("{rate} fps, {seconds} s, from {from} {more:?}");
+                assert_eq!(fixes(&b), [], "{what}");
+                if more.is_empty() {
+                    left_alone(dir.path(), &what, &b);
+                }
+                cuts += 1;
+            }
+        }
+    }
+    eprintln!("{cuts} cuts");
+}
+
+/// An editor can keep all pictures and sounds and only say which part to show, of each track another one.
+#[test]
+fn a_part_of_the_media_is_not_damage() {
+    let dir = tempfile::tempdir().unwrap();
+    for clock in ["600", "1000", "24000", "48000", "90000"] {
+        let Some(f) = make(dir.path(), "a.mp4", &["-movie_timescale", clock]) else {
+            return;
+        };
+        let clock: u32 = clock.parse().unwrap();
+        let whole = std::fs::read(f).unwrap();
+        let length = |t| {
+            let own = find(&whole, b"mdhd", t);
+            (be32(&whole, own + 16), be32(&whole, own + 20))
+        };
+        let (mut x, mut tried) = (7u64, 0);
+        let mut random = |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n.max(1) as u64) as u32
+        };
+        for round in 0..600 {
+            let mut b = whole.clone();
+            let mut longest = 0;
+            // In hundredths of a second: people cut at round times.
+            let (from, to) = (random(300), 310 + random(90));
+            for t in 0..2 {
+                let own = length(t);
+                let (from, to) = if round % 3 == 0 && t == 1 {
+                    (random(300), 310 + random(90))
+                } else {
+                    (from, to)
+                };
+                let ticks = |at: u32, clock: u32| (at as u64 * clock as u64 / 100) as u32;
+                let start = ticks(from, own.0);
+                let shown = ticks(to - from, clock)
+                    .min(((own.1 - start) as u64 * clock as u64 / own.0 as u64) as u32);
+                let edit = find(&b, b"elst", t);
+                set(&mut b, edit + 12, shown);
+                set(&mut b, edit + 16, start);
+                let head = find(&b, b"tkhd", t);
+                set(&mut b, head + 24, shown);
+                longest = longest.max(shown);
+            }
+            let movie = find(&b, b"mvhd", 0);
+            set(&mut b, movie + 20, longest);
+            assert_eq!(
+                fixes(&b),
+                [],
+                "clock {clock}, {from} to {to}, round {round}"
+            );
+            tried += 1;
+        }
+        assert_eq!(tried, 600);
+    }
 }
