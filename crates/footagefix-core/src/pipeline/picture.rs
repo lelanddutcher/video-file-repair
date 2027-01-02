@@ -38,6 +38,13 @@ const MAX_TRIES: usize = 2400;
 /// computer: 32 frames of 4K 4:2:2 take 3.4 s of one fast core.
 const DECODE_LIMIT: Duration = Duration::from_secs(60);
 
+/// The size of a picture and a checksum of it ([`Picture::first_shown`]). No checksum: it could not be seen.
+pub(super) type Shown = (Option<(u32, u32)>, Option<u64>);
+
+/// A decoder was stopped, because the time ran out or the repair was cancelled. What it would have said is unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stopped;
+
 /// Picture sizes cameras and phones record, most common first.
 const SIZES: &[(u32, u32)] = &[
     (1920, 1080),
@@ -266,10 +273,64 @@ impl Picture {
         (out, left_out)
     }
 
+    /// Whether a decoder is told the same.
+    pub(super) fn says_the_same(&self, o: &Picture) -> bool {
+        self.length_size == o.length_size
+            && (&self.vps, &self.sps, &self.pps) == (&o.vps, &o.sps, &o.pps)
+    }
+
     /// True when ffmpeg decodes the frames without a word.
     pub(super) fn decodes(&self, frames: &[u8], cancel: &AtomicBool) -> bool {
         self.check(frames, cancel)
             .is_some_and(|c| c.errors == 0 && c.missing_blocks == 0)
+    }
+
+    /// The size of the pictures, as the settings say.
+    pub(super) fn display(&self) -> Option<(u32, u32)> {
+        let sps = self.sps.first()?;
+        let display = if self.hevc {
+            crate::codec::hevc::parse_sps(&unescape(sps.get(2..)?))
+                .ok()?
+                .display
+        } else {
+            crate::codec::avc::parse_sps(&unescape(sps.get(1..)?))
+                .ok()?
+                .display
+        };
+        Some((display.0, display.1))
+    }
+
+    /// Whether a decoder takes the keyframe without a word and fills the whole picture. An error when it was
+    /// stopped: that says nothing.
+    pub(super) fn suits(&self, key: &[u8], cancel: &AtomicBool) -> Result<bool, Stopped> {
+        let c = self.check(key, cancel).ok_or(Stopped)?;
+        if c.errors > 0 || c.missing_blocks > 0 {
+            return Ok(false);
+        }
+        if !self.hevc {
+            return Ok(true);
+        }
+        match ffmpeg::first_picture(true, self.stream(key), DECODE_LIMIT, cancel) {
+            ffmpeg::FirstPicture::Stopped => Err(Stopped),
+            ffmpeg::FirstPicture::Nothing => Ok(false),
+            ffmpeg::FirstPicture::NoRaw => Ok(true),
+            ffmpeg::FirstPicture::Raw(raw) => Ok(self.fills(&raw) != Some(false)),
+        }
+    }
+
+    /// What the first picture looks like with these settings.
+    pub(super) fn first_shown(&self, key: &[u8], cancel: &AtomicBool) -> Result<Shown, Stopped> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let sum = match ffmpeg::first_picture(self.hevc, self.stream(key), DECODE_LIMIT, cancel) {
+            ffmpeg::FirstPicture::Raw(raw) => {
+                let mut h = DefaultHasher::new();
+                raw.hash(&mut h);
+                Some(h.finish())
+            }
+            ffmpeg::FirstPicture::Stopped => return Err(Stopped),
+            _ => None,
+        };
+        Ok((self.display(), sum))
     }
 
     /// HEVC: true when the keyframe fills the whole picture. A decoder says nothing when a frame
@@ -277,12 +338,17 @@ impl Picture {
     /// block was written to is still zero, a colour no camera writes. `None` when this ffmpeg
     /// cannot say.
     fn filled(&self, key: &[u8], cancel: &AtomicBool) -> Option<bool> {
-        let sps = crate::codec::hevc::parse_sps(&unescape(self.sps.first()?.get(2..)?)).ok()?;
         let raw = match ffmpeg::first_picture(true, self.stream(key), DECODE_LIMIT, cancel) {
             ffmpeg::FirstPicture::Raw(raw) => raw,
             ffmpeg::FirstPicture::NoRaw => return None,
-            ffmpeg::FirstPicture::Nothing => return Some(false),
+            ffmpeg::FirstPicture::Nothing | ffmpeg::FirstPicture::Stopped => return Some(false),
         };
+        self.fills(&raw)
+    }
+
+    /// HEVC: whether the last rows of a decoded picture hold something.
+    fn fills(&self, raw: &[u8]) -> Option<bool> {
+        let sps = crate::codec::hevc::parse_sps(&unescape(self.sps.first()?.get(2..)?)).ok()?;
         let bytes = if sps.bit_depth > 8 { 2 } else { 1 };
         let (w, h) = (sps.display.0 as usize, sps.display.1 as usize);
         let (cw, ch) = match sps.chroma_format_idc {

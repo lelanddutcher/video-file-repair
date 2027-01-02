@@ -3,9 +3,11 @@
 #![no_main]
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
+use footagefix_core::codec::strict;
 use footagefix_core::mp4::reference::Reference;
-use footagefix_core::mp4::{atom, fragment, remux};
+use footagefix_core::mp4::{atom, fragment, mend, remux};
 use footagefix_core::scan;
 use libfuzzer_sys::fuzz_target;
 use limits::Metered;
@@ -26,6 +28,12 @@ fuzz_target!(|data: &[u8]| {
             let end = b.offset.saturating_add(b.size).min(size);
             &data[b.offset as usize..end as usize]
         });
+        // A corrected index is as long as before.
+        if let Some(m) = moov_bytes {
+            if let Some(new) = mend::mend(m, &src, &mend::media_of(&boxes, size)) {
+                assert_eq!(new.bytes.len(), m.len());
+            }
+        }
         // The partial parser must accept anything, and find all that the strict one finds.
         let moov = moov_bytes.and_then(|m| {
             let partial = atom::parse_atoms_partial(m);
@@ -42,6 +50,13 @@ fuzz_target!(|data: &[u8]| {
                     t.closed_prefix(t.len()),
                     t.seconds_of(t.len()),
                 );
+            }
+            let tracks: Vec<_> = remux::read_tracks(moov, size)
+                .into_iter()
+                .flatten()
+                .collect();
+            for r in strict::read(&src, moov, &tracks, &AtomicBool::new(false), &mut |_, _| {}) {
+                assert!(r.broken.len() <= r.known);
             }
             if let Ok(plan) = remux::plan_remux(&src, None, moov, size) {
                 assert!(plan.copy_start <= plan.copy_end && plan.copy_end <= size);

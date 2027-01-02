@@ -160,9 +160,16 @@ fn a_wrong_place_in_the_index_is_not_an_early_end() {
         return;
     };
     let mut b = std::fs::read(&clip).unwrap();
-    // The tenth chunk of the first track lies far behind the end of the file.
-    let stco = b.windows(4).position(|w| w == b"stco").unwrap();
-    b[stco + 12 + 9 * 4] = 0x70;
+    // A chunk of the picture and the sound around it lie far behind the end of the file: nothing in
+    // the index says any more where each of them was.
+    let tables: Vec<usize> = (0..b.len() - 4)
+        .filter(|&i| &b[i..i + 4] == b"stco")
+        .collect();
+    for (stco, chunks) in tables.iter().zip([9..10, 7..12]) {
+        for k in chunks {
+            b[stco + 12 + k * 4..][..4].copy_from_slice(&[0x70, 0x5a, 0x3c, k as u8]);
+        }
+    }
     let (r, _) = repair(&b, dir.path(), &clip, "mov");
     assert_eq!(r.result, FixResult::Repaired, "{:?}", r.summary);
     assert_eq!(r.winner, Some(StrategyId::Remux));

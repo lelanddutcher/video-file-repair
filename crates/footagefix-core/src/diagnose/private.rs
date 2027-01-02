@@ -532,6 +532,9 @@ fn cause(d: &Diagnosis) -> &'static str {
         K::DamagedIndex if m.is_some_and(|m| m.offsets_wrapped) => {
             "The file is larger than 4 GiB, but its index uses 32-bit offsets."
         }
+        K::DamagedIndex if m.is_some_and(|m| m.index_fixes > 0) => {
+            "Some values in the index (moov) are damaged. The rest of the index says what they were."
+        }
         K::DamagedIndex => "The index (moov) is in the file but cannot be read.",
         K::DamagedData => "The index is complete, but some samples point to damaged data.",
         K::Empty => "The file holds no recorded data (no bytes, or only zeros).",

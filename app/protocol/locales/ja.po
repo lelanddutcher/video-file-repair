@@ -36,6 +36,9 @@ msgstr "新しいフォルダは、このコンピュータのほかのユーザ
 msgid "A repair runs now."
 msgstr "修復を実行中です。"
 
+msgid "A test decode found the broken pictures and sounds. They are still in the original file, where some players show them with errors."
+msgstr "テストデコードで壊れた映像と音声が見つかりました。元のファイルには残っており、一部のプレーヤーでは乱れて表示されます。"
+
 msgid "About {time} from {at} was damaged in the file and was left out."
 msgstr "{at} から約 {time} はファイル内で破損していたため、除外しました。"
 
@@ -137,6 +140,9 @@ msgstr "次のコマンドをすべてコピーし、そこで実行します。
 
 msgid "Damaged files that are not repaired yet"
 msgstr "まだ修復していない破損ファイル"
+
+msgid "Damaged values in the index that were corrected: {count}."
+msgstr "修正したインデックスの壊れた値: {count} 個。"
 
 msgid "Each file keeps its folders inside it."
 msgstr "その中で、各ファイルは元のフォルダ構成を保ちます。"
@@ -366,6 +372,9 @@ msgstr "Windowsでは、フォルダを開けるユーザーをFootageFixで確�
 msgid "On. Keep FootageFix open while the agent works."
 msgstr "オン。エージェントの作業中は、FootageFixを開いたままにしてください。"
 
+msgid "One bit of the decoder settings in the index was wrong and was corrected: with it, the first pictures decode without an error."
+msgstr "インデックス内のデコーダー設定の 1 ビットが間違っていたため修正しました。これにより、最初の映像がエラーなくデコードできます。"
+
 msgid "Only you see this list. Do not paste it to the agent."
 msgstr "このリストはあなただけに表示されます。エージェントに貼り付けないでください。"
 
@@ -387,11 +396,17 @@ msgstr "一部だけ復元できたファイルの元データ"
 msgid "Originals of recovered files"
 msgstr "復元できたファイルの元データ"
 
+msgid "Other pictures may be broken too: a decoder of this format does not notice every damaged picture."
+msgstr "ほかの映像も壊れている可能性があります。この形式のデコーダーは、壊れた映像をすべて検出できるわけではありません。"
+
 msgid "Other users of this computer can enter your folders now. The guide shows how to close them."
 msgstr "現在、このコンピュータのほかのユーザーがフォルダに入れます。閉じる方法はガイドにあります。"
 
 msgid "Other users of this computer cannot enter your folders now."
 msgstr "現在、このコンピュータのほかのユーザーはフォルダに入れません。"
+
+msgid "Playing the recording to find the broken pictures"
+msgstr "録画を再生して、壊れた映像を探しています"
 
 msgid "Private agent mode"
 msgstr "プライベートエージェントモード"
@@ -462,6 +477,9 @@ msgstr "表示または元に戻す…"
 msgid "Show the folder"
 msgstr "フォルダを表示"
 
+msgid "Some pictures or sounds in the file are broken, though decoders do not report it. Players show them with errors."
+msgstr "ファイル内の一部の映像または音声が壊れていますが、デコーダーはそれを報告しません。プレーヤーでは乱れて表示されます。"
+
 msgid "Something went wrong. Try again, or choose another folder."
 msgstr "問題が発生しました。もう一度試すか、別のフォルダを選択してください。"
 
@@ -513,6 +531,9 @@ msgstr "コンピュータが移動できませんでした: {error}"
 msgid "The copy was not the same as the original, so the copy was deleted."
 msgstr "コピーが元のファイルと一致しなかったため、コピーを削除しました。"
 
+msgid "The decoder settings in the index were damaged, and several corrections fit. The picture may differ from the recording."
+msgstr "インデックス内のデコーダー設定が壊れており、当てはまる修正が複数あります。映像が元の録画と異なることがあります。"
+
 msgid "The drive for the repaired files is full."
 msgstr "修復したファイルの保存先ドライブがいっぱいです。"
 
@@ -539,6 +560,12 @@ msgstr "元のフォルダはメモリーカード上にあります。"
 
 msgid "The folder or the file is locked, or FootageFix may not change it."
 msgstr "フォルダまたはファイルがロックされているか、FootageFix に変更の権限がありません。"
+
+msgid "The index is damaged where it says how long each picture lasts or in which order the pictures show. Some may show at the wrong moment."
+msgstr "各映像の長さや表示順を示すインデックスの部分が壊れています。一部の映像が間違ったタイミングで表示されることがあります。"
+
+msgid "The index is damaged where it says where the pictures and the sound are. Some sound may be wrong."
+msgstr "映像と音声の位置を示すインデックスの部分が壊れています。一部の音声が正しくないことがあります。"
 
 msgid "The new folder is on another drive."
 msgstr "移動先のフォルダは別のドライブにあります。"
@@ -1116,6 +1143,15 @@ msgstr "空き容量が足りません。必要な容量は {need}、空きは {
 msgid "This is a link to a file in another place."
 msgstr "これは別の場所にあるファイルへのリンクです。"
 
+msgid "This {what} has an index with {count} damaged value(s), so players show broken pictures, stop or do not open it. The rest of the index and the recording say what the values were. FootageFix can write a copy with a correct index."
+msgstr "このファイル（{what}）のインデックスには壊れた値が {count} 個あり、プレーヤーで映像が乱れたり、止まったり、開けなかったりします。元の値は、インデックスの残りの部分と録画からわかります。FootageFix は正しいインデックスを持つコピーを作成できます。"
+
+msgid "This {what} looks complete, but most of its pictures do not decode as they should. The decoder settings in its index, or the pictures, are damaged."
+msgstr "この{what}は完全に見えますが、ほとんどの画像が正しくデコードされません。インデックス内のデコーダー設定、または画像が破損しています。"
+
+msgid "This {what} looks complete, but its pictures or sound are damaged in {count} place(s), the first at about {time}. Players show broken pictures there, mostly without a message."
+msgstr "このファイル（{what}）は完全に見えますが、映像または音声が {count} か所で壊れています（最初は {time} 付近）。その箇所で映像が乱れますが、多くの場合メッセージは出ません。"
+
 msgid "was in {folder}"
 msgstr "元の場所: {folder}"
 
@@ -1133,6 +1169,12 @@ msgstr "移動した後でも修復できます。"
 
 msgid "You pressed Stop."
 msgstr "「停止」が押されました。"
+
+msgid "{count} damaged value(s) in the index were corrected"
+msgstr "インデックスの壊れた値を {count} 個修正しました"
+
+msgid "{count} damaged value(s) in the index were corrected: the rest of the index and the recording itself say what they were."
+msgstr "インデックスの壊れた値を {count} 個修正しました。元の値は、インデックスの残りの部分と録画そのものからわかります。"
 
 msgid "{name} was not put back. {why}"
 msgstr "{name} は元に戻せませんでした。{why}"

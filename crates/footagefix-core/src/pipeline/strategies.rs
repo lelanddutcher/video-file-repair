@@ -1,4 +1,4 @@
-//! The strategies built on existing code: remux, the Canon engine, card carving, salvage.
+//! The strategies built on existing code: remux, the Canon engine, card carving.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -70,7 +70,7 @@ impl Strategy for Remux {
         if m.fragmented && !m.lost_fragments.is_empty() {
             return applicable("a fragment in the middle is gone; the ones after it are kept");
         }
-        if m.fragmented {
+        if m.fragmented && m.index_fixes == 0 {
             if !m.last_fragment_complete {
                 return applicable(
                     "the file was cut inside its last fragment; the complete fragments are kept",
@@ -80,6 +80,12 @@ impl Strategy for Remux {
         }
         if !m.tracks.iter().any(|t| t.handler.0 == *b"vide") {
             return not_applicable("the index has no video track");
+        }
+        if m.index_fixes > 0 {
+            return applicable(format!(
+                "{} damaged value(s) in the index were corrected",
+                m.index_fixes
+            ));
         }
         if m.samples_past_end > 0 {
             return applicable(format!(
@@ -113,7 +119,9 @@ impl Strategy for Remux {
             .ok_or(Error::Unsupported("no index".into()))?;
         let fragmented = d.mp4.as_ref().is_some_and(|m| m.fragmented);
         let hurt = |m: &crate::diagnose::Mp4Facts| {
-            m.data_check.as_ref().is_some_and(|c| c.is_damaged()) || !m.lost_fragments.is_empty()
+            m.data_check.as_ref().is_some_and(|c| c.is_damaged())
+                || !m.lost_fragments.is_empty()
+                || m.index_fixes > 0
         };
         // One index for the whole file can leave out the damaged samples.
         let whole;
@@ -130,26 +138,44 @@ impl Strategy for Remux {
         } else {
             moov
         };
-        events(&PipelineEvent::Phase {
-            strategy: self.id(),
-            message: "rewriting the index".into(),
-        });
         let damaged = d
             .mp4
             .as_ref()
             .and_then(|m| m.data_check.as_ref())
             .map(|c| c.damaged.clone())
             .unwrap_or_default();
-        let plan = remux::plan_remux_dropping(&src, d.ftyp.clone(), moov, src.size(), &damaged)
+        rewrite_index(self.id(), d, ctx, &src, moov, &damaged, out, events)
+            .map(|(c, _)| Outcome::Candidate(c))
+    }
+}
+
+/// Writes the recording with a new index, without the `damaged` samples of each track and the
+/// pictures that build on them. Also returns the plan it followed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rewrite_index(
+    id: StrategyId,
+    d: &Diagnosis,
+    ctx: &Context,
+    src: &FileSource,
+    moov: &crate::mp4::atom::Atom,
+    damaged: remux::DamagedSamples,
+    out: &Path,
+    events: &mut dyn FnMut(&PipelineEvent),
+) -> Result<(Candidate, remux::RemuxPlan)> {
+    {
+        events(&PipelineEvent::Phase {
+            strategy: id,
+            message: "rewriting the index".into(),
+        });
+        let plan = remux::plan_remux_dropping(src, d.ftyp.clone(), moov, src.size(), damaged)
             .map_err(|e| Error::Unsupported(format!("the index cannot be rewritten: {e}")))?;
         crate::volume::check_fits(&crate::volume::parent_dir(out), plan.output_size())?;
         src.sequential_hint(true);
-        let id = self.id();
         writer::write_file(
             out,
             &plan.ftyp,
             &plan.moov,
-            &src,
+            src,
             plan.copy_start,
             plan.copy_end,
             0,
@@ -293,7 +319,33 @@ impl Strategy for Remux {
                 .kind(LossKind::Damaged),
             );
         }
+        if d.mp4.as_ref().is_some_and(|m| m.index_times_in_doubt) {
+            losses.push(
+                Loss::new(
+                    None,
+                    "The index is damaged where it says how long each picture lasts or in which order \
+                     the pictures show. Some may show at the wrong moment.",
+                )
+                .kind(LossKind::Timing),
+            );
+        }
+        if d.mp4.as_ref().is_some_and(|m| m.index_places_in_doubt) {
+            losses.push(
+                Loss::new(
+                    None,
+                    "The index is damaged where it says where the pictures and the sound are. Some \
+                     sound may be wrong.",
+                )
+                .kind(LossKind::Damaged),
+            );
+        }
         let mut notes = Vec::new();
+        if let Some(n) = d.mp4.as_ref().map(|m| m.index_fixes).filter(|&n| n > 0) {
+            notes.push(format!(
+                "{n} damaged value(s) in the index were corrected: the rest of the index and the \
+                 recording itself say what they were."
+            ));
+        }
         if plan.unwrapped {
             notes.push(
                 "32-bit chunk offsets that wrapped past 4 GiB were corrected; the new index uses \
@@ -311,8 +363,8 @@ impl Strategy for Remux {
                 "{b} was left out (it could not be shortened correctly)"
             ));
         }
-        Ok(Outcome::Candidate(Candidate {
-            strategy: self.id(),
+        let candidate = Candidate {
+            strategy: id,
             path: out.to_path_buf(),
             expected: Expectation {
                 // The frames an incomplete index lists are not what the file holds.
@@ -339,7 +391,8 @@ impl Strategy for Remux {
             })),
             timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
             likely_rates: Vec::new(),
-        }))
+        };
+        Ok((candidate, plan))
     }
 }
 
@@ -917,32 +970,5 @@ impl Strategy for CardCarve {
             });
         }
         Ok(Outcome::Expanded { items, notes })
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Salvage
-// ---------------------------------------------------------------------------------------------
-
-/// Keeps only the ranges that decode. Not built yet.
-pub struct Salvage;
-
-impl Strategy for Salvage {
-    fn id(&self) -> StrategyId {
-        StrategyId::Salvage
-    }
-
-    fn applies(&self, _: &Diagnosis, _: &Context) -> Applicability {
-        not_applicable("not built yet (a later version keeps only the parts that decode)")
-    }
-
-    fn run(
-        &self,
-        _: &Diagnosis,
-        _: &Context,
-        _: &Path,
-        _: &mut dyn FnMut(&PipelineEvent),
-    ) -> Result<Outcome> {
-        Err(Error::Unsupported("salvage is not built yet".into()))
     }
 }

@@ -7,6 +7,7 @@ use crate::codec::bits::{BitReader, unescape};
 use crate::codec::{avc, hevc};
 use crate::fourcc::FourCC;
 use crate::mp4::atom::{self, Atom, TopBox};
+use crate::mp4::mend;
 use crate::mp4::remux::{self, TrackTables};
 use crate::read_at::ReadAt;
 
@@ -260,8 +261,18 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
         Some(b) => match src
             .read_vec(b.offset, b.size as usize)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| atom::parse_atoms(&bytes))
-        {
+            .and_then(|bytes| {
+                if b.header_len == 8 {
+                    let media = mend::media_of(boxes, len);
+                    if let Some((m, atoms)) = mended(src, &bytes, &media) {
+                        f.index_fixes = m.fixes.len() as u64;
+                        f.index_times_in_doubt = m.times_in_doubt;
+                        f.index_places_in_doubt = m.places_in_doubt;
+                        return Ok(atoms);
+                    }
+                }
+                atom::parse_atoms(&bytes)
+            }) {
             Ok(mut atoms) if !atoms.is_empty() => {
                 let moov = atoms.remove(0);
                 read_moov(&moov, len, &mut f);
@@ -283,16 +294,36 @@ pub fn mp4_facts<R: ReadAt + ?Sized>(
         },
     };
     if f.fragmented {
-        // The last fragment pair must end inside the file.
-        let last_moof = boxes.iter().rposition(|b| b.kind.0 == *b"moof");
-        f.last_fragment_complete = last_moof.is_some_and(|i| {
-            boxes[i..]
-                .iter()
-                .all(|b| b.offset.saturating_add(b.size) <= len)
-                && boxes[i..].iter().any(|b| b.kind.0 == *b"mdat")
-        });
+        f.last_fragment_complete = last_fragment_complete(boxes, len);
     }
     f
+}
+
+/// Whether the last fragment and its media end inside the file.
+pub(super) fn last_fragment_complete(boxes: &[TopBox], len: u64) -> bool {
+    let last_moof = boxes.iter().rposition(|b| b.kind.0 == *b"moof");
+    last_moof.is_some_and(|i| {
+        boxes[i..]
+            .iter()
+            .all(|b| b.offset.saturating_add(b.size) <= len)
+            && boxes[i..].iter().any(|b| b.kind.0 == *b"mdat")
+    })
+}
+
+/// The index with its damaged values corrected, when that makes it readable.
+fn mended<R: ReadAt + ?Sized>(
+    src: &R,
+    moov: &[u8],
+    media: &[(u64, u64)],
+) -> Option<(mend::Mended, Vec<Atom>)> {
+    let m = mend::mend(moov, src, media)?;
+    let atoms = atom::parse_atoms(&m.bytes).ok()?;
+    let readable = |t: &TrackTables| t.handler.0 == *b"vide";
+    remux::read_tracks(atoms.first()?, src.size())
+        .iter()
+        .flatten()
+        .any(readable)
+        .then_some((m, atoms))
 }
 
 /// Reads tracks, offsets and writer strings from a parsed `moov`.

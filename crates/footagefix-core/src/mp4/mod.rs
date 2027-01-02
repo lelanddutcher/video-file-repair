@@ -4,4 +4,5 @@
 pub use canon_dat::mp4::*;
 
 pub mod flatten;
+pub mod mend;
 pub mod remux;

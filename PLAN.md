@@ -36,7 +36,7 @@ the R5 Mark II, R5 and R3, 72 of 72 repairs passed) is in `docs/testing/corpus-r
    file cut in its last fragment) → `canon_repi` → `builtin_profile` →
    `generic_scan` (no index: `scan/` finds every frame and audio packet; a healthy clip from the
    same camera gives the codec settings and the chunk layout, `docs/design/generic-scan.md`) →
-   `card_carve` → `salvage` (not built).
+   `card_carve` → `salvage` (index whole, pictures damaged: decode, and leave the broken ones out).
 3. **Score** each candidate out of 1000 with ffprobe/ffmpeg (decode, duration, frames, A/V sync,
    keyframes) and keep the best.
 

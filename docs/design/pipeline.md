@@ -38,7 +38,10 @@ re-exports its modules under the old paths (`footagefix_core::repair`, `layout`,
 | `pipeline/mod.rs` | `Strategy` trait, `Applicability`, `Candidate`, `PipelineEvent`, the runner `fix()`. |
 | `pipeline/tests.rs` | Runner tests with fake strategies. |
 | `ffmpeg.rs` | Optional decode checks through `ffmpeg` (never needed to repair). Finds it via `FOOTAGEFIX_FFMPEG`, then the app's bundled copy, then `PATH` (`docs/dev/ffmpeg-bundling.md`). |
-| `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`, `Salvage`. |
+| `pipeline/strategies.rs` | `Remux`, `CanonRepi`, `BuiltinProfile`, `CardCarve`. |
+| `pipeline/salvage.rs` | The `Salvage` strategy (§4.5): finds the broken pictures and sounds of a file whose index is whole, and leaves them out. |
+| `mp4/mend.rs` | Corrects flipped bits in an index (§3). |
+| `codec/strict/` | Reads coded H.264, HEVC and AAC data to its last bit, to find damage that decoders do not report (§4.5). |
 | `pipeline/generic.rs` | The scanner interface (§7) and the `GenericScan` strategy. |
 | `pipeline/holes.rs` | Damage inside a scanned recording: which frames can still be shown and how much time is missing (§4.3). |
 | `pipeline/picture.rs` | Finds H.264/HEVC picture settings that decode the frames (§4.1). |
@@ -171,6 +174,36 @@ ASF/WMV, Matroska/WebM). For a container FootageFix cannot repair (WMV, FLV,
 Ogg), a clean result makes the file `Healthy`; damage, or a cut end, keeps it
 `Unsupported` with the reason. MP4 and MOV keep their own checks above.
 
+**Flipped bits in the index** (`mp4/mend.rs`). An index says many things twice: a box's length must lead to
+the next box, the pieces of all tracks lie side by side, sample sizes add up to the length of a piece, and
+the lengths of all pictures add up to the length of the track. When one value breaks such a rule and exactly
+one change makes it hold again, the value is corrected. A value that breaks no rule is never touched, so a
+healthy index comes back unchanged. `Mp4Facts.index_fixes` counts the corrections; the verdict is then
+`DamagedIndex`, the other facts are those of the corrected index, and `remux` writes it. When the tables of
+picture times still contradict each other, `index_times_in_doubt` adds a `timing` loss to the report, and
+`index_places_in_doubt` one for pieces that overlap, lie outside the media data or leave a rare gap. A clock is corrected only when the length then
+fits to the last tick: a camera may show a part of a track, so a length that disagrees proves nothing.
+A flipped bit in the decoder settings shows only in a decoder; `salvage` looks for it.
+
+Healthy files say some things twice and not in the same words: lengths rounded up here and down there, edits that play
+at 1.5x, a display width for pixels that are not square, a moved or scaled picture, room between the pieces. Two values
+that differ prove nothing there. Such a value is corrected only when a third one takes a side (the media length, the
+size in the parameter sets, samples that start and end where their codec says), or when no camera or editor writes it
+(a display width more than three times off). ffmpeg 6.1 makes a track
+with B-frames longer than its pictures by the wait for the first one: up to 16 whole pictures more are no damage. A track may also show less than it holds: a cut without a new encoding keeps
+the pictures from the keyframe before it. So a clock is in doubt only when a track would show more than it holds, or when
+the clock is no round number. `tests/healthy_index.rs` holds these files.
+
+Each fragment of a fragmented file has a small index of its own (`mp4/flatten.rs`). A start time that is later than that of the
+next fragment is wrong and not used. When the samples of a header do not fill the media behind it, and with one bit changed
+they do exactly, that bit was flipped. A header that stays unreadable is left out like a lost one. The length of a box can be
+wrong too: the next fragment is then looked for from the start of that box, also when it claims to reach past the end of the file.
+All of these count as `index_fixes`.
+
+An index can also be made to cost much. Every step of the corrections is counted against a fixed amount of work
+(`MOST_WORK`), not against a clock, so the answer is the same on every computer; tables of more than four million
+samples are not expanded. `tests/hostile_index.rs` measures the memory (`docs/design/agent-privacy.md` treats the input as hostile).
+
 **Minor faults.** A file whose index lists samples past its end is `Truncated`, unless every
 track lost less than one second (`MINOR_SECONDS`) and the last-seconds decode put out pictures:
 then it is `MinorFault`. It plays to its end; a repair stays on offer. A track other than video
@@ -248,7 +281,7 @@ Order (least invasive first):
 | 4 | `generic_scan` | MP4/MOV payload without a usable index, or a `Headerless` payload, and no `repi`; needs codec settings (§4.1) and the scanner (§8). Scans `payload_offset..` the end of the data (from byte 0 for a bare payload). | Scanner output → `TrackPlan`s → audio fit (§4.2) → existing `mp4::writer`. |
 | 5 | `builtin_scan` | A person chose a healthy clip and `generic_scan` applies. Runs only when the clip is in doubt (below). | `generic_scan` without the clip: settings from the stream or a built-in profile. |
 | 6 | `card_carve` | Input is a card image or device. | Existing `carve::scan` + `extract`; returns `Outcome::Expanded`. |
-| 7 | `salvage` | Mid-file damage (keep decodable ranges). | Stub: `NotApplicable` in P2.1. |
+| 7 | `salvage` | MP4/MOV with a usable index and damaged pictures or sound. Needs ffmpeg. Skipped when `remux` made a file that decodes without a message, unless the codec hides damage. | §4.5. |
 | 8 | `rewrap` | A container in `container::handles` (AVCHD, MPEG transport streams, MXF, MKV, WebM, AVI) whose `contents` show a problem and hold a picture stream FootageFix can write. Never together with 1 to 6. | Pure Rust (§4.4): packets → pictures and sound frames → timeline → a new MP4 or MOV. |
 
 Damage inside one picture leaves the packets or the index in order, and the diagnosis decodes only
@@ -256,6 +289,9 @@ the start and the end. So before `fix` calls any file healthy, it plays all of i
 with `--full-decode`; samples otherwise). Errors turn the verdict into `DamagedData`, and `rewrap`
 runs for its containers; there, errors in the first second do not count. `diagnose` alone does not
 do this.
+
+For H.264 and HEVC in MP4 and MOV, no message from the decoder is not enough: most flipped bits in a small
+H.264 picture give a wrong picture without one. When the whole file was played, `codec/strict` reads its coded data too.
 
 **A clip never makes the result worse.** A chosen clip can be of another camera or mode. Before the scan,
 its picture settings decode the first pictures of the recording (`Expectation::clip_decodes`, up to 40).
@@ -514,6 +550,59 @@ Runner rules:
 [format notes](../format/unfinished-camera-files.md)) when they start with Sony's camera data. The
 layout says how many pictures each block has, so losses are counted, not estimated
 (`ScanOutput::lost_pictures`). `Diagnosis.unfinished` names the kind of an unfinished camera file.
+
+### 4.5 Broken pictures under a whole index (`pipeline/salvage.rs`)
+
+A flipped bit in a picture leaves no sign in the index and seldom one in the structure of the data. Three
+witnesses name the broken samples of an MP4 or MOV:
+
+1. **`codec/strict`** reads the coded data of H.264, HEVC and AAC LC to its last bit, without making a
+   picture. The arithmetic coding gives a value for any bits, so a decoder goes on after a wrong one and
+   shows nonsense. The slice then does not end where the encoder ended it, and that is the test. A check that calls more
+   than half of a track broken does not understand the recording, and its answer counts for nothing, unless the decoder
+   complains too: then the decoder settings are in doubt. They are also in doubt when every picture reads well, the decoder
+   complains about most, and with one other bit in the settings it does not. (ffmpeg 6.1 shows blank pictures then.)
+2. **`salvage/locate.rs`** decodes with ffmpeg, one thread, in parts of 30 s cut at keyframes. `-debug_ts` prints each
+   frame in step with the decoder's messages, so a message names a picture. The parts depend on the recording
+   only, so the answer is the same on every computer. Sound messages come from another thread, so for sound
+   ffprobe lists the frames: a packet that gives none is broken.
+3. The new file is decoded again. What the decoder still reports is left out too, up to 5 rounds. After the recording was
+   played once from start to end, only the parts beside new gaps are played again. A file made of fragments is not played
+   itself, only the new file: its times can start anywhere.
+
+A broken picture is left out with the pictures that build on it, up to the next keyframe (`plan_remux_dropping`). An
+H.264 picture that no other one refers to goes alone, when the number of the next picture confirms it: the bit that says
+so can be the flipped one. The picture holds still there, the sound plays on, and the report
+gives the time as a loss. Nothing is concealed: every picture in the new file is one the camera recorded.
+
+**Decoder settings** (`salvage/settings.rs`). When none of the first keyframes decodes, one flipped bit in `avcC` or `hvcC`
+may be the reason. Only bits that a decoder uses are tried: the head and the parameter sets, not what an encoder adds beside
+them (x265 stores 2 kB of its options). The strict check reads the pictures with each of them, and with a wrong one they do not
+end where they must. ffmpeg judges only what is left. How many bits it may judge depends on the size of the picture only
+(`MOST_WORK`), so a busy computer gives the same answer. When a decoder does not answer within a minute, or the whole search
+takes ten, `salvage` fails and says that the decoder took too long. The search runs once for each file. Some settings matter only between keyframes: when the keyframes decode but the strict check calls
+most pictures between them broken, it chooses the bit alone. Several bits can give a picture. Those that disagree with the
+picture size stated elsewhere drop out. When the rest show different pictures, or nobody could compare them, or not every bit
+could be tried, the report says that the picture may be wrong. A clip with one keyframe has no second one to compare: there
+the pictures behind it must read well too.
+
+**Measured** with single flipped bits in clips of x264, x265 and Apple's encoder: of 119 wrong H.264 pictures ffmpeg reported
+79 and the strict check named 118; of 40 wrong HEVC pictures, 4 and 40. No whole picture of 35 encoder settings was called
+broken.
+
+H.264 with variable-length codes (CAVLC) has its own reader (`h264_vlc.rs`). A wrong sign there leaves a slice that ends
+right, so single flipped bits stay hard to see: of 360 wrong pictures ffmpeg reported 230 and the reader named 237.
+Overwritten stretches do not: ffmpeg reported 242 of 360, the reader 360. No whole picture of 55 encoder settings was called broken.
+
+**Not seen:** H.264 with 4:4:4 or with mixed frame and field blocks (MBAFF), and ProRes, AV1 and VP9, get witness 2 only. When
+the new file holds one picture that witness 1 did not prove whole, which is every picture of CAVLC, the report says that others
+may be broken too.
+
+**Limits.** The strict check holds at most 256 MiB of picture state at a time, whatever size the parameter sets claim, and reads
+no sample above 16 MiB. A small sample that claims a picture far larger than 8K is not read. Above 2 GB `remux` looks at parts
+only, as every other check does, and the report says so. A decoder in `locate` that prints nothing for five minutes is stopped,
+and `salvage` fails with that reason. It reads 256 samples spread over the track first; when none is whole, it does not know the
+recording and skips the rest.
 
 ## 5. Scorer
 
@@ -781,7 +870,8 @@ headers survived, they win over the given rate.
   judged healthy; MXF and MTS reported unsupported; moov-less and truncated variants judged
   missing-index or truncated; 221 of 232 headerless H.264/HEVC/ProRes payloads recognized; no
   AV1 payload misread as H.264. Known gap: mid-file damage under a healthy index is not seen
-  without a full decode (`salvage` is a stub). Fixed in round 2 by the data check (§3).
+  without a full decode. Fixed in round 2 by the data check (§3).
+  Flipped bits inside pictures: `salvage` (§4.5).
 - Remux of a cut ffmpeg MP4 (B-frames, AAC): every frame left in the index decodes.
 - `generic_scan` with an oracle scanner: the rebuilt file decodes every frame.
 
