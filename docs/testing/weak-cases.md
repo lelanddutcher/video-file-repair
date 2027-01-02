@@ -39,6 +39,9 @@ None of the 337 cases since #110 (50 on the first run).
    nothing in the file says so.
 10. **Index values that contradict each other without one clear correction** stay as they are. Of 80 files with six random flips
    each, 67 came back complete, 13 were labelled `partly` and none failed. None had a label that was too good.
+11. **A flipped bit in a clock after which a track shows less than it holds** is taken for a trim and not corrected. A 30 fps clip
+   whose video clock went from 15360 to 14336 plays at 28 fps and is called healthy; a movie clock of 392192 instead of 384000
+   stays too.
 
 ## Since the first run
 
