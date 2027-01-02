@@ -16,8 +16,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::ffmpeg::{self, LineClass};
@@ -142,42 +142,59 @@ pub(super) fn broken(
 #[derive(Debug)]
 pub(super) struct Silent;
 
-/// Lets `read` take what a program prints, line by line, until it ends or is stopped.
+/// Gives `line` what a program prints, line by line, until it ends or is stopped.
+///
+/// The thread that reads is not waited for: the program can be a launcher, and what it started keeps the pipe open.
 fn listen(
     mut child: Child,
-    out: impl Read + Send,
+    out: impl Read + Send + 'static,
     cancel: &AtomicBool,
     silence: Duration,
-    mut line: impl FnMut(&[u8]) + Send,
+    mut line: impl FnMut(&[u8]),
 ) -> Result<(), Silent> {
-    let heard = AtomicU64::new(0);
-    let over = AtomicBool::new(false);
-    let start = Instant::now();
-    let now = || start.elapsed().as_millis() as u64;
-    let mut hung = false;
-    std::thread::scope(|s| {
-        let reader = s.spawn(|| {
-            let mut lines = BufReader::new(out);
-            let mut raw = Vec::new();
-            while lines.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0) {
-                line(&raw);
-                raw.clear();
-                heard.store(now(), Ordering::Relaxed);
-            }
-            over.store(true, Ordering::Relaxed);
-        });
-        while !over.load(Ordering::Relaxed) && !reader.is_finished() {
-            hung |=
-                now().saturating_sub(heard.load(Ordering::Relaxed)) > silence.as_millis() as u64;
-            if hung || cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
+    let (send, lines) = mpsc::sync_channel::<Vec<u8>>(256);
+    std::thread::spawn(move || {
+        let mut out = BufReader::new(out);
+        let mut raw = Vec::new();
+        while out.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0) {
+            if send.send(std::mem::take(&mut raw)).is_err() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(10));
         }
     });
+    let mut heard = Instant::now();
+    let mut hung = false;
+    loop {
+        match lines.recv_timeout(Duration::from_millis(10)) {
+            Ok(l) => {
+                line(&l);
+                heard = Instant::now();
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => hung = heard.elapsed() > silence,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if hung || cancel.load(Ordering::Relaxed) {
+            stop(&mut child);
+            break;
+        }
+    }
     let _ = child.wait();
     if hung { Err(Silent) } else { Ok(()) }
+}
+
+/// Ends a program, on Windows with those it started.
+fn stop(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let mut c = Command::new("taskkill");
+        let _ = ffmpeg::no_window(&mut c)
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 /// The 0-based numbers of the packets of the sound track `t` that give no sound.
@@ -493,6 +510,27 @@ mod tests {
         let wait = Duration::from_millis(300);
         let out = listen(child, err, &AtomicBool::new(false), wait, |_| {});
         assert!(out.is_err());
+    }
+
+    /// The `ffmpeg` of Chocolatey only starts another program, which goes on with the pipe when the first is killed.
+    #[cfg(unix)]
+    #[test]
+    fn a_decoder_behind_a_launcher_is_stopped() {
+        for cancelled in [false, true] {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", "sleep 20; true"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let err = child.stderr.take().unwrap();
+            let wait = Duration::from_millis(if cancelled { 60_000 } else { 300 });
+            let start = Instant::now();
+            let out = listen(child, err, &AtomicBool::new(cancelled), wait, |_| {});
+            assert_eq!(out.is_err(), !cancelled);
+            assert!(start.elapsed() < Duration::from_secs(15));
+        }
     }
 
     #[test]
