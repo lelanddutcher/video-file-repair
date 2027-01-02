@@ -1767,11 +1767,16 @@ impl<R: ReadAt + ?Sized> Mender<'_, R> {
             if rows.len() > 1 {
                 !common(rows[i].1, i) || common(v, i)
             } else {
-                // One length for all: does the rest of the index agree?
-                self.seconds_elsewhere(t).is_some_and(|s| {
-                    let ts = self.clock_of(t).max(1) as f64;
-                    (duration as f64 / ts - s).abs() < (total as f64 / ts - s).abs()
-                })
+                // One length for all: does the rest of the index agree? Some programs count the wait for the
+                // first picture in display order (16 pictures at most) as part of the track: no damage.
+                let more = duration.saturating_sub(total);
+                let one = rows[i].1.max(1) as u64;
+                let waits = more > 0 && more % one == 0 && more / one <= 16;
+                !waits
+                    && self.seconds_elsewhere(t).is_some_and(|s| {
+                        let ts = self.clock_of(t).max(1) as f64;
+                        (duration as f64 / ts - s).abs() < (total as f64 / ts - s).abs()
+                    })
             }
         };
         hits.retain(sure);

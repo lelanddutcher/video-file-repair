@@ -332,6 +332,37 @@ fn a_clip_cut_without_encoding_is_not_damage() {
     eprintln!("{cuts} cuts");
 }
 
+/// ffmpeg 6.1 counts the wait for the first picture in display order as part of the track. With 512 pictures of 512
+/// ticks that looks like one flipped bit in the length of a picture.
+#[test]
+fn a_track_that_counts_the_wait_for_its_first_picture_is_not_damage() {
+    let dir = tempfile::tempdir().unwrap();
+    for pictures in ["64", "128", "256", "512"] {
+        let more = ["-frames:v", pictures, "-t", "30", "-r", "25", "-bf", "2"];
+        let more = [&more[..], &["-video_track_timescale", "12800"]].concat();
+        let Some(f) = make(dir.path(), "a.mp4", &more) else {
+            return;
+        };
+        let whole = std::fs::read(f).unwrap();
+        let (own, lengths) = (find(&whole, b"mdhd", 0), find(&whole, b"stts", 0));
+        let (edit, head) = (find(&whole, b"elst", 0), find(&whole, b"tkhd", 0));
+        let movie = find(&whole, b"mvhd", 0);
+        let (n, one) = (be32(&whole, lengths + 12), be32(&whole, lengths + 16));
+        assert_eq!((n.to_string().as_str(), one), (pictures, 512));
+        for wait in [1, 2, 4] {
+            let mut b = whole.clone();
+            let length = (n + wait) * one;
+            set(&mut b, own + 20, length);
+            let shown = (length as u64 * be32(&b, movie + 16) as u64 / 12800) as u32;
+            set(&mut b, edit + 12, shown);
+            set(&mut b, head + 24, shown);
+            let all = shown.max(be32(&b, find(&b, b"tkhd", 1) + 24));
+            set(&mut b, movie + 20, all);
+            assert_eq!(fixes(&b), [], "{pictures} pictures, {wait} more");
+        }
+    }
+}
+
 /// An editor can keep all pictures and sounds and only say which part to show, of each track another one.
 #[test]
 fn a_part_of_the_media_is_not_damage() {

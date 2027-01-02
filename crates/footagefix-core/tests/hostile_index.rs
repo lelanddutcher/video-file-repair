@@ -5,7 +5,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use footagefix_core::codec::strict;
 use footagefix_core::mp4::{atom, mend, remux};
@@ -42,14 +42,34 @@ static COUNTING: Counting = Counting;
 /// One test at a time: they share the counters.
 static ALONE: Mutex<()> = Mutex::new(());
 
-/// Runs `f` and tells how much memory it took at most, in MiB, and how long it ran.
+/// The work this process did so far: a computer busy with other things does not count as slow code.
+#[cfg(unix)]
+fn work() -> Duration {
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    assert_eq!(
+        unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) },
+        0
+    );
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn work() -> Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// Runs `f` and tells how much memory it took at most, in MiB, and how much time it needed.
 fn measured(what: &str, mib: usize, limit: Duration, f: impl FnOnce()) {
     let before = NOW.load(Ordering::Relaxed);
     MOST.store(before, Ordering::Relaxed);
     ALL.store(0, Ordering::Relaxed);
-    let start = Instant::now();
+    let start = work();
     f();
-    let took = start.elapsed();
+    let took = work() - start;
     let most = (MOST.load(Ordering::Relaxed) - before) >> 20;
     println!("{what}: {most} MiB, {took:.1?}");
     assert!(most <= mib, "{what}: {most} MiB");

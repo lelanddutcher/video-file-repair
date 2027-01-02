@@ -189,7 +189,8 @@ Healthy files say some things twice and not in the same words: lengths rounded u
 at 1.5x, a display width for pixels that are not square, a moved or scaled picture, room between the pieces. Two values
 that differ prove nothing there. Such a value is corrected only when a third one takes a side (the media length, the
 size in the parameter sets, samples that start and end where their codec says), or when no camera or editor writes it
-(a display width more than three times off). A track may also show less than it holds: a cut without a new encoding keeps
+(a display width more than three times off). ffmpeg 6.1 makes a track
+with B-frames longer than its pictures by the wait for the first one: up to 16 whole pictures more are no damage. A track may also show less than it holds: a cut without a new encoding keeps
 the pictures from the keyframe before it. So a clock is in doubt only when a track would show more than it holds, or when
 the clock is no round number. `tests/healthy_index.rs` holds these files.
 
