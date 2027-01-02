@@ -103,7 +103,9 @@ For a file that nothing else explains, the diagnosis looks for
 An archive, a document or a database can hold a whole recording too. Its first bytes name it, but they do not prove
 it: a disk that loses the start of a recording often puts the start of another file there. So a file with such a
 start is left alone only when it also ends the way its kind does (a ZIP's table of contents, a PDF's `%%EOF`), or when the
-recording inside it still has its own start (`diagnose/inside.rs`).
+recording inside it still has its own start (`diagnose/inside.rs`). Behind data of a kind we do not know, ProRes and
+AV1 pictures that belong to a whole MP4 or MOV inside the file do not count either. H.264 and HEVC there are still offered
+for a repair, because all of their pictures come back.
 
 These searches run on every file that nothing else explains, also in agent mode. So each has a limit: bytes
 read, places tried, boxes listed (`tests/hostile_start.rs`).

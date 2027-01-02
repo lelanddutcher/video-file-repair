@@ -709,8 +709,9 @@ fn other_files_are_not_called_recordings() {
             let packets = d.contents.as_ref().is_some_and(|c| c.lost_settings);
             println!("{what}.{extension}: {:?} {:?}", d.container, d.verdict.kind);
             assert!(!mp4 && !packets, "{what}.{extension}: {:#?}", d.verdict);
-            // Frames without a header behind data of no known kind were always offered for a repair.
-            let bare = !what.contains('-') && what.contains('.');
+            // H.264 and whole packets behind data of no known kind were always offered for a repair, and
+            // all their pictures come back.
+            let bare = ["in.mp4", "frag.mp4", "in.mkv", "in.avi", "av1.mkv"].contains(&&what[..]);
             assert!(
                 bare || matches!(
                     d.verdict.kind,
@@ -732,6 +733,16 @@ fn other_files_are_not_called_recordings() {
         let d = diagnose::diagnose(&path).unwrap();
         assert_eq!(d.verdict.kind, VerdictKind::DamagedData, "{kind}");
     }
+    // Nor does the start of an older recording there, also without an index.
+    let mut b = bytes.clone();
+    b.truncate(memchr::memmem::rfind(&b, b"moov").unwrap() - 4);
+    b[..LOST].copy_from_slice(&noise[..LOST]);
+    let n = LOST - 20_000;
+    b[20_000..LOST].copy_from_slice(&std::fs::read(dir.path().join("av1.mp4")).unwrap()[..n]);
+    let path = dir.path().join("older.mov");
+    std::fs::write(&path, b).unwrap();
+    let d = diagnose::diagnose(&path).unwrap();
+    assert_eq!(d.verdict.kind, VerdictKind::MissingIndex, "an older start");
 }
 
 /// Archives and documents that store a file as it is, each with something else in front of it.

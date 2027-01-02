@@ -10,6 +10,9 @@ use footagefix_core::container;
 use footagefix_core::diagnose::{self, Diagnosis, VerdictKind};
 use footagefix_core::read_at::ReadAt;
 
+/// Megabytes of a pattern that is tried at every place.
+const SCALE: usize = 32;
+
 /// Far more than any of these files takes (well under a second each), also on a busy computer and in
 /// a debug build. Before there were limits, each of the slow ones took minutes to hours.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -200,6 +203,81 @@ impl ReadAt for Zeros {
         self.1.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
     }
+}
+
+/// An empty start and then one piece again and again. Counts what is read of it.
+struct Repeated {
+    start: u64,
+    piece: Vec<u8>,
+    size: u64,
+    read: AtomicU64,
+}
+
+impl ReadAt for Repeated {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        let n = (self.size.saturating_sub(offset)).min(buf.len() as u64) as usize;
+        let mut done = 0;
+        while done < n {
+            let at = offset + done as u64;
+            let left = &mut buf[done..n];
+            done += match at.checked_sub(self.start) {
+                None => {
+                    let k = left.len().min((self.start - at) as usize);
+                    left[..k].fill(0);
+                    k
+                }
+                Some(at) => {
+                    let from = &self.piece[(at % self.piece.len() as u64) as usize..];
+                    let k = left.len().min(from.len());
+                    left[..k].copy_from_slice(&from[..k]);
+                    k
+                }
+            };
+        }
+        self.read.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+/// Pictures that follow each other to the end of the file, as in an export without sound, are found from
+/// the first few. The searches read a part of the file that does not grow with it.
+#[test]
+fn a_long_row_of_pictures_is_not_read_whole() {
+    let mut piece = prores(200_000, 1920, 1080);
+    piece.resize(200_000, 0x5a);
+    let src = Repeated {
+        start: 64 << 10,
+        size: (64 << 10) + 20_000 * piece.len() as u64,
+        piece,
+        read: AtomicU64::new(0),
+    };
+    let options = diagnose::DiagnoseOptions {
+        structure_only: true,
+        decode_check: false,
+        data_check: false,
+    };
+    let d = diagnose::diagnose_source(std::path::Path::new("a.mov"), &src, &options).unwrap();
+    assert_eq!(d.container, diagnose::Container::Headerless);
+    let (read, size) = (src.read.into_inner() >> 20, src.size >> 20);
+    println!("{read} of {size} MB");
+    assert!(read < 800, "{read} of {size} MB");
+}
+
+/// Each of millions of places looks like a block whose next one is some kilobytes further on, and is not.
+#[test]
+fn blocks_that_lead_nowhere_end() {
+    let good: Vec<u8> = [&[0xa3, 0x8e, 0x81, 0, 0, 0x80][..], &[0x77; 10]].concat();
+    let mut b = mkv((0..12).map(|_| good.clone()));
+    b.extend([0xa3, 0x20, 0x40, 0, 0x81, 0, 0, 0x80].repeat(SCALE << 17));
+    diagnosed("blocks", b);
+    // Chunks of an AVI.
+    let mut b = [&b"00dc\x04\0\0\0"[..], &[0, 0, 1, 9]].concat().repeat(14);
+    b.extend(b"00dc\x02\x40\0\0".repeat(SCALE << 17));
+    diagnosed("chunks", b);
 }
 
 /// The search looks at a part of a large file of zeros only.

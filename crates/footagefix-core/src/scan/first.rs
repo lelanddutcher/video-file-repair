@@ -102,6 +102,8 @@ pub fn find(src: &dyn ReadAt, from: u64, to: u64) -> io::Result<Option<First>> {
 
 fn prores(w: &mut Window, at: u64, size: u64) -> io::Result<Option<First>> {
     let mut s = FramedScanner::new(FramedKind::ProRes, None, 0, 0);
+    // The size stands in the first picture; the row can go on to the end of the file.
+    s.stop_after = 1;
     let run = s.walk_run(w, at, size)?;
     Ok(s.dims
         .filter(|_| !run.aus.is_empty())

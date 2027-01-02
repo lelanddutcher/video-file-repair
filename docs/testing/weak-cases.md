@@ -42,9 +42,10 @@ None of the 337 cases since #110 (50 on the first run).
   in release 0.1.1. The gate's clips are 8 s long, so the matrix cannot see such faults: #115 fixed another one, the
   refusal of every repaired file with more than 22 s of PCM sound (never released).
 
-- #153: a zeroed or overwritten start is repaired in every container: ProRes, AV1, MKV and AVI failed, and fragmented
-  files were 0.3 to 1.0 s out of step. A fragmented file without its first index is repaired with a clip, and ProRes and
-  AV1 files without any header are found.
+- #153: a zeroed or overwritten start is repaired in every container, with a healthy clip where the settings were only at
+  the start (H.264 and HEVC in most MKV files and some AVI files, and fragmented files). ProRes, AV1, MKV and AVI failed, and
+  fragmented files were 0.3 to 1.0 s out of step. ProRes and AV1 files without any header are found. All of these are
+  copies that we damaged ("Lab").
 
 ## Found beside the matrix
 

@@ -875,12 +875,22 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
                 .read_vec(at, (len - at).min(HEAD) as usize)
                 .unwrap_or_default();
             // ProRes and AV1 pictures prove themselves; chance rows of H.264 units occur in both.
-            let mut p = framed_payload(src, at, at + HEAD)
-                .map(|p| probe::PayloadProbe {
+            let framed = framed_payload(src, at, at + HEAD);
+            // A whole recording behind data of an unknown kind is only stored in this file.
+            let stored = d.head_zero_bytes == 0
+                && (framed.as_ref().and_then(|p| p.frames_at))
+                    .is_some_and(|f| inside::whole_before(src, f).unwrap_or(false));
+            let mut p = match framed {
+                Some(_) if stored => Some(probe::probe_payload(&buf))
+                    // Pictures of ProRes in one row were always offered for a repair.
+                    .filter(|p| p.codec.as_deref() == Some("Apple ProRes"))
+                    .unwrap_or_default(),
+                Some(p) => probe::PayloadProbe {
                     frames_at: p.frames_at.map(|f| f - at),
                     ..p
-                })
-                .unwrap_or_else(|| probe::probe_payload(&buf));
+                },
+                None => probe::probe_payload(&buf),
+            };
             // Behind a blanked start the first readable frame can be further on: the blank
             // took the start of a long frame, or a camera's preview picture comes first.
             if p.frames_at.is_none() && d.head_zero_bytes > 0 {

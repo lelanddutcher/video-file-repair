@@ -611,9 +611,9 @@ impl Links {
         let Some(private) = &self.private else {
             return Ok(real.to_path_buf());
         };
-        const KEEP: [&str; 14] = [
+        const KEEP: [&str; 16] = [
             "dat", "mp4", "mov", "m4v", "rsv", "mdt", "insv", "lrf", "lrv", "3gp", "mts", "m2ts",
-            "mxf", "avi",
+            "mxf", "avi", "mkv", "webm",
         ];
         let ext = real
             .extension()
@@ -714,6 +714,36 @@ mod tests {
         }
         assert!(is_private_temp(&Path::new("/x").join(random_name() + "-p")));
         assert!(!is_private_temp(Path::new("/x/footagefix-agent-Films-p")));
+    }
+
+    /// A repair with automatic settings looks for healthy files by their extension, so a link keeps it.
+    #[test]
+    fn links_to_healthy_files_are_found_by_their_kind() {
+        use footagefix_core::diagnose::Container;
+        use footagefix_core::pipeline::settings::clips_like;
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(random_name() + "-p");
+        std::fs::create_dir_all(p.join("in")).unwrap();
+        let links = Links {
+            base: None,
+            base_held: None,
+            held: Mutex::new(Some(write_mark(&p, &"a".repeat(64)).unwrap())),
+            private: Some(p.clone()),
+            mark: Some("a".repeat(64)),
+            attempts: t.path().join("attempts"),
+        };
+        for (name, kind) in [
+            ("a.MKV", Container::Matroska),
+            ("b.webm", Container::WebM),
+            ("c.avi", Container::Avi),
+            ("d.mp4", Container::Mp4),
+        ] {
+            let real = t.path().join(name);
+            std::fs::write(&real, b"x").unwrap();
+            let link = links.input(&Id::random(IdKind::File), &real).unwrap();
+            let found = clips_like(&p.join("in"), 1, Path::new("broken.bin"), Some(kind));
+            assert!(found.contains(&link), "{name}: {}", link.display());
+        }
     }
 
     /// A process that another thread is starting has a copy of every open file for a moment.

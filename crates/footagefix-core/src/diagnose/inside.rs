@@ -11,6 +11,8 @@
 
 use std::io;
 
+use crate::mp4::atom::TopBox;
+use crate::mp4::flatten;
 use crate::read_at::ReadAt;
 
 /// How far into the file the start of a recording is looked for.
@@ -73,6 +75,22 @@ fn kind(len: u64, head: &[u8], tail: &[u8]) -> Option<bool> {
 /// Whether a recording starts behind the first byte and before `to`: the file type of an MP4 or MOV, the
 /// header of a Matroska file or of an AVI.
 pub(super) fn starts_before<R: ReadAt + ?Sized>(src: &R, to: u64) -> io::Result<bool> {
+    any_start(src, to, &|_| true)
+}
+
+/// [`starts_before`] for a recording that is whole: the boxes behind its file type lead to its index. The
+/// start of an older file in the overwritten part leads nowhere.
+pub(super) fn whole_before<R: ReadAt + ?Sized>(src: &R, to: u64) -> io::Result<bool> {
+    const BOXES: usize = 64;
+    any_start(src, to, &|at| {
+        let fits = |b: &TopBox| b.offset.saturating_add(b.size) <= src.size();
+        flatten::chain(src, at, BOXES)
+            .is_ok_and(|v| v.iter().any(|b| b.kind.0 == *b"moov" && fits(b)))
+    })
+}
+
+/// `mp4`: whether the MP4 or MOV whose file type is at a place counts.
+fn any_start<R: ReadAt + ?Sized>(src: &R, to: u64, mp4: &dyn Fn(u64) -> bool) -> io::Result<bool> {
     let mut at = 1;
     while at < to {
         let n = (to - at).min(READ);
@@ -84,6 +102,7 @@ pub(super) fn starts_before<R: ReadAt + ?Sized>(src: &R, to: u64) -> io::Result<
             i >= 4
                 && matches!(b[i - 4..i], [0, 0, 0, 16..=128])
                 && (b.get(i + 4..i + 8)).is_some_and(|n| n.iter().all(|b| (32..127).contains(b)))
+                && mp4(at + i as u64 - 4)
         }) || memchr::memmem::find_iter(&b, b"RIFF").any(|i| is(i + 8, b"AVI LIST"))
             || memchr::memmem::find_iter(&b, &[0x1a, 0x45, 0xdf, 0xa3]).any(|i| {
                 // The version of the format, or the kind of document, comes first.

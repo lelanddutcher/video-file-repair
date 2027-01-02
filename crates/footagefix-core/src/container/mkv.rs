@@ -83,7 +83,7 @@ impl<'a> Window<'a> {
         }
         if at < self.base || end > self.base + self.buf.len() as u64 {
             // Little for a jump, more when reading on.
-            let near = at >= self.base && at <= self.base + self.buf.len() as u64 + 65_536;
+            let near = at >= self.base && at <= self.base + self.buf.len() as u64;
             let want = if near { READ } else { 4096 }.max(n);
             let to = (at + want as u64).min(self.size);
             self.buf.resize((to - at) as usize, 0);
@@ -897,6 +897,8 @@ const FAR: u64 = 1 << 30;
 /// is.
 const KEPT_BYTES: usize = 128 << 20;
 const KEPT_OF_TRACK: usize = 4 << 20;
+/// Largest frame kept to tell what a track is. Packets of sound are far smaller.
+const KEPT_FRAME: usize = 1 << 20;
 const SAMPLE: usize = 64 << 10;
 /// Most tracks.
 const MOST_TRACKS: usize = 64;
@@ -971,7 +973,9 @@ fn lost_tracks(
                     for (a, n) in laces(b.flags, v) {
                         if s.kept < KEPT_OF_TRACK && s.frames.len() < KEPT_FRAMES {
                             s.kept += n;
-                            s.frames.push(v[a..a + n].to_vec());
+                            if n <= KEPT_FRAME {
+                                s.frames.push(v[a..a + n].to_vec());
+                            }
                         }
                     }
                 }
