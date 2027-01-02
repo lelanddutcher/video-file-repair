@@ -223,7 +223,7 @@ fn units(codec: video::Codec, d: &Described) -> Option<Video> {
 }
 
 /// Turns lengths into start codes. The second value is false when the lengths do not add up.
-fn restart(b: &[u8], length: usize) -> (Vec<u8>, bool) {
+pub(super) fn restart(b: &[u8], length: usize) -> (Vec<u8>, bool) {
     let mut out = Vec::with_capacity(b.len() + 64);
     let mut at = 0;
     while at < b.len() {
@@ -241,6 +241,31 @@ fn restart(b: &[u8], length: usize) -> (Vec<u8>, bool) {
         at = to;
     }
     (out, true)
+}
+
+/// The payload of an `av1C` box, from a sequence header and the whole unit (OBU) it came in.
+pub(crate) fn av1c(header: &[u8], unit: &[u8]) -> Option<Vec<u8>> {
+    let seq = av1::parse_sequence_header(header).ok()?;
+    // Profile, level, tier, depth, chroma. The level stands after 5 + 12 bits when there is
+    // no timing information.
+    let mut r = BitReader::new(header);
+    let _ = r.u(5);
+    let level = match (r.flag(), r.u(6), r.u(12), r.u(5)) {
+        (Ok(false), Ok(_), Ok(_), Ok(l)) => l as u8,
+        _ => 31,
+    };
+    let deep = seq.bit_depth > 8;
+    let mut c = vec![
+        0x81,
+        seq.profile << 5 | level,
+        (deep as u8) << 6
+            | ((seq.bit_depth == 12) as u8) << 5
+            | (seq.mono_chrome as u8) << 4
+            | if seq.profile == 0 { 0x0c } else { 0 },
+        0,
+    ];
+    c.extend_from_slice(unit);
+    Some(c)
 }
 
 fn av1_video(d: &Described) -> Option<Video> {
@@ -262,30 +287,13 @@ fn av1_video(d: &Described) -> Option<Video> {
         Some(h) => (h, d.private.to_vec()),
         None => {
             let (h, at) = own()?;
-            let mut c = vec![0x81, 0, 0, 0];
-            c.extend_from_slice(&d.sample[at]);
+            let c = av1c(&h, &d.sample[at])?;
             (h, c)
         }
     };
     let seq = av1::parse_sequence_header(&header).ok()?;
     let mut v = plain(Form::Av1, d);
     v.config = config;
-    if v.config[1..3] == [0, 0] {
-        // Profile, level, tier, depth, chroma. The level stands after 5 + 12 bits when there is
-        // no timing information.
-        let mut r = BitReader::new(&header);
-        let _ = r.u(5);
-        let level = match (r.flag(), r.u(6), r.u(12), r.u(5)) {
-            (Ok(false), Ok(_), Ok(_), Ok(l)) => l as u8,
-            _ => 31,
-        };
-        v.config[1] = seq.profile << 5 | level;
-        let deep = seq.bit_depth > 8;
-        v.config[2] = (deep as u8) << 6
-            | ((seq.bit_depth == 12) as u8) << 5
-            | (seq.mono_chrome as u8) << 4
-            | if seq.profile == 0 { 0x0c } else { 0 };
-    }
     v.width = seq.max_width;
     v.height = seq.max_height;
     v.chroma = Some(if seq.profile == 1 { 3 } else { 1 });
@@ -294,7 +302,7 @@ fn av1_video(d: &Described) -> Option<Video> {
 }
 
 /// Whether a VP8 frame starts with a sane header, and its size when it stands alone.
-fn vp8_head(b: &[u8]) -> Option<Option<(u32, u32)>> {
+pub(super) fn vp8_head(b: &[u8]) -> Option<Option<(u32, u32)>> {
     let h = b.get(..3)?;
     // The first part must fit.
     let first = (h[0] as usize | (h[1] as usize) << 8 | (h[2] as usize) << 16) >> 5;
@@ -322,15 +330,15 @@ fn vp8_video(d: &Described) -> Option<Video> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Vp9Head {
-    key: bool,
+pub(super) struct Vp9Head {
+    pub key: bool,
     profile: u8,
     bits: u8,
     chroma: u8,
-    size: (u32, u32),
+    pub size: (u32, u32),
 }
 
-fn vp9_head(b: &[u8]) -> Option<Vp9Head> {
+pub(super) fn vp9_head(b: &[u8]) -> Option<Vp9Head> {
     let mut r = BitReader::new(b.get(..b.len().min(32))?);
     let mut u = |n| r.u(n).ok();
     if u(2)? != 2 {
@@ -402,7 +410,7 @@ fn vp9_video(d: &Described) -> Option<Video> {
 }
 
 /// The size in a JPEG's frame header, and whether it brings its own Huffman tables.
-fn jpeg_head(b: &[u8]) -> Option<((u32, u32), bool)> {
+pub(super) fn jpeg_head(b: &[u8]) -> Option<((u32, u32), bool)> {
     if !b.starts_with(&[0xff, 0xd8]) {
         return None;
     }
@@ -1223,7 +1231,7 @@ impl Vorbis {
 }
 
 /// Samples in an Opus packet at 48 kHz (RFC 6716, 3.1).
-fn opus_samples(b: &[u8]) -> Option<u32> {
+pub(super) fn opus_samples(b: &[u8]) -> Option<u32> {
     let toc = *b.first()?;
     let config = toc >> 3;
     let one = match config {
@@ -1264,7 +1272,7 @@ fn silent_opus(samples: u32, channels: u16) -> Option<Vec<u8>> {
 }
 
 /// The block size in a FLAC frame header, when the frame's checksum is right.
-fn flac_samples(b: &[u8]) -> Option<u32> {
+pub(super) fn flac_samples(b: &[u8]) -> Option<u32> {
     if b.len() < 10 || b[0] != 0xff || b[1] & 0xfe != 0xf8 {
         return None;
     }

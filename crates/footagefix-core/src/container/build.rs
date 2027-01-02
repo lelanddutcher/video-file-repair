@@ -1731,10 +1731,26 @@ fn plan_sound(track: &SoundTrack, video: &PicturePlan, index: usize, count: usiz
         .collect();
     let (placed, own) = stretches(track.clock, &raw);
     let stamped = !own.is_empty();
+    let lasts = |r: &SoundRec| {
+        (r.frames as i64 * unit) as f64 / rate as f64 * track.clock.per_second as f64
+    };
+    // Where the sound of each stretch ends: frames without a stamp follow the last one.
+    let mut ends: Vec<i64> = own.iter().map(|s| s.max).collect();
+    let mut last: Option<(usize, f64)> = None;
+    for (r, p) in track.recs.iter().zip(&placed) {
+        last = match (p, last) {
+            (Some((s, t)), _) => Some((*s, *t as f64 + lasts(r))),
+            (None, Some((s, t))) if !r.after_gap => Some((s, t + lasts(r))),
+            _ => None,
+        };
+        if let Some((s, t)) = last {
+            ends[s] = ends[s].max(t as i64);
+        }
+    }
     // The picture's stretch each sound stretch goes with, and what to add to its times.
     let mut with: Vec<Option<(usize, i64)>> = Vec::new();
     let mut from = 0;
-    for s in &own {
+    for (s, &ends) in own.iter().zip(&ends) {
         let mut best: Option<(u64, usize, i64)> = None;
         for (v, vs) in video.stretches.iter().enumerate().skip(from) {
             let Some((start, out)) = video.starts[v] else {
@@ -1742,7 +1758,7 @@ fn plan_sound(track: &SoundTrack, video: &PicturePlan, index: usize, count: usiz
             };
             let w = track.clock.wrap.map_or(0, |w| track.clock.nanos(w));
             let mut t = track.clock.nanos(s.min);
-            let mut end = track.clock.nanos(s.max);
+            let mut end = track.clock.nanos(ends);
             let vend = track.clock.nanos(vs.max);
             if w > 0 {
                 let k = ((start - t) as f64 / w as f64).round() as i64;
@@ -1782,7 +1798,7 @@ fn plan_sound(track: &SoundTrack, video: &PicturePlan, index: usize, count: usiz
             let mut at = t as f64;
             for j in (from..i).rev() {
                 let r = &track.recs[j];
-                at -= (r.frames as i64 * unit) as f64 / rate as f64 * track.clock.per_second as f64;
+                at -= lasts(r);
                 placed[j] = Some((s, at.round() as i64));
             }
         }
@@ -1790,7 +1806,7 @@ fn plan_sound(track: &SoundTrack, video: &PicturePlan, index: usize, count: usiz
 
     let mut before: Option<(usize, f64)> = None;
     for (r, p) in track.recs.iter().zip(&mut placed) {
-        let lasts = (r.frames as i64 * unit) as f64 / rate as f64 * track.clock.per_second as f64;
+        let lasts = lasts(r);
         match (&p, before) {
             (Some((s, t)), _) => before = Some((*s, *t as f64 + lasts)),
             (None, Some((s, t))) if !r.after_gap => {

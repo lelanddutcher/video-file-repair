@@ -385,8 +385,10 @@ pub fn diagnose_for_job(path: &Path, clip: Option<&Path>) -> AppResult<JobDiagno
             VerdictKind::CardImage => "Card image",
             VerdictKind::Unsupported => "Format not supported",
         };
-        tags.push(tag.to_string());
-        if d.container == Container::Headerless || d.head_zero_bytes > 0 {
+        if !(d.verdict.kind == VerdictKind::DamagedData && start_lost(&d)) {
+            tags.push(tag.to_string());
+        }
+        if start_lost(&d) {
             tags.push("Header missing".to_string());
         }
     }
@@ -462,9 +464,20 @@ const UNKNOWN_DATA: &str = "unknown-data";
 /// The same, for an index whose video is in another file.
 const OTHER_FILE: &str = "other-file";
 
+/// Whether the start of the file is empty or holds other data.
+fn start_lost(d: &Diagnosis) -> bool {
+    d.container == Container::Headerless
+        || d.head_zero_bytes > 0
+        || d.mp4.as_ref().is_some_and(|m| m.lost_start.is_some())
+        || d.contents.as_ref().is_some_and(|c| c.lost_settings)
+}
+
 /// The plain name of a format FootageFix cannot repair yet, if the file is one.
 fn unsupported_format(d: &Diagnosis) -> Option<(String, &'static str)> {
-    if d.contents.as_ref().is_some_and(|c| c.repairable) {
+    if d.contents
+        .as_ref()
+        .is_some_and(|c| c.repairable || c.needs_clip())
+    {
         return None;
     }
     // A file whose header is gone says nothing about its format but its name. An MXF or AVCHD
@@ -683,7 +696,7 @@ pub fn describe(d: &Diagnosis, clip: Option<&Path>) -> FileDiagnosis {
                 "FootageFix can search it for recordings.".to_string(),
             ),
             kind => {
-                let headline = if d.container == Container::Headerless || d.head_zero_bytes > 0 {
+                let headline = if start_lost(d) {
                     "The start of this file is missing or blank, so players can't open it."
                         .to_string()
                 } else {
@@ -1587,6 +1600,11 @@ pub fn quality(
         (lost.iter()).any(|l| l.message == footagefix_core::pipeline::report::MANY_BROKEN_MESSAGE);
     let reason = if broken {
         "many pictures are broken".into()
+    } else if damaged > 0.0 && damaged < 0.05 {
+        format!(
+            "less than 0.1 s of damaged video {}",
+            if held { "skipped" } else { "left out" }
+        )
     } else if damaged > 0.0 {
         format!(
             "{} of damaged video {}",

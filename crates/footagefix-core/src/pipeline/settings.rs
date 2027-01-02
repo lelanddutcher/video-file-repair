@@ -48,6 +48,8 @@ use crate::mp4::synth;
 use crate::mp4::tables::TimedHeader;
 use crate::read_at::{FileSource, ReadAt};
 use crate::repair::ReferenceSource;
+use crate::scan::first::{self, First};
+use crate::scan::framed::FramedKind;
 
 use super::generic::{self, ScanInput, ScanOutput, ScannedSample, TrackTemplate, UnindexedScanner};
 use super::picture::{self, Frames, Picture, Run, VideoEntry};
@@ -195,7 +197,7 @@ pub fn clipless_possible(d: &Diagnosis) -> bool {
         return true;
     }
     let family = payload_family(&src, start);
-    if family.is_some_and(|f| f == "ProRes") {
+    if family.is_some_and(|f| matches!(f, "ProRes" | "AV1")) {
         return true;
     }
     if family.is_some() && inband_video(&src, start).is_some() {
@@ -1015,7 +1017,7 @@ fn camera_name(p: &bank::GeneralProfile) -> String {
     p.model.replace('_', " ")
 }
 
-fn no_settings() -> Error {
+pub(super) fn no_settings() -> Error {
     Error::Unsupported(
         "The codec settings are not in the file and no built-in profile or nearby clip fits \
          it. A healthy clip recorded with the same camera and settings is needed."
@@ -1397,8 +1399,20 @@ fn start_of(src: &FileSource, start: u64) -> Option<Vec<u8>> {
     src.read_vec(start, n).ok()
 }
 
+/// The first ProRes or AV1 picture in the first [`INBAND_SCAN`] bytes of the payload.
+fn framed(src: &FileSource, start: u64) -> Option<First> {
+    first::find(src, start, start.saturating_add(INBAND_SCAN as u64)).ok()?
+}
+
 /// The codec family of the payload's first frames, when the diagnosis walk recognizes it.
 fn payload_family(src: &FileSource, start: u64) -> Option<&'static str> {
+    // ProRes and AV1 pictures prove themselves.
+    if let Some(f) = framed(src, start) {
+        return Some(match f.kind {
+            FramedKind::ProRes => "ProRes",
+            FramedKind::Av1 => "AV1",
+        });
+    }
     let buf = start_of(src, start)?;
     if prores_frame(&buf).is_some() && crate::diagnose::find_frames(&buf).is_none() {
         return Some("ProRes");
@@ -1595,6 +1609,24 @@ fn is_mov(d: &Diagnosis) -> bool {
 
 const CLIP_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "insv", "lrv"];
 
+/// The extensions of files that can be a healthy clip for `input`: a Matroska or AVI file needs one of
+/// its own kind. What was found in the file says more than its name.
+fn clip_extensions(input: &Path, found: Option<Container>) -> &'static [&'static str] {
+    let own = match found {
+        Some(Container::Matroska | Container::WebM) => Some("mkv".into()),
+        Some(Container::Avi) => Some("avi".into()),
+        Some(_) => None,
+        None => input
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase()),
+    };
+    match own.as_deref() {
+        Some("mkv" | "webm") => &["mkv", "webm"],
+        Some("avi") => &["avi"],
+        _ => &CLIP_EXTENSIONS,
+    }
+}
+
 /// True for files FootageFix wrote: they never serve as a reference.
 pub fn is_footagefix_output(p: &Path) -> bool {
     let name = p
@@ -1609,7 +1641,7 @@ pub fn is_footagefix_output(p: &Path) -> bool {
         })
 }
 
-fn clip_files(dir: &Path) -> Vec<PathBuf> {
+fn clip_files(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok().map(|e| e.path()))
@@ -1620,8 +1652,7 @@ fn clip_files(dir: &Path) -> Vec<PathBuf> {
                         .is_some_and(|n| n.to_string_lossy().starts_with('.'));
                     !hidden
                         && p.extension().is_some_and(|e| {
-                            CLIP_EXTENSIONS
-                                .contains(&e.to_string_lossy().to_ascii_lowercase().as_str())
+                            extensions.contains(&e.to_string_lossy().to_ascii_lowercase().as_str())
                         })
                 })
                 .collect()
@@ -1650,10 +1681,19 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
 
 /// Clips in `dir` and its subfolders, `depth` levels deep (at most a few hundred).
 pub fn clips_in(dir: &Path, depth: u32) -> Vec<PathBuf> {
-    let mut out = clip_files(dir);
+    clips_of(dir, depth, &CLIP_EXTENSIONS)
+}
+
+/// [`clips_in`] for files that can be a healthy clip for `input`.
+pub fn clips_like(dir: &Path, depth: u32, input: &Path, found: Option<Container>) -> Vec<PathBuf> {
+    clips_of(dir, depth, clip_extensions(input, found))
+}
+
+fn clips_of(dir: &Path, depth: u32, extensions: &[&str]) -> Vec<PathBuf> {
+    let mut out = clip_files(dir, extensions);
     if depth > 0 {
         for s in subdirs(dir) {
-            out.extend(clips_in(&s, depth - 1));
+            out.extend(clips_of(&s, depth - 1, extensions));
             if out.len() > MAX_NEARBY {
                 break;
             }
@@ -1675,17 +1715,23 @@ fn is_card_folder(name: &str) -> bool {
 /// `out_dir`'s work folders, or FootageFix outputs. For a file FootageFix moved out of the way,
 /// "near" is where it came from ([`crate::moved::home`]), then the folder it is in now.
 pub fn nearby_clips(input: &Path, out_dir: &Path) -> Vec<PathBuf> {
+    nearby_clips_of(input, out_dir, None)
+}
+
+/// [`nearby_clips`] for a file whose container is known.
+pub fn nearby_clips_of(input: &Path, out_dir: &Path, found: Option<Container>) -> Vec<PathBuf> {
+    let like = clip_extensions(input, found);
     let me = input.canonicalize().ok();
     let dir = crate::moved::home(input);
-    let mut out: Vec<PathBuf> = clip_files(&dir);
+    let mut out: Vec<PathBuf> = clip_files(&dir, like);
     let now = crate::volume::parent_dir(input);
     if now != dir {
-        out.extend(clip_files(&now));
+        out.extend(clip_files(&now, like));
     }
     if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
         for s in subdirs(parent) {
             if s != dir {
-                out.extend(clip_files(&s));
+                out.extend(clip_files(&s, like));
             }
         }
         // Up to the card root: the folder that holds DCIM (or another camera tree).
@@ -1697,7 +1743,7 @@ pub fn nearby_clips(input: &Path, out_dir: &Path) -> Vec<PathBuf> {
                 .is_some_and(|n| is_card_folder(&n.to_string_lossy()))
             {
                 if let Some(root) = cur.parent() {
-                    out.extend(clips_in(root, 3));
+                    out.extend(clips_of(root, 3, like));
                 }
                 break;
             }
@@ -2154,6 +2200,16 @@ fn inband_video_trak(src: &FileSource, start: u64) -> Option<(Atom, f64, String)
         let t = synth::video_trak(1, entry, ts, delta, (w, ht));
         return Some((t, fps, format!("ProRes frames ({w}x{ht})")));
     }
+    if let Some(f) = framed(src, start).filter(|f| f.kind == FramedKind::Av1) {
+        let head = crate::codec::av1::obu_header(&f.sequence)?.header_len;
+        let config = crate::container::codecs::av1c(&f.sequence[head..], &f.sequence)?;
+        let fps = 30.0;
+        let (ts, delta) = synth::rate_for(fps);
+        let entry = synth::visual_entry(b"av01", f.width, f.height, &Atom::leaf(b"av1C", config));
+        let t = synth::video_trak(1, entry, ts, delta, (f.width, f.height));
+        let what = format!("AV1 sequence headers ({}x{})", f.width, f.height);
+        return Some((t, fps, what));
+    }
     let v = inband_video_in(&buf)?;
     let fps = v.fps.unwrap_or(30000.0 / 1001.0);
     let (ts, delta) = synth::rate_for(fps);
@@ -2196,7 +2252,7 @@ fn inband_candidates(
     start: u64,
     family: Option<&str>,
 ) -> Vec<Cand> {
-    if !matches!(family, Some("H.264" | "HEVC" | "ProRes")) {
+    if !matches!(family, Some("H.264" | "HEVC" | "ProRes" | "AV1")) {
         return Vec::new();
     }
     let Some((video, fps, what)) = inband_video_trak(src, start) else {

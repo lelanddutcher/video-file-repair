@@ -323,6 +323,8 @@ impl Strategy for GenericScan {
         }
         match (&d.container, &d.mp4) {
             (Container::Headerless, _) => {}
+            // The fragments list the samples; only the settings are lost.
+            (Container::FragmentedMp4, Some(m)) if m.moov != MoovState::Present => {}
             (Container::Mp4 | Container::Mov, Some(m)) => {
                 if m.moov == MoovState::Present {
                     return na("the file has an index");
@@ -415,6 +417,9 @@ impl GenericScan {
             };
             super::settings::resolve(d, ctx, &scanner, &mut own)?
         };
+        if d.container == Container::FragmentedMp4 {
+            return super::fragments::rebuild(id, d, ctx, &settings, out, events);
+        }
         let mut reference = settings.reference;
         let mut templates = templates_from(&reference);
         let vt = reference
@@ -842,6 +847,25 @@ impl GenericScan {
         let rate =
             (recovered_s > 0.0 && covered_bytes > 0).then(|| covered_bytes as f64 / recovered_s);
         let mut shift = 0.0;
+        // Data before the first picture that says how to decode it was not even scanned.
+        let skipped = start.saturating_sub(d.head_zero_bytes) >= GAP_MIN_OTHER;
+        if let (Container::Headerless, true, Some(rate)) = (d.container, skipped, rate) {
+            let s = start as f64 / rate;
+            losses.push(
+                Loss::new(
+                    Some(s),
+                    format!(
+                        "The first {:.1} MB of the file hold no readable data: about {} at the \
+                         start, by the file's data rate, is missing.",
+                        start as f64 / 1e6,
+                        super::score::clock(s)
+                    ),
+                )
+                .kind(LossKind::Damaged)
+                .with_span(0.0, s),
+            );
+            shift += s;
+        }
         if lead_lost > 0 && frame_s > 0.0 {
             let s = lead_lost as f64 * frame_s;
             losses.push(

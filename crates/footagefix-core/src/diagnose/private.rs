@@ -533,6 +533,9 @@ fn cause(d: &Diagnosis) -> &'static str {
             "The file is larger than 4 GiB, but its index uses 32-bit offsets."
         }
         K::DamagedIndex => "The index (moov) is in the file but cannot be read.",
+        K::DamagedData if m.is_some_and(|m| m.lost_start.is_some()) => {
+            "The start of the file is empty or overwritten. Its index at the end is complete."
+        }
         K::DamagedData => "The index is complete, but some samples point to damaged data.",
         K::Empty => "The file holds no recorded data (no bytes, or only zeros).",
         K::NotAVideo => "The file is not a video file that FootageFix recognizes.",

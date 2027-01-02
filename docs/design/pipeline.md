@@ -89,6 +89,35 @@ zeroed head, payload-only piece), `CardImage`, `Image` (JPEG/PNG/HEIF/RAW/EXR), 
 `Unknown`. `payload_offset` says where media data starts when there is no usable index;
 `head_zero_bytes`/`tail_zero_bytes` measure zeroed ends.
 
+**A lost start** (`diagnose/behind.rs`). A failed copy or a card fault often zeroes or overwrites the first
+kilobytes. The file type and the head of the media box are gone, but most of the media and often the index are not.
+For a file that nothing else explains, the diagnosis looks for
+
+- an index in the last 64 MiB. The letters `moov` prove nothing: an archive can hold a whole MP4. An index counts
+  only when the places it lists, counted from the start of *this* file, hold what it says (the data check below, on
+  some samples). For a codec that cannot be checked, the media must end exactly where the index starts;
+- else a fragment in the first 64 MiB behind the damage: a `moof`, its `mdat`, and another fragment or the end;
+- else a Matroska or AVI file (`matroska-avi.md`), or the first ProRes or AV1 picture (`scan/first.rs`), which
+  must be followed by another one of the same kind.
+
+An archive, a document or a database can hold a whole recording too. Its first bytes name it, but they do not prove
+it: a disk that loses the start of a recording often puts the start of another file there. So a file with such a
+start is left alone only when it also ends the way its kind does (a ZIP's table of contents, a PDF's `%%EOF`), or when the
+recording inside it still has its own start (`diagnose/inside.rs`). Behind data of a kind we do not know, ProRes and
+AV1 pictures that belong to a whole MP4 or MOV inside the file do not count either. H.264 and HEVC there are still offered
+for a repair, because all of their pictures come back.
+
+These searches run on every file that nothing else explains, also in agent mode. So each has a limit: bytes
+read, places tried, boxes listed (`tests/hostile_start.rs`).
+
+`Mp4Facts.lost_start` then says how many bytes are zero (0: other data stands there). With an index the verdict is
+`DamagedData` and `remux` starts the new file at the first picture that can be shown. Samples inside the damage
+are left out. Zeros end where they end; other data ends behind the last damaged sample that the data check finds near the
+start, and in a codec that cannot be checked at least the first picture is left out. Without a first index
+(fragmented files) the settings come from a clip or a profile, and the places and times of the samples from
+the fragments (`pipeline/fragments.rs`). Where a fragment leaves the length of a sample to the first index, the time
+from one fragment to the next gives it. A fragment whose `moof` is whole is kept whole.
+
 Headerless detection (no index, no `repi`): a run of length-prefixed H.264/HEVC NAL units
 (four with a slice, or three large slices), eight one-NAL frames at most 16 KiB apart (DJI,
 GoPro), or two ProRes `icpf` frames. NAL units must end inside the 4 MiB read.
@@ -129,7 +158,10 @@ it lists:
   2 GiB, probes are at least 256 KiB apart and at most 60 000 in all, each a 32-byte read. The
   last probe of each unit sits at its end.
 - ProRes: the `size`/`icpf` frame header, then zero probes.
-- Other video (AV1, VP9, DNxHD/DNxHR, DV, CineForm, raw formats) is not data-checked. Some of
+- AV1: the units (OBUs) follow each other to the end of the sample, each with a legal header. Where one does not, only
+  zeros count as damage; behind a lost start anything does.
+- AAC shows zeros only. Where other data was written over the start, the pictures say how far it reaches.
+- Other video (VP9, DNxHD/DNxHR, DV, CineForm, raw formats) is not data-checked. Some of
   these codecs pad every frame to a fixed size with zeros, so a zero run proves nothing (a
   healthy DNxHR export was called damaged). The first-frame decode judges them.
 - AAC: the first 16 or the last 8 bytes all zero. Every AAC frame ends with a non-zero `ID_END`

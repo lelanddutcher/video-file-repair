@@ -109,7 +109,10 @@ fn pick_clip(app: &AppHandle, title: String) -> Option<PathBuf> {
         .set_title(title)
         .add_filter(
             t!("Video"),
-            &["mp4", "MP4", "mov", "MOV", "m4v", "insv", "lrv"],
+            &[
+                "mp4", "MP4", "mov", "MOV", "m4v", "insv", "lrv", "mkv", "MKV", "webm", "avi",
+                "AVI",
+            ],
         )
         .blocking_pick_file()
         .and_then(|p| p.into_path().ok())

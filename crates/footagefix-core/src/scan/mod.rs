@@ -41,6 +41,7 @@ pub mod avc_check;
 mod engine;
 pub mod entry;
 pub mod eval;
+pub(crate) mod first;
 pub mod framed;
 pub mod layout;
 pub mod meta;

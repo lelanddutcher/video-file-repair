@@ -13,6 +13,7 @@
 
 pub mod aacframes;
 pub mod audiofit;
+mod fragments;
 pub mod generic;
 mod holes;
 mod pcm_order;
@@ -412,9 +413,9 @@ pub fn output_name(d: &Diagnosis) -> PathBuf {
 }
 
 /// File extensions `fix <folder>` looks at.
-const VIDEO_EXTENSIONS: [&str; 16] = [
+const VIDEO_EXTENSIONS: [&str; 18] = [
     "dat", "mp4", "mov", "m4v", "rsv", "mdt", "insv", "lrf", "3gp", "mts", "m2ts", "m2t", "ts",
-    "tod", "mxf", "avi",
+    "tod", "mxf", "avi", "mkv", "webm",
 ];
 
 /// Repairs a file, every video file in a folder, or the recordings on a card image.

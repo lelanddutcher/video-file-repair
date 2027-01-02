@@ -14,7 +14,8 @@
 //!   zero run.
 //! - **H.264/HEVC without their configuration box**: probes inside find no long zero run (a
 //!   zero run is illegal in these codecs whatever the framing).
-//! - **Other video** (AV1, VP9, DNxHD/DNxHR, DV, CineForm, raw formats, ...) is not checked
+//! - **AV1**: the sample splits into units (OBUs) with legal headers that end exactly at its end.
+//! - **Other video** (VP9, DNxHD/DNxHR, DV, CineForm, raw formats, ...) is not checked
 //!   here: some of these codecs pad every frame with zeros, so a zero run proves nothing. The
 //!   first-frame decode and the player probes judge them.
 //! - **AAC**: neither the first 16 bytes nor the last 8 bytes are all zero (every AAC frame
@@ -126,19 +127,71 @@ enum Kind {
         length_size: u8,
     },
     ProRes,
+    /// `strict`: a unit that does not fit is damage. Else only when zeros stand there: an index with a
+    /// wrong size costs less when the picture stays, as most decoders get over it.
+    Av1 {
+        strict: bool,
+    },
     /// H.264 or HEVC whose NAL length size is unknown: probe for zero runs only.
     NalUnframed,
     Aac,
 }
 
-fn kind_of(t: &TrackTables, trak: &Atom) -> Option<Kind> {
-    let codec = &t.codec.0;
+/// Where other data at the start of the file ends, as far as damaged samples show it. Now and then a
+/// sample of other data passes for a whole one, so a few may lie between damaged ones.
+fn overwritten<R: ReadAt + ?Sized>(
+    c: &DataCheck,
+    src: &R,
+    moov: &Atom,
+    tracks: &[TrackTables],
+) -> u64 {
+    const BETWEEN: usize = 8;
+    let mut all: Vec<(u64, u64, bool, Option<Kind>)> = Vec::new();
+    for t in tracks.iter().filter(|t| checked(t.codec)) {
+        let kind = kind_of(t.codec, &moov.children()[t.moov_index])
+            .filter(|k| matches!(k, Kind::Av1 { .. }));
+        let bad = c.damaged.iter().find(|d| d.0 == t.track_id);
+        let mut bad = bad.map_or(&[][..], |d| &d.1).iter().peekable();
+        all.extend((0..t.len()).map(|i| {
+            let is_bad = bad.next_if(|&&b| b as usize == i).is_some();
+            (t.offsets[i], t.sizes[i] as u64, is_bad, kind)
+        }));
+    }
+    all.sort_unstable_by_key(|s| s.0);
+    let mut cache = Cache::new(src);
+    let (mut end, mut good) = (0, 0);
+    for (at, size, bad, kind) in all {
+        let inside = at.saturating_add(size) <= src.size() && size > 0;
+        let bad = bad
+            || kind.is_some_and(|k| {
+                inside && check_sample(&mut cache, k, at, size as u32, LARGE_STRIDE).is_some()
+            });
+        if bad {
+            (end, good) = (at + size, 0);
+        } else if good == BETWEEN {
+            break;
+        } else {
+            good += 1;
+        }
+    }
+    end
+}
+
+/// Whether a sample of this codec shows that other data was written over it. AAC does not: only zeros are
+/// found there.
+fn checked(codec: FourCC) -> bool {
+    matches!(&codec.0, b"avc1" | b"avc3" | b"hvc1" | b"hev1" | b"av01")
+        || codec.0.starts_with(b"ap")
+}
+
+fn kind_of(fourcc: FourCC, trak: &Atom) -> Option<Kind> {
+    let codec = &fourcc.0;
     match codec {
         b"avc1" | b"avc3" | b"hvc1" | b"hev1" => {
             let hevc = matches!(codec, b"hvc1" | b"hev1");
             // Without avcC/hvcC the length size is unknown: probe for zeros only.
             let ls = crate::diagnose::probe::sample_entry(trak)
-                .and_then(|e| crate::diagnose::probe::video_from_entry(t.codec, &e))
+                .and_then(|e| crate::diagnose::probe::video_from_entry(fourcc, &e))
                 .and_then(|v| v.nal_length_size)
                 .filter(|l| matches!(l, 1 | 2 | 4));
             Some(match ls {
@@ -147,6 +200,7 @@ fn kind_of(t: &TrackTables, trak: &Atom) -> Option<Kind> {
             })
         }
         b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => Some(Kind::ProRes),
+        b"av01" => Some(Kind::Av1 { strict: true }),
         b"mp4a" => Some(Kind::Aac),
         _ => None,
     }
@@ -334,6 +388,48 @@ fn check_sample<R: ReadAt + ?Sized>(
                 )
             })
         }
+        Kind::Av1 { strict } => {
+            use crate::codec::av1;
+            let mut pos = offset;
+            let mut units = 0;
+            // A unit that holds a picture or a part of one was there.
+            let mut picture = false;
+            while pos < end && units < MAX_UNITS {
+                let n = (end - pos).min(16) as usize;
+                let b = c.get(pos, n)?;
+                // Zeros behind the last unit are padding.
+                if picture && b.iter().all(|&b| b == 0) {
+                    break;
+                }
+                let kind = (b[0] >> 3) & 15;
+                // A unit without a length runs to the end of the sample: the last one may do that. Tiles
+                // alone need a header before them.
+                let last = b[0] & 0x82 == 0 && !matches!(kind, 0 | 9..=14);
+                if last && (!strict || b[0] & 0x05 == 0 && (kind == 6 || kind == 4 && picture)) {
+                    break;
+                }
+                let h = av1::obu_header(b).filter(|_| !last);
+                let next = h
+                    .filter(|h| !matches!(h.obu_type, 0 | 9..=14))
+                    // A mark between two pictures is empty.
+                    .filter(|h| h.obu_type != 2 || h.payload_len == 0)
+                    .and_then(|h| pos.checked_add(h.header_len as u64 + h.payload_len))
+                    .filter(|&e| e <= end);
+                let Some(next) = next else {
+                    if !strict && b.iter().any(|&b| b != 0) {
+                        break;
+                    }
+                    return Some(format!(
+                        "an invalid AV1 unit header {} bytes into the frame",
+                        pos - offset
+                    ));
+                };
+                picture |= matches!(kind, 3 | 4 | 6);
+                pos = next;
+                units += 1;
+            }
+            None
+        }
         Kind::NalUnframed => {
             zero_probe(c, offset + EDGE, end.saturating_sub(EDGE), stride).map(|z| {
                 format!(
@@ -433,6 +529,75 @@ pub(crate) fn damaged_frames<R: ReadAt + Sync + ?Sized>(
         .collect()
 }
 
+/// Samples [`try_some`] looks at.
+const SOME: usize = 64;
+
+/// Tries up to 64 of the `samples` (offset, size) of a track, spread over the file: how many are
+/// what the track's sample entry says, and how many were tried. `None` for a codec that cannot be
+/// checked. Says whether an index belongs to these bytes at all.
+pub(crate) fn try_some<R: ReadAt + ?Sized>(
+    src: &R,
+    codec: FourCC,
+    trak: &Atom,
+    samples: &[(u64, u32)],
+) -> Option<(usize, usize)> {
+    let kind = kind_of(codec, trak)?;
+    // Runs of zeros alone say only that data is damaged, not that other data is a picture.
+    if matches!(kind, Kind::NalUnframed | Kind::Aac) {
+        return None;
+    }
+    let step = samples.len().div_ceil(SOME).max(1);
+    let mut c = Cache::new(src);
+    let (mut good, mut tried) = (0, 0);
+    for &(at, size) in samples.iter().step_by(step) {
+        tried += 1;
+        let inside = at.saturating_add(size as u64) <= src.size() && size > 0;
+        good += (inside && check_sample(&mut c, kind, at, size, LARGE_STRIDE).is_none()) as usize;
+    }
+    Some((good, tried))
+}
+
+/// Adds every sample that starts in the first `lost` bytes of the file, whatever its codec: they
+/// are known to be gone. When other data stands in place of zeros nobody knows how far it reaches,
+/// but the head of the media box is gone, so the first picture right behind it is too. [`check_for`]
+/// finds it itself in the codecs it can check.
+pub(crate) fn add_lost_start<R: ReadAt + ?Sized>(
+    c: &mut DataCheck,
+    src: &R,
+    moov: &Atom,
+    tracks: &[TrackTables],
+    lost: u64,
+) {
+    let end = if lost > 0 {
+        lost
+    } else {
+        overwritten(c, src, moov, tracks)
+    };
+    for t in tracks {
+        let lost = match t.offsets.first() {
+            Some(&first) if lost == 0 && t.handler.0 == *b"vide" && !checked(t.codec) => {
+                end.max(first + 4)
+            }
+            _ => end,
+        };
+        // The last zeros may be the first bytes of a length. `check_for` has looked at that sample.
+        let gone = (0..t.len()).filter(|&i| t.offsets[i].saturating_add(3) < lost);
+        let gone: Vec<u32> = gone.map(|i| i as u32).collect();
+        if gone.is_empty() {
+            continue;
+        }
+        match c.damaged.iter_mut().find(|d| d.0 == t.track_id) {
+            Some((_, v)) => {
+                v.extend(gone);
+                v.sort_unstable();
+                v.dedup();
+            }
+            None => c.damaged.push((t.track_id, gone)),
+        }
+    }
+    c.damaged_samples = c.damaged.iter().map(|(_, v)| v.len() as u64).sum();
+}
+
 /// [`check_for`], for [`TIME_BUDGET`] at most.
 pub fn check<R: ReadAt + Sync + ?Sized>(
     src: &R,
@@ -454,7 +619,10 @@ pub fn check_for<R: ReadAt + Sync + ?Sized>(
     let started = Instant::now();
     let kinds: Vec<Option<Kind>> = tracks
         .iter()
-        .map(|t| kind_of(t, &moov.children()[t.moov_index]))
+        .map(|t| match kind_of(t.codec, &moov.children()[t.moov_index]) {
+            Some(Kind::Av1 { .. }) => Some(Kind::Av1 { strict: false }),
+            k => k,
+        })
         .collect();
     let bytes: u64 = tracks
         .iter()
@@ -586,6 +754,41 @@ mod tests {
         let mut f = nal_frame(1000, 0x5a);
         f.extend(mark(0x41));
         assert!(run(f, AVC, 0, 1005).is_some());
+    }
+
+    #[test]
+    fn other_data_is_no_av1_picture() {
+        const STRICT: Kind = Kind::Av1 { strict: true };
+        const LOOSE: Kind = Kind::Av1 { strict: false };
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut passed = 0;
+        for _ in 0..5000 {
+            let noise: Vec<u8> = (0..600)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x >> 24) as u8
+                })
+                .collect();
+            passed += run(noise, STRICT, 0, 600).is_none() as u32;
+        }
+        // One in 128 looks like a picture that runs to the end.
+        assert!(passed < 100, "{passed} of 5000");
+        assert!(run(vec![b' '; 600], STRICT, 0, 600).is_some());
+        // A mark and a picture of 500 bytes; then the picture is gone, or only padding follows.
+        let mut f = vec![0x12, 0, 0x32, 0xf4, 0x03];
+        f.resize(5 + 500, 0x5a);
+        let size = f.len() as u32;
+        for kind in [STRICT, LOOSE] {
+            assert_eq!(run(f.clone(), kind, 0, size), None);
+            let mut padded = f.clone();
+            padded.extend([0; 40]);
+            assert_eq!(run(padded, kind, 0, size + 40), None);
+            let mut gone = f.clone();
+            gone[2..].fill(0);
+            assert!(run(gone, kind, 0, size).is_some());
+        }
     }
 
     #[test]

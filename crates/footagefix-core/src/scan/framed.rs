@@ -20,7 +20,7 @@ use super::video::{Au, Probe, Run, VideoScanner};
 use super::window::Window;
 
 /// Codecs with self-delimiting frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FramedKind {
     ProRes,
     Av1,
@@ -82,6 +82,8 @@ pub struct FramedScanner {
     /// Frames may have been lost since the last one: no order-hint continuity.
     stale: bool,
     pub max_frame: u64,
+    /// A run ends after so many frames.
+    pub stop_after: usize,
     pub in_band_params: u32,
     seen: u64,
     largest: u64,
@@ -116,6 +118,7 @@ impl FramedScanner {
             },
             stale: false,
             max_frame: 256 << 20,
+            stop_after: usize::MAX,
             in_band_params: 0,
             seen: 0,
             largest: 0,
@@ -269,7 +272,7 @@ impl FramedScanner {
                 // Only a unit that already convinced, or whose cut OBU checks as strongly as
                 // a whole unit would, shows that the data ends inside a frame: any bytes near
                 // the end can look like the start of a long OBU.
-                let avail = (limit - start).min(AV1_MAX_SEQ) as usize;
+                let avail = limit.saturating_sub(start).min(AV1_MAX_SEQ) as usize;
                 let b = w.get(start, avail)?.to_vec();
                 let cut_ok = match t {
                     av1::OBU_SEQUENCE_HEADER => self
@@ -497,7 +500,7 @@ impl FramedScanner {
             truncated: false,
         };
         let mut p = pos;
-        while p < limit {
+        while p < limit && run.aus.len() < self.stop_after {
             let (end, key) = match self.kind {
                 FramedKind::ProRes => match self.prores_at(w, p, limit)? {
                     Some((size, score, dims)) if p + size <= limit => {
@@ -752,6 +755,22 @@ pub mod tests {
         let mut p = w.bytes;
         p.extend((0..body).map(|i| (i * 37 + 11) as u8 | 1));
         obu(av1::OBU_FRAME, &p)
+    }
+
+    /// The part of a file that is searched can end anywhere, also between the two bytes of a header.
+    #[test]
+    fn av1_data_that_ends_anywhere() {
+        let sh = sequence_header(1920, 1080);
+        let mut data = obu(av1::OBU_SEQUENCE_HEADER, &sh);
+        data.extend(frame(0, true, 0, 300));
+        data.extend(frame(1, true, 1, 200));
+        let c = av1c(&sh);
+        for limit in 0..=data.len() as u64 {
+            let mut s = FramedScanner::new(FramedKind::Av1, Some(&c), 1920, 1080);
+            let mut w = Window::new(&data, 1 << 16);
+            let r = s.walk_run(&mut w, 0, limit).unwrap();
+            assert!(r.end <= limit, "{} {limit}", r.end);
+        }
     }
 
     #[test]

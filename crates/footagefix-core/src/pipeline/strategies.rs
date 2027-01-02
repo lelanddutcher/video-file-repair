@@ -57,6 +57,9 @@ impl Strategy for Remux {
         if m.moov != MoovState::Present || d.moov.is_none() {
             return not_applicable("the file has no readable index to rewrite");
         }
+        if m.lost_start.is_some() && !m.fragmented {
+            return applicable("the start of the file is gone, but its index at the end is whole");
+        }
         if let Some(c) = m
             .data_check
             .as_ref()
@@ -140,123 +143,23 @@ impl Strategy for Remux {
             .and_then(|m| m.data_check.as_ref())
             .map(|c| c.damaged.clone())
             .unwrap_or_default();
-        let plan = remux::plan_remux_dropping(&src, d.ftyp.clone(), moov, src.size(), &damaged)
-            .map_err(|e| Error::Unsupported(format!("the index cannot be rewritten: {e}")))?;
-        crate::volume::check_fits(&crate::volume::parent_dir(out), plan.output_size())?;
-        src.sequential_hint(true);
-        let id = self.id();
-        writer::write_file(
-            out,
-            &plan.ftyp,
-            &plan.moov,
-            &src,
-            plan.copy_start,
-            plan.copy_end,
-            0,
-            &mut |done, total| {
-                events(&PipelineEvent::Progress {
-                    strategy: id,
-                    stage: "writing".into(),
-                    done,
-                    total,
-                });
-                !ctx.cancelled()
-            },
-        )
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(out);
-        })?;
-        let mut losses = Vec::new();
-        let missing = plan.video_seconds_indexed - plan.video_seconds_kept;
-        let gap_frames: usize = plan.dropped_gaps.iter().map(|g| g.frames).sum();
-        let tail_frames = plan.video_frames_indexed - plan.video_frames_kept - gap_frames;
-        if tail_frames > 0 && plan.video_frames_in_file < plan.video_frames_indexed {
-            losses.push(
-                Loss::new(
-                    Some(missing),
-                    format!(
-                        "The last {} ({} frames) listed in the file's index are not in the file: \
-                     the file was cut short.",
-                        clock(missing),
-                        plan.video_frames_indexed - plan.video_frames_in_file
-                    ),
-                )
-                .kind(LossKind::Cutoff)
-                .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
-            );
-        } else if tail_frames > 0 && missing > 0.0 {
-            losses.push(
-                Loss::new(
-                    Some(missing),
-                    format!(
-                        "The last {} ({tail_frames} frames) were damaged and were left out.",
-                        clock(missing),
-                    ),
-                )
-                .kind(LossKind::Damaged)
-                .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
-            );
-        }
-        for g in &plan.dropped_gaps {
-            let lost = g.end_seconds - g.start_seconds;
-            losses.push(
-                Loss::held(
-                    lost,
-                    format!(
-                        "{} of video from {} to {} ({} frames) was damaged and was left out; the \
-                     picture holds still there while the sound plays on.",
-                        clock(lost),
-                        clock(g.start_seconds),
-                        clock(g.end_seconds),
-                        g.frames
-                    ),
-                )
-                .with_span(g.start_seconds, g.end_seconds),
-            );
-        }
-        let lost = d.mp4.as_ref().map_or(&[][..], |m| &m.lost_fragments);
-        for &[from, to] in lost {
-            // Frames before it that were left out as damaged end at the same place.
-            let known = losses
-                .iter()
-                .filter_map(|l| l.span)
-                .any(|s| s[0] <= from && s[1] >= to - 1e-3);
-            if !known {
-                losses.push(
-                    Loss::held(
-                        to - from,
-                        format!(
-                            "{} of video from {} to {} was damaged and was left out; the picture \
-                             holds still there.",
-                            clock(to - from),
-                            clock(from),
-                            clock(to)
-                        ),
-                    )
-                    .with_span(from, to),
-                );
-            }
-        }
-        let audio_left_out: usize = plan
-            .kept
-            .iter()
-            .filter(|k| k.1.0 != *b"vide")
-            .filter_map(|k| damaged.iter().find(|(id, _)| *id == k.0))
-            .map(|(_, v)| v.len())
-            .sum();
-        if audio_left_out > 0 {
-            losses.push(Loss::new(
-                None,
-                format!(
-                    "{audio_left_out} damaged audio packet(s) were left out (a short silence at \
-                     each)."
-                ),
+        let lost_start = d.mp4.as_ref().is_some_and(|m| m.lost_start.is_some());
+        let plan = if lost_start {
+            remux::plan_remux_from_first_picture(
+                &src,
+                d.ftyp.clone(),
+                moov,
+                src.size(),
+                &damaged,
+                &[],
             )
-            .kind(LossKind::Damaged));
+        } else {
+            remux::plan_remux_dropping(&src, d.ftyp.clone(), moov, src.size(), &damaged)
         }
+        .map_err(|e| Error::Unsupported(format!("the index cannot be rewritten: {e}")))?;
+        let lost = d.mp4.as_ref().map_or(&[][..], |m| &m.lost_fragments);
+        let mut c = write_plan(self.id(), plan, &src, &damaged, lost, ctx, out, events)?;
         // An index that ends early says nothing about the tables that were behind the cut.
-        let mut short = false;
-        let mut media = (None, None);
         if let Some(m) = d.mp4.as_ref().filter(|m| m.moov == MoovState::Truncated) {
             let held = m.mdat.as_ref().map_or(0, |x| x.payload_in_file);
             let listed: u64 = crate::mp4::remux::read_tracks(moov, src.size())
@@ -267,9 +170,13 @@ impl Strategy for Remux {
                 .sum();
             let missing = held.saturating_sub(listed);
             if missing > (held / 1000).max(4096) {
-                short = true;
-                media = (Some(held), Some(listed.min(held)));
-                losses.push(Loss::new(
+                // The frames an incomplete index lists are not what the file holds.
+                c.expected.frames = None;
+                c.expected.seconds = None;
+                c.expected.media_bytes = Some(held);
+                c.expected.covered_bytes = Some(listed.min(held));
+                c.expected.short = true;
+                c.losses.push(Loss::new(
                     None,
                     format!(
                         "The index is cut off. About {:.1} MB of the recording is still in the \
@@ -279,68 +186,226 @@ impl Strategy for Remux {
                 ));
             }
         }
-        if plan.misplaced > 0 {
-            short = true;
+        Ok(Outcome::Candidate(c))
+    }
+}
+
+/// Writes the file of a remux plan and says what it lacks. `damaged`: the samples the plan left out
+/// as damaged. `lost_fragments`: stretches of video no index lists.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn write_plan(
+    id: StrategyId,
+    plan: remux::RemuxPlan,
+    src: &FileSource,
+    damaged: &[(u32, Vec<u32>)],
+    lost_fragments: &[[f64; 2]],
+    ctx: &Context,
+    out: &Path,
+    events: &mut dyn FnMut(&PipelineEvent),
+) -> Result<Candidate> {
+    crate::volume::check_fits(&crate::volume::parent_dir(out), plan.output_size())?;
+    src.sequential_hint(true);
+    writer::write_file(
+        out,
+        &plan.ftyp,
+        &plan.moov,
+        src,
+        plan.copy_start,
+        plan.copy_end,
+        0,
+        &mut |done, total| {
+            events(&PipelineEvent::Progress {
+                strategy: id,
+                stage: "writing".into(),
+                done,
+                total,
+            });
+            !ctx.cancelled()
+        },
+    )
+    .inspect_err(|_| {
+        let _ = std::fs::remove_file(out);
+    })?;
+    let mut losses = Vec::new();
+    if plan.start_seconds > 0.0 {
+        losses.push(lost_beginning(plan.start_seconds, plan.start_frames));
+    }
+    let missing = plan.video_seconds_indexed - plan.video_seconds_kept;
+    let gap_frames: usize = plan.dropped_gaps.iter().map(|g| g.frames).sum();
+    let tail_frames = plan.video_frames_indexed - plan.video_frames_kept - gap_frames;
+    if tail_frames > 0 && plan.video_frames_in_file < plan.video_frames_indexed {
+        losses.push(
+            Loss::new(
+                Some(missing),
+                format!(
+                    "The last {} ({} frames) listed in the file's index are not in the file: \
+                     the file was cut short.",
+                    clock(missing),
+                    plan.video_frames_indexed - plan.video_frames_in_file
+                ),
+            )
+            .kind(LossKind::Cutoff)
+            .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
+        );
+    } else if tail_frames > 0 && missing > 0.0 {
+        losses.push(
+            Loss::new(
+                Some(missing),
+                format!(
+                    "The last {} ({tail_frames} frames) were damaged and were left out.",
+                    clock(missing),
+                ),
+            )
+            .kind(LossKind::Damaged)
+            .with_span(plan.video_seconds_kept, plan.video_seconds_indexed),
+        );
+    }
+    for g in &plan.dropped_gaps {
+        let lost = g.end_seconds - g.start_seconds;
+        losses.push(
+            Loss::held(
+                lost,
+                format!(
+                    "{} of video from {} to {} ({} frames) was damaged and was left out; the \
+                     picture holds still there while the sound plays on.",
+                    clock(lost),
+                    clock(g.start_seconds),
+                    clock(g.end_seconds),
+                    g.frames
+                ),
+            )
+            .with_span(g.start_seconds, g.end_seconds),
+        );
+    }
+    for &[from, to] in lost_fragments {
+        let (from, to) = (from - plan.start_cut, to - plan.start_cut);
+        if from < 0.0 {
+            continue; // part of the lost beginning
+        }
+        // Frames before it that were left out as damaged end at the same place.
+        let known = losses
+            .iter()
+            .filter_map(|l| l.span)
+            .any(|s| s[0] <= from && s[1] >= to - 1e-3);
+        if !known {
             losses.push(
-                Loss::new(
-                    None,
+                Loss::held(
+                    to - from,
                     format!(
-                        "The index is damaged: it places {} pieces of picture or sound outside \
-                         the file. They were left out.",
-                        plan.misplaced
+                        "{} of video from {} to {} was damaged and was left out; the picture \
+                             holds still there.",
+                        clock(to - from),
+                        clock(from),
+                        clock(to)
                     ),
                 )
-                .kind(LossKind::Damaged),
+                .with_span(from, to),
             );
         }
-        let mut notes = Vec::new();
-        if plan.unwrapped {
-            notes.push(
-                "32-bit chunk offsets that wrapped past 4 GiB were corrected; the new index uses \
-                 64-bit offsets."
-                    .into(),
-            );
-        }
-        for t in &plan.dropped_tracks {
-            notes.push(format!(
-                "{t} was left out: none of its samples are in the file"
-            ));
-        }
-        for b in &plan.dropped_boxes {
-            notes.push(format!(
-                "{b} was left out (it could not be shortened correctly)"
-            ));
-        }
-        Ok(Outcome::Candidate(Candidate {
-            strategy: self.id(),
-            path: out.to_path_buf(),
-            expected: Expectation {
-                // The frames an incomplete index lists are not what the file holds.
-                frames: media.0.is_none().then_some(plan.video_frames_kept as u64),
-                seconds: media.0.is_none().then_some(plan.video_seconds_kept),
-                media_bytes: media.0,
-                covered_bytes: media.1,
-                short,
-                basis: if plan.dropped_gaps.is_empty() {
-                    "frames of the file's index that are inside the file".into()
-                } else {
-                    "frames of the file's index that are inside the file and undamaged".into()
-                },
-                ..Default::default()
-            },
-            losses,
-            dropped_bytes: 0,
-            detail: None,
-            notes,
-            settings: Some(Box::new(super::settings::SettingsSource {
-                kind: super::settings::SettingsKind::OwnIndex,
-                detail: "the file's index".into(),
-                description: "the file's own index".into(),
-            })),
-            timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
-            likely_rates: Vec::new(),
-        }))
     }
+    let audio_left_out: usize = plan
+        .kept
+        .iter()
+        .filter(|k| k.1.0 != *b"vide")
+        .filter_map(|k| damaged.iter().find(|(id, _)| *id == k.0))
+        .map(|(id, v)| {
+            // What is before the new start counts as part of it.
+            let first = plan.first_kept.iter().find(|f| f.0 == *id);
+            let first = first.filter(|_| plan.start_seconds > 0.0);
+            v.iter()
+                .filter(|&&s| first.is_none_or(|f| s as usize >= f.1))
+                .count()
+        })
+        .sum();
+    if audio_left_out > 0 {
+        losses.push(
+            Loss::new(
+                None,
+                format!(
+                    "{audio_left_out} damaged audio packet(s) were left out (a short silence at \
+                     each)."
+                ),
+            )
+            .kind(LossKind::Damaged),
+        );
+    }
+    let short = plan.misplaced > 0;
+    if short {
+        losses.push(
+            Loss::new(
+                None,
+                format!(
+                    "The index is damaged: it places {} pieces of picture or sound outside \
+                         the file. They were left out.",
+                    plan.misplaced
+                ),
+            )
+            .kind(LossKind::Damaged),
+        );
+    }
+    let mut notes = Vec::new();
+    if plan.unwrapped {
+        notes.push(
+            "32-bit chunk offsets that wrapped past 4 GiB were corrected; the new index uses \
+                 64-bit offsets."
+                .into(),
+        );
+    }
+    for t in &plan.dropped_tracks {
+        notes.push(format!(
+            "{t} was left out: none of its samples are in the file"
+        ));
+    }
+    for b in &plan.dropped_boxes {
+        notes.push(format!(
+            "{b} was left out (it could not be shortened correctly)"
+        ));
+    }
+    Ok(Candidate {
+        strategy: id,
+        path: out.to_path_buf(),
+        expected: Expectation {
+            frames: Some(plan.video_frames_kept as u64),
+            seconds: Some(plan.video_seconds_kept),
+            short,
+            basis: if plan.dropped_gaps.is_empty() {
+                "frames of the file's index that are inside the file".into()
+            } else {
+                "frames of the file's index that are inside the file and undamaged".into()
+            },
+            ..Default::default()
+        },
+        losses,
+        dropped_bytes: 0,
+        detail: None,
+        notes,
+        settings: Some(Box::new(super::settings::SettingsSource {
+            kind: super::settings::SettingsKind::OwnIndex,
+            detail: "the file's index".into(),
+            description: "the file's own index".into(),
+        })),
+        timing: Some(Box::new(super::generic::FrameTiming::OwnIndex)),
+        likely_rates: Vec::new(),
+    })
+}
+
+/// The part of a recording before the first picture that can be shown.
+fn lost_beginning(seconds: f64, frames: usize) -> Loss {
+    let lost = clock(seconds);
+    let text = if frames > 0 {
+        format!(
+            "The first {lost} ({frames} frames) are lost: the start of the file is empty or \
+             overwritten. The new file starts at the first picture after it that can be shown."
+        )
+    } else {
+        format!(
+            "The first {lost} are lost: the start of the file is empty or overwritten. The new file \
+             starts at the first picture after it that can be shown."
+        )
+    };
+    Loss::new(Some(seconds), text)
+        .kind(LossKind::Damaged)
+        .with_span(0.0, seconds)
 }
 
 /// Writes a fragmented file cut inside its last fragment: every complete fragment, and the part

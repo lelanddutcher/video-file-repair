@@ -285,7 +285,8 @@ In the Strips, each bar fills the row at its own length; the length is printed b
 **To scale** draws every bar on one time scale instead.
 
 AVCHD files (`.MTS`, `.M2TS`), HDV (`.m2t`), `.ts` recordings, MXF, MKV, WebM
-and AVI files need no healthy clip.
+and AVI files rarely need a healthy clip. When the start of an MKV, WebM or AVI file is empty or
+overwritten, FootageFix may ask for a healthy file from the same app or camera.
 The new file is an MP4, or a MOV when the recording has uncompressed sound, MPEG-2 video or an
 editing format. For MXF it is always a MOV.
 

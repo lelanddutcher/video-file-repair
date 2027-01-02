@@ -7,9 +7,11 @@
 //! It is fast on any size: it reads the first 4 MiB, the last 1 MiB, the top-level box headers,
 //! the index (`moov`) when there is one, and a few small probes. It never walks the whole file.
 
+mod behind;
 pub mod datacheck;
 pub mod device;
 mod empty;
+mod inside;
 pub mod private;
 pub(crate) mod probe;
 pub mod unfinished;
@@ -200,6 +202,10 @@ pub struct Mp4Facts {
     /// Stretches of video, `[from, to]` in seconds, whose fragment header is gone.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lost_fragments: Vec<[f64; 2]>,
+    /// The start of the file is gone (zeros or other data), and the index or the fragments behind it
+    /// were found. The zero bytes there; 0 when other data stands in their place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost_start: Option<u64>,
 }
 
 /// What the Canon recovery index shows (sampled, not walked to the end).
@@ -702,14 +708,40 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
         ftyp: None,
     };
 
-    let boxes = probe::top_boxes(src);
+    let mut boxes = probe::top_boxes(src);
     // A HEIC or AVIF photo starts with an MP4 box too. Test its brand before the MP4 path, so
     // a photo is never "a video whose index is missing".
     let photo = matches!(
         probe::sniff(&head, &tail, extension.as_deref()),
         Some(Container::Image)
     ) && !boxes.iter().any(|b| b.kind.0 == *b"moov");
-    let iso = probe::is_iso(&boxes) && !photo;
+    let mut iso = probe::is_iso(&boxes) && !photo;
+    d.tail_zero_bytes = tail_zeros(src, &tail);
+    let all_zero = !head.is_empty() && head.iter().all(|&b| b == 0) && d.tail_zero_bytes == len;
+    // An archive or a document may hold a recording, but it is none.
+    let other = inside::is_other_file(src, &head, &tail);
+    // The start may be gone and the rest of an MP4 or MOV still be there.
+    let mut lost_start = None;
+    let unknown = !photo
+        && !all_zero
+        && !other
+        && !looks_like_card(&head)
+        && if iso {
+            // A few boxes, and then nothing that can be read.
+            boxes
+                .iter()
+                .all(|b| !matches!(&b.kind.0, b"moov" | b"moof" | b"mdat"))
+        } else {
+            probe::sniff(&head, &tail, extension.as_deref()).is_none()
+        };
+    if unknown && len > 0 {
+        let zeros = head_zeros(src, &head);
+        if let Some(b) = behind::boxes(src, zeros) {
+            lost_start = Some(zeros);
+            boxes = b;
+            iso = true;
+        }
+    }
     d.container = if photo {
         Container::Image
     } else if iso {
@@ -718,6 +750,8 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
         c
     } else if looks_like_card(&head) {
         Container::CardImage
+    } else if all_zero || other {
+        Container::Unknown
     } else if let Some(c) = crate::container::find_inside(&crate::container::ByRef(src)) {
         // The first bytes are damaged, but the rows of packets behind them are not.
         c
@@ -727,8 +761,6 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
     if crate::container::handles(d.container) {
         d.contents = crate::container::examine(&crate::container::ByRef(src), d.container);
     }
-    d.tail_zero_bytes = tail_zeros(src, &tail);
-    let all_zero = !head.is_empty() && head.iter().all(|&b| b == 0) && d.tail_zero_bytes == len;
 
     if iso {
         let mut moov = None;
@@ -739,12 +771,21 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
             Container::CanonDat
         } else if facts.fragmented {
             Container::FragmentedMp4
+        } else if lost_start.is_some() {
+            // The file type was at the start. The name and the sound tell.
+            let mov = extension.as_deref() == Some("mov")
+                || (facts.tracks.iter())
+                    .any(|t| matches!(&t.codec.0, b"sowt" | b"twos" | b"in24" | b"lpcm"));
+            ftyp = Some(crate::mp4::synth::plain_ftyp(mov));
+            if mov { Container::Mov } else { Container::Mp4 }
         } else if facts.major_brand.is_some_and(|b| b.0 == *b"qt  ") || ftyp.is_none() {
             Container::Mov
         } else {
             Container::Mp4
         };
         let mut facts = facts;
+        facts.lost_start = lost_start;
+        d.head_zero_bytes = lost_start.unwrap_or(0);
         if opts.data_check && facts.moov == MoovState::Present {
             // The samples of a fragmented file are listed in its fragments.
             let whole = moov.as_ref().filter(|_| facts.fragmented).and_then(|m| {
@@ -766,7 +807,11 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
                     .filter_map(|t| t.ok())
                     .collect();
                 if tracks.iter().any(|t| t.handler.0 == *b"vide") {
-                    facts.data_check = Some(datacheck::check_for(src, m, &tracks, len, data_limit));
+                    let mut c = datacheck::check_for(src, m, &tracks, len, data_limit);
+                    if let Some(lost) = lost_start {
+                        datacheck::add_lost_start(&mut c, src, m, &tracks, lost);
+                    }
+                    facts.data_check = Some(c);
                 }
             }
         }
@@ -805,6 +850,7 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
         .is_some_and(|m| m.moov == MoovState::Absent && m.mdat.is_none() && !m.fragmented);
     if (matches!(d.container, Container::Empty | Container::Unknown) || boxes_without_media)
         && !all_zero
+        && !other
         && len > 0
     {
         let after_boxes = if boxes_without_media {
@@ -828,12 +874,37 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
             let mut buf = src
                 .read_vec(at, (len - at).min(HEAD) as usize)
                 .unwrap_or_default();
-            let mut p = probe::probe_payload(&buf);
+            // ProRes and AV1 pictures prove themselves; chance rows of H.264 units occur in both.
+            let framed = framed_payload(src, at, at + HEAD);
+            // A whole recording behind data of an unknown kind is only stored in this file.
+            let stored = d.head_zero_bytes == 0
+                && (framed.as_ref().and_then(|p| p.frames_at))
+                    .is_some_and(|f| inside::whole_before(src, f).unwrap_or(false));
+            let mut p = match framed {
+                Some(_) if stored => Some(probe::probe_payload(&buf))
+                    // Pictures of ProRes in one row were always offered for a repair.
+                    .filter(|p| p.codec.as_deref() == Some("Apple ProRes"))
+                    .unwrap_or_default(),
+                Some(p) => probe::PayloadProbe {
+                    frames_at: p.frames_at.map(|f| f - at),
+                    ..p
+                },
+                None => probe::probe_payload(&buf),
+            };
             // Behind a blanked start the first readable frame can be further on: the blank
             // took the start of a long frame, or a camera's preview picture comes first.
             if p.frames_at.is_none() && d.head_zero_bytes > 0 {
-                if let Some((b, q)) = frames_further_on(src, at, len) {
-                    (buf, p) = (b, q);
+                // The ones that prove themselves first here too.
+                let framed = framed_payload(src, at + HEAD, at + FURTHER).and_then(|q| {
+                    let before = q.frames_at? - at;
+                    let q = probe::PayloadProbe {
+                        frames_at: Some(before),
+                        ..q
+                    };
+                    Some((src.read_vec(at, before as usize).ok()?, q))
+                });
+                if let Some(found) = framed.or_else(|| frames_further_on(src, at, len)) {
+                    (buf, p) = found;
                 }
             }
             if let Some(f) = p.frames_at {
@@ -853,7 +924,7 @@ fn diagnose_source_within<R: ReadAt + Sync + ?Sized>(
                     d.notes.push(format!(
                         "DJI metadata records fill the {e} bytes before the first frame"
                     ));
-                } else if pcm_before(&buf[..f as usize]) {
+                } else if buf.get(..f as usize).is_some_and(pcm_before) {
                     // Apple writes the first audio chunk before the first frame.
                     d.payload_offset = Some(at);
                     d.notes
@@ -985,6 +1056,30 @@ fn looks_like_card(head: &[u8]) -> bool {
     false
 }
 
+/// The first ProRes or AV1 picture in `from..to`, by its place in the file.
+fn framed_payload<R: ReadAt + Sync + ?Sized>(
+    src: &R,
+    from: u64,
+    to: u64,
+) -> Option<probe::PayloadProbe> {
+    use crate::scan::framed::FramedKind;
+    let f = crate::scan::first::find(&crate::container::ByRef(src), from, to).ok()??;
+    Some(probe::PayloadProbe {
+        codec: Some(
+            match f.kind {
+                FramedKind::ProRes => "Apple ProRes",
+                FramedKind::Av1 => "AV1",
+            }
+            .into(),
+        ),
+        in_band_parameter_sets: true,
+        width: Some(f.width),
+        height: Some(f.height),
+        frames_at: Some(f.at),
+        ..Default::default()
+    })
+}
+
 /// Looks for the first frame behind the first [`HEAD`] bytes of the data, up to
 /// [`FURTHER`]. Returns the bytes from `at` on and the probe, with the frame's place in them.
 fn frames_further_on<R: ReadAt + ?Sized>(
@@ -1023,6 +1118,12 @@ fn has_repi<R: ReadAt + ?Sized>(src: &R, len: u64) -> bool {
         pos += n as u64;
     }
     false
+}
+
+/// [`head_zeros`] for a file nothing was read of yet.
+pub(crate) fn head_zeros_of<R: ReadAt + ?Sized>(src: &R) -> u64 {
+    let n = src.size().min(64 << 10) as usize;
+    src.read_vec(0, n).map_or(0, |head| head_zeros(src, &head))
 }
 
 /// Zero bytes at the start of the file. Probes 64 KiB every 1 MiB forwards (at most 512 MiB),
@@ -1380,6 +1481,9 @@ fn no_player_opens(d: &Diagnosis) -> Option<String> {
     match (d.container, d.verdict.kind) {
         (Container::CanonDat, _) => Some("a Canon recording file without its index".to_string()),
         (Container::Headerless, _) => Some("the start of the file is missing".to_string()),
+        _ if d.mp4.as_ref().is_some_and(|m| m.lost_start.is_some()) => {
+            Some("the start of the file is missing".to_string())
+        }
         (_, K::MissingIndex) if d.contents.is_none() => {
             Some("its index (moov) was never written".to_string())
         }
@@ -1669,6 +1773,20 @@ fn vlc_check(d: &mut Diagnosis) {
 
 /// The verdict of a container FootageFix rewrites ([`crate::container`]): from its own packets
 /// first, then from the "VLC-class" check. `None` when neither found anything wrong.
+/// Whether all that is known to be damaged in a file with a lost start is a small part at its start.
+fn only_the_first_moments(m: &Mp4Facts, zeros: u64, size: u64) -> bool {
+    const SMALL: f64 = 0.05;
+    let Some(c) = m.data_check.as_ref().filter(|c| c.complete) else {
+        return false;
+    };
+    let video = m.tracks.iter().find(|t| t.handler.0 == *b"vide");
+    let samples = video.map_or(0, |t| t.samples) as f64;
+    // Damaged pictures in one row from the first one on.
+    let bad = video.map_or(&[][..], |t| c.damaged_of(t.track_id));
+    let in_a_row = bad.iter().enumerate().all(|(i, &b)| i as u32 == b);
+    zeros as f64 <= SMALL * size as f64 && in_a_row && bad.len() as f64 <= SMALL * samples
+}
+
 fn contents_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
     use crate::container::Problem;
     use crate::playability::{Issue, Plays, WhyUnknown};
@@ -1677,11 +1795,21 @@ fn contents_verdict(d: &Diagnosis, name: &str) -> Option<Verdict> {
     let what = d.container.describe();
     let end = |message: String, kind| {
         let after = match &f.obstacle {
+            Some(_) if f.needs_clip() => " The pictures and the sound are still there. FootageFix \
+                needs a healthy file from the same app or camera, recorded with the same settings, \
+                to rebuild it."
+                .into(),
             Some(o) => format!(" FootageFix cannot repair it: {o}."),
             None => " FootageFix can write what is left into a new file.".into(),
         };
         Some(Verdict {
-            kind: if f.repairable { kind } else { K::Unsupported },
+            kind: if f.needs_clip() {
+                K::MissingIndex
+            } else if f.repairable {
+                kind
+            } else {
+                K::Unsupported
+            },
             message: message + &after,
         })
     };
@@ -1845,6 +1973,14 @@ fn secs(s: f64) -> String {
         format!("{}:{:02}", (s / 60.0) as u64, s as u64 % 60)
     } else {
         format!("{s:.1} s")
+    }
+}
+
+fn bytes_text(n: u64) -> String {
+    if n < 1_000_000 {
+        format!("{} KB", n.div_ceil(1000))
+    } else {
+        format!("{:.1} MB", n as f64 / 1e6)
     }
 }
 
@@ -2043,6 +2179,40 @@ fn verdict(d: &Diagnosis) -> Verdict {
              Keep the file unchanged."
                 .into(),
         );
+    }
+    if let Some(zeros) = m.lost_start {
+        let start = if zeros >= 4096 {
+            format!("The first {} of {name} are zeros", bytes_text(zeros))
+        } else {
+            format!("The start of {name} is damaged")
+        };
+        return if m.moov == MoovState::Present {
+            v(
+                K::DamagedData,
+                if only_the_first_moments(m, zeros, d.file_size) {
+                    format!(
+                        "{start}, so no player can open it. Its index at the end of the file is \
+                         still there and says where every picture is. Only the first moments are \
+                         lost."
+                    )
+                } else {
+                    format!(
+                        "{start}, so no player can open it. Its index at the end of the file is \
+                         still there and says where every picture is."
+                    )
+                },
+            )
+        } else {
+            v(
+                K::MissingIndex,
+                format!(
+                    "{start}: the file header and the decoder settings were lost. The rest of \
+                     this {what} is still there, and small indexes in it say where every picture \
+                     is. Rebuilding it needs the settings of a healthy clip from the same camera \
+                     or app, unless the recording repeats them."
+                ),
+            )
+        };
     }
     match m.moov {
         MoovState::Present => {
@@ -2337,6 +2507,35 @@ mod tests {
         assert_eq!(d.container, Container::Empty);
         assert_eq!(d.verdict.kind, VerdictKind::Empty);
         assert_eq!(d.tail_zero_bytes, 3 << 20);
+    }
+
+    /// Coded pictures hold short rows that read as H.264 by chance. Behind a blank start they must not
+    /// hide the AV1 pictures, which prove themselves.
+    #[test]
+    fn chance_units_do_not_hide_av1() {
+        use crate::scan::framed::tests::{frame, obu, sequence_header};
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut b: Vec<u8> = (0..7 << 20)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect();
+        b[..64 << 10].fill(0);
+        for i in 0..5 {
+            let at = (5 << 20) + i * 14;
+            b[at..at + 6].copy_from_slice(&[0, 0, 0, 10, 0x41, 0x9a]);
+        }
+        let start = b.len() as u64;
+        for _ in 0..3 {
+            b.extend(obu(1, &sequence_header(640, 360)));
+            b.extend(frame(0, true, 0, 40_000));
+        }
+        let d = diag(&b, "a.mp4");
+        let codec = d.video.as_ref().map(|v| v.codec.as_str());
+        assert_eq!((codec, d.payload_offset), (Some("AV1"), Some(start)));
     }
 
     #[test]

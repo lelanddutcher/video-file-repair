@@ -21,6 +21,7 @@
 //! | [`mxf`] | MXF: XDCAM, XAVC, XF-AVC, P2, Avid, ProRes recorders. |
 //! | [`avci`] | The settings of AVC-Intra streams that leave them out. |
 //! | [`intra`] | Pictures that stand alone: DNxHD, DNxHR, ProRes, DV. |
+//! | `lost` | Streams of a Matroska or AVI file whose description at the start is gone. |
 //!
 //! [`examine`] looks at a file for the diagnosis; [`rebuild`] writes the new file.
 
@@ -32,6 +33,7 @@ pub mod check;
 pub mod codecs;
 pub mod entries;
 pub mod intra;
+mod lost;
 pub mod mkv;
 pub mod mxf;
 pub mod ts;
@@ -47,7 +49,7 @@ use crate::diagnose::{Container, VideoFacts};
 use crate::error::{Error, Result};
 use crate::fourcc::FourCC;
 use crate::pipeline::{Loss, LossKind};
-use crate::read_at::ReadAt;
+use crate::read_at::{FileSource, ReadAt};
 
 use build::{Builder, Built, PictureTrack, SoundKind};
 
@@ -67,6 +69,8 @@ impl<R: ReadAt + ?Sized> ReadAt for ByRef<'_, R> {
         self.0.sequential_hint(sequential)
     }
 }
+
+pub(crate) use lost::may_be_aac;
 
 /// What is wrong with a file, worst first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -93,6 +97,9 @@ pub struct Facts {
     pub repairable: bool,
     /// Why not, when it cannot.
     pub obstacle: Option<String>,
+    /// The start of the file, with the description of its streams, is gone. When the file is not
+    /// [`Facts::repairable`] either, a healthy file from the same program gives what is missing.
+    pub lost_settings: bool,
     /// The new file is a MOV, not an MP4.
     pub quicktime: bool,
     /// The whole file was read, not only parts.
@@ -100,7 +107,18 @@ pub struct Facts {
     pub notes: Vec<String>,
 }
 
+/// What is wrong with a file whose streams are not described any more.
+const LOST_START: &str = "Its start is empty or overwritten. The list of its streams, with the \
+     decoder settings, was there.";
+/// Why such a file cannot be repaired alone.
+const NEEDS_CLIP: &str = "the decoder settings of the picture were only at the lost start";
+
 impl Facts {
+    /// Only a healthy file from the same program is missing for a repair.
+    pub fn needs_clip(&self) -> bool {
+        self.lost_settings && !self.repairable
+    }
+
     fn problem(&mut self, p: Problem, message: impl Into<String>) {
         self.problems.push((p, message.into()));
         self.problems.sort_by_key(|p| p.0);
@@ -140,9 +158,24 @@ pub fn writes_quicktime(src: &(dyn ReadAt + Sync), c: Container) -> Option<bool>
     }
 }
 
+/// The first bytes of a file.
+struct Beginning<'a>(&'a (dyn ReadAt + Sync), u64);
+
+impl ReadAt for Beginning<'_> {
+    fn size(&self) -> u64 {
+        self.0.size().min(self.1)
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        let n = (self.size().saturating_sub(offset)).min(buf.len() as u64);
+        self.0.read_at(&mut buf[..n as usize], offset)
+    }
+}
+
 /// Finds a container whose first bytes are damaged, so that its usual signature is gone.
 pub fn find_inside(src: &(dyn ReadAt + Sync)) -> Option<Container> {
-    if ts::find(src) {
+    // The search for a packet has no end of its own.
+    if ts::find(&Beginning(src, 65 << 20)) {
         Some(Container::MpegTs)
     } else if mxf::find(src) {
         Some(Container::Mxf)
@@ -153,6 +186,20 @@ pub fn find_inside(src: &(dyn ReadAt + Sync)) -> Option<Container> {
     } else {
         None
     }
+}
+
+/// Whether the healthy file at `clip` says how to decode `src`, a file whose description of its
+/// streams is gone ([`Facts::lost_settings`]).
+pub fn clip_fits(src: &(dyn ReadAt + Sync), c: Container, clip: &Path) -> bool {
+    let Ok(clip) = FileSource::open(clip) else {
+        return false;
+    };
+    match c {
+        Container::Matroska | Container::WebM => mkv::fits(src, &clip),
+        Container::Avi => avi::fits(src, &clip),
+        _ => return false,
+    }
+    .unwrap_or(false)
 }
 
 /// A finished new file.
@@ -170,6 +217,8 @@ pub struct Job<'a> {
     pub time: u64,
     /// Decode the new file with ffmpeg and leave out what does not decode.
     pub check: bool,
+    /// A healthy file from the same program, for a file whose description of its streams is gone.
+    pub clip: Option<&'a (dyn ReadAt + Sync)>,
     pub progress: &'a mut dyn FnMut(&'static str, u64, u64),
     pub cancel: &'a AtomicBool,
 }
@@ -314,6 +363,29 @@ fn lost_start(bytes: u64, size: u64, seconds: &mut f64) -> Loss {
         ),
     )
     .kind(LossKind::Damaged)
+}
+
+/// The loss before the first packet, which plays `begins` seconds into the recording. A program that
+/// does not count from 0 cannot have lost more than the `bytes` before it held.
+fn lost_seconds(begins: f64, bytes: u64, size: u64, built: &mut Built) -> Option<Loss> {
+    let rate = size.saturating_sub(bytes).max(1) as f64 / built.expected_seconds.max(0.1);
+    if !(0.0..5.0 + 5.0 * bytes as f64 / rate).contains(&begins) {
+        return Some(lost_start(bytes, size, &mut built.expected_seconds));
+    }
+    // The first picture is there: only the description was lost.
+    if begins < 1e-4 {
+        return None;
+    }
+    built.expected_seconds += begins;
+    let message = format!(
+        "The first {} are lost: the start of the file is empty or overwritten.",
+        crate::pipeline::score::clock(begins)
+    );
+    Some(
+        Loss::new(Some(begins), message)
+            .kind(LossKind::Damaged)
+            .with_span(0.0, begins),
+    )
 }
 
 /// The loss of a stream FootageFix cannot write.
